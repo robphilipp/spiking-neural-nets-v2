@@ -9,6 +9,10 @@
 // symbol's pixels (which fired just before) onto that engram, so the symbol alone comes to fire it: the engram now
 // holds the association. Before training, a symbol barely moves any engram; after, it fires its own.
 //
+// How it is trained: by STDP during the run, with a teacher input giving the target (no labels, no loss, no separate
+// training step). The full explanation is the @doc in learn-and-recall.inputs.toml (hover "About this input" on the
+// Run page).
+//
 // Input files (project): "learn-and-recall" trains for 36 s, then shows the symbols without the teacher
 // (recall), then with a third of their pixels missing (pattern completion); "untrained" shows the same symbols with
 // no teacher at all, for comparison. In the raster, show neurons starting with "engram-".
