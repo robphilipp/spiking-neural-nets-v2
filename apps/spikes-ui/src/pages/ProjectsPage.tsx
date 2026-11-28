@@ -1,12 +1,13 @@
 import { Download, FilePlus, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Field, Heading, Notice, Panel } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { OpenProjectDialog } from "../components/OpenProjectDialog";
 import { useConnection } from "../connection";
-import { inFolderPath, pickFolder, pickInputFile, readProject } from "../files";
+import { DocTip } from "../components/DocTip";
+import { inFolderPath, pickFolder, pickInputFile, readProject, readProjectDoc } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
 import { saveProjectTo, useUnsaved } from "../saveProject";
 import { emptyInputFile, parseInputFile, serializeInputFile } from "../inputFile";
@@ -312,10 +313,7 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           <ul className="flex flex-col">
             {recent.map((dir) => (
               <li key={dir} className="flex items-center gap-2 rounded-md hover:bg-muted">
-                <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={attempt(() => open(dir))}>
-                  <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
-                  <div className="text-xs text-muted-foreground">{dir}</div>
-                </button>
+                <RecentProject dir={dir} onOpen={attempt(() => open(dir))} />
                 <Button variant="ghost" size="icon-xs" title="Remove from the list" aria-label="Remove from the list" onClick={() => forgetRecent(dir)}>
                   <X />
                 </Button>
@@ -340,5 +338,25 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         onClose={() => setAsking(false)}
       />
     </div>
+  );
+}
+
+/** A recent project's entry; hovering it shows the project's `@doc` comments (read from its project.toml). */
+function RecentProject({ dir, onOpen }: { dir: string; onOpen: () => void }) {
+  const [doc, setDoc] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readProjectDoc(dir).then((d) => live && setDoc(d));
+    return () => {
+      live = false;
+    };
+  }, [dir]);
+  return (
+    <DocTip doc={doc} testId="project-doc">
+      <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
+        <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
+        <div className="text-xs text-muted-foreground">{dir}</div>
+      </button>
+    </DocTip>
   );
 }

@@ -1,0 +1,20 @@
+# @doc[start]
+# # Memory engrams
+#
+# Associates **inputs** (letters and digits on a 5 × 7 retina) with **memories** (small groups of neurons, one per symbol: L, T, X, 2, 4, 7).
+#
+# - **Network:** 35 pixel neurons, 6 engrams of 8 recurrently bound neurons, and a pool of inhibitory neurons so one engram wins at a time.
+# - **Learning:** a teacher makes an engram fire while its symbol is shown; STDP strengthens the pixel → engram synapses.
+# - **Inputs:** `learn-and-recall` (train, recall, pattern completion) and `untrained` (no teacher, for comparison).
+# - **Watch:** show neurons starting with `engram-` in the raster.
+# @doc[end]
+name = "engrams"
+network = "network.boo"
+inputs = ["learn-and-recall.inputs.toml", "untrained.inputs.toml"]
+selected_inputs = "learn-and-recall.inputs.toml"
+
+[run]
+seed = 1
+shards = 2
+speed = 2
+duration_s = 50.4

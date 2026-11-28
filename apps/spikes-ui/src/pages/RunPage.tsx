@@ -1,5 +1,5 @@
 import { Lod, type Neuron, type SensorInfo, type Trial } from "@spikes/client";
-import { Hammer, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
+import { Hammer, Info, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AxisLocation,
@@ -18,6 +18,7 @@ import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBad
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { DocTip } from "../components/DocTip";
 import { ClusterPanel } from "../components/ClusterPanel";
 import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
@@ -430,12 +431,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           </Row>
         )}
         {!replay && inputs && (
-          // What the selected file does, source by source.
-          <ul className="-mt-1 flex flex-col gap-0.5 text-xs text-muted-foreground" data-testid="input-description">
-            {describeInputFile(inputs).map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>
+          // What the selected file does: its `@doc` comments, or else source by source; shown on hover.
+          <DocTip doc={inputs.doc ?? describeInputFile(inputs).map((l) => `- ${l}`).join("\n")} testId="input-description">
+            <button type="button" className="-mt-1 flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="input-info">
+              <Info className="size-3.5" />
+              About this input
+            </button>
+          </DocTip>
         )}
         {!replay && (
           // Pulse sources can be fired by hand (what Stimulate did); everything else is edited on the Inputs page.

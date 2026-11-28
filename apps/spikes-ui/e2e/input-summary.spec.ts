@@ -13,6 +13,7 @@ test("the Run page describes the selected input file; the Inputs page shows unsa
 
   await addPulse(page, { name: "tap", neurons: "hidden-10", mv: 15 });
   await addBackground(page, { neurons: "hidden-3", hz: 7, mv: 9 });
+  await page.getByTestId("input-info").hover(); // no @doc comments: the description is shown
   const summary = page.getByTestId("input-description");
   await expect(summary).toContainText("tap: 15 mV pulse to names starting with");
   await expect(summary).toContainText("random pulses, 7 Hz each, 9 mV");

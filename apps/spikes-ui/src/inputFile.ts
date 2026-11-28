@@ -87,6 +87,7 @@
 //   kind = "sensor"                  # a program streams into it by the source's name (docs/inputs-sensors.md):
 //                                    # one channel per target neuron
 
+import { docComment, extractDoc } from "./docComment";
 import type { Encoding, InputSource, Network } from "@spikes/client";
 import { parse } from "smol-toml";
 import { type Axis, AXES, type ChannelSource, channelTargets, type Layout, layoutProblem, PLANES, type Plane } from "./channelLayout";
@@ -204,6 +205,8 @@ export interface TrialSchedule {
 
 export interface InputFile {
   description: string;
+  /** Markdown from the file's `@doc[start]` … `@doc[end]` comments (absent: none). */
+  doc?: string;
   /** Data files of the project (absent: none). */
   data?: DataRef[];
   sources: Source[];
@@ -397,12 +400,14 @@ export function parseInputFile(text: string, file = "the input file"): InputFile
     }
   }
   const trials = toml.trials === undefined ? undefined : parseTrials(toml.trials, sources, file);
+  const doc = extractDoc(text);
   if (!trials) {
     const orphan = sources.find((s) => s.scope === "trial");
     if (orphan) throw new InputFileError(`${file}: source '${orphan.name}' is a trial source, but there's no [trials]`);
   }
   return {
     description: typeof toml.description === "string" ? toml.description : "",
+    ...(doc ? { doc } : {}),
     ...(data.length ? { data } : {}),
     sources,
     ...(trials ? { trials } : {}),
@@ -626,6 +631,7 @@ export function serializeInputFile(file: InputFile): string {
   // Written by hand rather than with the TOML library, to keep `neurons` and `encoding` inline (`neurons = { prefix =
   // "in-" }`): input files are meant to be read and edited.
   const lines: string[] = [];
+  if (file.doc) lines.push(...docComment(file.doc).trimEnd().split("\n"), "");
   if (file.description) lines.push(`description = ${tomlValue(file.description)}`);
   for (const d of file.data ?? []) {
     if (lines.length) lines.push("");
@@ -834,7 +840,7 @@ export function expandTrials(file: InputFile, seed: number): { file: InputFile; 
   const run = file.sources.filter((s) => s.scope !== "trial").map((s) => drawSource(s, seed, 0));
   const t = file.trials;
   const keep = file.data ? { data: file.data } : {};
-  if (!t) return { file: { description: file.description, ...keep, sources: run }, trials: [] };
+  if (!t) return { file: { description: file.description, ...(file.doc ? { doc: file.doc } : {}), ...keep, sources: run }, trials: [] };
   const trialSources = file.sources.filter((s) => s.scope === "trial" && s.enabled);
   const gapKey = noiseKey(seed, "trials");
   const trials: Trial[] = [];
@@ -858,5 +864,5 @@ export function expandTrials(file: InputFile, seed: number): { file: InputFile; 
     const gap = typeof t.gap === "number" ? t.gap : Math.max(0, drawn(0, t.gap, gapKey, 0, k));
     at = endMs + gap;
   });
-  return { file: { description: file.description, ...keep, sources: [...run, ...instances] }, trials };
+  return { file: { description: file.description, ...(file.doc ? { doc: file.doc } : {}), ...keep, sources: [...run, ...instances] }, trials };
 }

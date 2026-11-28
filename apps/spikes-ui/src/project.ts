@@ -14,6 +14,7 @@
 // A project from before input files, with a `[background]` table (rate_hz, mv, neurons, match), is read as one with
 // a `background.inputs.toml` holding a Poisson source, selected (saving writes it out).
 
+import { docComment, extractDoc } from "./docComment";
 import { parse, stringify } from "smol-toml";
 import type { InputFile } from "./inputFile";
 
@@ -28,6 +29,8 @@ export interface RunSettings {
 
 export interface Project {
   name: string;
+  /** Markdown from project.toml's `@doc` comments (absent: none). */
+  doc?: string;
   /** The network description's file, relative to the project folder. */
   network: string;
   run: RunSettings;
@@ -124,6 +127,7 @@ export function parseProject(text: string): ParsedProject {
   return {
     project: {
       name,
+      ...(extractDoc(text) ? { doc: extractDoc(text)! } : {}),
       network,
       run: {
         seed: run.seed === undefined ? DEFAULT_RUN.seed : number(run.seed, "run.seed", Number.isInteger),
@@ -146,5 +150,5 @@ export function serializeProject(p: Project): string {
   if (p.inputs.length) toml.inputs = p.inputs;
   if (p.selectedInputs !== null) toml.selected_inputs = p.selectedInputs;
   toml.run = run;
-  return stringify(toml) + "\n";
+  return docComment(p.doc) + stringify(toml) + "\n";
 }

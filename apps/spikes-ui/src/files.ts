@@ -1,5 +1,6 @@
 // Project folders on disk (desktop app only: a web page can't open folders).
 
+import { extractDoc } from "./docComment";
 import { join } from "@tauri-apps/api/path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { exists, mkdir, readDir, readFile, readTextFile, rename, writeTextFile } from "@tauri-apps/plugin-fs";
@@ -90,6 +91,16 @@ export async function readProject(folder: string, network?: string): Promise<Rea
   if (!networks.includes(network)) throw new ProjectError(`${network} isn't in ${folder}`);
   project.network = network;
   return { kind: "project", project, description: await readTextFile(await join(folder, network)), inputFiles, dataFiles: {}, looseFiles, skipped, saved: false };
+}
+
+/** The `@doc` Markdown of a project folder's project.toml; null when there's none (or no project.toml). */
+export async function readProjectDoc(folder: string): Promise<string | null> {
+  try {
+    const file = await join(folder, PROJECT_FILE);
+    return (await exists(file)) ? extractDoc(await readTextFile(file)) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The input files (`*.inputs.toml`) in a folder that `listed` doesn't have: read, or (those that can't be) skipped. */
