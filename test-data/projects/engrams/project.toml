@@ -5,7 +5,8 @@
 #
 # - **Network:** 35 pixel neurons, 6 engrams of 8 recurrently bound neurons, and a pool of inhibitory neurons so one engram wins at a time.
 # - **Learning:** a teacher makes an engram fire while its symbol is shown; STDP strengthens the pixel → engram synapses.
-# - **Inputs:** `learn-and-recall` (train, recall, pattern completion) and `untrained` (no teacher, for comparison).
+# - **Inputs:** `learn-and-recall` (train, recall, pattern completion), `learn-and-recall-noisy` (the same, with random white noise spikes laid over every pixel during recall), `learn-and-recall-some-noise` (half that noise; it decays later but still decays) and `untrained` (no teacher, for comparison).
+# - **Known limit:** learning stays on after training, so recall decays over a long run (from about 120 s with no noise, sooner with noise). See `docs/notes.md` for the architecture, tables and fixes tried.
 # - **Watch:** show neurons starting with `engram-` in the raster.
 #
 # ## How it is trained
@@ -23,7 +24,7 @@
 
 name = "engrams"
 network = "network.boo"
-inputs = [ "learn-and-recall.inputs.toml", "untrained.inputs.toml" ]
+inputs = [ "learn-and-recall.inputs.toml", "learn-and-recall-noisy.inputs.toml", "learn-and-recall-some-noise.inputs.toml", "untrained.inputs.toml" ]
 selected_inputs = "learn-and-recall.inputs.toml"
 
 [run]

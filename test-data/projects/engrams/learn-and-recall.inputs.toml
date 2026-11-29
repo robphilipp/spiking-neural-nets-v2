@@ -7,7 +7,7 @@
 # | 36–43.2 s | **Recall:** the symbols alone |
 # | 43.2–50.4 s | **Pattern completion:** the symbols with a third of their pixels missing |
 #
-# After training, each symbol fires its own engram (12 of 12 presentations over seeds 1–4). Run at the project's seed, then show `engram-` in the raster.
+# After training, each symbol fires its own engram (12 of 12 presentations over seeds 1–4, in the first 50 s). Learning stays on, so over a long run (from about 120 s) L, T and 7 start to lose to engram-2 and others; see `docs/notes.md`. Run at the project's seed, then show `engram-` in the raster.
 #
 # ## How it is trained
 #
