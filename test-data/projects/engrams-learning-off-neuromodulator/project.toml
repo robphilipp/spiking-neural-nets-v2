@@ -1,0 +1,26 @@
+# @doc[start]
+# # Memory engrams, learning switched off after training
+#
+# A copy of the `engrams` project in which **learning stops when training ends**, using a neuromodulator. The network, symbols and training are the same; one thing is added:
+#
+# - A **`gate`** neuron, driven by a `gate` source in every input file from 36 s (when the teacher stops), fires every 50 ms. Each spike releases the modulator **`consolidate`** (clearance 500 ms, reaching every neuron).
+# - The **engram** neurons have a receptor for it with `plasticity_gain=-1`, so their STDP changes are multiplied by max(0, 1 − c). With the gate firing, c stays near 10, so STDP is off and the trained weights stay exactly as they are. Before 36 s c is 0 and learning is as in `engrams`.
+#
+# **Result (200 s, seeds 1–4):** 100% right in every bin to 200 s with no noise, 2.5 Hz and 5 Hz of noise per pixel, and 99–100% even at 10 and 20 Hz. The lead over the runner-up stays at about 135 spikes per presentation. In `engrams`, where learning stays on, accuracy ends at 71% (no noise), 15% (2.5 Hz) and 16% (5 Hz).
+#
+# Details and comparison with the other fixes tried: `docs/notes.md`, and `notes/engrams/notes.md` in the repository.
+#
+# **Watch:** show neurons starting with `engram-` in the raster (and `gate`, to see when learning goes off).
+# @doc[end]
+
+name = "engrams-learning-off-neuromodulator"
+network = "network.boo"
+inputs = [ "learn-and-recall.inputs.toml", "learn-and-recall-noisy.inputs.toml", "learn-and-recall-some-noise.inputs.toml", "untrained.inputs.toml" ]
+selected_inputs = "learn-and-recall.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 2
+speed = 1
+duration_s = 200

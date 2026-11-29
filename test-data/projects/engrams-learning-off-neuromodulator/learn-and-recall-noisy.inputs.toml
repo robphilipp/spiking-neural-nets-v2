@@ -1,0 +1,76 @@
+# @doc[start]
+# # Learn and recall, with noise
+#
+# | Time | Phase |
+# | --- | --- |
+# | 0–36 s | **Training:** each symbol in turn (400 ms on, 200 ms off) with a teacher firing its engram |
+# | 36–43.2 s | **Recall:** the symbols, with random noise spikes on every pixel (5 Hz each) |
+# | 43.2–50.4 s | **Pattern completion:** a third of the symbol's pixels missing, with the noise |
+# | 36 s on | **Learning off:** the `gate` neuron releases `consolidate`, which switches STDP off on the engrams |
+#
+# The same as `learn-and-recall` (the same training), but from 36 s on a third source, `noise`, adds random spikes to **every** pixel: white noise, a Poisson process of 5 Hz per pixel with 10 mV per spike, laid over the symbol. The noise is random in time and pixel, so no pixel is consistently on with a symbol and the engrams have nothing to learn from it. The right engram should still win. Run at the project's seed, then show `engram-` in the raster.
+#
+# **Measured (200 s, seeds 1–4):** with learning switched off at 36 s, the right engram wins 100% of presentations to the end, with a lead of about 136 spikes (the `engrams` project: 20% from 65 s on). The same holds with 10 Hz of noise (100%) and 20 Hz (99–100%). See `notes/engrams/notes.md` in the repository.
+#
+# In the plain file: after training, each symbol fires its own engram (12 of 12 presentations over seeds 1–4). Run at the project's seed, then show `engram-` in the raster.
+#
+# ## How it is trained
+#
+# The network learns by **STDP** (spike-timing-dependent plasticity) during the run itself, with a **teacher** input giving the target. There are no labels, no loss function and no separate training step.
+#
+# **What learns:** only the retina → engram synapses (`association`, 35 pixels × 48 engram neurons). They start weak and random (0.1–0.3 mV, capped at 1.2 mV). The bindings inside each engram (1.5), engram → interneuron (1.0) and interneuron → engram inhibition (4) are fixed.
+#
+# **The rule (`stdp_hard`):** a pixel that spikes shortly before the engram neuron it connects to has its synapse strengthened by 0.02 (20 ms window). One that spikes shortly after is weakened by 0.012. Potentiation is larger, so a pixel that reliably fires just before an engram neuron wins out.
+#
+# **The training loop (0–36 s):**
+#
+# 1. The `symbols` source shows one symbol at a time (L, T, X, 2, 4, 7 in turn): 400 ms on, 200 ms off. The lit pixels fire at up to 100 Hz.
+# 2. At the same moment the `teacher` source drives only that symbol's engram (100 Hz, 12 mV, above the 10 mV threshold). Early on it is the only thing that makes the engram fire, because the synapses are too weak.
+# 3. So the lit pixels fire just before the engram's neurons, and STDP strengthens those synapses. Pixels not in the symbol stay silent, so their synapses don't change.
+# 4. Over about 6 presentations per symbol, each engram's incoming weights come to match its symbol's pixels. Symbols that share pixels (L and T) share some weight.
+#
+# **Keeping engrams distinct:** the teacher fires one engram at a time during training, and at recall the inhibitory pool makes the engrams compete so the best match wins.
+#
+# **After training (36 s on):** the teacher stops. A symbol alone drives its engram through the strengthened synapses, and the recurrent binding fires the rest of it. With a third of the pixels missing (from 43.2 s) the remaining pixels are still enough. At the same moment the `gate` source starts firing the `gate` neuron, which releases the modulator `consolidate`; the engram neurons' receptor for it scales STDP by max(0, 1 − c), so learning stops and the trained weights stay exactly as they are.
+#
+# **Limits:** the weights live in the running session, and rebuilding resets them, which is why training and recall are one run (and why learning is switched off by a modulator rather than by saving the weights).
+# @doc[end]
+
+description = "Like learn-and-recall, but from 36 s random noise spikes (5 Hz per pixel) are laid over every pixel. The right engram should still win. Show neurons starting with 'engram-' in the raster."
+
+[[source]]
+name = "symbols"
+kind = "signal"
+neurons = { prefix = "pixel-" }
+duration = "200 s"
+formula = "pulse(t, 600, 400) * (t < 43200 ? floor((floor(t / 600) % 6 == 0 ? 1108378687 : (floor(t / 600) % 6 == 1 ? 33424543876 : (floor(t / 600) % 6 == 2 ? 18834663985 : (floor(t / 600) % 6 == 3 ? 15619854431 : (floor(t / 600) % 6 == 4 ? 9003400456 : 33831389250))))) / pow(2, c)) % 2 : floor((floor(t / 600) % 6 == 0 ? 1107330075 : (floor(t / 600) % 6 == 1 ? 28995354756 : (floor(t / 600) % 6 == 2 ? 17752525329 : (floor(t / 600) % 6 == 3 ? 13455593499 : (floor(t / 600) % 6 == 4 ? 8868911368 : 28999548994))))) / pow(2, c)) % 2)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 10 }
+
+[[source]]
+name = "teacher"
+kind = "signal"
+neurons = { prefix = "engram-" }
+duration = "36 s"
+formula = "pulse(t, 600, 400) * (t < 36000) * (floor(c / 8) == floor(t / 600) % 6)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 12 }
+
+[[source]]
+name = "noise"
+kind = "poisson"
+neurons = { prefix = "pixel-" }
+start = "36 s"
+hz = 5
+mv = 10
+
+# Switches learning off after training: from 36 s the "gate" neuron fires every 50 ms, and each spike releases the
+# modulator "consolidate", which turns STDP off on the engram neurons (see network.boo).
+[[source]]
+name = "gate"
+kind = "periodic"
+neurons = { prefix = "gate" }
+start = "36 s"
+duration = "164 s"
+period = "50 ms"
+mv = 10
