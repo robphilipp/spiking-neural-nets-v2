@@ -2,7 +2,7 @@
 // a preview (a timeline of when each source is on, a selected signal's channels, its targets in 3D). While a run is
 // open the file is read-only: sources show their status, and pulse sources can be fired.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Heading, Notice, Panel, Stat } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { ChannelsPanel } from "../components/inputs/ChannelsPanel";
@@ -108,10 +108,27 @@ export function InputsPage() {
     const r = sourceChannels(source, network, loaded);
     return "result" in r && r.result?.ok ? r.result.channels : null;
   }, [network, source, loaded]);
-  // The channel the pointer is over in the channel grid, and the neurons it drives, lit in the 3D view.
-  const [hoveredChannel, setHoveredChannel] = useState<number | null>(null);
-  useEffect(() => setHoveredChannel(null), [source?.name]);
-  const lit = useMemo(() => (hoveredChannel !== null && allChannels ? (allChannels[hoveredChannel] ?? NO_NEURONS) : NO_NEURONS), [hoveredChannel, allChannels]);
+  // The channel the pointer is over, in the chart (then its neuron is lit in the 3D view) or on a neuron in the 3D view
+  // (then its line is drawn thicker).
+  const [hover, setHover] = useState<{ channel: number; from: "chart" | "view" } | null>(null);
+  useEffect(() => setHover(null), [source?.name]);
+  const hoveredChannel = hover?.channel ?? null;
+  const lit = useMemo(() => (hover?.from === "chart" && allChannels ? (allChannels[hover.channel] ?? NO_NEURONS) : NO_NEURONS), [hover, allChannels]);
+  const hoverChannel = useCallback((channel: number | null) => setHover(channel === null ? null : { channel, from: "chart" }), []);
+  const hoverNeuron = useCallback(
+    (neuron: number | null) => {
+      const channel = neuron === null || !allChannels ? -1 : allChannels.findIndex((list) => list.includes(neuron));
+      setHover((old) => (channel >= 0 ? { channel, from: "view" } : old?.from === "view" ? null : old));
+    },
+    [allChannels],
+  );
+  const describeNeuron = useCallback(
+    (neuron: number) => {
+      const channel = allChannels ? allChannels.findIndex((list) => list.includes(neuron)) : -1;
+      return channel >= 0 ? `Driven by channel ${channel} of ${allChannels!.length}` : null;
+    },
+    [allChannels],
+  );
   const targets = useMemo(() => {
     if (!network || !source) return null;
     try {
@@ -274,7 +291,7 @@ export function InputsPage() {
                   network={network}
                   windowMs={Math.min(source.duration ?? 1000, 1000)}
                   hovered={hoveredChannel}
-                  onHover={setHoveredChannel}
+                  onHover={hoverChannel}
                 />
               ) : source?.kind === "file" && loaded.sets.has(source.data) ? (
                 <ChannelsPanel
@@ -287,7 +304,7 @@ export function InputsPage() {
                   windowMs={Math.min(source.duration ?? 10000, loaded.sets.get(source.data)!.durationMs || 1000, 10000)}
                   data={loaded.sets}
                   hovered={hoveredChannel}
-                  onHover={setHoveredChannel}
+                  onHover={hoverChannel}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">Select a signal or file source to see its channels over time.</p>
@@ -296,7 +313,7 @@ export function InputsPage() {
             <Panel>
               <Heading>Targets</Heading>
               {network ? (
-                <TargetsView network={network} targets={targets} channels={mapped} lit={lit} />
+                <TargetsView network={network} targets={targets} channels={mapped} lit={lit} onHover={hoverNeuron} describe={describeNeuron} />
               ) : (
                 <p className="text-sm text-muted-foreground" data-testid="targets-hint">
                   Build the network (on the Run page) to see the selected source's targets.

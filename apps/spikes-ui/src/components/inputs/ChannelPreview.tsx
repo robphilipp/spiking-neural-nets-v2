@@ -1,17 +1,19 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { NEVER } from "rxjs";
-import { AxisLocation, Chart, ContinuousAxis, type Datum, defaultLineStyle, ScatterPlot, type SeriesLineStyle, seriesFrom, TimeSeriesDataSource } from "stream-charts";
+import { AxisLocation, Chart, ContinuousAxis, type Datum, defaultLineStyle, ScatterPlot, type SeriesLineStyle, seriesFrom, Tooltip, TooltipContent, TimeSeriesDataSource, useChart } from "stream-charts";
+import { channelColor } from "../../channelLayout";
 import { ZOOM, ZOOM_HELP, useChartSettings } from "../../chartSettings";
 import { type DataSets } from "../../dataFile";
 import { compile, noiseKey, sample, SignalError } from "../../signal";
 import { useChartColors } from "../../theme";
 import { useWidth } from "../../hooks/useWidth";
 
-const PALETTE = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"];
 /** Channels shown (the rest are summarised in the caption). */
 const MAX_SHOWN = 8;
-/** The most channels drawn as lines, whatever is selected (the grid above shows them all). */
-const MAX_DRAWN = 24;
+/** The most channels drawn as lines, whatever is selected (so the lines stay readable). */
+const MAX_DRAWN = 64;
+/** The chart's height: room for each line, within limits. */
+const chartHeight = (lines: number) => Math.min(520, Math.max(200, 80 + 10 * lines));
 /** Channels assumed when there's no built network to count targets in. */
 const UNKNOWN_CHANNELS = 4;
 
@@ -43,6 +45,9 @@ export function ChannelPreview({
   windowMs,
   data,
   show,
+  hovered = null,
+  onHover,
+  describe,
 }: {
   formula: string;
   name: string;
@@ -54,6 +59,12 @@ export function ChannelPreview({
   data?: DataSets;
   /** The channels to draw (default: the first few). */
   show?: number[];
+  /** The channel whose line the pointer is on (drawn thicker). */
+  hovered?: number | null;
+  /** Told which channel's line the pointer is over (null: none). */
+  onHover?: (channel: number | null) => void;
+  /** What a channel drives, for its tooltip (a line each). */
+  describe?: (channel: number) => string[];
 }) {
   const colors = useChartColors();
   const { zoomResets, resetZoom } = useChartSettings();
@@ -65,21 +76,40 @@ export function ChannelPreview({
     if ("error" in sampled) return sampled;
     const { values, steps, dt } = sampled;
     const drawn = (show ?? Array.from({ length: Math.min(channels, MAX_SHOWN) }, (_, c) => c)).filter((c) => c < channels).slice(0, MAX_DRAWN);
-    // Every channel is sampled (the formula's `n` is the channel count), but only those shown are drawn.
+    // Every channel is sampled (the formula's `n` is the channel count), but only those shown are drawn. A line's series
+    // is named by its channel, so a hover says which it is.
     const series = drawn.map((c, k) =>
-      seriesFrom<Datum>(names?.[c] ?? `channel ${c + 1}`, Array.from({ length: steps }, (_, s) => ({ x: s * dt, y: values[s * channels + c]! + k * 1.2 }))),
+      seriesFrom<Datum>(`channel ${c}`, Array.from({ length: steps }, (_, s) => ({ x: s * dt, y: values[s * channels + c]! + k * 1.2 }))),
     );
-    const styles = new Map<string, SeriesLineStyle>(series.map((s, i) => [s.name, { ...defaultLineStyle(), color: PALETTE[i % PALETTE.length]!, lineWidth: 1.5 }]));
-    return { source: new TimeSeriesDataSource({ initialData: series, generator: () => NEVER }), styles, shown: drawn.length };
+    // Each channel's min, mean and max over the window.
+    const stats = new Map(
+      drawn.map((c) => {
+        let min = Infinity, max = -Infinity, sum = 0;
+        for (let s = 0; s < steps; s++) {
+          const v = values[s * channels + c]!;
+          min = Math.min(min, v);
+          max = Math.max(max, v);
+          sum += v;
+        }
+        return [c, { min, max, mean: steps ? sum / steps : 0 }] as const;
+      }),
+    );
+    return { source: new TimeSeriesDataSource({ initialData: series, generator: () => NEVER }), drawn, shown: drawn.length, sampled, stats };
   }, [formula, name, seed, names, channels, windowMs, data, show]);
+  const styles = useMemo(() => {
+    if ("error" in result || "empty" in result) return null;
+    return new Map<string, SeriesLineStyle>(
+      result.drawn.map((c) => [`channel ${c}`, { ...defaultLineStyle(), color: channelColor(c, channels), lineWidth: c === hovered ? 3.5 : 1.5 }]),
+    );
+  }, [result, channels, hovered]);
 
   if ("error" in result) return <p className="text-xs text-destructive">The formula has a mistake: {result.error}</p>;
   if ("empty" in result) return <p className="text-xs text-muted-foreground">No neurons match this source's targets.</p>;
   return (
-    <div ref={ref} data-testid="preview">
+    <div ref={ref} data-testid="preview" data-hovered={hovered ?? ""}>
       <p className="mb-1 text-xs text-muted-foreground">
         First {windowMs / 1000} s of {result.shown < channels ? `${result.shown} of ${channels}` : "all"} channels
-        {names ? "" : " (no network built: showing 4)"}, offset for clarity. {ZOOM_HELP}{" "}
+        {names ? "" : " (no network built: showing 4)"}, offset for clarity. Hover a line for its neuron. {ZOOM_HELP}{" "}
         <button type="button" className="underline" onClick={resetZoom} data-testid="reset-zoom">
           Reset zoom
         </button>
@@ -88,16 +118,60 @@ export function ChannelPreview({
         key={`${zoomResets}|${formula}|${channels}|${windowMs}|${seed}|${name}|${width}|${show?.join(",")}`}
         chartId={10}
         width={width}
-        height={200}
+        height={chartHeight(result.shown)}
         dataSource={result.source}
         color={colors.color}
         backgroundColor={colors.backgroundColor}
-        seriesStyles={result.styles}
+        seriesStyles={styles!}
       >
         <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={[0, windowMs]} label="t (ms)" />
         <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={[-0.2, result.shown * 1.2]} label="value" />
         <ScatterPlot {...ZOOM} />
+        <HoverClear onLeave={() => onHover?.(null)} />
+        <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.95 }}>
+          <TooltipContent<Datum, unknown, { channel: number; ms: number; value: number; min: number; mean: number; max: number }>
+            capture={(seriesName, time) => {
+              const c = Number(seriesName.replace("channel ", ""));
+              const sampled = result.sampled;
+              if ("error" in sampled || !result.stats.has(c)) return undefined;
+              const step = Math.min(sampled.steps - 1, Math.max(0, Math.round(time / sampled.dt)));
+              onHover?.(c);
+              return { channel: c, ms: step * sampled.dt, value: sampled.values[step * sampled.channels + c]!, ...result.stats.get(c)! };
+            }}
+          >
+            {(t) => (
+              <div data-testid="channel-tip" style={{ maxWidth: 300 }}>
+                <div style={{ fontWeight: 600 }}>
+                  Channel {t.channel} of {channels}
+                </div>
+                {describe?.(t.channel).map((l, i) => (
+                  <div key={i}>{l}</div>
+                ))}
+                <div>
+                  At {fmt(t.ms)} ms: {fmt(t.value)}
+                </div>
+                <div>
+                  Over {fmt(windowMs)} ms: min {fmt(t.min)}, mean {fmt(t.mean)}, max {fmt(t.max)}
+                </div>
+              </div>
+            )}
+          </TooltipContent>
+        </Tooltip>
       </Chart>
     </div>
   );
+}
+
+const fmt = (v: number) => (Number.isFinite(v) ? Number(v.toPrecision(3)).toString() : "—");
+
+/** Calls `onLeave` when the pointer leaves a line (or the chart). Rendered inside a `<Chart>`. */
+function HoverClear({ onLeave }: { onLeave: () => void }) {
+  const { chartId, mouse } = useChart();
+  const { registerMouseLeaveHandler, unregisterMouseLeaveHandler } = mouse;
+  useEffect(() => {
+    const id = `channel-hover-leave-${chartId}`;
+    registerMouseLeaveHandler(id, onLeave);
+    return () => void unregisterMouseLeaveHandler(id);
+  }, [chartId, registerMouseLeaveHandler, unregisterMouseLeaveHandler, onLeave]);
+  return null;
 }

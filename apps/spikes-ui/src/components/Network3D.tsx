@@ -193,6 +193,8 @@ interface Props {
   sensors?: SensorInfo[];
   onPick: (neuron: number) => void;
   onRegion: (neurons: number[]) => void;
+  /** Told which neuron the pointer is over (null: none). */
+  onHover?: (neuron: number | null) => void;
   /** A neuron's current state, for the hover tooltip (none for a replay, whose neurons have no live state). */
   queryState?: (neuron: number) => Promise<NeuronState>;
   /** Show a tooltip (and a halo) for the neuron under the pointer (default on). */
@@ -228,7 +230,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, queryState, tooltips = true, pickHint, colors, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -594,6 +596,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       setHover(null);
     }
   }, [tooltips]);
+
+  // Tell the page which neuron is hovered (and that none is, on leaving).
+  const hoverNeuron = hover?.neuron ?? null;
+  useEffect(() => {
+    onHover?.(hoverNeuron);
+  }, [hoverNeuron]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hover: the halo follows the neuron under the pointer.
   useEffect(() => {

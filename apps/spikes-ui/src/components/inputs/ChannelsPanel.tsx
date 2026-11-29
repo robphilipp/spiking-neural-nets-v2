@@ -7,13 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ChannelGrid } from "./ChannelGrid";
 import { ChannelPreview } from "./ChannelPreview";
 
 /**
- * A signal or file source's channels: a choice of which to show (a list of numbers and ranges, or picked from a list),
- * every chosen one as a row of a grid (hover one to light up the neuron it drives, shown beside), and as lines over
- * time. `channels`: the neurons each channel drives, null without a built network.
+ * A signal or file source's channels over time, one line each (a choice of which to show: a list of numbers and ranges,
+ * or picked from a list). Hover a line to light up the neuron it drives, shown beside, and for a tooltip about it. `channels`: the neurons each channel drives, null without a built network.
  */
 export function ChannelsPanel({
   formula,
@@ -46,6 +44,17 @@ export function ChannelsPanel({
     return channels.map((list) => (list.length === 0 ? "(no neuron)" : list.length === 1 ? network.neurons[list[0]!]!.name : `${network.neurons[list[0]!]!.name} +${list.length - 1}`));
   }, [channels, network]);
 
+  // What a channel drives, for the line's tooltip.
+  const describe = (c: number): string[] => {
+    const list = channels?.[c];
+    if (!list || !network) return [];
+    if (list.length === 0) return ["Drives no neuron."];
+    const shown = list.slice(0, 4).map((i) => {
+      const n = network.neurons[i]!;
+      return `${n.name} (#${i}${n.position ? ` at ${n.position.map((v) => Number(v.toFixed(1))).join(", ")}` : ""})`;
+    });
+    return [`Drives ${shown.join("; ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}.`];
+  };
   if (!channels || !network) {
     return (
       <>
@@ -111,20 +120,7 @@ export function ChannelsPanel({
         </span>
       </div>
       {"error" in parsed && <p className="text-xs text-destructive">{parsed.error}</p>}
-      <ChannelGrid
-        formula={formula}
-        name={name}
-        seed={seed}
-        count={count}
-        neurons={channels}
-        network={network}
-        windowMs={windowMs}
-        data={data}
-        selection={selection}
-        hovered={hovered}
-        onHover={onHover}
-      />
-      <ChannelPreview formula={formula} name={name} seed={seed} names={names} windowMs={windowMs} data={data} show={selection} />
+      <ChannelPreview formula={formula} name={name} seed={seed} names={names} windowMs={windowMs} data={data} show={selection} hovered={hovered} onHover={onHover} describe={describe} />
     </div>
   );
 }

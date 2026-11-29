@@ -1,5 +1,5 @@
 import type { Network } from "@spikes/client";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { NEVER } from "rxjs";
 import { channelColor, channelOfNeurons } from "../../channelLayout";
 import { useSettings } from "../../store";
@@ -24,12 +24,18 @@ export function TargetsView({
   targets,
   channels,
   lit = NONE,
+  onHover,
+  describe,
 }: {
   network: Network;
   targets: number[] | null;
   channels?: number[][] | null;
   /** Neurons to light up (the hovered channel's), over the colouring. */
   lit?: number[];
+  /** Told which neuron the pointer is over (null: none). */
+  onHover?: (neuron: number | null) => void;
+  /** More about a neuron, for its tooltip. */
+  describe?: (neuron: number) => ReactNode;
 }) {
   const colors = useChartColors();
   const tooltips = useSettings((s) => s.tooltips);
@@ -55,6 +61,8 @@ export function TargetsView({
         selected={lit}
         onPick={() => {}}
         onRegion={() => {}}
+        onHover={onHover}
+        describe={describe}
         tooltips={tooltips}
         colors={painted}
         viewKey="inputs"
