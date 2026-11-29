@@ -3,15 +3,14 @@
 #
 # The same symbols as `learn-and-recall`, but **no teacher**, so nothing is learned and every engram stays silent. Compare with the trained run.
 # @doc[end]
+
 description = "For comparison: the same symbols (L, T, X, 2, 4, 7, in turn) with no teacher, so nothing is learned: the engrams stay quiet (or answer at random)."
 
 [[source]]
 name = "symbols"
 kind = "signal"
 neurons = { prefix = "pixel-" }
-# One symbol at a time (L, T, X, 2, 4, 7, in turn): 400 ms on, 200 ms off. Each symbol is a 35-bit mask; pixel c is on
-# when bit c is set; from 43.2 s on, every third pixel of each symbol is left out.
+duration = "50.4 s"
 formula = "pulse(t, 600, 400) * (t < 43200 ? floor((floor(t / 600) % 6 == 0 ? 1108378687 : (floor(t / 600) % 6 == 1 ? 33424543876 : (floor(t / 600) % 6 == 2 ? 18834663985 : (floor(t / 600) % 6 == 3 ? 15619854431 : (floor(t / 600) % 6 == 4 ? 9003400456 : 33831389250))))) / pow(2, c)) % 2 : floor((floor(t / 600) % 6 == 0 ? 1107330075 : (floor(t / 600) % 6 == 1 ? 28995354756 : (floor(t / 600) % 6 == 2 ? 17752525329 : (floor(t / 600) % 6 == 3 ? 13455593499 : (floor(t / 600) % 6 == 4 ? 8868911368 : 28999548994))))) / pow(2, c)) % 2)"
 sample = "1 ms"
 encoding = { kind = "rate", max_hz = 100, mv = 10 }
-duration = "50.4 s"
