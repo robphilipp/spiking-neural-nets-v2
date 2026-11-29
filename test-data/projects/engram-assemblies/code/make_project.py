@@ -42,7 +42,11 @@ P = {
     "ASSOC_MAX": 1.0,        # feature -> memory, upper limit
     "REC_MAX": 0.6,          # memory -> memory, upper limit
     "INH_W": 15.0,            # interneuron -> memory
-    "MEM_REST": -10.0,         # memory neurons' resting (= reset and lowest) potential, mV
+    "MEM_REST": -10.0,
+    "HOMEO_TARGET": 4.0,     # memory neurons' homeostasis: target rate in Hz (0: none). Damping only (max_shift 0).
+    "HOMEO_MIN": -1.5,       # the most it can lower excitability, mV
+    "HOMEO_STRENGTH": 0.05,  # mV per Hz of rate error per second
+    "HOMEO_WINDOW": 10.0,    # s, the window of its rate estimate         # memory neurons' resting (= reset and lowest) potential, mV
     "REPORT_W": 1.5,         # assembly -> readout
     "READOUT_THRESHOLD": 8,  # mV
     "READOUT_INH": 6.0,      # readout -> other readouts, inhibitory (0: none)
@@ -250,6 +254,9 @@ def network():
     w("    (name=feature, threshold=10 mV, decay_time=20 ms, refractory_period=5 ms, membrane_noise=0 mV, conduction_speed=1 m/s),")
     w(f"    (name=memory, threshold=10 mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0.3 mV, conduction_speed=1 m/s,")
     w(f"        resting_potential={P['MEM_REST']:g} mV,")
+    if P["HOMEO_TARGET"]:
+        w("        // Damping-only homeostasis: a neuron firing above the target (shared by many assemblies) becomes less excitable.")
+        w(f"        homeostasis=(target_rate={P['HOMEO_TARGET']:g} Hz, strength={P['HOMEO_STRENGTH']:g}, window={P['HOMEO_WINDOW']:g} s, min_shift={P['HOMEO_MIN']:g} mV, max_shift=0 mV),")
     w("        // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off once the gate is firing.")
     w("        receptors=[(modulator=consolidate, plasticity_gain=-1)]),")
     w("    (name=interneuron, inhibitory=true, threshold=4 mV, decay_time=10 ms, refractory_period=2 ms, membrane_noise=0 mV,")

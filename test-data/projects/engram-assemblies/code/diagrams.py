@@ -110,13 +110,13 @@ def overview(sym="A"):
         if member[n] > 1:
             ax.add_patch(Circle((mx0 + (n % 8) * ms_, my0 + (n // 8) * ms_), 1.85, fc="none", ec=INK, lw=1.0, ls=(0, (2, 1.5)), zorder=5))
     ax.text(mx0 + 14, 66, "Memory pool", ha="center", fontsize=12, fontweight="bold", color=ENGON)
-    ax.text(mx0 + 14, 63.4, f"{DESIGN['pool']} neurons, no fixed groups;\nassembly of \"{sym}\" = {DESIGN['k']} of them (dark)", ha="center", va="top", fontsize=8, color=INK)
+    ax.text(mx0 + 14, 63.4, f"{DESIGN['pool']} neurons, no fixed groups;\nassembly of \"{sym}\" = {DESIGN['k']} of them (dark);\ndamped when firing above 4 Hz", ha="center", va="top", fontsize=8, color=INK)
     ax.text(mx0 + 14, my0 - 5, "dashed ring: also in another symbol's assembly\nlearned links inside each assembly (STDP)", ha="center", va="top", fontsize=7.6, color=INK)
     for y in (32, 40, 48):
         arrow(ax, (fx0 + 28.6, y), (mx0 - 4.2, y), FEAT, lw=1.6, ms=10, alpha=0.9)
     numbered(ax, 70, 52, 2, FEAT)
     # teacher
-    arrow(ax, (mx0 + 14, 82), (mx0 + 14, my0 + 7 * ms_ + 4.2), TEACH, lw=2.4, ms=13)
+    arrow(ax, (mx0 + 27, 82), (mx0 + 27, my0 + 7 * ms_ + 4.2), TEACH, lw=2.4, ms=13)
     ax.text(mx0 + 16, 86, "teacher (training only): drives the\nshown symbol's assembly, 100 Hz, 12 mV", ha="left", va="center", fontsize=8, color=TEACH, fontweight="bold")
     # gate
     gx, gy = 63, 88
@@ -149,7 +149,7 @@ def overview(sym="A"):
     W = 31.6
     items = [(PIXON, 1, "Pixels → features (fixed)", "A long detector reads the 12 pixels of a 3-cell line (0.8 mV each), a short one the 8 of a 2-cell line (1.2 mV); threshold 10 mV. Each fires only when most of its line is lit."),
              (FEAT, 2, "Features → memory", "Learned: every feature to every memory neuron, 0.05–0.15 mV at first, up to 1 mV. STDP strengthens a symbol's features onto its assembly while the teacher drives it."),
-             (INH, 3, "Inhibition (fixed)", "Memory → 12 interneurons (+1 mV) → every memory neuron (−15 mV). Memory neurons rest at −10 mV, so inhibition can push them below rest: one assembly wins."),
+             (INH, 3, "Inhibition (fixed)", "Memory → 12 interneurons (+1 mV) → every memory neuron (−15 mV), resting at −10 mV so inhibition can push below rest. Homeostasis damps neurons firing above 4 Hz."),
              (ENGON, 4, "Readout (fixed)", "Each readout neuron gets 1.5 mV from each of its symbol's 8 assembly neurons, and the readouts inhibit each other (−6 mV), so the most active assembly's readout wins."),
              (MOD, 5, "Learning off", "From the end of training the gate releases \"consolidate\"; the memory neurons' receptor scales STDP by max(0, 1 − c), freezing the learned weights.")]
     for k, (c, n, t, d) in enumerate(items):

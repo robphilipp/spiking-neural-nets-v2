@@ -16,6 +16,8 @@ neuron_types=[
     (name=feature, threshold=10 mV, decay_time=20 ms, refractory_period=5 ms, membrane_noise=0 mV, conduction_speed=1 m/s),
     (name=memory, threshold=10 mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0.3 mV, conduction_speed=1 m/s,
         resting_potential=-10 mV,
+        // Damping-only homeostasis: a neuron firing above the target (shared by many assemblies) becomes less excitable.
+        homeostasis=(target_rate=4 Hz, strength=0.05, window=10 s, min_shift=-1.5 mV, max_shift=0 mV),
         // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off once the gate is firing.
         receptors=[(modulator=consolidate, plasticity_gain=-1)]),
     (name=interneuron, inhibitory=true, threshold=4 mV, decay_time=10 ms, refractory_period=2 ms, membrane_noise=0 mV,

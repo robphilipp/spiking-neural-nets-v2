@@ -9,6 +9,7 @@
 | `analysis.py` | Shared helpers: load results, score presentations (readout right; pool decoded right; share of the most active neurons inside the shown symbol's assembly). |
 | `diagrams.py` | Draws `../docs/img/*.png`: the network, the assemblies, the features, and the charts from `results/full.json`. Needs matplotlib. |
 | `results/full.json` | The measurements in the notes: 240 s, seeds 1–4, the four input files. |
+| `results/full-no-homeostasis.json` | The same, before damping homeostasis was added to the memory neurons (`HOMEO_TARGET=0`). |
 | `results/full-long-features-only.json` | The same, for the network before the short detectors were added (`SHORT=0`, feature cap 2, learning +0.1/−0.06). |
 
 ## Reproducing
