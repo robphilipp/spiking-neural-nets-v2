@@ -26,6 +26,7 @@ name = "engrams"
 network = "network.boo"
 inputs = [ "learn-and-recall.inputs.toml", "learn-and-recall-noisy.inputs.toml", "learn-and-recall-some-noise.inputs.toml", "untrained.inputs.toml" ]
 selected_inputs = "learn-and-recall.inputs.toml"
+docs = "docs/notes.md"
 
 [run]
 seed = 1

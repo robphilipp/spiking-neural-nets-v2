@@ -4,6 +4,7 @@
 //   network = "network.boo"
 //   inputs = ["baseline.inputs.toml", "touch.inputs.toml"]   # input files (see inputFile.ts)
 //   selected_inputs = "touch.inputs.toml"                    # the one runs use (optional: none)
+//   docs = "docs/notes.md"                                   # the project's notes, Markdown (optional)
 //
 //   [run]
 //   seed = 1
@@ -31,6 +32,8 @@ export interface Project {
   name: string;
   /** Markdown from project.toml's `@doc` comments (absent: none). */
   doc?: string;
+  /** The project's notes: a Markdown page in the project folder (the others in its folder are read too), e.g. `docs/notes.md`. */
+  docs?: string;
   /** The network description's file, relative to the project folder. */
   network: string;
   run: RunSettings;
@@ -128,6 +131,7 @@ export function parseProject(text: string): ParsedProject {
     project: {
       name,
       ...(extractDoc(text) ? { doc: extractDoc(text)! } : {}),
+      ...(typeof toml.docs === "string" && toml.docs.trim() ? { docs: inFolder(toml.docs, "the notes file") } : {}),
       network,
       run: {
         seed: run.seed === undefined ? DEFAULT_RUN.seed : number(run.seed, "run.seed", Number.isInteger),
@@ -147,6 +151,7 @@ export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, shards: p.run.shards, speed: p.run.speed ?? "max" };
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
   const toml: Record<string, unknown> = { name: p.name, network: p.network };
+  if (p.docs) toml.docs = p.docs;
   if (p.inputs.length) toml.inputs = p.inputs;
   if (p.selectedInputs !== null) toml.selected_inputs = p.selectedInputs;
   toml.run = run;

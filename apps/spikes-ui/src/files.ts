@@ -9,9 +9,10 @@ import { MIGRATED_INPUTS, newProject, parseProject, type Project, ProjectError, 
 
 export const PROJECT_FILE = "project.toml";
 
-/** Asks for a folder. */
-export async function pickFolder(title: string): Promise<string | null> {
-  const folder = await open({ directory: true, multiple: false, title });
+/** Asks for a folder (starting at `defaultPath`). Its subfolders are allowed too (`recursive`): a project has a docs
+ *  folder, and perhaps more. */
+export async function pickFolder(title: string, defaultPath?: string): Promise<string | null> {
+  const folder = await open({ directory: true, multiple: false, recursive: true, title, ...(defaultPath ? { defaultPath } : {}) });
   return typeof folder === "string" ? folder : null;
 }
 
@@ -93,14 +94,62 @@ export async function readProject(folder: string, network?: string): Promise<Rea
   return { kind: "project", project, description: await readTextFile(await join(folder, network)), inputFiles, dataFiles: {}, looseFiles, skipped, saved: false };
 }
 
-/** The `@doc` Markdown of a project folder's project.toml; null when there's none (or no project.toml). */
-export async function readProjectDoc(folder: string): Promise<string | null> {
+/** What a project folder's project.toml says about its documentation: the `@doc` Markdown (shown in tooltips) and the
+ *  notes page (`docs`, from the folder). Both null when there's none, or no project.toml. */
+export async function readProjectInfo(folder: string): Promise<{ doc: string | null; docs: string | null }> {
   try {
     const file = await join(folder, PROJECT_FILE);
-    return (await exists(file)) ? extractDoc(await readTextFile(file)) : null;
+    if (!(await exists(file))) return { doc: null, docs: null };
+    const text = await readTextFile(file);
+    let docs: string | null = null;
+    try {
+      docs = parseProject(text).project.docs ?? null;
+    } catch {
+      // A project that doesn't read has no notes to offer.
+    }
+    return { doc: extractDoc(text), docs };
   } catch {
-    return null;
+    return { doc: null, docs: null };
   }
+}
+
+/** The `@doc` Markdown of a project folder's project.toml; null when there's none (or no project.toml). */
+export async function readProjectDoc(folder: string): Promise<string | null> {
+  return (await readProjectInfo(folder)).doc;
+}
+
+const inProject = (folder: string, path: string) => join(folder, ...path.split("/"));
+
+/** The Markdown pages of a project's notes: the folder of the `entry` page (a path from the project folder) and the
+ *  folders under it, as paths from the project folder, with `/` separators. */
+export async function listDocPages(folder: string, entry: string): Promise<string[]> {
+  const root = entry.split("/").slice(0, -1).join("/");
+  const found: string[] = [];
+  const walk = async (dir: string, depth: number) => {
+    let entries;
+    try {
+      entries = await readDir(await inProject(folder, dir));
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const path = dir === "" ? e.name : `${dir}/${e.name}`;
+      if (e.isFile && /\.(md|markdown)$/i.test(e.name)) found.push(path);
+      else if (e.isDirectory && depth < 3 && !e.name.startsWith(".")) await walk(path, depth + 1);
+    }
+  };
+  await walk(root, 0);
+  return found;
+}
+
+/** A page's Markdown (`path` from the project folder). */
+export async function readDocText(folder: string, path: string): Promise<string> {
+  return readTextFile(await inProject(folder, path));
+}
+
+/** A file of the project as bytes (an image in the notes). */
+export async function readDocBytes(folder: string, path: string): Promise<Uint8Array> {
+  return readFile(await inProject(folder, path));
 }
 
 /** The input files (`*.inputs.toml`) in a folder that `listed` doesn't have: read, or (those that can't be) skipped. */
