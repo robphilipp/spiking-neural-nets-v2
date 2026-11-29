@@ -17,5 +17,5 @@ spec="$repo/apps/spikes-ui/e2e/zz-engram-assemblies-measure.spec.ts"
 cp "$here/measure.spec.ts" "$spec"
 trap 'rm -f "$spec"' EXIT
 cd "$repo/apps/spikes-ui"
-export FILES="$files" DESIGN="$here/design.json" OUT="$out" SEEDS="${SEEDS:-1,2,3,4}" NET="$net" FEATURES="${FEATURES:-0}" PIXELS="${PIXELS:-0}"
+export FILES="$files" DESIGN="$here/design.json" OUT="$out" SEEDS="${SEEDS:-1,2,3,4}" NET="$net" FEATURES="${FEATURES:-0}" PIXELS="${PIXELS:-0}" EXTRA="${EXTRA:-}"
 npx playwright test "e2e/$(basename "$spec")" --reporter=line

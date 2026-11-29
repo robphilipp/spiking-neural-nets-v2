@@ -256,8 +256,34 @@ def symbol_chart(results):
     save(fig, "recall-by-symbol.png")
 
 
+def readout_map(results):
+    """Mean spikes of each readout neuron (columns) per presentation of each symbol (rows), whole and partial."""
+    from matplotlib.colors import LinearSegmentedColormap
+    cmap = LinearSegmentedColormap.from_list("blues", ["#ffffff", "#cce3fd", "#84b9f3", "#2370cd", "#0e3d7e"])
+    rs = results["learn-and-recall.inputs.toml"]; n = len(rs[0]["out"])
+    fig, axs = plt.subplots(1, 2, figsize=(13, 6.4))
+    for ax, (title, a, b) in zip(axs, [("Whole symbols (77–96 s)", TRAIN_END, PARTIAL_FROM), ("A third of the cells missing (96–240 s)", PARTIAL_FROM, n)]):
+        M = np.zeros((N, N))
+        for e in range(N):
+            sl = [r["out"][x] for r in rs for x in range(a, b) if x % N == e]
+            M[e] = np.mean(sl, axis=0)
+        im = ax.imshow(M, cmap=cmap, vmin=0, vmax=16)
+        ax.set_xticks(range(N), [f"out-{s}" for s in SYMS], rotation=90, fontsize=8); ax.set_yticks(range(N), SYMS, fontsize=9)
+        ax.set_xlabel("readout neuron"); ax.set_ylabel("symbol shown")
+        for e in range(N):
+            for j in range(N):
+                if M[e, j] >= 1:
+                    ax.text(j, e, f"{M[e, j]:.0f}", ha="center", va="center", fontsize=6.5, color="white" if M[e, j] > 8 else INK)
+            ax.add_patch(plt.Rectangle((e - 0.5, e - 0.5), 1, 1, fill=False, ec=INK, lw=1.0))
+        ax.set_title(title, fontsize=10, fontweight="bold", color=INK)
+    cb = fig.colorbar(im, ax=axs, shrink=0.75, pad=0.02); cb.set_label("mean spikes per presentation")
+    fig.suptitle("Which readout neurons fire for each symbol (no noise, seeds 1–4; outlined: the right one; numbers: 1 or more spikes)",
+                 fontsize=10.5, fontweight="bold", color=INK)
+    save(fig, "readout-map.png")
+
+
 if __name__ == "__main__":
     overview(); assemblies(); features()
     res = load(os.path.join(HERE, "results", "full.json"))
-    recall_chart(res); symbol_chart(res)
+    recall_chart(res); symbol_chart(res); readout_map(res)
     print("wrote", os.path.abspath(IMG))

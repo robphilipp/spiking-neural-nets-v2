@@ -6,7 +6,8 @@ retina and the memory. What it is, how it works, what was measured, and what sti
 
 Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-assemblies) ·
 [The network](#the-network) · [The feature layer](#the-feature-layer) · [The assemblies](#the-assemblies) ·
-[Training and recall](#training-and-recall) · [Results](#results) · [What goes wrong](#what-goes-wrong) ·
+[Training and recall](#training-and-recall) · [Results](#results) ·
+[What the output looks like](#what-the-output-looks-like-for-each-symbol) · [What goes wrong](#what-goes-wrong) ·
 [Tuning history](#tuning-history) · [Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
 [Next steps](#next-steps) · [How it was measured](#how-it-was-measured)
 
@@ -143,6 +144,56 @@ By symbol (no noise):
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Whole (of 8) | 7 | 8 | 8 | 8 | 8 | **1** | 7 | 8 | 7 | **4** | 8 | 8 | 8 | 8 | 8 | 8 |
 | Partial (of 60) | 39 | 28 | 58 | 58 | 37 | 12 | **7** | 46 | **8** | 36 | 24 | 35 | **9** | 60 | 56 | **7** |
+
+## What the output looks like for each symbol
+
+Each symbol has its own readout neuron, `out-<symbol>`, fed by the 8 memory neurons of its assembly. When a symbol is
+shown, its readout should fire most. In the raster (neurons starting with `out-`), that looks like this:
+
+- **During training (0–76.8 s)** the teacher drives the right assembly, so only the right readout fires: about 17
+  spikes per 400 ms presentation, with every other readout silent.
+- **During recall (from 76.8 s)** the features drive the memory, and the picture is less clean. The right readout fires
+  most (6–15 spikes per presentation, whole symbols), but symbols that share many features with others also switch
+  on those readouts. Each readout is driven by its whole assembly, and an assembly gets some input from every feature
+  it learned, so a shown symbol partly activates the assemblies of similar symbols. The readouts compete
+  (−6 mV), which usually lets the right one win, but the losers still fire some spikes.
+- **Untrained**, no readout fires.
+
+![Mean spikes of each readout neuron for each symbol shown, whole and partial](img/readout-map.png)
+
+Per symbol: the readout that should fire, the memory neurons of its assembly, the right readout's mean spikes per
+presentation, and the other readouts that fire too (whole symbols: those averaging 4 or more spikes; partial: 1.5 or
+more). "Silent" is the share of partial presentations in which no readout fired at all. Seeds 1–4, no noise.
+
+| Shown | Should fire | Its assembly | Whole: right | Whole: also firing | Partial: right | Partial: also firing | Partial: silent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A | `out-A` | mem-3, mem-4, mem-9, mem-25, mem-41, mem-52, mem-60, mem-63 | 15 | `out-M` 12, `out-E` 12, `out-0` 6, `out-U` 6 | 5 | `out-M` 4, `out-E` 3, `out-U` 2, `out-0` 2 | 0% |
+| E | `out-E` | mem-2, mem-3, mem-12, mem-13, mem-23, mem-32, mem-37, mem-58 | 14 | `out-A` 11, `out-M` 8, `out-5` 6, `out-U` 6 | 4 | `out-A` 3, `out-M` 2, `out-5` 2, `out-U` 2 | 0% |
+| K | `out-K` | mem-4, mem-5, mem-11, mem-15, mem-26, mem-27, mem-35, mem-62 | 12 | none | 3 | none | 0% |
+| M | `out-M` | mem-7, mem-14, mem-36, mem-37, mem-40, mem-52, mem-58, mem-63 | 15 | `out-A` 12, `out-E` 6, `out-U` 6, `out-5` 5 | 6 | `out-A` 3 | 0% |
+| T | `out-T` | mem-7, mem-9, mem-17, mem-18, mem-19, mem-26, mem-34, mem-36 | 9 | none | 1 | none | 32% |
+| U | `out-U` | mem-3, mem-8, mem-13, mem-31, mem-34, mem-36, mem-39, mem-43 | 11 | `out-M` 11, `out-A` 11, `out-E` 10, `out-0` 10 | 2 | `out-E` 2, `out-A` 2, `out-0` 2, `out-M` 2 | 2% |
+| V | `out-V` | mem-19, mem-20, mem-23, mem-29, mem-37, mem-49, mem-54, mem-60 | 9 | `out-U` 7, `out-T` 5, `out-M` 5, `out-A` 4 | 1 | none | 28% |
+| X | `out-X` | mem-18, mem-21, mem-28, mem-31, mem-33, mem-38, mem-46, mem-56 | 6 | none | 2 | none | 18% |
+| Z | `out-Z` | mem-4, mem-5, mem-17, mem-30, mem-42, mem-44, mem-53, mem-58 | 11 | `out-5` 8, `out-0` 8, `out-E` 8, `out-7` 7 | 2 | `out-5` 2, `out-0` 2, `out-7` 2, `out-E` 2 | 3% |
+| 0 | `out-0` | mem-1, mem-18, mem-22, mem-24, mem-42, mem-45, mem-56, mem-57 | 15 | `out-A` 14, `out-E` 13, `out-M` 12, `out-5` 12 | 8 | `out-A` 7, `out-5` 6, `out-M` 6, `out-E` 5 | 0% |
+| 1 | `out-1` | mem-8, mem-10, mem-17, mem-25, mem-28, mem-35, mem-56, mem-63 | 7 | none | 1 | none | 38% |
+| 2 | `out-2` | mem-0, mem-11, mem-16, mem-18, mem-29, mem-31, mem-37, mem-53 | 9 | none | 1 | none | 32% |
+| 3 | `out-3` | mem-16, mem-32, mem-39, mem-41, mem-43, mem-44, mem-47, mem-54 | 8 | `out-5` 6, `out-A` 5, `out-E` 5, `out-M` 5 | 1 | none | 43% |
+| 4 | `out-4` | mem-6, mem-25, mem-30, mem-40, mem-50, mem-60, mem-61, mem-62 | 13 | none | 7 | none | 0% |
+| 5 | `out-5` | mem-7, mem-22, mem-23, mem-30, mem-32, mem-38, mem-57, mem-61 | 12 | `out-M` 4 | 2 | none | 5% |
+| 7 | `out-7` | mem-1, mem-9, mem-13, mem-20, mem-23, mem-33, mem-44, mem-62 | 7 | `out-Z` 5 | 1 | none | 45% |
+
+How to read it:
+
+- **Clean symbols:** K, T, X, 1, 2, 4 and 5 light up essentially only their own readout. They have strokes few other
+  symbols share (K's diagonals, X's crossing, 4's crossed bars, T's lone top bar and stem).
+- **The "A family":** A, E, M, U and 0 all have long vertical bars down both sides or the left side, so they switch on
+  each other's readouts strongly: showing 0 gives `out-0` 15 spikes but `out-A` 14 and `out-E` 13. The right one
+  usually still wins, but by a few spikes. U is the worst case: four other readouts fire about as much as `out-U`
+  (11), so U is read wrongly most of the time (see [What goes wrong](#what-goes-wrong)).
+- **Partial symbols** give much weaker output (1–8 spikes), and thin ones (T, V, X, 1, 2, 3, 7) leave every readout
+  silent in a fifth to nearly half of their presentations, because the broken lines no longer switch on features.
 
 ## What goes wrong
 

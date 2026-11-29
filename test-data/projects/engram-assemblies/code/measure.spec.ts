@@ -7,7 +7,8 @@
 // Playwright (which starts the engine server) and removes the copy.
 //
 // Environment: FILES (input files, comma separated, absolute), DESIGN (code/design.json), OUT (output JSON),
-// NET (network.boo), SEEDS (default 1,2,3,4), SLOTS (default: the whole run), FEATURES (1 to record features).
+// NET (network.boo), SEEDS (default 1,2,3,4), SLOTS (default: the whole run), FEATURES (1 to record features),
+// PIXELS (1 to record pixels), EXTRA (more neuron-name prefixes to record, comma separated: rec.extra, rec.extraNames).
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "@playwright/test";
@@ -21,6 +22,7 @@ const CODES: number[][] = design.codes;
 const SLOTS = Number(process.env.SLOTS ?? Math.floor((design.duration_s * 1000) / design.slot_ms));
 const FEATURES = process.env.FEATURES === "1";
 const PIXELS = process.env.PIXELS === "1";   // debugging: also record every pixel's spikes
+const EXTRA = (process.env.EXTRA ?? "").split(",").filter(Boolean);   // more name prefixes to record, e.g. inhibitory-,gate
 test.setTimeout(6 * 3_600_000);
 
 test("measure", async ({ baseURL }) => {
@@ -52,6 +54,9 @@ test("measure", async ({ baseURL }) => {
       const rec: any = { seed, out: [], mem: [], feat: [], pix: [], weights: [] };
       const pixIdx = [...Array(140).keys()].map((i) => ix(`pixel-${i}`));
       let prevPix = PIXELS ? await counts(pixIdx) : [];
+      const extraIdx = network.neurons.filter((n) => EXTRA.some((p) => n.name.startsWith(p)));
+      rec.extraNames = extraIdx.map((n) => n.name); rec.extra = [];
+      let prevExtra = await counts(extraIdx.map((n) => n.index));
       const featOf = new Map(featIdx.map((i, k) => [i, featNames[k]!]));
       for (let slot = 0; slot < SLOTS; slot++) {
         await client.step(id, design.slot_ms);
@@ -59,6 +64,7 @@ test("measure", async ({ baseURL }) => {
         rec.out.push(o.map((v, i) => v - prevOut[i]!)); rec.mem.push(m.map((v, i) => v - prevMem[i]!));
         prevOut = o; prevMem = m;
         if (FEATURES) { const f = await counts(featIdx); rec.feat.push(f.map((v, i) => v - prevFeat[i]!)); prevFeat = f; }
+        if (extraIdx.length) { const x = await counts(extraIdx.map((n) => n.index)); rec.extra.push(x.map((v, i) => v - prevExtra[i]!)); prevExtra = x; }
         if (PIXELS) { const p = await counts(pixIdx); rec.pix.push(p.map((v, i) => v - prevPix[i]!)); prevPix = p; }
         if (slot % 16 === 15) {
           // Mean weights onto each symbol's assembly: from its own features and from the others (association), and
