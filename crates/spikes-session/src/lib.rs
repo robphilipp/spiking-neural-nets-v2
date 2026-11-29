@@ -12,6 +12,7 @@
 pub mod cluster;
 mod connection;
 mod deployment;
+pub mod input_file;
 mod network;
 mod preview;
 mod replay;

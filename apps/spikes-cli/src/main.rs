@@ -3,6 +3,7 @@
 //! ```text
 //! spikes check network.boo …
 //! spikes run network.boo --for 10s --speed max --poisson input:40:3 --record runs/x --parquet
+//! spikes run network.boo --inputs background.inputs.toml --for 10s
 //! spikes parquet runs/x
 //! ```
 
@@ -77,6 +78,10 @@ struct RunArgs {
     /// Also convert the recording to Parquet.
     #[arg(long, requires = "record")]
     parquet: bool,
+    /// An input file (`*.inputs.toml`): its sources, targets, channels and trials, as the app runs them. Realtime
+    /// sources (microphone, camera, sensor) are skipped. Data files are read from the file's folder.
+    #[arg(long, value_name = "FILE")]
+    inputs: Option<PathBuf>,
     /// Poisson input `PREFIX:HZ:MV`: neurons whose names start with PREFIX (`*` for all) get HZ events per second in
     /// total, MV each. Repeatable.
     #[arg(long, value_name = "PREFIX:HZ:MV")]
@@ -254,6 +259,28 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
         );
     }
 
+    if let Some(path) = &args.inputs {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = spikes_session::input_file::parse(&text, &path.display().to_string())?;
+        let dir = path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let resolved = file.resolve_in(dir, &session.network(), args.seed)?;
+        for name in &resolved.skipped {
+            eprintln!("note: skipping '{name}': a realtime source needs a device the command line doesn't have");
+        }
+        if !args.quiet {
+            println!(
+                "inputs {}: {} source(s), {} trial(s)",
+                path.display(),
+                resolved.sources.len(),
+                resolved.trials.len()
+            );
+        }
+        let (sources, trials) = resolved.into_engine()?;
+        session.set_inputs(sources, trials)?;
+    }
     for spec in &args.poisson {
         let [prefix, hz, mv] = fields::<3>(spec, "--poisson")?;
         session.add_input(InputSpec::Poisson {

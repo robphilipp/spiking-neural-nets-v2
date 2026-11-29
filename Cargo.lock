@@ -4336,6 +4336,7 @@ dependencies = [
  "proptest",
  "rand 0.10.4",
  "rand_xoshiro",
+ "regex",
  "serde",
  "serde_json",
  "spikes-api",
@@ -4347,6 +4348,7 @@ dependencies = [
  "tempo-cluster",
  "tempo-runtime",
  "tempo-testkit",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]

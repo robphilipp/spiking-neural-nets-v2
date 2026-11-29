@@ -1,0 +1,52 @@
+{
+  "input": "background.inputs.toml",
+  "network": {
+    "neurons": [
+      {
+        "index": 0,
+        "name": "in-1",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "index": 1,
+        "name": "in-2",
+        "position": [
+          0.0,
+          50.0,
+          0.0
+        ]
+      },
+      {
+        "index": 2,
+        "name": "out",
+        "position": [
+          100.0,
+          25.0,
+          0.0
+        ]
+      }
+    ],
+    "sets": []
+  },
+  "sources": [
+    {
+      "input": {
+        "durationMs": null,
+        "mv": 6.0,
+        "rateHz": 40.0,
+        "targets": [
+          0,
+          1
+        ],
+        "type": "poisson"
+      },
+      "name": "background",
+      "startMs": 0.0
+    }
+  ],
+  "trials": []
+}

@@ -37,6 +37,7 @@ cargo run --release -p tempo-testkit --example realtime -- 10000 20 2000 1.0 2  
 cargo run --release -p tempo-testkit --example live                                   # scripted live session
 cargo run --release -p spikes-record --example record -- test-data/networks/stdp-test.boo runs/stdp 10   # record a run to Arrow + Parquet
 cargo run --release -p spikes-cli -- run test-data/networks/stdp-test.boo --for 10s --poisson input:40:3 --record runs/x --parquet
+cargo run --release -p spikes-cli -- run test-data/projects/ring/network.boo --inputs test-data/projects/ring/trials.inputs.toml --for 10s   # an input file
 cargo run --release -p spikes-session --example stream_100k -- 100000 10 4   # 100k neurons, paced, live frames
 cargo run --release -p spikes-server                                          # the engine on ws://127.0.0.1:7070
 cargo run -p spikes-sensor --example tones                                    # a sensor streaming into it

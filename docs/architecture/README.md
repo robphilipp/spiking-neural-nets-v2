@@ -1,6 +1,6 @@
 # Architecture
 
-How the engine is put together, with diagrams (Mermaid: GitHub and most Markdown viewers draw them).
+How the engine is put together, with diagrams (images in `img/`).
 
 | Document | What it covers |
 | --- | --- |
@@ -12,50 +12,7 @@ Related: [cluster.md](../cluster.md) (running a cluster, for users), `docs/plans
 
 ## The layers
 
-```mermaid
-flowchart TB
-    subgraph clients["Clients"]
-        UI["spikes-ui<br/>(React, browser or Tauri desktop)"]
-        CLI["spikes-cli"]
-    end
-    subgraph server["Server processes"]
-        SRV["spikes-server<br/>(HTTP + WebSocket API)"]
-        DESK["spikes-desktop<br/>(Tauri: the engine in the app)"]
-    end
-    subgraph app["Spikes engine (application)"]
-        SES["spikes-session<br/>sessions, runs, live frames, recording,<br/>inputs, sensors, cluster coordinator / node agent"]
-        NET["spikes-network<br/>neuron and input actors, SimMsg / Event,<br/>build a runtime from a description"]
-        DNA["spikes-dna<br/>.boo descriptions"]
-        MOD["spikes-model<br/>neuron and synapse models"]
-        REC["spikes-record<br/>recordings (Arrow)"]
-        SIG["spikes-signal<br/>formulas, encoders, data"]
-        API["spikes-api<br/>protocol, frames"]
-    end
-    subgraph tempo["tempo (generic timed-actor framework, knows nothing of neurons)"]
-        RT["tempo-runtime<br/>actors, shards, windows, clock,<br/>control, subscriptions, fields"]
-        CL["tempo-cluster<br/>StrictLink, TCP / memory transports"]
-        Q["tempo-queue<br/>time-ordered queues (heap, wheel)"]
-        CORE["tempo-core<br/>SimTime, ActorId, Envelope, OrderKey"]
-    end
-
-    UI -- "WebSocket: requests, binary frames" --> SRV
-    UI -- "Tauri commands" --> DESK
-    CLI --> SES
-    SRV --> SES
-    DESK --> SES
-    SES --> NET
-    SES --> REC
-    SES --> API
-    SES --> CL
-    NET --> DNA
-    NET --> MOD
-    NET --> SIG
-    NET --> RT
-    CL --> RT
-    RT --> Q
-    RT --> CORE
-    Q --> CORE
-```
+![The layers of the engine](img/layers.png)
 
 The rule that keeps the layers apart: `tempo-*` crates never depend on `spikes-*` crates. `tempo` is a framework for
 timed actors in general. Spikes supplies the actors (neurons, inputs), their message type and their event type.

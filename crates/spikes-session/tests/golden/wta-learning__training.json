@@ -1,0 +1,70 @@
+{
+  "input": "training.inputs.toml",
+  "network": {
+    "neurons": [
+      {
+        "index": 0,
+        "name": "in-1",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "index": 1,
+        "name": "in-2",
+        "position": [
+          0.0,
+          50.0,
+          0.0
+        ]
+      },
+      {
+        "index": 2,
+        "name": "out-1",
+        "position": [
+          100.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "index": 3,
+        "name": "out-2",
+        "position": [
+          100.0,
+          50.0,
+          0.0
+        ]
+      }
+    ],
+    "sets": []
+  },
+  "sources": [
+    {
+      "input": {
+        "channels": [
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ],
+        "durationMs": 60000.0,
+        "encoding": {
+          "maxHz": 100.0,
+          "mv": 10.0,
+          "type": "rate"
+        },
+        "formula": "floor(abs(sin(floor(t/300) * 12.9898) * 43758.5453)) % n == c",
+        "sampleMs": 1.0,
+        "type": "signal"
+      },
+      "name": "training",
+      "startMs": 0.0
+    }
+  ],
+  "trials": []
+}

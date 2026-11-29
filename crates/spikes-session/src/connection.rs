@@ -843,7 +843,7 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
 }
 
 /// The engine's form of an input file's sources and trials (a signal keeps the data files it uses).
-fn input_set(
+pub(crate) fn input_set(
     sources: Vec<api::InputSource>,
     trials: Vec<api::Trial>,
     files: &[spikes_signal::DataFile],
