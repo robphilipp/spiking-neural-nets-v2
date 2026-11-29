@@ -41,25 +41,35 @@ glyph's pixels are shared with another):
 
 The network is in [`../network.boo`](../network.boo): 95 neurons.
 
-```mermaid
-flowchart LR
-    subgraph retina["Retina: 35 pixel neurons (5 x 7 grid)"]
-        P["pixel-0 ... pixel-34"]
-    end
-    subgraph engrams["6 engrams, 8 neurons each"]
-        EL["engram-L"]
-        ET["engram-T"]
-        EX["engram-X"]
-        E2["engram-2"]
-        E4["engram-4"]
-        E7["engram-7"]
-    end
-    I["12 inhibitory neurons"]
-    P == "association: all to all, plastic (STDP)" ==> engrams
-    EL -- "binding" --> EL
-    engrams -- "to_inhibition" --> I
-    I -- "inhibition" --> engrams
-```
+![The network: the retina, the six engrams and the inhibitory pool](img/network-overview.png)
+
+How to read it:
+
+* **Retina to engrams.** Each of the 35 pixel neurons connects to all 48 engram neurons through a plastic
+  `association` synapse (1,680 in all). The picture shows "L" being shown: its 11 pixels (orange) fire, and their
+  synapses onto engram-L are the strong ones (heavy lines). Their synapses onto the other engrams are weak (thin
+  grey lines).
+* **The teacher** (training only) drives engram-L's neurons directly at the same time as "L" is shown. It is what
+  makes the engram fire before its synapses are strong enough to do it themselves.
+* **Engrams to the inhibitory pool and back.** Every engram neuron excites every one of the 12 inhibitory neurons
+  (+1.0 mV, green arrows), and every inhibitory neuron inhibits every engram neuron (−4.0 mV, dashed red lines).
+  The engram driven hardest excites the pool hardest, so it is the one that keeps firing, and the pool silences the
+  rest. That is the winner-take-all.
+
+### Inside one engram
+
+![One engram, its inputs, its binding and the inhibitory loop](img/engram-detail.png)
+
+* ① The lit pixels fire at 100 Hz. Each engram neuron receives all 35 pixels, and the ones from this engram's symbol
+  have grown to the 1.2 mV cap, so together they push the neuron past its 10 mV threshold.
+* ② The 8 neurons are wired to each other (`binding`, +1.5 mV, all to all, fixed). A neuron that fires helps the
+  others over threshold, so an incomplete symbol that excites only some of them still brings in the rest. That is
+  the pattern completion in the recall results.
+* ③ Every neuron that fires excites the whole inhibitory pool (+1.0 mV).
+* ④ The pool inhibits every neuron of every engram (−4.0 mV). Weakly driven engrams fall below threshold; the one
+  being driven hardest stays above it.
+* During training the teacher (purple arrow) also makes these neurons fire, which is what lets STDP strengthen the
+  pixel synapses ①.
 
 ### Neurons
 
@@ -82,6 +92,8 @@ The binding synapses let part of an engram bring back the rest of it (pattern co
 the engrams compete, so one wins at a time.
 
 ### The learning rule
+
+![The STDP learning window](img/stdp-window.png)
 
 `stdp` is `stdp_hard`: a pixel spike shortly **before** an engram neuron's spike strengthens that synapse by 0.02
 (window 20 ms). A pixel spike shortly **after** it weakens it by 0.012 (window 20 ms). The weight is clamped to
