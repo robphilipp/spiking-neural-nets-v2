@@ -86,6 +86,9 @@ test("the Notes button opens the project's notes in a resizable right-hand drawe
   await expect(page.getByRole("link", { name: "the web" })).toHaveAttribute("href", "https://example.com");
   await expect(page.getByText("a file")).not.toHaveAttribute("href", /./); // not a page: no link
 
+  // Clicking outside the drawer leaves it open; the Close button closes it.
+  await page.mouse.click(20, 400);
+  await expect(drawer).toBeVisible();
   await page.getByTestId("notes-close").click();
   await expect(drawer).toHaveCount(0);
 });

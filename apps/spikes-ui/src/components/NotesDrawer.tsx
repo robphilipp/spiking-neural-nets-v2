@@ -31,7 +31,7 @@ interface Place {
 }
 
 /**
- * A project's notes in a drawer that opens on the right, 3/4 of the window wide to begin with and resizable by its left
+ * A project's notes in a drawer that opens on the right (closed by its Close button or Escape, not by clicking outside it), 3/4 of the window wide to begin with and resizable by its left
  * edge. It shows `entry` (a Markdown page of the project) and follows links to the project's other pages; the table of
  * contents is made from the Markdown pages in the entry's folder.
  */
@@ -168,7 +168,7 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
   const current = useMemo(() => pages.find((p) => p.path === place.path), [pages, place.path]);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" showCloseButton={false} className="gap-0 p-0" style={{ width, maxWidth: "none" }} data-testid="notes-drawer" aria-describedby={undefined}>
+      <SheetContent side="right" showCloseButton={false} className="gap-0 p-0" style={{ width, maxWidth: "none" }} data-testid="notes-drawer" aria-describedby={undefined} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()}>
         <SheetTitle className="sr-only">Notes: {title}</SheetTitle>
         <SheetDescription className="sr-only">The project's notes</SheetDescription>
         <div className="flex items-center gap-1 border-b px-3 py-2">
@@ -186,8 +186,9 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
             {title}
             {current && <span className="font-normal text-muted-foreground"> · {current.title}</span>}
           </span>
-          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close notes" data-testid="notes-close">
-            <X />
+          <Button variant="outline" size="sm" onClick={onClose} data-testid="notes-close">
+            <X data-icon="inline-start" />
+            Close
           </Button>
         </div>
         {tocOpen && (
