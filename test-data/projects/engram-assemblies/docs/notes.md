@@ -8,7 +8,8 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
 [The network](#the-network) · [The feature layer](#the-feature-layer) · [The assemblies](#the-assemblies) ·
 [Training and recall](#training-and-recall) · [Results](#results) ·
 [What the output looks like](#what-the-output-looks-like-for-each-symbol) · [What goes wrong](#what-goes-wrong) ·
-[Tuning history](#tuning-history) · [Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
+[Tuning history](#tuning-history) · [Training on damaged examples](#experiment-training-on-damaged-and-noisy-examples) ·
+[Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
 [Next steps](#next-steps) · [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -239,6 +240,46 @@ Lessons:
   starts to spread. Freezing the weights at the end of training (the gate) keeps what was learned.
 - **The feature threshold is a trade-off** between noise rejection and tolerance of missing parts.
 
+## Experiment: training on damaged and noisy examples
+
+The idea: if the teacher also showed damaged symbols, each assembly might learn to answer to the strokes that survive
+damage, and partial recall would improve. `make_project.py` has the options:
+
+- `TRAIN_MODE=alternate`: odd training cycles show a damaged version of each symbol, with a third of its lit cells left
+  out at random. The choice is different every time and is never the fixed test pattern, so the test stays unseen.
+  The training patterns are in `data/train.csv`, one row per training presentation.
+- `TRAIN_NOISE_HZ`: random spikes on every pixel during training.
+- `TRAIN_CYCLES`: the number of training cycles (the run is lengthened with `DURATION_S` to keep the testing time).
+
+Seeds 1–4, tested without noise (the 5 and 10 Hz tests rank the same way). "Clean training" is the share of pool
+spikes inside the right assembly in the last training cycle. The weights are means after training: from a symbol's
+own and from other features onto its assembly, and inside and between assemblies.
+
+| Training | Whole: readout / pool | Partial: readout / pool | Clean training | Own / other features | Inside / between |
+| --- | --- | --- | --- | --- | --- |
+| whole, 8 cycles (kept) | **89% / 95%** | **54% / 70%** | 88% | 1.97 / 0.66 | 0.50 / 0.14 |
+| alternate, 8 cycles | 79% / 88% | 44% / 58% | 99% | 1.72 / 0.49 | 0.56 / 0.14 |
+| alternate, 8 cycles, 5 Hz noise | 80% / 88% | 51% / 65% | 98% | 1.82 / 0.57 | 0.55 / 0.14 |
+| whole, 8 cycles, 5 Hz noise | 83% / 96% | 50% / 68% | 75% | 1.97 / 0.83 | 0.34 / 0.11 |
+| whole, 16 cycles | 65% / 76% | 34% / 57% | 73% | 1.98 / 1.10 | 0.19 / 0.07 |
+| alternate, 16 cycles | 88% / 96% | 53% / 71% | 97% | 1.98 / 0.78 | 0.48 / 0.13 |
+
+- **Damaged examples don't improve recall, even with as much whole-symbol training** (alternate-16 against
+  whole-8). The reason is in the features: a damaged symbol switches on a *subset* of the whole symbol's features,
+  and the assembly has already learned those from the whole symbol. The features a test pattern loses are lost
+  whatever training shows. There is nothing new to learn, so the fix has to be in the feature layer: detectors that
+  still fire on a broken stroke (next steps).
+- **More training on whole symbols hurts badly.** With 16 cycles, weights from other symbols' features grow (0.66 →
+  1.10), the links inside each assembly fall apart (0.50 → 0.19), and recall drops to 65%. Once the feature weights are
+  strong, neurons outside the assembly join in during training, and from then on learning strengthens the wrong
+  synapses. 8 cycles is close to the best length; the gate matters as much for *when* it stops learning as for
+  holding the weights afterwards.
+- **Damaged examples protect against that over-training.** Alternating keeps training clean (97–99% inside the
+  assembly), so 16 alternating cycles do as well as 8 whole ones. Training noise does the opposite: it adds chance
+  pairings and makes training less clean (75%).
+- The project keeps whole-symbol training for 8 cycles. In that mode the training table holds the whole glyphs, and
+  the results are identical to the original runs (checked on seed 1).
+
 ## Compared with the other engram projects
 
 | | `engrams` | `engrams-learning-off-neuromodulator` | this project |
@@ -258,7 +299,8 @@ that is closer to biology. In exchange, accuracy is lower, especially for incomp
 
 1. **Fix partial symbols in the feature layer.** Add short (2-cell) line detectors alongside the 3-cell ones, or
    let a 3-cell detector fire on 2 of its 3 cells, so a broken stroke still says something. Noise already shows that a
-   little extra drive helps.
+   little extra drive helps, and training on damaged examples showed that the fix can't come from training alone
+   (see [the experiment](#experiment-training-on-damaged-and-noisy-examples)).
 2. **Separate similar symbols.** U, V and E lose to A. Corner and end-of-line detectors would distinguish U from A
    (A has a top bar; U has an open top), and so would a symbol set chosen on feature overlap with a stricter limit.
 3. **Grow the pool.** 64 neurons with 16 assemblies of 8 is dense (most neurons are in 2–3 assemblies). With 128

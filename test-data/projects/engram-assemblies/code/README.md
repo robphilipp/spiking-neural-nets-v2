@@ -2,10 +2,10 @@
 
 | File | What it does |
 | --- | --- |
-| `make_project.py` | **Generates the project:** `../network.boo`, the input files, the data tables in `../data/` and `design.json`. All the design choices and parameters are at its top. Edit it and run it again rather than editing the generated files. For parameter sweeps, environment variables override the weights (see `P` in the file) and `NET_OUT=path` writes the network elsewhere. |
+| `make_project.py` | **Generates the project:** `../network.boo`, the input files, the data tables in `../data/` and `design.json`. All the design choices and parameters are at its top. Edit it and run it again rather than editing the generated files. For parameter sweeps, environment variables override the weights (see `P` in the file) and `NET_OUT=path` writes only the network elsewhere. Training options: `TRAIN_MODE` (`whole`, or `alternate` for damaged examples in odd cycles), `TRAIN_NOISE_HZ`, `TRAIN_CYCLES`, `DURATION_S`; `PROJECT_OUT=dir` writes a whole variant project (network, input files, tables, `design.json`) there. |
 | `design.json` | Written by `make_project.py`: the symbols, each one's assembly code, glyph cells and line features. The measurement and analysis read it. |
 | `measure.spec.ts` | The measurement: a Playwright spec driving the engine through the repo's TypeScript client. It builds the network, sends the input file's sources and data tables (as the app does), steps 600 ms (one presentation) at a time, and records the spikes of each readout neuron and each memory neuron (and, with `FEATURES=1`, each feature) per presentation, and the mean learned weights every 16 presentations. |
-| `run-measure.sh` | Runs that spec for one network and some input files (copies it into the app's test folder and removes it afterwards). |
+| `run-measure.sh` | Runs that spec for one network and some input files (copies it into the app's test folder and removes it afterwards). For a variant written with `PROJECT_OUT`, pass `DESIGN=dir/design.json`. Also `EXTRA=prefix,…` records more neurons by name. |
 | `analysis.py` | Shared helpers: load results, score presentations (readout right; pool decoded right; share of the most active neurons inside the shown symbol's assembly). |
 | `diagrams.py` | Draws `../docs/img/*.png`: the network, the assemblies, the features, and the charts from `results/full.json`. Needs matplotlib. |
 | `results/full.json` | The measurements in the notes: 240 s, seeds 1–4, the four input files. |
@@ -23,4 +23,8 @@ python3 diagrams.py
 # a sweep: one parameter changed, seed 1, the first 168 s
 INH_W=10 NET_OUT=/tmp/v.boo python3 make_project.py
 SEEDS=1 SLOTS=280 ./run-measure.sh /tmp/v.boo /tmp/v.json ../learn-and-recall.inputs.toml
+
+# a training variant (changes the input files too)
+TRAIN_MODE=alternate TRAIN_CYCLES=16 DURATION_S=320 PROJECT_OUT=/tmp/alt16 python3 make_project.py
+DESIGN=/tmp/alt16/design.json ./run-measure.sh /tmp/alt16/network.boo /tmp/alt16.json /tmp/alt16/learn-and-recall.inputs.toml
 ```

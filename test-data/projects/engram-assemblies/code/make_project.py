@@ -29,9 +29,9 @@ K = 8                    # neurons per assembly
 MAX_OVERLAP = 2          # most neurons any two assemblies share
 MIN_FEATURES = 6         # symbols with fewer line features are left out (too little to drive an assembly)
 SLOT_MS, ON_MS = 600, 400
-TRAIN_CYCLES = 8         # presentations of each symbol with the teacher
+TRAIN_CYCLES = int(os.environ.get("TRAIN_CYCLES", 8))   # presentations of each symbol with the teacher
 RECALL_CYCLES = 2        # whole symbols after training; then partial symbols to the end
-DURATION_S = 240
+DURATION_S = int(os.environ.get("DURATION_S", 240))
 GATE_PERIOD_MS = 50
 
 # Synapse weights and limits (mV). Each can be overridden from the environment for parameter sweeps, with NET_OUT
@@ -49,6 +49,14 @@ P = {
     "REC_POT": 0.05, "REC_DEP": 0.0375,
 }
 P.update({k: float(os.environ[k]) for k in P if k in os.environ})
+
+# Training examples. TRAIN_MODE "whole": every training presentation shows the whole symbol. "alternate": odd
+# training cycles show a damaged version instead: a third of the symbol's lit cells left out at random, a different
+# choice every time, and never the fixed pattern used to test pattern completion (which stays unseen in training).
+# TRAIN_NOISE_HZ: random spikes on every pixel during training (0: none).
+TRAIN_MODE = os.environ.get("TRAIN_MODE", "whole")
+TRAIN_NOISE_HZ = float(os.environ.get("TRAIN_NOISE_HZ", 0))
+TRAIN_SEED = 11
 
 CYCLE_MS = SLOT_MS * N_SYMBOLS
 TRAIN_END_MS = TRAIN_CYCLES * CYCLE_MS
@@ -162,9 +170,28 @@ CODES = make_codes()
 
 
 def partial(glyph_cells):
-    """Every third lit cell (in reading order) left out."""
+    """Every third lit cell (in reading order) left out: the test pattern for pattern completion."""
     order = sorted(glyph_cells, key=lambda c: (-c[1], c[0]))
     return {c for i, c in enumerate(order) if i % 3 != 2}
+
+
+def training_examples():
+    """The glyph cells shown in each training presentation (TRAIN_CYCLES x N_SYMBOLS of them, in order)."""
+    rng = random.Random(TRAIN_SEED)
+    out = []
+    for cycle in range(TRAIN_CYCLES):
+        for s in SYMS:
+            g = GC[s]
+            if TRAIN_MODE == "alternate" and cycle % 2 == 1:
+                cells_ = sorted(g)
+                while True:
+                    keep = set(rng.sample(cells_, len(cells_) - round(len(cells_) / 3)))
+                    if keep != partial(g):
+                        break
+                out.append(keep)
+            else:
+                out.append(set(g))
+    return out
 
 
 # ---------------- data tables ----------------
@@ -273,7 +300,7 @@ name = "symbols"
 kind = "signal"
 neurons = {{ prefix = "pixel-" }}
 duration = "{DURATION_S} s"
-formula = "pulse(t, {SLOT_MS}, {ON_MS}) * (t < {PARTIAL_FROM_MS} ? data(\\"glyphs\\", floor(t / {SLOT_MS}) % {n}, c) : data(\\"partial\\", floor(t / {SLOT_MS}) % {n}, c))"
+formula = "pulse(t, {SLOT_MS}, {ON_MS}) * (t < {TRAIN_END_MS} ? data(\\"train\\", floor(t / {SLOT_MS}), c) : (t < {PARTIAL_FROM_MS} ? data(\\"glyphs\\", floor(t / {SLOT_MS}) % {n}, c) : data(\\"partial\\", floor(t / {SLOT_MS}) % {n}, c)))"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 '''
@@ -302,6 +329,10 @@ mv = 10
 '''
 
 DATA = '''[[data]]
+name = "train"
+file = "data/train.csv"
+
+[[data]]
 name = "glyphs"
 file = "data/glyphs.csv"
 
@@ -326,6 +357,25 @@ mv = 10
 '''
 
 
+def training_noise():
+    if not TRAIN_NOISE_HZ:
+        return ""
+    return f'''
+# Random spikes on every pixel during training, so the assemblies also learn from noisy examples.
+[[source]]
+name = "training-noise"
+kind = "poisson"
+neurons = {{ prefix = "pixel-" }}
+duration = "{TRAIN_END_MS / 1000:g} s"
+hz = {TRAIN_NOISE_HZ:g}
+mv = 10
+'''
+
+
+TRAIN_TEXT = {"whole": "the whole symbols",
+              "alternate": "the whole symbols in even cycles; in odd cycles a third of each symbol's cells left out at random (never the test pattern)"}
+
+
 def doc(title, extra):
     t1, t2 = TRAIN_END_MS / 1000, PARTIAL_FROM_MS / 1000
     return f'''# @doc[start]
@@ -333,7 +383,7 @@ def doc(title, extra):
 #
 # | Time | Phase |
 # | --- | --- |
-# | 0–{t1:g} s | **Training:** the {N_SYMBOLS} symbols ({SYM_LIST}) in turn, 400 ms on, 200 ms off, {TRAIN_CYCLES} cycles, with a teacher driving the shown symbol's assembly |
+# | 0–{t1:g} s | **Training:** the {N_SYMBOLS} symbols ({SYM_LIST}) in turn, 400 ms on, 200 ms off, {TRAIN_CYCLES} cycles, with a teacher driving the shown symbol's assembly; {TRAIN_TEXT[TRAIN_MODE]}{f", with {TRAIN_NOISE_HZ:g} Hz of pixel noise" if TRAIN_NOISE_HZ else ""} |
 # | {t1:g}–{t2:g} s | **Recall:** the symbols alone; learning off (the gate fires from {t1:g} s) |
 # | {t2:g}–{DURATION_S} s | **Pattern completion:** every third lit glyph cell left out |
 #
@@ -346,30 +396,34 @@ def doc(title, extra):
 def inputs():
     files = {}
     files["learn-and-recall.inputs.toml"] = (doc("Learn and recall", "") + f'description = "Train {N_SYMBOLS} symbols into overlapping assemblies, then recall them whole and with a third of their cells missing."\n\n'
-                                             + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE)
+                                             + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + training_noise())
     for hz, name in [(5, "noisy"), (10, "very-noisy")]:
         files[f"learn-and-recall-{name}.inputs.toml"] = (
             doc(f"Learn and recall, {hz} Hz noise", f"The same, plus random spikes on every pixel at {hz} Hz from the end of training (Poisson, 10 mV). ")
             + f'description = "Like learn-and-recall, with {hz} Hz of random noise on every pixel from the end of training."\n\n'
-            + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + "\n" + noise_source(hz))
+            + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + training_noise() + "\n" + noise_source(hz))
     files["untrained.inputs.toml"] = (doc("Untrained", "The symbols with no teacher, so nothing is learned. ")
-                                      + 'description = "For comparison: the symbols with no teacher."\n\n' + DATA + "\n" + symbols_source() + "\n" + GATE)
+                                      + 'description = "For comparison: the symbols with no teacher."\n\n' + DATA + "\n" + symbols_source() + "\n" + GATE + training_noise())
     return files
 
 
 def main():
-    os.makedirs(os.path.join(PROJ, "data"), exist_ok=True)
-    write_table(os.path.join(PROJ, "data", "glyphs.csv"), [pixels_row(GC[s]) for s in SYMS], 140)
-    write_table(os.path.join(PROJ, "data", "partial.csv"), [pixels_row(partial(GC[s])) for s in SYMS], 140)
-    write_table(os.path.join(PROJ, "data", "codes.csv"),
+    # PROJECT_OUT: write the whole project (network, input files, data tables) to another folder, for sweeps that
+    # change the inputs as well as the network.
+    proj = os.environ.get("PROJECT_OUT", PROJ)
+    os.makedirs(os.path.join(proj, "data"), exist_ok=True)
+    write_table(os.path.join(proj, "data", "train.csv"), [pixels_row(c) for c in training_examples()], 140)
+    write_table(os.path.join(proj, "data", "glyphs.csv"), [pixels_row(GC[s]) for s in SYMS], 140)
+    write_table(os.path.join(proj, "data", "partial.csv"), [pixels_row(partial(GC[s])) for s in SYMS], 140)
+    write_table(os.path.join(proj, "data", "codes.csv"),
                 [[1 if n in set(code) else 0 for n in range(POOL)] for code in CODES], POOL)
     if os.environ.get("NET_OUT"):
         open(os.environ["NET_OUT"], "w").write(network())
         print("network written to", os.environ["NET_OUT"], {k: v for k, v in P.items()})
         return
-    open(os.path.join(PROJ, "network.boo"), "w").write(network())
+    open(os.path.join(proj, "network.boo"), "w").write(network())
     for name, text in inputs().items():
-        open(os.path.join(PROJ, name), "w").write(text)
+        open(os.path.join(proj, name), "w").write(text)
     design = {
         "symbols": SYMS, "codes": CODES, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
         "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S,
@@ -377,7 +431,7 @@ def main():
         "features": {s: sorted(FS[s]) for s in SYMS},
         "feature_cells": {f[2]: f[3] for f in FEATURES},
     }
-    json.dump(design, open(os.path.join(HERE, "design.json"), "w"), indent=1)
+    json.dump(design, open(os.path.join(HERE if proj == PROJ else proj, "design.json"), "w"), indent=1)
     worst = max(similarity(a, b) for a, b in itertools.combinations(SYMS, 2))
     ov = max(len(set(a) & set(b)) for a, b in itertools.combinations(CODES, 2))
     print(f"symbols: {' '.join(SYMS)}")
@@ -385,6 +439,7 @@ def main():
     print(f"codes: {POOL} neurons, {K} each, max overlap {ov}; neurons used by 0/1/2/3+ codes:",
           [sum(1 for n in range(POOL) if sum(n in c for c in CODES) == k) for k in (0, 1, 2)],
           sum(1 for n in range(POOL) if sum(n in c for c in CODES) >= 3))
+    print(f"training: {TRAIN_MODE}, noise {TRAIN_NOISE_HZ:g} Hz; written to {proj}")
     print(f"train to {TRAIN_END_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S} s; {len(FEATURES)} features")
 
 

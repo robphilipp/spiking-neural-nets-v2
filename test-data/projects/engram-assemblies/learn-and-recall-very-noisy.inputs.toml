@@ -3,7 +3,7 @@
 #
 # | Time | Phase |
 # | --- | --- |
-# | 0–76.8 s | **Training:** the 16 symbols (A, E, K, M, T, U, V, X, Z, 0, 1, 2, 3, 4, 5, 7) in turn, 400 ms on, 200 ms off, 8 cycles, with a teacher driving the shown symbol's assembly |
+# | 0–76.8 s | **Training:** the 16 symbols (A, E, K, M, T, U, V, X, Z, 0, 1, 2, 3, 4, 5, 7) in turn, 400 ms on, 200 ms off, 8 cycles, with a teacher driving the shown symbol's assembly; the whole symbols |
 # | 76.8–96 s | **Recall:** the symbols alone; learning off (the gate fires from 76.8 s) |
 # | 96–240 s | **Pattern completion:** every third lit glyph cell left out |
 #
@@ -11,6 +11,10 @@
 # @doc[end]
 
 description = "Like learn-and-recall, with 10 Hz of random noise on every pixel from the end of training."
+
+[[data]]
+name = "train"
+file = "data/train.csv"
 
 [[data]]
 name = "glyphs"
@@ -29,7 +33,7 @@ name = "symbols"
 kind = "signal"
 neurons = { prefix = "pixel-" }
 duration = "240 s"
-formula = "pulse(t, 600, 400) * (t < 96000 ? data(\"glyphs\", floor(t / 600) % 16, c) : data(\"partial\", floor(t / 600) % 16, c))"
+formula = "pulse(t, 600, 400) * (t < 76800 ? data(\"train\", floor(t / 600), c) : (t < 96000 ? data(\"glyphs\", floor(t / 600) % 16, c) : data(\"partial\", floor(t / 600) % 16, c)))"
 sample = "1 ms"
 encoding = { kind = "rate", max_hz = 100, mv = 10 }
 
