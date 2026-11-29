@@ -123,3 +123,44 @@ test("when the app may not read the project's subfolders, the drawer says so and
   await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Allowed now" })).toBeVisible();
   await expect(page.getByTestId("notes-error")).toHaveCount(0);
 });
+
+test("an opened project's dialog has a Notes button that opens the notes over it, and the dialog is back when they close", async ({ page }) => {
+  await page.addInitScript(
+    ({ files }) => {
+      localStorage.setItem("spikes.recentProjects", JSON.stringify(["/p/demo", "/p/plain"]));
+      (window as any).__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (cmd: string, args: any) => {
+          if (cmd === "plugin:path|join") return args.paths.join("/").replace(/\/+/g, "/");
+          if (cmd === "plugin:fs|exists") return args.path in files;
+          if (cmd === "plugin:fs|read_text_file") return Array.from(new TextEncoder().encode(files[args.path] ?? ""));
+          if (cmd === "plugin:fs|read_dir") {
+            if (args.path === "/p/demo/docs") return [{ name: "notes.md", isFile: true, isDirectory: false, isSymlink: false }];
+            return [];
+          }
+          return null;
+        },
+      };
+    },
+    { files: FILES },
+  );
+  await page.goto("/");
+  // A project with notes: the button is there.
+  await page.getByTestId("recent-project").nth(0).click();
+  const dialog = page.getByTestId("open-project-dialog");
+  await expect(dialog).toBeVisible();
+  await page.getByTestId("open-project-docs").click();
+  await expect(page.getByTestId("notes-drawer")).toBeVisible();
+  await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Demo notes" })).toBeVisible();
+  await expect(dialog).toHaveCount(0); // out of the way while the notes are open
+  await page.getByTestId("notes-close").click();
+  await expect(page.getByTestId("notes-drawer")).toHaveCount(0);
+  await expect(dialog).toBeVisible(); // and back, as it was
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // A project without notes: no button.
+  await page.getByTestId("recent-project").nth(1).click();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId("open-project-docs")).toHaveCount(0);
+});

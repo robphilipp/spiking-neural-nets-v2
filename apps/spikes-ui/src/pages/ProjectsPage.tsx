@@ -334,6 +334,9 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         selected={project.selectedInputs}
         busy={launching}
         error={launchError}
+        docs={project.docs ?? null}
+        hidden={notes !== null}
+        onDocs={() => folder !== null && project.docs && setNotes({ folder, entry: project.docs })}
         onRun={(inputs) => void run(inputs)}
         onEdit={() => {
           setAsking(false);

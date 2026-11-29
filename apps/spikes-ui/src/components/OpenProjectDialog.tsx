@@ -1,4 +1,4 @@
-import { Code2, PlayCircle } from "lucide-react";
+import { BookOpen, Code2, PlayCircle } from "lucide-react";
 import { useId, useState } from "react";
 import { cn } from "cn";
 import { Notice } from "@/components/kit";
@@ -9,7 +9,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { inputLabel } from "../inputEdit";
 
 /**
- * What to do with a project just opened: run it (applied, built with the chosen input file, ready on the Run page) or
+ * What to do with a project just opened (read its notes first, if it has any): run it (applied, built with the chosen input file, ready on the Run page) or
  * edit its network. The input files are listed only when there's a choice; files found in the folder but not in the
  * project are marked so.
  */
@@ -21,8 +21,11 @@ export function OpenProjectDialog({
   selected,
   busy,
   error,
+  docs,
+  hidden = false,
   onRun,
   onEdit,
+  onDocs,
   onClose,
 }: {
   open: boolean;
@@ -32,8 +35,13 @@ export function OpenProjectDialog({
   selected: string | null;
   busy: boolean;
   error: string | null;
+  /** The project's notes page, if it has one: a Notes button opens them. */
+  docs?: string | null;
+  /** Out of sight (the notes are open over it) but not closed, so it comes back as it was. */
+  hidden?: boolean;
   onRun: (inputs: string | null) => void;
   onEdit: () => void;
+  onDocs?: () => void;
   onClose: () => void;
 }) {
   const [choice, setChoice] = useState<string | null>(selected ?? names[0] ?? null);
@@ -45,7 +53,7 @@ export function OpenProjectDialog({
   }
   const groupId = useId();
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
+    <Dialog open={open && !hidden} onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent data-testid="open-project-dialog">
         <DialogHeader>
           <DialogTitle>Opened {project}</DialogTitle>
@@ -89,6 +97,12 @@ export function OpenProjectDialog({
           </Notice>
         )}
         <DialogFooter>
+          {docs && onDocs && (
+            <Button variant="outline" onClick={onDocs} disabled={busy} className="sm:mr-auto" title={`Read ${docs}`} data-testid="open-project-docs">
+              <BookOpen data-icon="inline-start" />
+              Notes
+            </Button>
+          )}
           <Button variant="outline" onClick={onEdit} disabled={busy} data-testid="open-project-edit">
             <Code2 data-icon="inline-start" />
             Edit network
