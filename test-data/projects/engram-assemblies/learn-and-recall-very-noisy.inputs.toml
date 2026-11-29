@@ -1,0 +1,62 @@
+# @doc[start]
+# # Learn and recall, 10 Hz noise
+#
+# | Time | Phase |
+# | --- | --- |
+# | 0–76.8 s | **Training:** the 16 symbols (A, E, K, M, T, U, V, X, Z, 0, 1, 2, 3, 4, 5, 7) in turn, 400 ms on, 200 ms off, 8 cycles, with a teacher driving the shown symbol's assembly |
+# | 76.8–96 s | **Recall:** the symbols alone; learning off (the gate fires from 76.8 s) |
+# | 96–240 s | **Pattern completion:** every third lit glyph cell left out |
+#
+# The same, plus random spikes on every pixel at 10 Hz from the end of training (Poisson, 10 mV). Show neurons starting with `out-` (the readout) and `mem-` (the memory pool) in the raster. See `docs/notes.md`.
+# @doc[end]
+
+description = "Like learn-and-recall, with 10 Hz of random noise on every pixel from the end of training."
+
+[[data]]
+name = "glyphs"
+file = "data/glyphs.csv"
+
+[[data]]
+name = "partial"
+file = "data/partial.csv"
+
+[[data]]
+name = "codes"
+file = "data/codes.csv"
+
+[[source]]
+name = "symbols"
+kind = "signal"
+neurons = { prefix = "pixel-" }
+duration = "240 s"
+formula = "pulse(t, 600, 400) * (t < 96000 ? data(\"glyphs\", floor(t / 600) % 16, c) : data(\"partial\", floor(t / 600) % 16, c))"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 10 }
+
+[[source]]
+name = "teacher"
+kind = "signal"
+neurons = { prefix = "mem-" }
+duration = "76.8 s"
+formula = "pulse(t, 600, 400) * data(\"codes\", floor(t / 600) % 16, c)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 12 }
+
+# Switches learning off after training: from 76.8 s the "gate" neuron fires every 50 ms, and each spike
+# releases "consolidate", which turns STDP off on the memory neurons.
+[[source]]
+name = "gate"
+kind = "periodic"
+neurons = { prefix = "gate" }
+start = "76.8 s"
+duration = "163.2 s"
+period = "50 ms"
+mv = 10
+
+[[source]]
+name = "noise"
+kind = "poisson"
+neurons = { prefix = "pixel-" }
+start = "76.8 s"
+hz = 10
+mv = 10

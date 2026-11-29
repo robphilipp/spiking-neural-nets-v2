@@ -1,0 +1,392 @@
+"""Generates the engram-assemblies project: network.boo, the input files, the data tables and code/design.json.
+
+    python3 make_project.py
+
+Everything that defines the experiment is here, so changing a parameter means editing this file and running it again.
+The design:
+
+- Retina: 10 x 14 pixels. Each symbol is a 5 x 7 glyph drawn at twice the size (each glyph cell is a 2 x 2 block).
+- Features: line detectors in four orientations (horizontal, vertical, rising and falling diagonals). Each reads the
+  pixels of three glyph cells in a line (12 pixels) and fires only when most of them are on.
+- Memory: a pool of 64 neurons with no fixed groups. Each symbol has an assembly: a random set of 8 pool neurons.
+  Assemblies overlap (at most MAX_OVERLAP neurons shared by any two). Feature -> pool and pool -> pool synapses
+  learn by STDP while a teacher drives the shown symbol's assembly.
+- Inhibition: a pool of interneurons driven by every memory neuron inhibits them all, so one assembly wins.
+- Readout: one neuron per symbol, fed (fixed weights) by its assembly's neurons; it reports which assembly is active.
+- Gate: as in engrams-learning-off-neuromodulator, a gate neuron releases "consolidate" from the end of training,
+  which switches STDP off on the memory neurons.
+"""
+import csv, itertools, json, os, random
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJ = os.path.dirname(HERE)
+
+# ---------------- parameters ----------------
+SEED = 7                 # for the assembly codes
+N_SYMBOLS = 16
+POOL = 64                # memory neurons
+K = 8                    # neurons per assembly
+MAX_OVERLAP = 2          # most neurons any two assemblies share
+MIN_FEATURES = 6         # symbols with fewer line features are left out (too little to drive an assembly)
+SLOT_MS, ON_MS = 600, 400
+TRAIN_CYCLES = 8         # presentations of each symbol with the teacher
+RECALL_CYCLES = 2        # whole symbols after training; then partial symbols to the end
+DURATION_S = 240
+GATE_PERIOD_MS = 50
+
+# Synapse weights and limits (mV). Each can be overridden from the environment for parameter sweeps, with NET_OUT
+# naming another file for the network (the input files and tables are then left alone).
+P = {
+    "RECEPTIVE_W": 0.8,      # pixel -> feature
+    "ASSOC_MAX": 2.0,        # feature -> memory, upper limit
+    "REC_MAX": 0.6,          # memory -> memory, upper limit
+    "INH_W": 15.0,            # interneuron -> memory
+    "MEM_REST": -10.0,         # memory neurons' resting (= reset and lowest) potential, mV
+    "REPORT_W": 1.5,         # assembly -> readout
+    "READOUT_THRESHOLD": 8,  # mV
+    "READOUT_INH": 6.0,      # readout -> other readouts, inhibitory (0: none)
+    "ASSOC_POT": 0.1, "ASSOC_DEP": 0.06,
+    "REC_POT": 0.05, "REC_DEP": 0.0375,
+}
+P.update({k: float(os.environ[k]) for k in P if k in os.environ})
+
+CYCLE_MS = SLOT_MS * N_SYMBOLS
+TRAIN_END_MS = TRAIN_CYCLES * CYCLE_MS
+PARTIAL_FROM_MS = TRAIN_END_MS + RECALL_CYCLES * CYCLE_MS
+
+# ---------------- glyphs (5 x 7, row 0 at the top) ----------------
+FONT = {
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "C": [".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."],
+    "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+    "H": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "J": ["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+    "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "N": ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+    "P": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    "U": ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "V": ["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    "X": ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+    "Y": ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+    "Z": ["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+    "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+    "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "2": [".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"],
+    "3": ["#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."],
+    "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+    "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+    "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+}
+
+
+def cells(rows):
+    """Lit glyph cells as (column, row) with row 0 at the bottom."""
+    return {(c, 6 - r) for r, row in enumerate(rows) for c, ch in enumerate(row) if ch == "#"}
+
+
+def fine(cell):
+    """The 4 retina pixels (x + 10 y, y = 0 at the bottom) of a glyph cell."""
+    cx, cy = cell
+    return [(2 * cx + dx) + 10 * (2 * cy + dy) for dy in (0, 1) for dx in (0, 1)]
+
+
+# ---------------- features ----------------
+ORIENT = {  # name: (cells of the line relative to its centre, valid centre columns, valid centre rows)
+    "h": ([(-1, 0), (0, 0), (1, 0)], range(1, 4), range(0, 7)),
+    "v": ([(0, -1), (0, 0), (0, 1)], range(0, 5), range(1, 6)),
+    "r": ([(-1, -1), (0, 0), (1, 1)], range(1, 4), range(1, 6)),   # rising diagonal  /
+    "f": ([(-1, 1), (0, 0), (1, -1)], range(1, 4), range(1, 6)),   # falling diagonal \
+}
+FEATURES = []  # (population, index, name, cells)
+for o, (rel, cols, rows) in ORIENT.items():
+    i = 0
+    for cy in rows:
+        for cx in cols:
+            FEATURES.append((f"feat-{o}", i, f"feat-{o}-{i}", [(cx + dx, cy + dy) for dx, dy in rel], (cx, cy)))
+            i += 1
+
+
+def feature_set(glyph_cells):
+    """Features whose three cells are all lit."""
+    return {f[2] for f in FEATURES if all(c in glyph_cells for c in f[3])}
+
+
+# ---------------- choose the symbols: the least overlapping feature sets ----------------
+GC = {s: cells(r) for s, r in FONT.items()}
+FS = {s: feature_set(GC[s]) for s in FONT}
+
+
+def similarity(a, b):
+    return len(FS[a] & FS[b]) / max(1, min(len(FS[a]), len(FS[b])))
+
+
+def choose_symbols():
+    # greedy: start from the pair with the least overlap, add the symbol whose worst overlap is smallest
+    cands = [s for s in FONT if len(FS[s]) >= MIN_FEATURES]
+    chosen = list(min(itertools.combinations(cands, 2), key=lambda p: similarity(*p)))
+    while len(chosen) < N_SYMBOLS:
+        best = min((s for s in cands if s not in chosen), key=lambda s: (max(similarity(s, c) for c in chosen), s))
+        chosen.append(best)
+    order = [s for s in FONT if s in chosen]   # font order: letters, then digits
+    return order
+
+
+SYMS = choose_symbols()
+
+
+# ---------------- assembly codes ----------------
+def make_codes():
+    rng = random.Random(SEED)
+    for _ in range(10000):
+        codes = []
+        ok = True
+        for _ in range(N_SYMBOLS):
+            for _ in range(1000):
+                c = sorted(rng.sample(range(POOL), K))
+                if all(len(set(c) & set(o)) <= MAX_OVERLAP for o in codes):
+                    codes.append(c)
+                    break
+            else:
+                ok = False
+                break
+        if ok:
+            return codes
+    raise RuntimeError("no codes found")
+
+
+CODES = make_codes()
+
+
+def partial(glyph_cells):
+    """Every third lit cell (in reading order) left out."""
+    order = sorted(glyph_cells, key=lambda c: (-c[1], c[0]))
+    return {c for i, c in enumerate(order) if i % 3 != 2}
+
+
+# ---------------- data tables ----------------
+def write_table(path, rows, n):
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["t"] + [f"c{i}" for i in range(n)])
+        for t, row in enumerate(rows):
+            w.writerow([t] + row)
+
+
+def pixels_row(glyph_cells):
+    on = {p for c in glyph_cells for p in fine(c)}
+    return [1 if p in on else 0 for p in range(140)]
+
+
+# ---------------- network ----------------
+def network():
+    L = []
+    w = L.append
+    w("// Memory engrams as overlapping assemblies, with a feature layer. Generated by code/make_project.py: edit that and")
+    w("// run it again rather than editing this file. See docs/notes.md.")
+    w("//")
+    w(f"// {N_SYMBOLS} symbols are stored in a pool of {POOL} memory neurons. Each symbol's memory is an assembly of {K} of them,")
+    w(f"// chosen at random, and assemblies overlap (any two share at most {MAX_OVERLAP} neurons), so the pool holds more")
+    w(f"// symbols than it could as separate groups of {K} ({POOL // K}). The retina (10 x 14) feeds line detectors in four")
+    w("// orientations; the features, not the raw pixels, drive the memory pool. While a teacher drives the shown symbol's")
+    w("// assembly, STDP strengthens feature -> assembly and assembly -> assembly synapses. From the end of training a gate")
+    w("// neuron releases \"consolidate\", which switches STDP off. The readout neurons (one per symbol) report which")
+    w("// assembly is active.")
+    w("(")
+    w("modulators=[(name=consolidate, clearance_time=500 ms, latency=1 ms)],")
+    w("neuron_types=[")
+    w("    (name=pixel, threshold=5 mV, membrane_noise=0 mV, refractory_period=5 ms, conduction_speed=1 m/s),")
+    w("    // A line detector: most of its 12 pixels must be firing for it to reach threshold.")
+    w("    (name=feature, threshold=10 mV, decay_time=20 ms, refractory_period=5 ms, membrane_noise=0 mV, conduction_speed=1 m/s),")
+    w(f"    (name=memory, threshold=10 mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0.3 mV, conduction_speed=1 m/s,")
+    w(f"        resting_potential={P['MEM_REST']:g} mV,")
+    w("        // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off once the gate is firing.")
+    w("        receptors=[(modulator=consolidate, plasticity_gain=-1)]),")
+    w("    (name=interneuron, inhibitory=true, threshold=4 mV, decay_time=10 ms, refractory_period=2 ms, membrane_noise=0 mV,")
+    w("        conduction_speed=1 m/s),")
+    w(f"    (name=readout, threshold={P['READOUT_THRESHOLD']:g} mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0 mV, conduction_speed=1 m/s),")
+    w("    (name=gate, threshold=5 mV, membrane_noise=0 mV, refractory_period=5 ms, conduction_speed=1 m/s,")
+    w("        releases=(modulator=consolidate, amount=1)),")
+    w("],")
+    w("synapse_types=[")
+    w("    // Pixel -> feature: fixed. A feature sums its 12 pixels.")
+    w(f"    (name=receptive, weight={P['RECEPTIVE_W']:g}),")
+    w("    // Feature -> memory: weak at first; STDP strengthens the features of the symbol shown onto its assembly.")
+    w(f"    (name=association, weight=uniform(0.05, 0.15), learning=stdp, limits=(min=0, max={P['ASSOC_MAX']:g})),")
+    w("    // Memory -> memory: weak at first; STDP binds the neurons of each assembly together.")
+    w(f"    (name=recurrent, weight=uniform(0, 0.1), learning=stdp_recurrent, limits=(min=0, max={P['REC_MAX']:g})),")
+    w("    (name=to_inhibition, weight=1.0),")
+    w(f"    (name=inhibition, weight={P['INH_W']:g}, sign=inhibitory),")
+    w("    // Assembly -> its readout neuron: fixed.")
+    w(f"    (name=report, weight={P['REPORT_W']:g}),")
+    if P["READOUT_INH"]:
+        w("    // Readouts compete: each inhibits the others, so the most active assembly's readout wins.")
+        w(f"    (name=readout_competition, weight={P['READOUT_INH']:g}, sign=inhibitory),")
+    w("],")
+    w("populations=[")
+    w("    (name=pixel, type=pixel, grid=(origin=[0, 0, 0], spacing=[10, 10, 10], shape=[10, 14, 1])),")
+    w("    (name=feat-h, type=feature, grid=(origin=[160, 0, 0], spacing=[20, 20, 20], shape=[3, 7, 1])),")
+    w("    (name=feat-v, type=feature, grid=(origin=[160, 160, 0], spacing=[20, 20, 20], shape=[5, 5, 1])),")
+    w("    (name=feat-r, type=feature, grid=(origin=[260, 0, 0], spacing=[20, 20, 20], shape=[3, 5, 1])),")
+    w("    (name=feat-f, type=feature, grid=(origin=[260, 120, 0], spacing=[20, 20, 20], shape=[3, 5, 1])),")
+    w(f"    (name=mem, type=memory, grid=(origin=[400, 0, 0], spacing=[15, 15, 15], shape=[8, 8, 1])),")
+    w("    (name=inhibitory, type=interneuron, count=12, line=(from=[560, 0, 0], to=[560, 110, 0])),")
+    w("],")
+    w("neurons=[")
+    for i, s in enumerate(SYMS):
+        w(f"    (name=out-{s}, type=readout, position=[640, {i * 10}, 0]),")
+    w("    (name=gate, type=gate, position=[560, 160, 0]),")
+    w("],")
+    w("connections=[")
+    for pop, idx, name, cs, _ in FEATURES:
+        px = sorted(p for c in cs for p in fine(c))
+        w(f"    (from=[{', '.join(f'pixel-{p}' for p in px)}], to={name}, type=receptive),")
+    w("    (from=[feat-h, feat-v, feat-r, feat-f], to=mem, type=association),")
+    w("    (from=mem, to=mem, type=recurrent),")
+    w("    (from=mem, to=inhibitory, type=to_inhibition),")
+    w("    (from=inhibitory, to=mem, type=inhibition),")
+    for s, code in zip(SYMS, CODES):
+        w(f"    (from=[{', '.join(f'mem-{n}' for n in code)}], to=out-{s}, type=report),")
+    if P["READOUT_INH"]:
+        outs = ", ".join(f"out-{s}" for s in SYMS)
+        w(f"    (from=[{outs}], to=[{outs}], type=readout_competition),")
+    w("],")
+    w("learning_rules=[")
+    w(f"    (name=stdp, rule=stdp_hard, potentiation={P['ASSOC_POT']:g}, potentiation_time=20 ms, depression={P['ASSOC_DEP']:g}, depression_time=20 ms),")
+    w(f"    (name=stdp_recurrent, rule=stdp_hard, potentiation={P['REC_POT']:g}, potentiation_time=20 ms, depression={P['REC_DEP']:g}, depression_time=20 ms),")
+    w("],")
+    w(")")
+    return "\n".join(L) + "\n"
+
+
+# ---------------- input files ----------------
+SYM_LIST = ", ".join(SYMS)
+
+
+def symbols_source():
+    n = N_SYMBOLS
+    return f'''[[source]]
+name = "symbols"
+kind = "signal"
+neurons = {{ prefix = "pixel-" }}
+duration = "{DURATION_S} s"
+formula = "pulse(t, {SLOT_MS}, {ON_MS}) * (t < {PARTIAL_FROM_MS} ? data(\\"glyphs\\", floor(t / {SLOT_MS}) % {n}, c) : data(\\"partial\\", floor(t / {SLOT_MS}) % {n}, c))"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+'''
+
+
+TEACHER = f'''[[source]]
+name = "teacher"
+kind = "signal"
+neurons = {{ prefix = "mem-" }}
+duration = "{TRAIN_END_MS / 1000:g} s"
+formula = "pulse(t, {SLOT_MS}, {ON_MS}) * data(\\"codes\\", floor(t / {SLOT_MS}) % {N_SYMBOLS}, c)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 12 }}
+'''
+
+GATE = f'''# Switches learning off after training: from {TRAIN_END_MS / 1000:g} s the "gate" neuron fires every {GATE_PERIOD_MS} ms, and each spike
+# releases "consolidate", which turns STDP off on the memory neurons.
+[[source]]
+name = "gate"
+kind = "periodic"
+neurons = {{ prefix = "gate" }}
+start = "{TRAIN_END_MS / 1000:g} s"
+duration = "{DURATION_S - TRAIN_END_MS / 1000:g} s"
+period = "{GATE_PERIOD_MS} ms"
+mv = 10
+'''
+
+DATA = '''[[data]]
+name = "glyphs"
+file = "data/glyphs.csv"
+
+[[data]]
+name = "partial"
+file = "data/partial.csv"
+
+[[data]]
+name = "codes"
+file = "data/codes.csv"
+'''
+
+
+def noise_source(hz):
+    return f'''[[source]]
+name = "noise"
+kind = "poisson"
+neurons = {{ prefix = "pixel-" }}
+start = "{TRAIN_END_MS / 1000:g} s"
+hz = {hz}
+mv = 10
+'''
+
+
+def doc(title, extra):
+    t1, t2 = TRAIN_END_MS / 1000, PARTIAL_FROM_MS / 1000
+    return f'''# @doc[start]
+# # {title}
+#
+# | Time | Phase |
+# | --- | --- |
+# | 0–{t1:g} s | **Training:** the {N_SYMBOLS} symbols ({SYM_LIST}) in turn, 400 ms on, 200 ms off, {TRAIN_CYCLES} cycles, with a teacher driving the shown symbol's assembly |
+# | {t1:g}–{t2:g} s | **Recall:** the symbols alone; learning off (the gate fires from {t1:g} s) |
+# | {t2:g}–{DURATION_S} s | **Pattern completion:** every third lit glyph cell left out |
+#
+# {extra}Show neurons starting with `out-` (the readout) and `mem-` (the memory pool) in the raster. See `docs/notes.md`.
+# @doc[end]
+
+'''
+
+
+def inputs():
+    files = {}
+    files["learn-and-recall.inputs.toml"] = (doc("Learn and recall", "") + f'description = "Train {N_SYMBOLS} symbols into overlapping assemblies, then recall them whole and with a third of their cells missing."\n\n'
+                                             + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE)
+    for hz, name in [(5, "noisy"), (10, "very-noisy")]:
+        files[f"learn-and-recall-{name}.inputs.toml"] = (
+            doc(f"Learn and recall, {hz} Hz noise", f"The same, plus random spikes on every pixel at {hz} Hz from the end of training (Poisson, 10 mV). ")
+            + f'description = "Like learn-and-recall, with {hz} Hz of random noise on every pixel from the end of training."\n\n'
+            + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + "\n" + noise_source(hz))
+    files["untrained.inputs.toml"] = (doc("Untrained", "The symbols with no teacher, so nothing is learned. ")
+                                      + 'description = "For comparison: the symbols with no teacher."\n\n' + DATA + "\n" + symbols_source() + "\n" + GATE)
+    return files
+
+
+def main():
+    os.makedirs(os.path.join(PROJ, "data"), exist_ok=True)
+    write_table(os.path.join(PROJ, "data", "glyphs.csv"), [pixels_row(GC[s]) for s in SYMS], 140)
+    write_table(os.path.join(PROJ, "data", "partial.csv"), [pixels_row(partial(GC[s])) for s in SYMS], 140)
+    write_table(os.path.join(PROJ, "data", "codes.csv"),
+                [[1 if n in set(code) else 0 for n in range(POOL)] for code in CODES], POOL)
+    if os.environ.get("NET_OUT"):
+        open(os.environ["NET_OUT"], "w").write(network())
+        print("network written to", os.environ["NET_OUT"], {k: v for k, v in P.items()})
+        return
+    open(os.path.join(PROJ, "network.boo"), "w").write(network())
+    for name, text in inputs().items():
+        open(os.path.join(PROJ, name), "w").write(text)
+    design = {
+        "symbols": SYMS, "codes": CODES, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
+        "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S,
+        "glyph_cells": {s: sorted(GC[s]) for s in SYMS},
+        "features": {s: sorted(FS[s]) for s in SYMS},
+        "feature_cells": {f[2]: f[3] for f in FEATURES},
+    }
+    json.dump(design, open(os.path.join(HERE, "design.json"), "w"), indent=1)
+    worst = max(similarity(a, b) for a, b in itertools.combinations(SYMS, 2))
+    ov = max(len(set(a) & set(b)) for a, b in itertools.combinations(CODES, 2))
+    print(f"symbols: {' '.join(SYMS)}")
+    print(f"features per symbol: {[len(FS[s]) for s in SYMS]}; worst feature overlap {worst:.2f}")
+    print(f"codes: {POOL} neurons, {K} each, max overlap {ov}; neurons used by 0/1/2/3+ codes:",
+          [sum(1 for n in range(POOL) if sum(n in c for c in CODES) == k) for k in (0, 1, 2)],
+          sum(1 for n in range(POOL) if sum(n in c for c in CODES) >= 3))
+    print(f"train to {TRAIN_END_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S} s; {len(FEATURES)} features")
+
+
+if __name__ == "__main__":
+    main()
