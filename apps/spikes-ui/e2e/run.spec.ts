@@ -124,7 +124,7 @@ test("a quiet network explains itself; background input on its inputs brings it 
 
   // Nothing drives the input layer: no spikes, and the page says why.
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("no-spikes")).toBeVisible({ timeout: 5000 });
+  await expect(page.getByText("No spikes in the last second")).toBeVisible({ timeout: 5000 });
   await page.getByTestId("stop").click();
 
   // Background input on the input layer, then build and run again.
@@ -132,7 +132,7 @@ test("a quiet network explains itself; background input on its inputs brings it 
   await page.getByTestId("build").click();
   await page.getByTestId("start").click();
   await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\/s/, { timeout: 5000 });
-  await expect(page.getByTestId("no-spikes")).toBeHidden();
+  await expect(page.getByText("No spikes in the last second")).toBeHidden();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/line-sensor.png", fullPage: true });
   await page.getByTestId("stop").click();
@@ -173,4 +173,29 @@ test("number fields can be emptied and retyped", async ({ page }) => {
   await expect(shards).toHaveValue("");
   await page.getByLabel("Seed", { exact: true }).click();
   await expect(shards).toHaveValue("3");
+});
+
+test("the no-spikes toast waits for a simulated second of silence: 8 wall seconds at ×1/8", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "line-sensor-layers-wta", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByText("69 neurons")).toBeVisible();
+  const slider = page.getByRole("slider").first();
+  await slider.focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft"); // ×1 → ×1/8
+  await expect(page.getByText(/Speed ×(1\/8|0\.125)/)).toBeVisible();
+
+  await page.getByTestId("start").click();
+  const toast = page.getByText("No spikes in the last second");
+  await page.waitForTimeout(4000); // at ×1 it would have shown after about a second
+  await expect(toast).toBeHidden();
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await page.getByTestId("stop").click();
+  await expect(toast).toBeHidden();
 });

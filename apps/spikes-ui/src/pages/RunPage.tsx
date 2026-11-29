@@ -1,6 +1,7 @@
 import { Lod, type Neuron, type SensorInfo, type Trial } from "@spikes/client";
 import { Hammer, Info, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
   AxisLocation,
   Chart,
@@ -38,6 +39,10 @@ import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, use
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors } from "../theme";
+
+/** Simulated time without a spike before the page warns, ms. */
+const QUIET_WARNING_MS = 1000;
+const QUIET_TOAST = "no-spikes";
 
 /** Speed on a log scale: slider value v means 2^v simulated seconds per wall second. */
 const speedOf = (v: number) => 2 ** v;
@@ -203,6 +208,19 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     return <Notice>Open or write a network on the Network page and apply it first.</Notice>;
   }
   const running = state === "running" || state === "paused";
+  // No spikes for a (simulated) second: a toast, once per silent stretch, gone when spikes return, the run stops or
+  // the page is left. Measured in simulated time, so a slow run waits proportionally longer in wall time.
+  const silent = running && stats !== null && stats.quietMs >= QUIET_WARNING_MS;
+  useEffect(() => {
+    if (!silent) return;
+    toast.warning("No spikes in the last second", {
+      id: QUIET_TOAST,
+      description:
+        "Most networks need input: fire a pulse source, or add a Poisson source on the Inputs page (e.g. for neurons starting with input-) and build again.",
+      duration: Infinity,
+    });
+    return () => void toast.dismiss(QUIET_TOAST);
+  }, [silent]);
   // The raster's rows: its data source's series (the selection, once the source follows it).
   const rows = raster?.seriesList().map((s) => s.name) ?? [];
   // Row names are readable up to ~40 rows; beyond that they're hidden (filter the rows, or use the tooltip).
@@ -580,12 +598,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           />
         </Row>
         <ChartControls />
-        {running && stats !== null && stats.spikesPerS === 0 && (
-          <Notice data-testid="no-spikes">
-            No spikes in the last second. Most networks need input: fire a pulse source, or add a Poisson source on the Inputs page (e.g. for
-            neurons starting with <code>input-</code>) and build again.
-          </Notice>
-        )}
         <div ref={rasterRef} data-testid="raster" data-time-domain={timeDomain.join(",")}>
           {raster && rows.length > 0 && (
             <Chart

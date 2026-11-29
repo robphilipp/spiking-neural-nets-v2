@@ -7,14 +7,28 @@
 # - **Learning:** a teacher makes an engram fire while its symbol is shown; STDP strengthens the pixel → engram synapses.
 # - **Inputs:** `learn-and-recall` (train, recall, pattern completion) and `untrained` (no teacher, for comparison).
 # - **Watch:** show neurons starting with `engram-` in the raster.
+#
+# ## How it is trained
+#
+# By **STDP** (spike-timing-dependent plasticity) during the run itself, with a **teacher** input giving the target. There are no labels, no loss function and no separate training step.
+#
+# - **What learns:** only the retina → engram synapses (`association`, 35 pixels × 48 engram neurons), which start weak and random. Everything else is fixed.
+# - **The rule:** a pixel that spikes shortly before an engram neuron has its synapse strengthened (+0.02, 20 ms window); one that spikes shortly after is weakened (−0.012). Potentiation is larger, so reliable "before" pixels win.
+# - **Training (0–36 s):** each symbol is shown in turn (400 ms on, 200 ms off) while the teacher makes that symbol's engram fire. The lit pixels fire just before it, so their synapses onto that engram grow.
+# - **After training:** the teacher stops. A symbol alone fires its engram, and the recurrent binding brings back the rest of it. With a third of the pixels missing it still works. An inhibitory pool makes the engrams compete, so the best match wins.
+# - **Limit:** the learned weights live in the running session; rebuilding resets them, so training and recall are one run.
+#
+# See the `learn-and-recall` input file's documentation for the full account.
 # @doc[end]
+
 name = "engrams"
 network = "network.boo"
-inputs = ["learn-and-recall.inputs.toml", "untrained.inputs.toml"]
+inputs = [ "learn-and-recall.inputs.toml", "untrained.inputs.toml" ]
 selected_inputs = "learn-and-recall.inputs.toml"
 
 [run]
 seed = 1
 shards = 2
-speed = 2
-duration_s = 50.4
+speed = 1
+duration_s = 200
+

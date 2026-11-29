@@ -28,6 +28,9 @@ export interface LiveStats {
   lagMs: number;
   framesPerS: number;
   spikesPerS: number;
+  /** Simulated ms since the last spike (since the run's first frame, if none yet): silence is measured in simulated
+   *  time, so it follows the run's speed. */
+  quietMs: number;
   lod: Lod;
   droppedFrames: number;
   droppedEvents: number;
@@ -39,6 +42,7 @@ const EMPTY_STATS: LiveStats = {
   lagMs: 0,
   framesPerS: 0,
   spikesPerS: 0,
+  quietMs: 0,
   lod: Lod.Exact,
   droppedFrames: 0,
   droppedEvents: 0,
@@ -145,6 +149,8 @@ export class LiveView {
   private readonly frameTimes: number[] = [];
   private readonly spikeTimes: Array<[number, number]> = [];
   private lastRateMs = -1;
+  /** Simulated time of the last spike (or of the first frame); null before any frame. */
+  private lastSpikeMs: number | null = null;
   private readonly unfollow: () => void;
   private readonly gate = new RunGate();
   private disposed = false;
@@ -238,6 +244,9 @@ export class LiveView {
     while (this.frameTimes.length && this.frameTimes[0]! < now - 1000) this.frameTimes.shift();
     while (this.spikeTimes.length && this.spikeTimes[0]![0] < now - 1000) this.spikeTimes.shift();
     const h = frame.header;
+    // Time went back (a new run): start the silence again.
+    if (this.lastSpikeMs === null || h.t1Ms < this.lastSpikeMs) this.lastSpikeMs = h.t0Ms;
+    if (spikeCount(frame) > 0) this.lastSpikeMs = h.t1Ms;
     // Spikes per wall second over the last second of frames.
     const spikes = this.spikeTimes.reduce((n, [, c]) => n + c, 0);
     this.stats.next({
@@ -246,6 +255,7 @@ export class LiveView {
       lagMs: h.lagMs,
       framesPerS: this.frameTimes.length,
       spikesPerS: spikes,
+      quietMs: Math.max(0, h.t1Ms - this.lastSpikeMs),
       lod: h.lod,
       droppedFrames: h.droppedFrames,
       droppedEvents: h.droppedEvents,

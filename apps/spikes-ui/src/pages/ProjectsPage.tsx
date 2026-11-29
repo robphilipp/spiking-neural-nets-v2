@@ -352,7 +352,7 @@ function RecentProject({ dir, onOpen }: { dir: string; onOpen: () => void }) {
     };
   }, [dir]);
   return (
-    <DocTip doc={doc} testId="project-doc">
+    <DocTip doc={doc} testId="project-doc" side="bottom">
       <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
         <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
         <div className="text-xs text-muted-foreground">{dir}</div>

@@ -49,7 +49,7 @@ test("a network spread over two node agents runs exactly as on the server alone,
   // Spikes crossed to the nodes (this network sends none back to the coordinator's neurons).
   await expect(panel.getByTestId("cluster-node").nth(2)).toContainText(/[1-9][\d,]+\s*\d/);
   // The usual views show the whole network: spikes from every node reach the raster.
-  await expect(page.getByTestId("no-spikes")).toHaveCount(0);
+  await expect(page.getByText("No spikes in the last second")).toHaveCount(0);
 
   // Best effort, at real time: each node follows its copy of the clock; the panel shows each link's timeliness.
   await page.getByTestId("lockstep").uncheck();
