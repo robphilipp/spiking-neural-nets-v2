@@ -9,7 +9,8 @@ The scripts behind the tables and charts in [`../docs/notes.md`](../docs/notes.m
 | `make-noise-inputs.sh` | Makes copies of `learn-and-recall-noisy` with another noise rate (used for 10 and 20 Hz). |
 | `analysis.py` | Shared helpers: load a data file, score presentations (right / lead), bin them, average weights. |
 | `tables.py` | Prints the Markdown tables in the notes. |
-| `figs.py` | Draws `../docs/img/*.png` (except `glyphs.png`, copied from `engrams`). Needs matplotlib. |
+| `figs.py` | Draws the data charts in `../docs/img/` (`recall-over-time`, `weights`, `noise-tolerance`, `high-noise`, `gate`). Needs matplotlib. |
+| `diagrams.py` | Draws the network diagrams in `../docs/img/` (`network-overview`, `engram-detail`, `gate-mechanism`, `stdp-window`), in the style of the `engrams` figures. Needs matplotlib. `glyphs.png` is copied from `engrams`. |
 | `glyphs.json` | Which pixels make up each symbol (for own vs other weights). |
 | `data/` | The measurements the notes use: 200 s, seeds 1–4. |
 
@@ -48,9 +49,10 @@ dependencies; Playwright starts the engine server itself. Each set of 12 runs (3
     ../../engrams/learn-and-recall.inputs.toml ../../engrams/learn-and-recall-some-noise.inputs.toml \
     ../../engrams/learn-and-recall-noisy.inputs.toml
 
-# tables and charts
+# tables, charts and diagrams
 python3 tables.py
 python3 figs.py
+python3 diagrams.py
 ```
 
 Results depend on the seed, so compare runs over the same seeds (1–4 here). `SEEDS` and `SLOTS` (presentations;

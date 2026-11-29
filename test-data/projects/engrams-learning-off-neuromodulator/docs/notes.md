@@ -36,37 +36,10 @@ when the symbol is incomplete or noisy. The six symbols were picked from twelve 
 
 The network is in [`../network.boo`](../network.boo): 96 neurons, the 95 of `engrams` plus the gate.
 
-```mermaid
-flowchart LR
-    subgraph inputs["Input sources"]
-        SYM["symbols<br/>(pixel- channels)"]
-        TEA["teacher<br/>0–36 s"]
-        GS["gate source<br/>from 36 s, every 50 ms"]
-        NZ["noise<br/>(noisy files only)"]
-    end
-    subgraph retina["Retina: 35 pixel neurons (5 × 7)"]
-        P["pixel-0 … pixel-34"]
-    end
-    subgraph engrams["6 engrams × 8 neurons"]
-        E["engram-L, -T, -X, -2, -4, -7"]
-    end
-    I["12 inhibitory<br/>neurons"]
-    G(("gate"))
-    M[["modulator<br/>consolidate"]]
-    SYM --> P
-    NZ -.-> P
-    TEA --> E
-    GS --> G
-    P == "association<br/>plastic (STDP)" ==> E
-    E -- "binding<br/>(within each engram)" --> E
-    E -- "to_inhibition" --> I
-    I -- "inhibition" --> E
-    G -. "releases on each spike" .-> M
-    M -. "receptor: STDP × max(0, 1 − c)" .-> E
-```
+![The network: the retina, the six engrams, the inhibitory pool, and the gate whose modulator reaches every engram neuron](img/network-overview.png)
 
-Solid arrows are synapses or input; dotted arrows are the modulator path, which changes how the engrams *learn*,
-not how they fire.
+Solid arrows are synapses or input. The gold dashed arrow and field are the modulator path, which changes how the
+engrams *learn*, not how they fire.
 
 ### Neurons
 
@@ -102,28 +75,7 @@ Each engram is 8 neurons connected all to all by `binding` synapses (1.5 mV). On
 the others along (pattern completion). All engrams feed a shared pool of inhibitory neurons that inhibits every engram
 back. So engrams compete, and the one that gets the most input from the retina wins and silences the rest.
 
-```mermaid
-flowchart TB
-    subgraph EL["engram-L (8 neurons, all to all, 1.5 mV)"]
-        direction LR
-        n0((0)) --- n1((1)) --- n2((2)) --- n3((3))
-        n4((4)) --- n5((5)) --- n6((6)) --- n7((7))
-        n0 --- n4
-        n3 --- n7
-    end
-    subgraph OTHERS["engram-T, -X, -2, -4, -7"]
-        O["5 more engrams<br/>of the same shape"]
-    end
-    INH["inhibitory pool (12)"]
-    PIX["35 pixels"] == "learned weights<br/>(own pixels 1.2, others 0.2)" ==> EL
-    PIX ==> OTHERS
-    EL -- "1.0" --> INH
-    OTHERS -- "1.0" --> INH
-    INH -- "−4.0" --> EL
-    INH -- "−4.0" --> OTHERS
-```
-
-(The lines inside the engram stand for "every neuron to every other": 56 binding synapses per engram.)
+![One engram, its inputs, its binding, the inhibitory loop and the receptor that switches its learning off](img/engram-detail.png)
 
 After training each engram neuron gets 1.2 mV per spike from each pixel in its symbol and 0.2 mV from every other
 pixel. When a symbol is shown, its own engram gets about six times more input than an engram whose symbol shares few
@@ -142,21 +94,15 @@ Exactly as in `engrams`:
    that aren't lit don't fire, so their synapses stay at about 0.2.
 3. **36 s, the teacher stops** and the gate starts. From here on the weights are fixed.
 
+![The learning rule during training, and the same rule scaled to zero from 36 s](img/stdp-window.png)
+
 With learning on (as in `engrams`), step 2 never stops. Chance pairings of an engram's spikes with pixels outside its
 symbol (from other symbols that share pixels, or from noise) keep adding a little weight, which is the decay this
 project removes.
 
 ## The gate: switching learning off
 
-```mermaid
-flowchart LR
-    A["gate source<br/>(periodic, 50 ms, from 36 s)"] -- "10 mV pulse" --> B(("gate neuron<br/>threshold 5 mV"))
-    B -- "spike: release amount 1" --> C[["consolidate<br/>c += 1, then c decays<br/>with τ = 500 ms"]]
-    C -- "c at every engram neuron" --> D["engram receptor<br/>plasticity_gain = −1"]
-    D --> F{"STDP change ×<br/>max(0, 1 − c)"}
-    F -- "c = 0 (before 36 s)" --> G["× 1: learning as normal"]
-    F -- "c ≥ 1 (from 36 s)" --> H["× 0: no weight change"]
-```
+![How the gate switches learning off: source, gate neuron, modulator, receptor, STDP scale](img/gate-mechanism.png)
 
 In `network.boo`:
 
