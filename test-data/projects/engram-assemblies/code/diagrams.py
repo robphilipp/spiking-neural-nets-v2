@@ -54,15 +54,16 @@ FEATS = {s: DESIGN["features"][s] for s in SYMS}
 
 
 def ori(fname):
-    return fname.split("-")[1]
+    return fname.split("-")[1][0]      # h, v, r or f (feat-h-3 and the short feat-h2-3 alike)
 
 
 def draw_lines(ax, x0, y0, s, feats, lw=2.2, z=5):
-    """Each feature as a line through its three glyph cells (cell (cx, cy) at x0 + cx*s, y0 + cy*s)."""
-    for f in feats:
-        cs = FCELLS[f]
-        ax.plot([x0 + cs[0][0] * s, x0 + cs[-1][0] * s], [y0 + cs[0][1] * s, y0 + cs[-1][1] * s], color=ORI_COL[ori(f)], lw=lw,
-                solid_capstyle="round", zorder=z)
+    """Each feature as a line through its glyph cells (cell (cx, cy) at x0 + cx*s, y0 + cy*s): 3-cell lines thick,
+    2-cell lines thin and underneath."""
+    for f in sorted(feats, key=lambda f: len(FCELLS[f])):
+        cs = FCELLS[f]; short = len(cs) == 2
+        ax.plot([x0 + cs[0][0] * s, x0 + cs[-1][0] * s], [y0 + cs[0][1] * s, y0 + cs[-1][1] * s], color=ORI_COL[ori(f)],
+                lw=lw * (0.4 if short else 1), alpha=0.75 if short else 1, solid_capstyle="round", zorder=z + (0 if short else 1))
 
 
 # ---------- 1. the whole network ----------
@@ -85,7 +86,8 @@ def overview(sym="A"):
     fx0, fy0 = 33, 16
     rbox(ax, fx0 - 2, fy0 - 3, 30, 56, FEAT, FEATLT, z=0)
     ax.text(fx0 + 13, 76, "Line features", ha="center", fontsize=12, fontweight="bold", color=FEAT)
-    ax.text(fx0 + 13, 73.4, f"{len(FCELLS)} detectors in 4 orientations;\neach needs most of its 12 pixels", ha="center", va="top", fontsize=8, color=INK)
+    nl = sum(1 for c in FCELLS.values() if len(c) == 3)
+    ax.text(fx0 + 13, 73.4, f"{nl} long (3-cell, thick) and {len(FCELLS) - nl} short\n(2-cell, thin) line detectors, 4 orientations", ha="center", va="top", fontsize=8, color=INK)
     fs = 1.7
     for k, o in enumerate("hvrf"):
         gx = fx0 + (k % 2) * 14; gy = fy0 + (1 - k // 2) * 26 + 1
@@ -145,8 +147,8 @@ def overview(sym="A"):
     numbered(ax, 131, 49, 4, ENGON)
     # explanations
     W = 31.6
-    items = [(PIXON, 1, "Pixels → features (fixed)", "Each detector reads the 12 pixels of a 3-cell line (0.8 mV each, threshold 10 mV), so it fires only when most of the line is lit. Scattered noise rarely fires one."),
-             (FEAT, 2, "Features → memory", "Learned: every feature to every memory neuron, 0.05–0.15 mV at first, up to 2 mV. STDP strengthens a symbol's features onto its assembly while the teacher drives it."),
+    items = [(PIXON, 1, "Pixels → features (fixed)", "A long detector reads the 12 pixels of a 3-cell line (0.8 mV each), a short one the 8 of a 2-cell line (1.2 mV); threshold 10 mV. Each fires only when most of its line is lit."),
+             (FEAT, 2, "Features → memory", "Learned: every feature to every memory neuron, 0.05–0.15 mV at first, up to 1 mV. STDP strengthens a symbol's features onto its assembly while the teacher drives it."),
              (INH, 3, "Inhibition (fixed)", "Memory → 12 interneurons (+1 mV) → every memory neuron (−15 mV). Memory neurons rest at −10 mV, so inhibition can push them below rest: one assembly wins."),
              (ENGON, 4, "Readout (fixed)", "Each readout neuron gets 1.5 mV from each of its symbol's 8 assembly neurons, and the readouts inhibit each other (−6 mV), so the most active assembly's readout wins."),
              (MOD, 5, "Learning off", "From the end of training the gate releases \"consolidate\"; the memory neurons' receptor scales STDP by max(0, 1 − c), freezing the learned weights.")]
@@ -205,7 +207,7 @@ def features():
         ax.set_title(f"{s}  ({len(FEATS[s])})", fontsize=10, color=INK)
     handles = [plt.Line2D([0], [0], color=ORI_COL[o], lw=3) for o in "hvrf"]
     fig.legend(handles, [ORI_NAME[o] for o in "hvrf"], loc="lower center", ncol=4, frameon=False, fontsize=9)
-    fig.suptitle("The line features each symbol switches on (grey: lit glyph cells; in brackets: how many)", fontsize=11, fontweight="bold", color=INK)
+    fig.suptitle("The line features each symbol switches on (thick: 3-cell lines, thin: 2-cell lines; grey: lit cells; in brackets: how many)", fontsize=11, fontweight="bold", color=INK)
     plt.tight_layout(rect=(0, 0.06, 1, 0.94), h_pad=2.0)
     save(fig, "features.png")
 

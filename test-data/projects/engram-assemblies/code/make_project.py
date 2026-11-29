@@ -37,15 +37,16 @@ GATE_PERIOD_MS = 50
 # Synapse weights and limits (mV). Each can be overridden from the environment for parameter sweeps, with NET_OUT
 # naming another file for the network (the input files and tables are then left alone).
 P = {
-    "RECEPTIVE_W": 0.8,      # pixel -> feature
-    "ASSOC_MAX": 2.0,        # feature -> memory, upper limit
+    "RECEPTIVE_W": 0.8,      # pixel -> feature (3-cell lines: 12 pixels)
+    "SHORT_W": 1.2,          # pixel -> short feature (2-cell lines: 8 pixels)
+    "ASSOC_MAX": 1.0,        # feature -> memory, upper limit
     "REC_MAX": 0.6,          # memory -> memory, upper limit
     "INH_W": 15.0,            # interneuron -> memory
     "MEM_REST": -10.0,         # memory neurons' resting (= reset and lowest) potential, mV
     "REPORT_W": 1.5,         # assembly -> readout
     "READOUT_THRESHOLD": 8,  # mV
     "READOUT_INH": 6.0,      # readout -> other readouts, inhibitory (0: none)
-    "ASSOC_POT": 0.1, "ASSOC_DEP": 0.06,
+    "ASSOC_POT": 0.04, "ASSOC_DEP": 0.024,
     "REC_POT": 0.05, "REC_DEP": 0.0375,
 }
 P.update({k: float(os.environ[k]) for k in P if k in os.environ})
@@ -117,10 +118,28 @@ for o, (rel, cols, rows) in ORIENT.items():
             FEATURES.append((f"feat-{o}", i, f"feat-{o}-{i}", [(cx + dx, cy + dy) for dx, dy in rel], (cx, cy)))
             i += 1
 
+# Short line detectors (on by default; SHORT=0 leaves them out): two adjacent cells (8 pixels) in the same four orientations. A stroke broken by a
+# missing cell still contains 2-cell pieces, so these keep reporting it. Anchored at the lower-left cell.
+SHORT = os.environ.get("SHORT", "1") == "1"
+SHORT_ORIENT = {
+    "h2": ([(0, 0), (1, 0)], range(0, 4), range(0, 7)),
+    "v2": ([(0, 0), (0, 1)], range(0, 5), range(0, 6)),
+    "r2": ([(0, 0), (1, 1)], range(0, 4), range(0, 6)),
+    "f2": ([(0, 1), (1, 0)], range(0, 4), range(0, 6)),
+}
+SHORT_FEATURES = []
+for o, (rel, cols, rows) in SHORT_ORIENT.items():
+    i = 0
+    for cy in rows:
+        for cx in cols:
+            SHORT_FEATURES.append((f"feat-{o}", i, f"feat-{o}-{i}", [(cx + dx, cy + dy) for dx, dy in rel], (cx, cy)))
+            i += 1
+ALL_FEATURES = FEATURES + (SHORT_FEATURES if SHORT else [])
 
-def feature_set(glyph_cells):
-    """Features whose three cells are all lit."""
-    return {f[2] for f in FEATURES if all(c in glyph_cells for c in f[3])}
+
+def feature_set(glyph_cells, features=None):
+    """Features whose cells are all lit (by default the 3-cell ones, which choose the symbols)."""
+    return {f[2] for f in (features or FEATURES) if all(c in glyph_cells for c in f[3])}
 
 
 # ---------------- choose the symbols: the least overlapping feature sets ----------------
@@ -144,6 +163,7 @@ def choose_symbols():
 
 
 SYMS = choose_symbols()
+FSA = {s: feature_set(GC[s], ALL_FEATURES) for s in SYMS}   # every feature a symbol switches on
 
 
 # ---------------- assembly codes ----------------
@@ -241,6 +261,9 @@ def network():
     w("synapse_types=[")
     w("    // Pixel -> feature: fixed. A feature sums its 12 pixels.")
     w(f"    (name=receptive, weight={P['RECEPTIVE_W']:g}),")
+    if SHORT:
+        w("    // Pixel -> short feature: fixed; a short detector has 8 pixels, so each counts for more.")
+        w(f"    (name=receptive_short, weight={P['SHORT_W']:g}),")
     w("    // Feature -> memory: weak at first; STDP strengthens the features of the symbol shown onto its assembly.")
     w(f"    (name=association, weight=uniform(0.05, 0.15), learning=stdp, limits=(min=0, max={P['ASSOC_MAX']:g})),")
     w("    // Memory -> memory: weak at first; STDP binds the neurons of each assembly together.")
@@ -259,6 +282,11 @@ def network():
     w("    (name=feat-v, type=feature, grid=(origin=[160, 160, 0], spacing=[20, 20, 20], shape=[5, 5, 1])),")
     w("    (name=feat-r, type=feature, grid=(origin=[260, 0, 0], spacing=[20, 20, 20], shape=[3, 5, 1])),")
     w("    (name=feat-f, type=feature, grid=(origin=[260, 120, 0], spacing=[20, 20, 20], shape=[3, 5, 1])),")
+    if SHORT:
+        w("    (name=feat-h2, type=feature, grid=(origin=[160, 280, 0], spacing=[20, 20, 20], shape=[4, 7, 1])),")
+        w("    (name=feat-v2, type=feature, grid=(origin=[260, 280, 0], spacing=[20, 20, 20], shape=[5, 6, 1])),")
+        w("    (name=feat-r2, type=feature, grid=(origin=[160, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
+        w("    (name=feat-f2, type=feature, grid=(origin=[260, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
     w(f"    (name=mem, type=memory, grid=(origin=[400, 0, 0], spacing=[15, 15, 15], shape=[8, 8, 1])),")
     w("    (name=inhibitory, type=interneuron, count=12, line=(from=[560, 0, 0], to=[560, 110, 0])),")
     w("],")
@@ -268,10 +296,12 @@ def network():
     w("    (name=gate, type=gate, position=[560, 160, 0]),")
     w("],")
     w("connections=[")
-    for pop, idx, name, cs, _ in FEATURES:
+    for pop, idx, name, cs, _ in ALL_FEATURES:
         px = sorted(p for c in cs for p in fine(c))
-        w(f"    (from=[{', '.join(f'pixel-{p}' for p in px)}], to={name}, type=receptive),")
-    w("    (from=[feat-h, feat-v, feat-r, feat-f], to=mem, type=association),")
+        kind = "receptive" if len(cs) == 3 else "receptive_short"
+        w(f"    (from=[{', '.join(f'pixel-{p}' for p in px)}], to={name}, type={kind}),")
+    pops = "feat-h, feat-v, feat-r, feat-f" + (", feat-h2, feat-v2, feat-r2, feat-f2" if SHORT else "")
+    w(f"    (from=[{pops}], to=mem, type=association),")
     w("    (from=mem, to=mem, type=recurrent),")
     w("    (from=mem, to=inhibitory, type=to_inhibition),")
     w("    (from=inhibitory, to=mem, type=inhibition),")
@@ -428,8 +458,8 @@ def main():
         "symbols": SYMS, "codes": CODES, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
         "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S,
         "glyph_cells": {s: sorted(GC[s]) for s in SYMS},
-        "features": {s: sorted(FS[s]) for s in SYMS},
-        "feature_cells": {f[2]: f[3] for f in FEATURES},
+        "features": {s: sorted(FSA[s]) for s in SYMS},
+        "feature_cells": {f[2]: f[3] for f in ALL_FEATURES},
     }
     json.dump(design, open(os.path.join(HERE if proj == PROJ else proj, "design.json"), "w"), indent=1)
     worst = max(similarity(a, b) for a, b in itertools.combinations(SYMS, 2))
@@ -440,7 +470,7 @@ def main():
           [sum(1 for n in range(POOL) if sum(n in c for c in CODES) == k) for k in (0, 1, 2)],
           sum(1 for n in range(POOL) if sum(n in c for c in CODES) >= 3))
     print(f"training: {TRAIN_MODE}, noise {TRAIN_NOISE_HZ:g} Hz; written to {proj}")
-    print(f"train to {TRAIN_END_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S} s; {len(FEATURES)} features")
+    print(f"train to {TRAIN_END_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S} s; {len(ALL_FEATURES)} features")
 
 
 if __name__ == "__main__":

@@ -2,13 +2,14 @@
 
 | File | What it does |
 | --- | --- |
-| `make_project.py` | **Generates the project:** `../network.boo`, the input files, the data tables in `../data/` and `design.json`. All the design choices and parameters are at its top. Edit it and run it again rather than editing the generated files. For parameter sweeps, environment variables override the weights (see `P` in the file) and `NET_OUT=path` writes only the network elsewhere. Training options: `TRAIN_MODE` (`whole`, or `alternate` for damaged examples in odd cycles), `TRAIN_NOISE_HZ`, `TRAIN_CYCLES`, `DURATION_S`; `PROJECT_OUT=dir` writes a whole variant project (network, input files, tables, `design.json`) there. |
+| `make_project.py` | **Generates the project:** `../network.boo`, the input files, the data tables in `../data/` and `design.json`. All the design choices and parameters are at its top. Edit it and run it again rather than editing the generated files. For parameter sweeps, environment variables override the weights (see `P` in the file) and `NET_OUT=path` writes only the network elsewhere. `SHORT=0` leaves out the short (2-cell) line detectors. Training options: `TRAIN_MODE` (`whole`, or `alternate` for damaged examples in odd cycles), `TRAIN_NOISE_HZ`, `TRAIN_CYCLES`, `DURATION_S`; `PROJECT_OUT=dir` writes a whole variant project (network, input files, tables, `design.json`) there. |
 | `design.json` | Written by `make_project.py`: the symbols, each one's assembly code, glyph cells and line features. The measurement and analysis read it. |
 | `measure.spec.ts` | The measurement: a Playwright spec driving the engine through the repo's TypeScript client. It builds the network, sends the input file's sources and data tables (as the app does), steps 600 ms (one presentation) at a time, and records the spikes of each readout neuron and each memory neuron (and, with `FEATURES=1`, each feature) per presentation, and the mean learned weights every 16 presentations. |
 | `run-measure.sh` | Runs that spec for one network and some input files (copies it into the app's test folder and removes it afterwards). For a variant written with `PROJECT_OUT`, pass `DESIGN=dir/design.json`. Also `EXTRA=prefix,…` records more neurons by name. |
 | `analysis.py` | Shared helpers: load results, score presentations (readout right; pool decoded right; share of the most active neurons inside the shown symbol's assembly). |
 | `diagrams.py` | Draws `../docs/img/*.png`: the network, the assemblies, the features, and the charts from `results/full.json`. Needs matplotlib. |
 | `results/full.json` | The measurements in the notes: 240 s, seeds 1–4, the four input files. |
+| `results/full-long-features-only.json` | The same, for the network before the short detectors were added (`SHORT=0`, feature cap 2, learning +0.1/−0.06). |
 
 ## Reproducing
 
