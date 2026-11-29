@@ -50,5 +50,5 @@ test("inputs pick neurons by prefix or by regular expression", async ({ page, ba
   await page.getByTestId("add-signal").click();
   await page.getByTestId("target-neurons").getByRole("radio", { name: "Regex" }).click();
   await page.getByLabel("Target neurons", { exact: true }).fill("^hidden-[34]");
-  await expect(page.getByTestId("preview")).toContainText("first 8 of 10 channels");
+  await expect(page.getByTestId("channel-count")).toHaveText("10 of 10");
 });

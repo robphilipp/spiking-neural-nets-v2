@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { OpenProjectDialog } from "../components/OpenProjectDialog";
 import { useConnection } from "../connection";
-import { DocTip } from "../components/DocTip";
+import { PointerDocTip } from "../components/DocTip";
 import { inFolderPath, pickFolder, pickInputFile, readProject, readProjectDoc } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
 import { saveProjectTo, useUnsaved } from "../saveProject";
@@ -352,11 +352,11 @@ function RecentProject({ dir, onOpen }: { dir: string; onOpen: () => void }) {
     };
   }, [dir]);
   return (
-    <DocTip doc={doc} testId="project-doc" side="bottom">
+    <PointerDocTip doc={doc} testId="project-doc">
       <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
         <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
         <div className="text-xs text-muted-foreground">{dir}</div>
       </button>
-    </DocTip>
+    </PointerDocTip>
   );
 }

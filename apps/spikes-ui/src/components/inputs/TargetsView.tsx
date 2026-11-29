@@ -15,30 +15,44 @@ const HINT_HEIGHT = 40;
 const NONE: number[] = [];
 
 /**
- * The built network in 3D with `targets` (neuron indices) in the highlight colour and the others muted. With
+ * The built network in 3D (the `lit` neurons lit up in the highlight colour, the rest muted) with `targets` (neuron indices) in the highlight colour and the others muted. With
  * `channels` (each channel's neurons: a source's position mapping), the targets are coloured by channel instead, with a
  * legend, so the mapping can be checked.
  */
-export function TargetsView({ network, targets, channels }: { network: Network; targets: number[] | null; channels?: number[][] | null }) {
+export function TargetsView({
+  network,
+  targets,
+  channels,
+  lit = NONE,
+}: {
+  network: Network;
+  targets: number[] | null;
+  channels?: number[][] | null;
+  /** Neurons to light up (the hovered channel's), over the colouring. */
+  lit?: number[];
+}) {
   const colors = useChartColors();
   const tooltips = useSettings((s) => s.tooltips);
   const [ref, width] = useWidth();
   const painted = useMemo(() => {
     const on = new Set(targets ?? []);
     const of = channels ? channelOfNeurons(channels, network.neurons.length) : null;
+    const lights = new Set(lit);
     return network.neurons.map((_, i) => {
+      // While a channel is hovered, only its neurons keep a colour: the rest are muted, so they stand out.
+      if (lights.size > 0) return lights.has(i) ? colors.litNeuron : colors.color;
       if (of && of[i]! >= 0) return channelColor(of[i]!, channels!.length);
       return on.has(i) ? colors.highlight : colors.color;
     });
-  }, [network, targets, channels, colors]);
+  }, [network, targets, channels, colors, lit]);
   return (
-    <div ref={ref} className="overflow-hidden rounded-md border" style={{ height: HEIGHT + (channels?.length ? LEGEND_HEIGHT : 0) }} data-testid="targets-view">
+    <div ref={ref} className="overflow-hidden rounded-md border" style={{ height: HEIGHT + (channels?.length ? LEGEND_HEIGHT : 0) }} data-testid="targets-view" data-lit={lit.join(",")}>
       <Network3D
         network={network}
         frames={NEVER}
         width={width}
         height={HEIGHT - HINT_HEIGHT}
-        selected={NONE}
+        selected={lit}
         onPick={() => {}}
         onRegion={() => {}}
         tooltips={tooltips}

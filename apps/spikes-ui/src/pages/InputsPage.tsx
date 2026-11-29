@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Heading, Notice, Panel, Stat } from "@/components/kit";
 import { Button } from "@/components/ui/button";
-import { ChannelPreview } from "../components/inputs/ChannelPreview";
+import { ChannelsPanel } from "../components/inputs/ChannelsPanel";
 import { FilesPanel } from "../components/inputs/FilesPanel";
 import { SourceEditor } from "../components/inputs/SourceEditor";
 import { SourceList } from "../components/inputs/SourceList";
@@ -20,7 +20,7 @@ import { addDataRef, removeDataRef } from "../inputEdit";
 import { loadData } from "../inputData";
 import { pickDataFile } from "../files";
 import { emptyInputFile, expandTrials, fileFormula, InputFileError, targetNeurons } from "../inputFile";
-import { layoutKind } from "../channelLayout";
+import { hasChannels, layoutKind } from "../channelLayout";
 import { sourceChannels } from "../sourceChannels";
 import { inTauri } from "../tauriClient";
 import { inputsChanged } from "../buildNetwork";
@@ -40,6 +40,8 @@ import {
 import { useRealtime } from "../realtime";
 import { addInputFileToProject, canAddToProject, renameInputFile, saveInputFile } from "../inputFileActions";
 import { useBehavior } from "../useBehavior";
+
+const NO_NEURONS: number[] = [];
 
 export function InputsPage() {
   const names = useProject((s) => s.project.inputs);
@@ -100,6 +102,16 @@ export function InputsPage() {
     const r = sourceChannels(source, network, loaded);
     return "result" in r && r.result?.ok ? r.result.channels : null;
   }, [network, source, loaded]);
+  // Every channel's neurons, whatever the layout (the channel grid names them; `mapped` only colours the non-default ones).
+  const allChannels = useMemo(() => {
+    if (!network || !source || !hasChannels(source)) return null;
+    const r = sourceChannels(source, network, loaded);
+    return "result" in r && r.result?.ok ? r.result.channels : null;
+  }, [network, source, loaded]);
+  // The channel the pointer is over in the channel grid, and the neurons it drives, lit in the 3D view.
+  const [hoveredChannel, setHoveredChannel] = useState<number | null>(null);
+  useEffect(() => setHoveredChannel(null), [source?.name]);
+  const lit = useMemo(() => (hoveredChannel !== null && allChannels ? (allChannels[hoveredChannel] ?? NO_NEURONS) : NO_NEURONS), [hoveredChannel, allChannels]);
   const targets = useMemo(() => {
     if (!network || !source) return null;
     try {
@@ -253,15 +265,29 @@ export function InputsPage() {
             <Panel>
               <Heading>Channels</Heading>
               {source?.kind === "signal" ? (
-                <ChannelPreview formula={source.formula} name={source.name} seed={seed} names={channelNames} windowMs={Math.min(source.duration ?? 1000, 1000)} />
+                <ChannelsPanel
+                  key={source.name}
+                  formula={source.formula}
+                  name={source.name}
+                  seed={seed}
+                  channels={allChannels}
+                  network={network}
+                  windowMs={Math.min(source.duration ?? 1000, 1000)}
+                  hovered={hoveredChannel}
+                  onHover={setHoveredChannel}
+                />
               ) : source?.kind === "file" && loaded.sets.has(source.data) ? (
-                <ChannelPreview
+                <ChannelsPanel
+                  key={source.name}
                   formula={fileFormula(source)}
                   name={source.name}
                   seed={seed}
-                  names={fileChannelNames(source.channels, loaded.sets.get(source.data)!.channels.length)}
+                  channels={allChannels}
+                  network={network}
                   windowMs={Math.min(source.duration ?? 10000, loaded.sets.get(source.data)!.durationMs || 1000, 10000)}
                   data={loaded.sets}
+                  hovered={hoveredChannel}
+                  onHover={setHoveredChannel}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">Select a signal or file source to see its channels over time.</p>
@@ -270,7 +296,7 @@ export function InputsPage() {
             <Panel>
               <Heading>Targets</Heading>
               {network ? (
-                <TargetsView network={network} targets={targets} channels={mapped} />
+                <TargetsView network={network} targets={targets} channels={mapped} lit={lit} />
               ) : (
                 <p className="text-sm text-muted-foreground" data-testid="targets-hint">
                   Build the network (on the Run page) to see the selected source's targets.

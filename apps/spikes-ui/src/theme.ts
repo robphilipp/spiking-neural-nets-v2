@@ -53,6 +53,8 @@ export interface ChartColors {
   backgroundColor: string;
   series: string;
   highlight: string;
+  /** A neuron lit up on purpose (the one a hovered channel drives), with the rest muted. */
+  litNeuron: string;
   tooltip: { fontColor: string; backgroundColor: string; borderColor: string };
 }
 
@@ -62,6 +64,7 @@ function chartColors(): ChartColors {
     backgroundColor: cssColor("--card"),
     series: cssColor("--series"),
     highlight: cssColor("--highlight"),
+    litNeuron: cssColor("--highlight"),
     tooltip: { fontColor: cssColor("--popover-foreground"), backgroundColor: cssColor("--popover"), borderColor: cssColor("--border") },
   };
 }
