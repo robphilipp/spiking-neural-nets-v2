@@ -61,7 +61,13 @@ def draw_lines(ax, x0, y0, s, feats, lw=2.2, z=5):
     """Each feature as a line through its glyph cells (cell (cx, cy) at x0 + cx*s, y0 + cy*s): 3-cell lines thick,
     2-cell lines thin and underneath."""
     for f in sorted(feats, key=lambda f: len(FCELLS[f])):
-        cs = FCELLS[f]; short = len(cs) == 2
+        cs = FCELLS[f]
+        if f.startswith("endp"):   # endpoint detector: a dot where the stroke stops, a stub back along it
+            (x, y), (nx, ny) = cs
+            ax.plot([x0 + x * s, x0 + (x + 0.45 * (nx - x)) * s], [y0 + y * s, y0 + (y + 0.45 * (ny - y)) * s], color=INK, lw=lw * 0.5, zorder=z + 2)
+            ax.plot([x0 + x * s], [y0 + y * s], "o", color=INK, ms=lw * 2.2, zorder=z + 3)
+            continue
+        short = len(cs) == 2
         ax.plot([x0 + cs[0][0] * s, x0 + cs[-1][0] * s], [y0 + cs[0][1] * s, y0 + cs[-1][1] * s], color=ORI_COL[ori(f)],
                 lw=lw * (0.4 if short else 1), alpha=0.75 if short else 1, solid_capstyle="round", zorder=z + (0 if short else 1))
 
@@ -85,18 +91,20 @@ def overview(sym="A"):
     # features: four 5 x 7 maps, one per orientation, the active lines drawn
     fx0, fy0 = 33, 16
     rbox(ax, fx0 - 2, fy0 - 3, 30, 56, FEAT, FEATLT, z=0)
-    ax.text(fx0 + 13, 76, "Line features", ha="center", fontsize=12, fontweight="bold", color=FEAT)
-    nl = sum(1 for c in FCELLS.values() if len(c) == 3)
-    ax.text(fx0 + 13, 73.4, f"{nl} long (3-cell, thick) and {len(FCELLS) - nl} short\n(2-cell, thin) line detectors, 4 orientations", ha="center", va="top", fontsize=8, color=INK)
+    ax.text(fx0 + 13, 80.5, "Features", ha="center", fontsize=12, fontweight="bold", color=FEAT)
+    nl = sum(1 for c in FCELLS.values() if len(c) == 3); ne = sum(1 for f in FCELLS if f.startswith("endp"))
+    ax.text(fx0 + 13, 78.4, f"{nl} long (thick) and {len(FCELLS) - nl - ne} short (thin) line\ndetectors in 4 orientations; {ne} endpoint\ndetectors (dots: where a stroke stops)", ha="center", va="top", fontsize=7.6, color=INK)
     fs = 1.7
     for k, o in enumerate("hvrf"):
         gx = fx0 + (k % 2) * 14; gy = fy0 + (1 - k // 2) * 26 + 1
         for cy in range(7):
             for cx in range(5):
                 ax.add_patch(plt.Rectangle((gx + cx * fs - 0.75, gy + cy * fs - 0.75), 1.5, 1.5, fc="#F7FBFB" if (cx, cy) not in GLYPH[sym] else "#BFC9C9", ec="none", zorder=3))
-        draw_lines(ax, gx, gy, fs, [f for f in FEATS[sym] if ori(f) == o], lw=2.4)
+        draw_lines(ax, gx, gy, fs, [f for f in FEATS[sym] if not f.startswith("endp") and ori(f) == o], lw=2.4)
+        if k == 0:
+            draw_lines(ax, gx, gy, fs, [f for f in FEATS[sym] if f.startswith("endp")], lw=2.4)
         ax.text(gx + 2 * fs, gy - 2.2, ORI_NAME[o], ha="center", va="top", fontsize=7.5, color=ORI_COL[o], fontweight="bold")
-    ax.text(fx0 + 13, fy0 - 4.2, f"\"{sym}\": {len(FEATS[sym])} lines detected", ha="center", va="top", fontsize=8.2, color=INK)
+    ax.text(fx0 + 13, fy0 - 4.2, f"\"{sym}\": {len(FEATS[sym])} features detected", ha="center", va="top", fontsize=8.2, color=INK)
     arrow(ax, (26.5, 45), (fx0 - 2.6, 45), PIXON, lw=2.4, ms=13)
     numbered(ax, 28.8, 49, 1, PIXON)
     # memory pool 8 x 8
@@ -147,7 +155,7 @@ def overview(sym="A"):
     numbered(ax, 131, 49, 4, ENGON)
     # explanations
     W = 31.6
-    items = [(PIXON, 1, "Pixels → features (fixed)", "A long detector reads the 12 pixels of a 3-cell line (0.8 mV each), a short one the 8 of a 2-cell line (1.2 mV); threshold 10 mV. Each fires only when most of its line is lit."),
+    items = [(PIXON, 1, "Pixels → features (fixed)", "Line detectors read a 3-cell (12 pixels, 0.8 mV) or 2-cell line (8, 1.2 mV); endpoint detectors a 2-cell line, inhibited (−2 mV) by any lit neighbour beyond its end."),
              (FEAT, 2, "Features → memory", "Learned: every feature to every memory neuron, 0.05–0.15 mV at first, up to 1 mV. STDP strengthens a symbol's features onto its assembly while the teacher drives it."),
              (INH, 3, "Inhibition (fixed)", "Memory → 12 interneurons (+1 mV) → every memory neuron (−15 mV), resting at −10 mV so inhibition can push below rest. Homeostasis damps neurons firing above 4 Hz."),
              (ENGON, 4, "Readout (fixed)", "Each readout neuron gets 1.5 mV from each of its symbol's 8 assembly neurons, and the readouts inhibit each other (−6 mV), so the most active assembly's readout wins."),
@@ -224,7 +232,7 @@ def features():
         ax.set_title(f"{s}  ({len(FEATS[s])})", fontsize=10, color=INK)
     handles = [plt.Line2D([0], [0], color=ORI_COL[o], lw=3) for o in "hvrf"]
     fig.legend(handles, [ORI_NAME[o] for o in "hvrf"], loc="lower center", ncol=4, frameon=False, fontsize=9)
-    fig.suptitle("The line features each symbol switches on (thick: 3-cell lines, thin: 2-cell lines; grey: lit cells; in brackets: how many)", fontsize=11, fontweight="bold", color=INK)
+    fig.suptitle("The features each symbol switches on (thick: 3-cell lines, thin: 2-cell lines, dots: stroke endpoints; in brackets: how many)", fontsize=11, fontweight="bold", color=INK)
     plt.tight_layout(rect=(0, 0.06, 1, 0.94), h_pad=2.0)
     save(fig, "features.png")
 

@@ -11,7 +11,7 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
 [Tuning history](#tuning-history) · [Training on damaged examples](#experiment-training-on-damaged-and-noisy-examples) ·
 [Short line detectors](#experiment-short-line-detectors) · [Homeostasis](#experiment-damping-homeostasis-on-the-memory-neurons) ·
 [Pool size and balanced codes](#experiment-pool-size-and-balanced-codes) · [Learned readout](#experiment-a-learned-readout) ·
-[More symbols](#experiment-more-symbols-in-bigger-pools) ·
+[More symbols](#experiment-more-symbols-in-bigger-pools) · [Endpoint detectors](#experiment-endpoint-detectors) ·
 [Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
 [Next steps](#next-steps) · [How it was measured](#how-it-was-measured)
 
@@ -20,16 +20,16 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
 - **Capacity:** 16 symbols (A E K M T U V X Z 0 1 2 3 4 5 7) are each stored as an assembly of 8 neurons from a pool
   of 64. Every neuron belongs to exactly 2 assemblies, and any two assemblies share at most 2 neurons (0.53 on
   average). As separate groups of 8, the same 64 neurons would hold 8 symbols.
-- **Features:** a 10 × 14 retina feeds 182 line detectors in four orientations (horizontal, vertical, and the two
-  diagonals): 76 long ones spanning 3 glyph cells and 106 short ones spanning 2. The memory learns from strokes, not
-  pixels.
-- **Whole symbols** (seeds 1–4): the readout names the right symbol 96% of the time, and the pool's most active
-  assembly is the right one 98% of the time. Untrained, nothing fires.
-- **Partial symbols** (every third glyph cell missing): 70% at the readout and 83% from the pool, and 87% and 94% with
-  5 Hz of random noise on the pixels (91% and 95% at 10 Hz). That's still weaker than the 6-engram network managed
-  (100%), because a missing cell breaks the lines through it. Three later steps raised it from 54% and 70%: short line
-  detectors (a broken stroke still has 2-cell pieces), damping homeostasis on the memory neurons, and assemblies drawn
-  so that no neuron is shared by more than 2 of them. The last two both cut cross-talk between similar symbols.
+- **Features:** a 10 × 14 retina feeds 394 feature detectors: line detectors in four orientations (horizontal,
+  vertical, and the two diagonals), 76 long ones spanning 3 glyph cells and 106 short ones spanning 2, and 212
+  endpoint detectors that fire where a stroke stops. The memory learns from strokes, not pixels.
+- **Whole symbols** (seeds 1–4): the readout names the right symbol 98% of the time, and the pool's most active
+  assembly is the right one 100% of the time. Untrained, nothing fires.
+- **Partial symbols** (every third glyph cell missing): 91% at the readout and 96% from the pool, and 94% and 98% with
+  5 Hz of random noise on the pixels. The first version managed 54% and 70%. Four steps raised it: short line
+  detectors (a broken stroke still has 2-cell pieces), damping homeostasis on the memory neurons, assemblies drawn so
+  that no neuron is shared by more than 2 of them, and, the largest, endpoint detectors (the ends of the surviving
+  strokes pin down the symbol).
 - **No decay:** learning is switched off at the end of training by the neuromodulator gate from
   `engrams-learning-off-neuromodulator`, and accuracy is flat to 240 s.
 - **Three changes were essential** in tuning: memory neurons resting at −10 mV, so inhibition can push them below
@@ -57,6 +57,7 @@ assemblies sparse and the overlaps small, and by inhibition that lets only one a
 | `pixel` | 140 | 10 × 14 grid; each glyph cell is a 2 × 2 block of pixels |
 | `feat-h`, `feat-v`, `feat-r`, `feat-f` | 21 + 25 + 15 + 15 = 76 | long (3-cell) line detectors, threshold 10 mV, decay 20 ms |
 | `feat-h2`, `feat-v2`, `feat-r2`, `feat-f2` | 28 + 30 + 24 + 24 = 106 | short (2-cell) line detectors, the same settings |
+| `endp` | 212 | endpoint detectors (a 2-cell stroke ending at a cell, in 8 directions), the same settings |
 | `mem` | 64 | 8 × 8 grid; threshold 10 mV, decay 20 ms, **resting potential −10 mV**, noise 0.3 mV, receptor for `consolidate`, damping-only homeostasis (target 4 Hz, strength 0.05, window 10 s, shift 0 to −1.5 mV) |
 | `inhibitory` | 12 | as in the engram projects |
 | `out-A` … `out-7` | 16 | readout, threshold 8 mV |
@@ -66,6 +67,8 @@ assemblies sparse and the overlaps small, and by inhibition that lets only one a
 | --- | --- | --- |
 | pixel → long feature (each detector's 12 pixels) | 0.8 mV | no |
 | pixel → short feature (each detector's 8 pixels) | 1.2 mV | no |
+| pixel → endpoint detector: its stroke's 8 pixels | 1.2 mV | no |
+| pixel → endpoint detector: the stop cell's other neighbours (up to 28 pixels) | −2 mV | no |
 | every feature → every memory neuron | 0.05–0.15 mV at first, up to 1 mV | **yes**: +0.04 / −0.024 within 20 ms |
 | every memory neuron → every other | 0–0.1 mV at first, up to 0.6 mV | **yes**: +0.05 / −0.0375 within 20 ms |
 | memory → inhibitory | 1.0 mV | no |
@@ -91,7 +94,7 @@ diagonal pieces at A's top corners, for example).
 
 ![The line features each of the 16 symbols switches on](img/features.png)
 
-- Symbols switch on 17–35 features (6–13 long ones). Symbols with fewer than 6 long features (J and Y) were left out,
+- Symbols switch on 19–37 features (6–13 long lines, 0–4 endpoints). Symbols with fewer than 6 long features (J and Y) were left out,
   because they couldn't drive an assembly reliably with long features alone.
 - The 16 symbols were chosen from 24 glyphs, greedily, to keep the overlap of their long features low. The worst
   pair still shares most of the smaller symbol's features (89%), and similar pairs (U and V, U and A) are where
@@ -126,7 +129,7 @@ assembly's members). The formula looks them up with
 `data("glyphs", symbol, c)`, where the symbol number is the table's "time" column.
 
 After training, a symbol's features drive its assembly most (own features onto an assembly: 0.96 mV on average, all
-other features 0.28 mV). The assembly's neurons excite each other, inhibition holds the others down, and the
+other features 0.19 mV). The assembly's neurons excite each other, inhibition holds the others down, and the
 assembly's readout neuron outcompetes the other readouts.
 
 ## Results
@@ -137,22 +140,20 @@ assembly's readout neuron outcompetes the other readouts.
 
 | Input | Whole: readout | Whole: pool | Partial: readout | Partial: pool | Lead (whole / partial) |
 | --- | --- | --- | --- | --- | --- |
-| no noise | 96% | 98% | 70% | 83% | 8.9 / 2.4 spikes |
-| 5 Hz noise per pixel | 95% | 95% | 87% | 94% | 9.0 / 3.6 |
-| 10 Hz noise per pixel | 93% | 94% | 91% | 95% | 8.4 / 4.4 |
+| no noise | 98% | 100% | 91% | 96% | 9.7 / 3.5 spikes |
+| 5 Hz noise per pixel | 95% | 98% | 94% | 98% | 9.9 / 4.4 |
+| 10 Hz noise per pixel | 93% | 94% | 94% | 97% | 9.2 / 4.9 |
 | untrained | 0% | 0% | 0% | 0% | – |
 
 - **Readout right:** the shown symbol's readout fired strictly more than every other readout (a tie counts as wrong).
   **Pool right:** of the 16 assemblies, the one with the most spikes in total is the shown symbol's. Chance is 1 in
   16 (6%).
-- **Accuracy doesn't decay.** It's flat from 96 s to 240 s without noise, and with noise it *rises* a little over the
-  run (78% → 85% at 10 Hz), as homeostasis keeps adjusting. Learning itself is off.
-- **The memory is sparse but not clean.** During whole-symbol recall the 8 most active neurons are 96% inside the
-  right assembly, but only 43% of all pool spikes are, out of about 230 per presentation. Neurons outside the
+- **Accuracy doesn't decay.** It's flat from 96 s to 240 s. Learning is off.
+- **The memory is sparse but not clean.** During whole-symbol recall the 8 most active neurons are 97% inside the
+  right assembly, but only 44% of all pool spikes are, out of about 240 per presentation. Neurons outside the
   assembly fire weakly, driven by features they share with other symbols.
-- **The readout is the weaker link.** The pool holds the right answer more often than the readout reports it,
-  especially for partial symbols (70% against 83%). With leads of 2–9 spikes per presentation, the readout's
-  competition only just settles it.
+- **The readout is the weaker link.** The pool holds the right answer a little more often than the readout reports
+  it (96% against 91% for partial symbols).
 
 By symbol (no noise):
 
@@ -160,8 +161,8 @@ By symbol (no noise):
 
 | Symbol | A | E | K | M | T | U | V | X | Z | 0 | 1 | 2 | 3 | 4 | 5 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Whole (of 8) | 8 | 8 | 8 | 8 | 8 | **3** | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
-| Partial (of 60) | 58 | 45 | 60 | 60 | 34 | **3** | **19** | 49 | 33 | 60 | 45 | 44 | 34 | 60 | 58 | **9** |
+| Whole (of 8) | 8 | 8 | 8 | 8 | 8 | **5** | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
+| Partial (of 60) | 60 | 52 | 60 | 60 | 59 | **39** | **39** | 59 | 44 | 60 | 54 | 60 | 52 | 60 | 60 | 53 |
 
 ## What the output looks like for each symbol
 
@@ -171,7 +172,7 @@ shown, its readout should fire most. In the raster (neurons starting with `out-`
 - **During training (0–76.8 s)** the teacher drives the right assembly, so only the right readout fires, with every
   other readout silent.
 - **During recall (from 76.8 s)** the features drive the memory, and the picture is less clean. The right readout fires
-  most (7–18 spikes per presentation, whole symbols), but symbols that share many features with others also switch
+  most (9–18 spikes per presentation, whole symbols), but symbols that share many features with others also switch
   on those readouts. Each readout is driven by its whole assembly, and an assembly gets some input from every feature
   it learned, so a shown symbol partly activates the assemblies of similar symbols. The readouts compete
   (−6 mV), which usually lets the right one win, but the losers still fire some spikes.
@@ -185,48 +186,43 @@ more). "Silent" is the share of partial presentations in which no readout fired 
 
 | Shown | Should fire | Its assembly | Whole: right | Whole: also firing | Partial: right | Partial: also firing | Partial: silent |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | `out-A` | mem-10, mem-12, mem-19, mem-20, mem-31, mem-50, mem-55, mem-56 | 16 | `out-M` 7, `out-E` 5, `out-3` 4, `out-0` 4 | 6 | `out-M` 2, `out-0` 2 | 0% |
-| E | `out-E` | mem-3, mem-6, mem-8, mem-14, mem-24, mem-35, mem-52, mem-53 | 15 | `out-A` 8, `out-Z` 6, `out-M` 5 | 4 | `out-A` 3, `out-Z` 2 | 0% |
-| K | `out-K` | mem-1, mem-4, mem-17, mem-21, mem-22, mem-29, mem-33, mem-40 | 12 | none | 3 | none | 0% |
-| M | `out-M` | mem-23, mem-27, mem-34, mem-45, mem-47, mem-54, mem-59, mem-60 | 15 | none | 7 | none | 0% |
-| T | `out-T` | mem-5, mem-9, mem-18, mem-25, mem-28, mem-42, mem-43, mem-48 | 10 | none | 1 | none | 30% |
-| U | `out-U` | mem-2, mem-7, mem-15, mem-26, mem-30, mem-32, mem-36, mem-41 | 11 | `out-0` 10, `out-M` 9, `out-3` 7, `out-A` 5 | 2 | `out-0` 2, `out-M` 2 | 3% |
-| V | `out-V` | mem-13, mem-16, mem-37, mem-39, mem-57, mem-61, mem-62, mem-63 | 10 | none | 1 | none | 13% |
-| X | `out-X` | mem-0, mem-11, mem-38, mem-44, mem-46, mem-49, mem-51, mem-58 | 9 | none | 2 | none | 7% |
-| Z | `out-Z` | mem-8, mem-25, mem-29, mem-46, mem-50, mem-54, mem-59, mem-63 | 12 | `out-0` 5 | 2 | none | 2% |
-| 0 | `out-0` | mem-27, mem-28, mem-30, mem-35, mem-39, mem-41, mem-44, mem-53 | 18 | `out-A` 7, `out-M` 6 | 11 | `out-A` 3, `out-M` 3 | 0% |
-| 1 | `out-1` | mem-1, mem-5, mem-15, mem-32, mem-37, mem-38, mem-40, mem-49 | 10 | none | 1 | none | 20% |
-| 2 | `out-2` | mem-7, mem-14, mem-16, mem-23, mem-43, mem-57, mem-58, mem-60 | 11 | none | 2 | none | 3% |
-| 3 | `out-3` | mem-2, mem-3, mem-9, mem-20, mem-31, mem-45, mem-47, mem-61 | 11 | none | 2 | none | 8% |
-| 4 | `out-4` | mem-4, mem-11, mem-22, mem-26, mem-36, mem-42, mem-52, mem-56 | 16 | none | 9 | none | 0% |
-| 5 | `out-5` | mem-0, mem-12, mem-13, mem-21, mem-24, mem-48, mem-51, mem-55 | 14 | none | 3 | none | 0% |
-| 7 | `out-7` | mem-6, mem-10, mem-17, mem-18, mem-19, mem-33, mem-34, mem-62 | 7 | none | 1 | none | 42% |
+| A | `out-A` | mem-10, mem-12, mem-19, mem-20, mem-31, mem-50, mem-55, mem-56 | 17 | `out-M` 8, `out-E` 4 | 7 | `out-M` 2, `out-0` 2, `out-3` 2, `out-E` 2 | 0% |
+| E | `out-E` | mem-3, mem-6, mem-8, mem-14, mem-24, mem-35, mem-52, mem-53 | 17 | `out-A` 8, `out-Z` 5 | 7 | `out-A` 4, `out-Z` 3, `out-M` 2, `out-3` 2 | 0% |
+| K | `out-K` | mem-1, mem-4, mem-17, mem-21, mem-22, mem-29, mem-33, mem-40 | 14 | none | 6 | none | 0% |
+| M | `out-M` | mem-23, mem-27, mem-34, mem-45, mem-47, mem-54, mem-59, mem-60 | 17 | none | 8 | none | 0% |
+| T | `out-T` | mem-5, mem-9, mem-18, mem-25, mem-28, mem-42, mem-43, mem-48 | 12 | none | 3 | none | 2% |
+| U | `out-U` | mem-2, mem-7, mem-15, mem-26, mem-30, mem-32, mem-36, mem-41 | 11 | `out-0` 10, `out-M` 8, `out-3` 6, `out-V` 4 | 4 | `out-V` 2, `out-0` 2, `out-3` 2, `out-M` 2 | 0% |
+| V | `out-V` | mem-13, mem-16, mem-37, mem-39, mem-57, mem-61, mem-62, mem-63 | 10 | `out-U` 4 | 2 | none | 2% |
+| X | `out-X` | mem-0, mem-11, mem-38, mem-44, mem-46, mem-49, mem-51, mem-58 | 11 | none | 4 | none | 0% |
+| Z | `out-Z` | mem-8, mem-25, mem-29, mem-46, mem-50, mem-54, mem-59, mem-63 | 12 | `out-E` 5 | 4 | `out-E` 3, `out-5` 2, `out-A` 2 | 0% |
+| 0 | `out-0` | mem-27, mem-28, mem-30, mem-35, mem-39, mem-41, mem-44, mem-53 | 18 | `out-M` 8, `out-A` 7, `out-Z` 4, `out-E` 4 | 11 | `out-A` 3, `out-M` 3 | 0% |
+| 1 | `out-1` | mem-1, mem-5, mem-15, mem-32, mem-37, mem-38, mem-40, mem-49 | 10 | none | 2 | none | 7% |
+| 2 | `out-2` | mem-7, mem-14, mem-16, mem-23, mem-43, mem-57, mem-58, mem-60 | 12 | none | 4 | none | 0% |
+| 3 | `out-3` | mem-2, mem-3, mem-9, mem-20, mem-31, mem-45, mem-47, mem-61 | 12 | none | 3 | none | 0% |
+| 4 | `out-4` | mem-4, mem-11, mem-22, mem-26, mem-36, mem-42, mem-52, mem-56 | 16 | none | 10 | none | 0% |
+| 5 | `out-5` | mem-0, mem-12, mem-13, mem-21, mem-24, mem-48, mem-51, mem-55 | 14 | none | 5 | `out-E` 2 | 0% |
+| 7 | `out-7` | mem-6, mem-10, mem-17, mem-18, mem-19, mem-33, mem-34, mem-62 | 9 | none | 3 | none | 0% |
 
 How to read it:
 
-- **Most symbols are clean.** K, M, T, V, X, 1, 2, 3, 4, 5 and 7 light up essentially only their own readout, whole or
-  partial. Before the assemblies were balanced, A, E, M, U, 0 and 5 all switched on each other's readouts strongly.
-- **Some cross-talk is left** for symbols with long vertical bars and closed shapes: showing A also gives `out-M` 7
-  and `out-E` 5 spikes, against `out-A` 16; showing 0 gives `out-A` 7. The right readout wins clearly.
-- **U is the exception.** `out-0` (10) and `out-M` (9) fire almost as much as `out-U` (11), so U is read wrongly most of
-  the time, and partial U nearly always.
-- **Partial symbols** give much weaker output (1–11 spikes). Thin ones (T, 1, 7) leave every readout silent in 20–42%
-  of their presentations: most of their long lines are broken, and what's left is too weak to ignite the assembly.
+- **Most symbols are clean.** K, M, T, X, 1, 2, 3, 4 and 7 light up only their own readout, whole or partial.
+- **Some cross-talk is left** for symbols with long vertical bars and closed shapes: showing A also gives `out-M` 8
+  spikes, against `out-A` 17; showing 0 gives `out-M` 8 and `out-A` 7, against `out-0` 18. The right readout wins
+  clearly.
+- **U is the exception.** `out-0` (10) and `out-M` (8) fire almost as much as `out-U` (11), so whole U is right 5
+  times in 8; partial U and V, 39 times in 60.
+- **Partial symbols** give weaker output (2–11 spikes), but almost never none: at most 7% of presentations (for 1)
+  leave every readout silent, against up to 42% before the endpoint detectors.
 
 ## What goes wrong
 
-- **Similar symbols still pull on each other.** The most frequent errors are U read as M (30 presentations), Z read
-  as E (20), E read as A (14) and V read as A (13). A has two long vertical bars and two horizontals, so it shares many features with U, E and
-  V, and its assembly ends up with strong input from all of them.
-- **Partial symbols lose most of their long features.** Removing every third cell breaks most 3-cell lines in a thin
-  symbol. 7, for example, keeps almost no complete line. Before the short detectors were added, the most common
-  partial failure was that no readout fired at all; the 2-cell pieces now mostly keep the assembly going, but its
-  drive is weak, and similar assemblies or a tie can take over. The 6-engram network read raw pixels, and two thirds
-  of a symbol's pixels were still two thirds of its input.
-- **Noise helps partial symbols.** Random spikes push detectors whose line is two-thirds complete over threshold.
-  That suggests the detectors are slightly too strict for occluded input. Making them more sensitive across the board
-  (pixel weight 0.9 or more) spoiled training instead; see below.
-- **Ties.** A few whole-symbol presentations fail on a tie between two readouts.
+- **U and V.** The most frequent errors are U tying with another readout (14 presentations), V read as U (11), and U
+  read as M (4). U shares its two long verticals with M, 0 and V, and its endpoints (the tops of the verticals) with V.
+- **Z and E.** Z is read as E 11 times: both have full-width top and bottom bars.
+- **Partial symbols** are still harder than whole ones (91% against 98%): removing every third cell breaks most long
+  lines in a thin symbol. The short line detectors and the endpoints of the surviving strokes now carry most of that
+  load. The 6-engram network read raw pixels, and two thirds of a symbol's pixels were still two thirds of its input.
+- **Ties.** A few presentations fail on a tie between two readouts.
 
 ## Tuning history
 
@@ -505,20 +501,65 @@ Seeds 1–4 (chance is 1 in 16, 24 and 30):
 - The results are in `code/results/full-24symbols.json` and `full-30symbols.json`, with the designs (symbols, codes,
   features) beside them.
 
+## Experiment: endpoint detectors
+
+The scaling experiment showed that the input, not the memory, limits recall, and that the hardest pairs are
+*subsets*: F is E without its bottom bar, L is E without two bars, O is 0 without the diagonal. Features that respond
+to something being present can't separate a subset from its superset; that needs features that respond to *absence*.
+In visual cortex, **end-stopped cells** do this: they respond to a line that stops, and are inhibited when it
+continues.
+
+An endpoint detector here (`ENDS=1` in `make_project.py`, now the default) has:
+
+- **excitation** from the last two cells of a stroke (the stop cell and its neighbour in one of 8 directions; 8
+  pixels at 1.2 mV, like a short line detector);
+- **inhibition** from every other neighbour of the stop cell (up to 7 cells, 28 pixels at −2 mV), so a continuation,
+  branch or corner there silences it.
+
+There are 212 (8 directions at every cell where the stroke fits). Symbols switch on 0–4 of them: E has three (the
+right ends of its bars), F the top and middle ones plus the free bottom end of its vertical, B, O and 0 none. On seed 1
+the expected detectors fired 11–12 times per presentation and the others almost never (0.3 per presentation).
+
+Seeds 1–4, with no other change:
+
+| Test | 16 symbols: lines only | 16 symbols: + endpoints | 30 symbols / 120 neurons: lines only | 30 symbols: + endpoints |
+| --- | --- | --- | --- | --- |
+| whole | 96% / 98% | **98% / 100%** | 75% / 87% | **83% / 90%** |
+| partial, no noise | 70% / 83% | **91% / 96%** | 42% / 64% | **62% / 81%** |
+| partial, 5 Hz noise | 87% / 94% | **94% / 98%** | 54% / 77% | **67% / 82%** |
+| partial, 10 Hz noise | 91% / 95% | **94% / 97%** | 54% / 71% | **63% / 76%** |
+
+(Readout / pool.)
+
+- **The largest single gain in the project.** Partial symbols go from 70% to 91% at the readout (90–92% on every
+  seed), and the weakest symbols recover most: partial T from 34 to 59 of 60, 7 from 9 to 53, U from 3 to 39, V from
+  19 to 39.
+- **Why it works for damaged symbols:** removing cells breaks long lines, but the ends of the surviving strokes often
+  stay, and each says exactly where a stroke stops. Before, damaged thin symbols often switched on too little to
+  ignite their assembly; now almost none leave every readout silent (at most 7%, against up to 42%).
+- **Noise no longer helps much** (91% → 94%), because the network no longer depends on noise to push broken lines over
+  threshold.
+- **With 30 symbols** it helps too (partial 42% → 62%). E and L now work as whole symbols (8 and 7 of 8, against 4 and
+  5), but F is still read as E (one distinguishing endpoint among about 40 features), and B and O, which have no free
+  ends, still fail. Separating those would need features for curves, closed loops or empty interiors, or a memory that
+  counts missing evidence against an assembly.
+- The earlier results are kept in `code/results/full-no-endpoints.json`, and the 30-symbol run in
+  `full-30symbols-endpoints.json` (with its design).
+
 ## Compared with the other engram projects
 
 | | `engrams` | `engrams-learning-off-neuromodulator` | this project |
 | --- | --- | --- | --- |
 | Symbols / memory neurons | 6 / 48 | 6 / 48 | **16 / 64** |
 | Memory | one group of 8 per symbol, fixed binding | the same | overlapping assemblies of 8, learned binding |
-| Input to memory | 35 pixels (5 × 7) | the same | 182 line features (long and short) from 140 pixels (10 × 14) |
+| Input to memory | 35 pixels (5 × 7) | the same | 394 line and endpoint features from 140 pixels (10 × 14) |
 | Learning after training | on (decays) | off (gate) | off (gate) |
-| Whole symbols | 100% at first, then decays | 100% throughout | 96% readout, 98% pool |
-| Partial symbols | 100% at first, then decays | 100% throughout | 70% readout, 83% pool |
-| Noise | decays sooner | fine to 20 Hz | helps partial symbols (91% at 10 Hz) |
+| Whole symbols | 100% at first, then decays | 100% throughout | 98% readout, 100% pool |
+| Partial symbols | 100% at first, then decays | 100% throughout | 91% readout, 96% pool |
+| Noise | decays sooner | fine to 20 Hz | fine to 10 Hz (94% partial) |
 
 This project holds almost three times as many symbols, with fewer memory neurons per symbol (4 against 8), in a way
-that is closer to biology. In exchange, accuracy is lower, especially for incomplete symbols.
+that is closer to biology. In exchange, accuracy is a little lower, mostly for incomplete symbols.
 
 ## Next steps
 
@@ -531,11 +572,12 @@ that is closer to biology. In exchange, accuracy is lower, especially for incomp
 4. **Tried: a learned readout** ([the experiment](#experiment-a-learned-readout)). With STDP alone it fails: one
    readout takes over, or the weights stay too weak. A readout that learns from its mistakes would need a punishing
    signal, for example three-factor learning with a negative learning rate and a "wrong answer" modulator.
-5. **Separate similar symbols.** U still loses to M and 0. Corner and end-of-line detectors would tell open shapes
-   from closed ones, and so would a symbol set chosen with a stricter limit on shared features.
+5. **Done: endpoint detectors** ([the experiment](#experiment-endpoint-detectors)): the largest gain (partial 70% →
+   91%). U and V remain the weakest pair.
 6. **Done: more symbols in bigger pools** ([the experiment](#experiment-more-symbols-in-bigger-pools)). 24 symbols in
-   96 neurons work nearly as well as 16 in 64; at 30 the glyphs become too alike for line features, so richer
-   features (line ends, corners, curves) are what's needed next, not more memory neurons.
+   96 neurons work nearly as well as 16 in 64; at 30 the glyphs become too alike for line features. Endpoints help
+   there too (partial 42% → 62%), but the subset pairs (F in E, O in 0) and symbols with no free ends (B, O) need
+   more: curve or closed-loop features, or a memory that counts missing evidence against an assembly.
 7. **Let assemblies form without a teacher.** Here the teacher picks each assembly. In the brain, competition decides
    which neurons respond to a new input. Without the teacher, the pool would have to pick its own winners through
    inhibition and learning, which is a harder but more biological experiment.
@@ -547,6 +589,6 @@ that is closer to biology. In exchange, accuracy is lower, especially for incomp
   presentation, and every 16 presentations the mean learned weights onto each assembly.
 - Seeds 1–4 for the results, seed 1 (and 2, for the last tuning row) for the tuning.
 - Charts and diagrams: `code/diagrams.py`. The data: `code/results/full.json` (and, for earlier versions of the
-  network, `full-random-codes.json`, `full-no-homeostasis.json` and `full-long-features-only.json`; for other pool
+  network, `full-no-endpoints.json`, `full-random-codes.json`, `full-no-homeostasis.json` and `full-long-features-only.json`; for other pool
   sizes, `full-pool96.json` and `full-pool128.json`). Everything in the network and input
   files is generated by `code/make_project.py`.

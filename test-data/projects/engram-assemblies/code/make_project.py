@@ -45,6 +45,7 @@ GATE_PERIOD_MS = 50
 P = {
     "RECEPTIVE_W": 0.8,      # pixel -> feature (3-cell lines: 12 pixels)
     "SHORT_W": 1.2,          # pixel -> short feature (2-cell lines: 8 pixels)
+    "END_INH": 2.0,          # pixel -> endpoint detector, inhibitory (ENDS=1)
     "ASSOC_MAX": 1.0,        # feature -> memory, upper limit
     "REC_MAX": 0.6,          # memory -> memory, upper limit
     "INH_W": 15.0,            # interneuron -> memory
@@ -163,7 +164,23 @@ for o, (rel, cols, rows) in SHORT_ORIENT.items():
         for cx in cols:
             SHORT_FEATURES.append((f"feat-{o}", i, f"feat-{o}-{i}", [(cx + dx, cy + dy) for dx, dy in rel], (cx, cy)))
             i += 1
-ALL_FEATURES = FEATURES + (SHORT_FEATURES if SHORT else [])
+# Endpoint detectors (on by default; ENDS=0 leaves them out), like end-stopped cells: each fires when a stroke arrives from one direction and stops
+# at a cell. Excitation from the stroke's last two cells (the stop cell and its neighbour in direction d); inhibition
+# from the stop cell's other neighbours, so a continuation, branch or corner there silences it. 8 directions.
+ENDS = os.environ.get("ENDS", "1") == "1"
+NEIGHBOURS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+on_grid = lambda c: 0 <= c[0] < 5 and 0 <= c[1] < 7
+END_FEATURES, END_INHIBITION = [], {}
+for d in NEIGHBOURS:
+    for cy in range(7):
+        for cx in range(5):
+            c, n = (cx, cy), (cx + d[0], cy + d[1])
+            if not on_grid(n):
+                continue
+            name = f"endp-{len(END_FEATURES)}"
+            END_FEATURES.append(("endp", len(END_FEATURES), name, [c, n], c))
+            END_INHIBITION[name] = [(cx + e[0], cy + e[1]) for e in NEIGHBOURS if e != d and on_grid((cx + e[0], cy + e[1]))]
+ALL_FEATURES = FEATURES + (SHORT_FEATURES if SHORT else []) + (END_FEATURES if ENDS else [])
 
 
 def feature_set(glyph_cells, features=None):
@@ -197,6 +214,8 @@ def choose_symbols():
 
 SYMS = choose_symbols()
 FSA = {s: feature_set(GC[s], ALL_FEATURES) for s in SYMS}   # every feature a symbol switches on
+for s in SYMS:   # an endpoint detector also needs the stop cell's other neighbours to be dark
+    FSA[s] = {f for f in FSA[s] if f not in END_INHIBITION or not any(c in GC[s] for c in END_INHIBITION[f])}
 
 
 # ---------------- assembly codes ----------------
@@ -335,6 +354,9 @@ def network():
     if SHORT:
         w("    // Pixel -> short feature: fixed; a short detector has 8 pixels, so each counts for more.")
         w(f"    (name=receptive_short, weight={P['SHORT_W']:g}),")
+    if ENDS:
+        w("    // Pixel -> endpoint detector, from the stop cell's other neighbours: any lit pixel there holds it back.")
+        w(f"    (name=end_stop, weight={P['END_INH']:g}, sign=inhibitory),")
     w("    // Feature -> memory: weak at first; STDP strengthens the features of the symbol shown onto its assembly.")
     w(f"    (name=association, weight=uniform(0.05, 0.15), learning=stdp, limits=(min=0, max={P['ASSOC_MAX']:g})),")
     w("    // Memory -> memory: weak at first; STDP binds the neurons of each assembly together.")
@@ -362,6 +384,8 @@ def network():
         w("    (name=feat-v2, type=feature, grid=(origin=[260, 280, 0], spacing=[20, 20, 20], shape=[5, 6, 1])),")
         w("    (name=feat-r2, type=feature, grid=(origin=[160, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
         w("    (name=feat-f2, type=feature, grid=(origin=[260, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
+    if ENDS:
+        w(f"    (name=endp, type=feature, count={len(END_FEATURES)}, line=(from=[160, 600, 0], to=[360, 600, 0])),")
     w(f"    (name=mem, type=memory, grid=(origin=[400, 0, 0], spacing=[15, 15, 15], shape=[8, {POOL // 8}, 1])),")
     w("    (name=inhibitory, type=interneuron, count=12, line=(from=[560, 0, 0], to=[560, 110, 0])),")
     w("],")
@@ -376,8 +400,11 @@ def network():
     for pop, idx, name, cs, _ in ALL_FEATURES:
         px = sorted(p for c in cs for p in fine(c))
         kind = "receptive" if len(cs) == 3 else "receptive_short"
+        if name in END_INHIBITION:
+            inh = sorted(p for c in END_INHIBITION[name] for p in fine(c))
+            w(f"    (from=[{', '.join(f'pixel-{p}' for p in inh)}], to={name}, type=end_stop),")
         w(f"    (from=[{', '.join(f'pixel-{p}' for p in px)}], to={name}, type={kind}),")
-    pops = "feat-h, feat-v, feat-r, feat-f" + (", feat-h2, feat-v2, feat-r2, feat-f2" if SHORT else "")
+    pops = "feat-h, feat-v, feat-r, feat-f" + (", feat-h2, feat-v2, feat-r2, feat-f2" if SHORT else "") + (", endp" if ENDS else "")
     w(f"    (from=[{pops}], to=mem, type=association),")
     w("    (from=mem, to=mem, type=recurrent),")
     w("    (from=mem, to=inhibitory, type=to_inhibition),")
