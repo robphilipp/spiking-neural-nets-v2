@@ -23,7 +23,7 @@ PROJ = os.path.dirname(HERE)
 
 # ---------------- parameters ----------------
 SEED = 7                 # for the assembly codes
-N_SYMBOLS = 16
+N_SYMBOLS = int(os.environ.get("N_SYMBOLS", 16))
 POOL = int(os.environ.get("POOL", 64))                 # memory neurons (a multiple of 8)
 K = int(os.environ.get("K", 8))                        # neurons per assembly
 MAX_OVERLAP = int(os.environ.get("MAX_OVERLAP", 2))    # most neurons any two assemblies share
@@ -37,7 +37,7 @@ RECALL_CYCLES = 2        # whole symbols after training; then partial symbols to
 # readout, and testing starts. Without it, each assembly's 8 neurons drive its readout through fixed synapses.
 READOUT_LEARN = os.environ.get("READOUT_LEARN", "0") == "1"
 READOUT_CYCLES = 2
-DURATION_S = float(os.environ.get("DURATION_S", 240 + (READOUT_CYCLES * SLOT_MS * N_SYMBOLS / 1000 if READOUT_LEARN else 0)))
+DURATION_S = None   # set below: the end of the partial-symbol test, 144 s after it starts (240 s for 16 symbols)
 GATE_PERIOD_MS = 50
 
 # Synapse weights and limits (mV). Each can be overridden from the environment for parameter sweeps, with NET_OUT
@@ -75,6 +75,7 @@ CYCLE_MS = SLOT_MS * N_SYMBOLS
 TRAIN_END_MS = TRAIN_CYCLES * CYCLE_MS
 TEST_FROM_MS = TRAIN_END_MS + (READOUT_CYCLES * CYCLE_MS if READOUT_LEARN else 0)   # when testing starts
 PARTIAL_FROM_MS = TEST_FROM_MS + RECALL_CYCLES * CYCLE_MS
+DURATION_S = float(os.environ.get("DURATION_S", PARTIAL_FROM_MS / 1000 + 144))
 
 # ---------------- glyphs (5 x 7, row 0 at the top) ----------------
 FONT = {
@@ -102,6 +103,21 @@ FONT = {
     "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
     "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
     "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
+}
+# More glyphs, used only when more symbols are asked for than FONT can give (N_SYMBOLS).
+EXTRA_FONT = {
+    "B": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+    "D": ["###..", "#..#.", "#...#", "#...#", "#...#", "#..#.", "###.."],
+    "G": [".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".###."],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+    "Q": [".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+    "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    "W": ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"],
+    "6": ["..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."],
+    "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+    "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
 }
 
 
@@ -156,8 +172,9 @@ def feature_set(glyph_cells, features=None):
 
 
 # ---------------- choose the symbols: the least overlapping feature sets ----------------
-GC = {s: cells(r) for s, r in FONT.items()}
-FS = {s: feature_set(GC[s]) for s in FONT}
+ALL_FONT = {**FONT, **EXTRA_FONT}
+GC = {s: cells(r) for s, r in ALL_FONT.items()}
+FS = {s: feature_set(GC[s]) for s in ALL_FONT}
 
 
 def similarity(a, b):
@@ -166,12 +183,15 @@ def similarity(a, b):
 
 def choose_symbols():
     # greedy: start from the pair with the least overlap, add the symbol whose worst overlap is smallest
-    cands = [s for s in FONT if len(FS[s]) >= MIN_FEATURES]
+    base = [s for s in FONT if len(FS[s]) >= MIN_FEATURES]
+    cands = base if N_SYMBOLS <= len(base) else [s for s in ALL_FONT if len(FS[s]) >= MIN_FEATURES]
+    if N_SYMBOLS > len(cands):
+        raise SystemExit(f"only {len(cands)} glyphs have {MIN_FEATURES}+ long features")
     chosen = list(min(itertools.combinations(cands, 2), key=lambda p: similarity(*p)))
     while len(chosen) < N_SYMBOLS:
         best = min((s for s in cands if s not in chosen), key=lambda s: (max(similarity(s, c) for c in chosen), s))
         chosen.append(best)
-    order = [s for s in FONT if s in chosen]   # font order: letters, then digits
+    order = sorted(chosen, key=lambda s: (s.isdigit(), s))   # letters, then digits
     return order
 
 

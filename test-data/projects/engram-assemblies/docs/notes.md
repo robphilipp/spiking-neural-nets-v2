@@ -11,6 +11,7 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
 [Tuning history](#tuning-history) · [Training on damaged examples](#experiment-training-on-damaged-and-noisy-examples) ·
 [Short line detectors](#experiment-short-line-detectors) · [Homeostasis](#experiment-damping-homeostasis-on-the-memory-neurons) ·
 [Pool size and balanced codes](#experiment-pool-size-and-balanced-codes) · [Learned readout](#experiment-a-learned-readout) ·
+[More symbols](#experiment-more-symbols-in-bigger-pools) ·
 [Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
 [Next steps](#next-steps) · [How it was measured](#how-it-was-measured)
 
@@ -468,6 +469,42 @@ Seed 1 (and 2 for the first row):
   modulator.
 - The fixed readout stays. The option remains in the generator so the experiment can be repeated.
 
+## Experiment: more symbols in bigger pools
+
+The point of overlapping assemblies is capacity, so the last test stores twice as many symbols as separate groups of 8
+could hold, at two larger sizes (`N_SYMBOLS` and `POOL` in `make_project.py`). Every neuron is still in exactly 2
+assemblies. The 5 × 7 font was extended with B D G I O Q R S W 6 8 9; only glyphs with at least 6 long line features
+are used, and there are 31 of those, so 30 is the most symbols possible. The run lengthens with the number of symbols
+(8 training cycles, 2 recall cycles, then 144 s of partial symbols).
+
+| Symbols / pool | Symbols | Separate groups of 8 would hold |
+| --- | --- | --- |
+| 16 / 64 (the project) | A E K M T U V X Z 0 1 2 3 4 5 7 | 8 |
+| 24 / 96 | A B D F G K L M Q T U V W X Z 0 1 2 3 4 5 6 7 9 | 12 |
+| 30 / 120 | the 24, plus E H I N O R | 15 |
+
+Seeds 1–4 (chance is 1 in 16, 24 and 30):
+
+| Test | 16 / 64: readout / pool | 24 / 96: readout / pool | 30 / 120: readout / pool |
+| --- | --- | --- | --- |
+| whole, no noise | 96% / 98% | 92% / 98% | 75% / 87% |
+| partial, no noise | 70% / 83% | 59% / 74% | 42% / 64% |
+| partial, 5 Hz noise | 87% / 94% | 75% / 85% | 54% / 77% |
+| partial, 10 Hz noise | 91% / 95% | 77% / 85% | 54% / 71% |
+
+- **24 symbols in 96 neurons work almost as well as 16 in 64** for whole symbols (the memory picks the right assembly
+  98% of the time). Partial symbols drop by about 10 points.
+- **30 symbols in 120 neurons break down,** and mostly not in the memory: the glyphs themselves become too alike for
+  line features. In the 30-symbol set, B's long lines are *all* contained in E's (11 of 11), and F's in B's (9 of 10,
+  also in the 24-symbol set). A, B and O are never recalled correctly as whole symbols; A, B, E, F, G, H, L, O, T, U,
+  V and 6 almost never as partial ones (at most 4 of 32). Symbols with distinctive strokes still work at 30: D, I, K,
+  M, R, V, W, X, Z and every digit are 8 of 8 whole.
+- **The bottleneck has moved from the memory to the input.** Overlapping assemblies hold 30 memories in 120 neurons
+  without trouble for symbols the features can tell apart. To store more *similar* symbols, the feature layer needs
+  more kinds of features (line ends, corners, curves), or a finer retina; more memory neurons won't help.
+- The results are in `code/results/full-24symbols.json` and `full-30symbols.json`, with the designs (symbols, codes,
+  features) beside them.
+
 ## Compared with the other engram projects
 
 | | `engrams` | `engrams-learning-off-neuromodulator` | this project |
@@ -496,7 +533,9 @@ that is closer to biology. In exchange, accuracy is lower, especially for incomp
    signal, for example three-factor learning with a negative learning rate and a "wrong answer" modulator.
 5. **Separate similar symbols.** U still loses to M and 0. Corner and end-of-line detectors would tell open shapes
    from closed ones, and so would a symbol set chosen with a stricter limit on shared features.
-6. **More symbols in a bigger pool,** which needs a larger font (more glyphs, or a bigger grid).
+6. **Done: more symbols in bigger pools** ([the experiment](#experiment-more-symbols-in-bigger-pools)). 24 symbols in
+   96 neurons work nearly as well as 16 in 64; at 30 the glyphs become too alike for line features, so richer
+   features (line ends, corners, curves) are what's needed next, not more memory neurons.
 7. **Let assemblies form without a teacher.** Here the teacher picks each assembly. In the brain, competition decides
    which neurons respond to a new input. Without the teacher, the pool would have to pick its own winners through
    inhibition and learning, which is a harder but more biological experiment.
