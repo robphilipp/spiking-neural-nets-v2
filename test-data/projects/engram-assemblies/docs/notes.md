@@ -10,7 +10,7 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
 [What the output looks like](#what-the-output-looks-like-for-each-symbol) · [What goes wrong](#what-goes-wrong) ·
 [Tuning history](#tuning-history) · [Training on damaged examples](#experiment-training-on-damaged-and-noisy-examples) ·
 [Short line detectors](#experiment-short-line-detectors) · [Homeostasis](#experiment-damping-homeostasis-on-the-memory-neurons) ·
-[Pool size and balanced codes](#experiment-pool-size-and-balanced-codes) ·
+[Pool size and balanced codes](#experiment-pool-size-and-balanced-codes) · [Learned readout](#experiment-a-learned-readout) ·
 [Compared with the other engram projects](#compared-with-the-other-engram-projects) ·
 [Next steps](#next-steps) · [How it was measured](#how-it-was-measured)
 
@@ -433,6 +433,41 @@ Seeds 1–4, all files (with homeostasis):
 - Results for the random codes, 96 and 128 are kept in `code/results/` (`full-random-codes.json`, `full-pool96.json`,
   `full-pool128.json`).
 
+## Experiment: a learned readout
+
+The readout trails the pool (70% against 83% for partial symbols), so the next idea was to let the readout *learn*
+which memory activity means which symbol, from the memory's real recall activity, cross-talk included. With
+`READOUT_LEARN=1`, `make_project.py`:
+
+- replaces the fixed assembly → readout synapses with learning synapses from every memory neuron to every readout
+  neuron (0–0.1 mV at first);
+- adds a readout-training phase after memory training (76.8–96 s): whole symbols, the memory frozen and recalling,
+  and a readout teacher driving the right readout neuron (100 Hz, 12 mV);
+- freezes the readout at 96 s with a second gate (`rgate`, modulator `consolidate_readout`, a receptor on the readout
+  neurons only), and tests from there (whole symbols to 115.2 s, partial to 259.2 s).
+
+Seed 1 (and 2 for the first row):
+
+| Readout learning (cap, potentiation / depression) | Readout right: whole / partial | Learned weights: own assembly / others |
+| --- | --- | --- |
+| fixed readout (kept) | 96% / 70% (seeds 1–4) | 1.5 / 0 mV (fixed) |
+| cap 2, +0.05 / −0.03 | 0% / 0% | 0.23–0.90 / 0.05–0.65 |
+| cap 1, +0.01 / −0.006 | 0% / 0% | 0.12 / 0.06 |
+| cap 0.5, +0.01 / −0.006 | 0% / 0% | 0.12 / 0.06 |
+| cap 1, +0.02 / −0.02 | 0% / 0% | 0.06 / 0.05 |
+
+- **With fast learning, one readout takes over.** `out-A` ended with 0.59 mV from neurons outside its assembly (against
+  0.90 from its own), and won for nearly every symbol. As soon as a readout fires for another symbol, STDP strengthens
+  its synapses from that symbol's neurons too, so it fires for it more: rich get richer.
+- **With slow learning, the weights stay far too weak** (about 0.1 mV against the fixed 1.5) and no readout fires.
+- The memory itself was unaffected (the right assembly is still the most active one for 94% of whole symbols).
+- **Why it can't work here:** this STDP only strengthens synapses between neurons that fire together. A readout that
+  discounts shared neurons needs something that *weakens* synapses from neurons active for other symbols, such as
+  weight normalisation, anti-Hebbian depression, or a learning signal that also punishes mistakes. The engine has none
+  of these, except a negative `learning_rate` in three-factor learning, which could be tried with a "wrong answer"
+  modulator.
+- The fixed readout stays. The option remains in the generator so the experiment can be repeated.
+
 ## Compared with the other engram projects
 
 | | `engrams` | `engrams-learning-off-neuromodulator` | this project |
@@ -456,8 +491,9 @@ that is closer to biology. In exchange, accuracy is lower, especially for incomp
 2. **Done: damping homeostasis on the memory neurons** ([the experiment](#experiment-damping-homeostasis-on-the-memory-neurons)).
 3. **Done: pool size and balanced codes** ([the experiment](#experiment-pool-size-and-balanced-codes)). Balanced
    assemblies in 64 neurons are kept; a bigger pool only makes sense with more symbols.
-4. **Strengthen the readout.** It still trails the pool (70% against 83% for partial symbols). Learned readout
-   weights, so that neurons shared with other assemblies count less, could close more of that gap.
+4. **Tried: a learned readout** ([the experiment](#experiment-a-learned-readout)). With STDP alone it fails: one
+   readout takes over, or the weights stay too weak. A readout that learns from its mistakes would need a punishing
+   signal, for example three-factor learning with a negative learning rate and a "wrong answer" modulator.
 5. **Separate similar symbols.** U still loses to M and 0. Corner and end-of-line detectors would tell open shapes
    from closed ones, and so would a symbol set chosen with a stricter limit on shared features.
 6. **More symbols in a bigger pool,** which needs a larger font (more glyphs, or a bigger grid).

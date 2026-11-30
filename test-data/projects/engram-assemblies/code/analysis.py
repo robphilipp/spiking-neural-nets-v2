@@ -11,6 +11,7 @@ DESIGN = json.load(open(os.path.join(HERE, "design.json")))
 SYMS = DESIGN["symbols"]; N = len(SYMS); CODES = DESIGN["codes"]
 SLOT_S = DESIGN["slot_ms"] / 1000
 TRAIN_END = DESIGN["train_end_ms"] // DESIGN["slot_ms"]          # first slot after training
+TEST_FROM = DESIGN.get("test_from_ms", DESIGN["train_end_ms"]) // DESIGN["slot_ms"]   # first test slot (after readout training, if any)
 PARTIAL_FROM = DESIGN["partial_from_ms"] // DESIGN["slot_ms"]
 
 

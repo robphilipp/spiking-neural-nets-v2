@@ -31,7 +31,13 @@ MIN_FEATURES = 6         # symbols with fewer line features are left out (too li
 SLOT_MS, ON_MS = 600, 400
 TRAIN_CYCLES = int(os.environ.get("TRAIN_CYCLES", 8))   # presentations of each symbol with the teacher
 RECALL_CYCLES = 2        # whole symbols after training; then partial symbols to the end
-DURATION_S = int(os.environ.get("DURATION_S", 240))
+# Learned readout (READOUT_LEARN=1): after the memory is trained and frozen, READOUT_CYCLES more cycles of whole
+# symbols train every memory -> readout synapse by STDP, from the memory's real recall activity, while a readout
+# teacher drives the right readout neuron. A second gate ("rgate", modulator "consolidate_readout") then freezes the
+# readout, and testing starts. Without it, each assembly's 8 neurons drive its readout through fixed synapses.
+READOUT_LEARN = os.environ.get("READOUT_LEARN", "0") == "1"
+READOUT_CYCLES = 2
+DURATION_S = float(os.environ.get("DURATION_S", 240 + (READOUT_CYCLES * SLOT_MS * N_SYMBOLS / 1000 if READOUT_LEARN else 0)))
 GATE_PERIOD_MS = 50
 
 # Synapse weights and limits (mV). Each can be overridden from the environment for parameter sweeps, with NET_OUT
@@ -49,6 +55,8 @@ P = {
     "HOMEO_WINDOW": 10.0,    # s, the window of its rate estimate         # memory neurons' resting (= reset and lowest) potential, mV
     "REPORT_W": 1.5,         # assembly -> readout
     "READOUT_THRESHOLD": 8,  # mV
+    "REPORT_MAX": 2.0,       # learned readout (READOUT_LEARN=1): memory -> readout upper limit
+    "READOUT_POT": 0.05, "READOUT_DEP": 0.03,
     "READOUT_INH": 6.0,      # readout -> other readouts, inhibitory (0: none)
     "ASSOC_POT": 0.04, "ASSOC_DEP": 0.024,
     "REC_POT": 0.05, "REC_DEP": 0.0375,
@@ -65,7 +73,8 @@ TRAIN_SEED = 11
 
 CYCLE_MS = SLOT_MS * N_SYMBOLS
 TRAIN_END_MS = TRAIN_CYCLES * CYCLE_MS
-PARTIAL_FROM_MS = TRAIN_END_MS + RECALL_CYCLES * CYCLE_MS
+TEST_FROM_MS = TRAIN_END_MS + (READOUT_CYCLES * CYCLE_MS if READOUT_LEARN else 0)   # when testing starts
+PARTIAL_FROM_MS = TEST_FROM_MS + RECALL_CYCLES * CYCLE_MS
 
 # ---------------- glyphs (5 x 7, row 0 at the top) ----------------
 FONT = {
@@ -272,7 +281,10 @@ def network():
     w("// neuron releases \"consolidate\", which switches STDP off. The readout neurons (one per symbol) report which")
     w("// assembly is active.")
     w("(")
-    w("modulators=[(name=consolidate, clearance_time=500 ms, latency=1 ms)],")
+    if READOUT_LEARN:
+        w("modulators=[(name=consolidate, clearance_time=500 ms, latency=1 ms), (name=consolidate_readout, clearance_time=500 ms, latency=1 ms)],")
+    else:
+        w("modulators=[(name=consolidate, clearance_time=500 ms, latency=1 ms)],")
     w("neuron_types=[")
     w("    (name=pixel, threshold=5 mV, membrane_noise=0 mV, refractory_period=5 ms, conduction_speed=1 m/s),")
     w("    // A line detector: most of its 12 pixels must be firing for it to reach threshold.")
@@ -286,7 +298,14 @@ def network():
     w("        receptors=[(modulator=consolidate, plasticity_gain=-1)]),")
     w("    (name=interneuron, inhibitory=true, threshold=4 mV, decay_time=10 ms, refractory_period=2 ms, membrane_noise=0 mV,")
     w("        conduction_speed=1 m/s),")
-    w(f"    (name=readout, threshold={P['READOUT_THRESHOLD']:g} mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0 mV, conduction_speed=1 m/s),")
+    if READOUT_LEARN:
+        w(f"    (name=readout, threshold={P['READOUT_THRESHOLD']:g} mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0 mV, conduction_speed=1 m/s,")
+        w("        // Its incoming STDP stops once the readout gate fires (after the readout has been trained).")
+        w("        receptors=[(modulator=consolidate_readout, plasticity_gain=-1)]),")
+        w("    (name=rgate, threshold=5 mV, membrane_noise=0 mV, refractory_period=5 ms, conduction_speed=1 m/s,")
+        w("        releases=(modulator=consolidate_readout, amount=1)),")
+    else:
+        w(f"    (name=readout, threshold={P['READOUT_THRESHOLD']:g} mV, decay_time=20 ms, refractory_period=4 ms, membrane_noise=0 mV, conduction_speed=1 m/s),")
     w("    (name=gate, threshold=5 mV, membrane_noise=0 mV, refractory_period=5 ms, conduction_speed=1 m/s,")
     w("        releases=(modulator=consolidate, amount=1)),")
     w("],")
@@ -303,7 +322,11 @@ def network():
     w("    (name=to_inhibition, weight=1.0),")
     w(f"    (name=inhibition, weight={P['INH_W']:g}, sign=inhibitory),")
     w("    // Assembly -> its readout neuron: fixed.")
-    w(f"    (name=report, weight={P['REPORT_W']:g}),")
+    if READOUT_LEARN:
+        w("    // Memory -> readout, learned from recall activity while the readout teacher drives the right readout.")
+        w(f"    (name=report, weight=uniform(0, 0.1), learning=stdp_readout, limits=(min=0, max={P['REPORT_MAX']:g})),")
+    else:
+        w(f"    (name=report, weight={P['REPORT_W']:g}),")
     if P["READOUT_INH"]:
         w("    // Readouts compete: each inhibits the others, so the most active assembly's readout wins.")
         w(f"    (name=readout_competition, weight={P['READOUT_INH']:g}, sign=inhibitory),")
@@ -326,6 +349,8 @@ def network():
     for i, s in enumerate(SYMS):
         w(f"    (name=out-{s}, type=readout, position=[640, {i * 10}, 0]),")
     w("    (name=gate, type=gate, position=[560, 160, 0]),")
+    if READOUT_LEARN:
+        w("    (name=rgate, type=rgate, position=[640, 180, 0]),")
     w("],")
     w("connections=[")
     for pop, idx, name, cs, _ in ALL_FEATURES:
@@ -337,8 +362,11 @@ def network():
     w("    (from=mem, to=mem, type=recurrent),")
     w("    (from=mem, to=inhibitory, type=to_inhibition),")
     w("    (from=inhibitory, to=mem, type=inhibition),")
-    for s, code in zip(SYMS, CODES):
-        w(f"    (from=[{', '.join(f'mem-{n}' for n in code)}], to=out-{s}, type=report),")
+    if READOUT_LEARN:
+        w(f"    (from=mem, to=[{', '.join(f'out-{s}' for s in SYMS)}], type=report),")
+    else:
+        for s, code in zip(SYMS, CODES):
+            w(f"    (from=[{', '.join(f'mem-{n}' for n in code)}], to=out-{s}, type=report),")
     if P["READOUT_INH"]:
         outs = ", ".join(f"out-{s}" for s in SYMS)
         w(f"    (from=[{outs}], to=[{outs}], type=readout_competition),")
@@ -346,6 +374,8 @@ def network():
     w("learning_rules=[")
     w(f"    (name=stdp, rule=stdp_hard, potentiation={P['ASSOC_POT']:g}, potentiation_time=20 ms, depression={P['ASSOC_DEP']:g}, depression_time=20 ms),")
     w(f"    (name=stdp_recurrent, rule=stdp_hard, potentiation={P['REC_POT']:g}, potentiation_time=20 ms, depression={P['REC_DEP']:g}, depression_time=20 ms),")
+    if READOUT_LEARN:
+        w(f"    (name=stdp_readout, rule=stdp_hard, potentiation={P['READOUT_POT']:g}, potentiation_time=20 ms, depression={P['READOUT_DEP']:g}, depression_time=20 ms),")
     w("],")
     w(")")
     return "\n".join(L) + "\n"
@@ -361,7 +391,7 @@ def symbols_source():
 name = "symbols"
 kind = "signal"
 neurons = {{ prefix = "pixel-" }}
-duration = "{DURATION_S} s"
+duration = "{DURATION_S:g} s"
 formula = "pulse(t, {SLOT_MS}, {ON_MS}) * (t < {TRAIN_END_MS} ? data(\\"train\\", floor(t / {SLOT_MS}), c) : (t < {PARTIAL_FROM_MS} ? data(\\"glyphs\\", floor(t / {SLOT_MS}) % {n}, c) : data(\\"partial\\", floor(t / {SLOT_MS}) % {n}, c)))"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
@@ -389,6 +419,35 @@ duration = "{DURATION_S - TRAIN_END_MS / 1000:g} s"
 period = "{GATE_PERIOD_MS} ms"
 mv = 10
 '''
+
+def readout_sources():
+    if not READOUT_LEARN:
+        return ""
+    t0, t1 = TRAIN_END_MS / 1000, TEST_FROM_MS / 1000
+    return f'''
+# Readout training ({t0:g}–{t1:g} s): the memory is frozen and recalls each whole symbol; this teacher drives the right
+# readout neuron, so the memory -> readout synapses learn which recall activity means which symbol.
+[[source]]
+name = "readout-teacher"
+kind = "signal"
+neurons = {{ prefix = "out-" }}
+start = "{t0:g} s"
+duration = "{t1 - t0:g} s"
+formula = "pulse(t, {SLOT_MS}, {ON_MS}) * (floor(t / {SLOT_MS}) % {N_SYMBOLS} == c)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 12 }}
+
+# From {t1:g} s the readout gate releases "consolidate_readout", which freezes the readout.
+[[source]]
+name = "readout-gate"
+kind = "periodic"
+neurons = {{ prefix = "rgate" }}
+start = "{t1:g} s"
+duration = "{DURATION_S - t1:g} s"
+period = "{GATE_PERIOD_MS} ms"
+mv = 10
+'''
+
 
 DATA = '''[[data]]
 name = "train"
@@ -447,7 +506,7 @@ def doc(title, extra):
 # | --- | --- |
 # | 0–{t1:g} s | **Training:** the {N_SYMBOLS} symbols ({SYM_LIST}) in turn, 400 ms on, 200 ms off, {TRAIN_CYCLES} cycles, with a teacher driving the shown symbol's assembly; {TRAIN_TEXT[TRAIN_MODE]}{f", with {TRAIN_NOISE_HZ:g} Hz of pixel noise" if TRAIN_NOISE_HZ else ""} |
 # | {t1:g}–{t2:g} s | **Recall:** the symbols alone; learning off (the gate fires from {t1:g} s) |
-# | {t2:g}–{DURATION_S} s | **Pattern completion:** every third lit glyph cell left out |
+# | {t2:g}–{DURATION_S:g} s | **Pattern completion:** every third lit glyph cell left out |
 #
 # {extra}Show neurons starting with `out-` (the readout) and `mem-` (the memory pool) in the raster. See `docs/notes.md`.
 # @doc[end]
@@ -458,12 +517,12 @@ def doc(title, extra):
 def inputs():
     files = {}
     files["learn-and-recall.inputs.toml"] = (doc("Learn and recall", "") + f'description = "Train {N_SYMBOLS} symbols into overlapping assemblies, then recall them whole and with a third of their cells missing."\n\n'
-                                             + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + training_noise())
+                                             + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + readout_sources() + training_noise())
     for hz, name in [(5, "noisy"), (10, "very-noisy")]:
         files[f"learn-and-recall-{name}.inputs.toml"] = (
             doc(f"Learn and recall, {hz} Hz noise", f"The same, plus random spikes on every pixel at {hz} Hz from the end of training (Poisson, 10 mV). ")
             + f'description = "Like learn-and-recall, with {hz} Hz of random noise on every pixel from the end of training."\n\n'
-            + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + training_noise() + "\n" + noise_source(hz))
+            + DATA + "\n" + symbols_source() + "\n" + TEACHER + "\n" + GATE + readout_sources() + training_noise() + "\n" + noise_source(hz))
     files["untrained.inputs.toml"] = (doc("Untrained", "The symbols with no teacher, so nothing is learned. ")
                                       + 'description = "For comparison: the symbols with no teacher."\n\n' + DATA + "\n" + symbols_source() + "\n" + GATE + training_noise())
     return files
@@ -488,7 +547,7 @@ def main():
         open(os.path.join(proj, name), "w").write(text)
     design = {
         "symbols": SYMS, "codes": CODES, "codes_random": CODES_RANDOM, "balanced": BALANCED, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
-        "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S,
+        "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S, "test_from_ms": TEST_FROM_MS, "readout_learn": READOUT_LEARN,
         "glyph_cells": {s: sorted(GC[s]) for s in SYMS},
         "features": {s: sorted(FSA[s]) for s in SYMS},
         "feature_cells": {f[2]: f[3] for f in ALL_FEATURES},
@@ -502,7 +561,7 @@ def main():
           [sum(1 for n in range(POOL) if sum(n in c for c in CODES) == k) for k in (0, 1, 2)],
           sum(1 for n in range(POOL) if sum(n in c for c in CODES) >= 3))
     print(f"training: {TRAIN_MODE}, noise {TRAIN_NOISE_HZ:g} Hz; written to {proj}")
-    print(f"train to {TRAIN_END_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S} s; {len(ALL_FEATURES)} features")
+    print(f"train to {TRAIN_END_MS / 1000:g} s, test from {TEST_FROM_MS / 1000:g} s, partial from {PARTIAL_FROM_MS / 1000:g} s, run {DURATION_S:g} s; {len(ALL_FEATURES)} features")
 
 
 if __name__ == "__main__":

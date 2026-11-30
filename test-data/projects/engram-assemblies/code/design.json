@@ -348,7 +348,9 @@
  "on_ms": 400,
  "train_end_ms": 76800,
  "partial_from_ms": 96000,
- "duration_s": 240,
+ "duration_s": 240.0,
+ "test_from_ms": 76800,
+ "readout_learn": false,
  "glyph_cells": {
   "A": [
    [

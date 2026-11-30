@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Wedge
 
-from analysis import HERE, DESIGN, SYMS, CODES, N, SLOT_S, TRAIN_END, PARTIAL_FROM, load, stat, readout_right
+from analysis import HERE, DESIGN, SYMS, CODES, N, SLOT_S, TRAIN_END, TEST_FROM, PARTIAL_FROM, load, stat, readout_right
 
 IMG = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "docs", "img")
 PIX = "#4C78A8"; PIXON = "#F58518"; ENGON = "#2E8B3D"; ENGLT = "#9FC99B"; INH = "#E45756"; TEACH = "#B279A2"
@@ -235,7 +235,7 @@ FILES = [("no noise", "learn-and-recall.inputs.toml"), ("5 Hz noise", "learn-and
 
 
 def bins_of(n):
-    return [(TRAIN_END, PARTIAL_FROM)] + [(a, min(a + 2 * N, n)) for a in range(PARTIAL_FROM, n, 2 * N)]
+    return [(TEST_FROM, PARTIAL_FROM)] + [(a, min(a + 2 * N, n)) for a in range(PARTIAL_FROM, n, 2 * N)]
 
 
 def recall_chart(results):
@@ -247,8 +247,8 @@ def recall_chart(results):
         axs[1].plot(xs, [stat(rs, a, b)[3] for a, b in B], color=c, marker="o", ms=4, lw=2, label=lab)
     for ax, t in zip(axs, ["Readout right (the shown symbol's readout fires most)", "Pool decoded right (the most active assembly is the shown one)"]):
         ax.set_title(t, fontsize=10, fontweight="bold", color=INK); ax.set_ylim(0, 105); ax.grid(axis="y", color="#e6e6e6"); ax.set_axisbelow(True)
-        ax.axvspan(TRAIN_END * SLOT_S, PARTIAL_FROM * SLOT_S, color="#f1f1f1", lw=0)
-        ax.text(TRAIN_END * SLOT_S + 1, 4, "whole\nsymbols", fontsize=7.5, color="#666666"); ax.text(PARTIAL_FROM * SLOT_S + 2, 4, "a third of each symbol's cells missing", fontsize=7.5, color="#666666")
+        ax.axvspan(TEST_FROM * SLOT_S, PARTIAL_FROM * SLOT_S, color="#f1f1f1", lw=0)
+        ax.text(TEST_FROM * SLOT_S + 1, 4, "whole\nsymbols", fontsize=7.5, color="#666666"); ax.text(PARTIAL_FROM * SLOT_S + 2, 4, "a third of each symbol's cells missing", fontsize=7.5, color="#666666")
         ax.axhline(100 / N, color="#999", lw=0.8, ls=":"); ax.set_xlabel("simulated time (s)")
         ax.spines[["top", "right"]].set_visible(False)
     axs[0].set_ylabel("presentations (%)"); axs[0].legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), fontsize=8, frameon=False)
@@ -262,7 +262,7 @@ def symbol_chart(results):
     def acc(e, a, b):
         sl = [(r, s) for r in rs for s in range(a, b) if s % N == e]
         return 100 * sum(readout_right(r["out"][s], e)[0] for r, s in sl) / len(sl)
-    whole = [acc(e, TRAIN_END, PARTIAL_FROM) for e in range(N)]; part = [acc(e, PARTIAL_FROM, n) for e in range(N)]
+    whole = [acc(e, TEST_FROM, PARTIAL_FROM) for e in range(N)]; part = [acc(e, PARTIAL_FROM, n) for e in range(N)]
     fig, ax = plt.subplots(figsize=(11, 3.8))
     x = np.arange(N)
     ax.bar(x - 0.2, whole, 0.38, color="#257de0", label="whole symbols")
@@ -281,7 +281,7 @@ def readout_map(results):
     cmap = LinearSegmentedColormap.from_list("blues", ["#ffffff", "#cce3fd", "#84b9f3", "#2370cd", "#0e3d7e"])
     rs = results["learn-and-recall.inputs.toml"]; n = len(rs[0]["out"])
     fig, axs = plt.subplots(1, 2, figsize=(13, 6.4))
-    for ax, (title, a, b) in zip(axs, [("Whole symbols (77–96 s)", TRAIN_END, PARTIAL_FROM), ("A third of the cells missing (96–240 s)", PARTIAL_FROM, n)]):
+    for ax, (title, a, b) in zip(axs, [(f"Whole symbols ({TEST_FROM * SLOT_S:.0f}–{PARTIAL_FROM * SLOT_S:.0f} s)", TEST_FROM, PARTIAL_FROM), (f"A third of the cells missing ({PARTIAL_FROM * SLOT_S:.0f}–{n * SLOT_S:.0f} s)", PARTIAL_FROM, n)]):
         M = np.zeros((N, N))
         for e in range(N):
             sl = [r["out"][x] for r in rs for x in range(a, b) if x % N == e]

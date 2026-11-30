@@ -85,6 +85,15 @@ test("measure", async ({ baseURL }) => {
           rec.weights.push({ slot, w });
         }
       }
+      // At the end: each readout neuron's mean incoming weight from its own assembly and from the other memory neurons.
+      const memSet = new Map(memIdx.map((i, k) => [i, k]));
+      rec.readoutWeights = await Promise.all(outIdx.map(async (oi, k) => {
+        const st = await client.queryNeuron(id, oi);
+        const code = new Set(CODES[k]); let own = 0, no = 0, oth = 0, nt = 0;
+        for (const syn of st.synapses) { const m = memSet.get(syn.pre); if (m === undefined) continue;
+          if (code.has(m)) { own += syn.weight; no++; } else { oth += syn.weight; nt++; } }
+        return [no ? own / no : 0, nt ? oth / nt : 0];
+      }));
       out[file].push(rec);
       await client.closeSession(id);
     }
