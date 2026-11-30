@@ -1,4 +1,4 @@
-import { BookOpen, Download, FilePlus, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
+import { BookOpen, Download, FilePlus, FileText, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Field, Heading, Notice, Panel } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { OpenProjectDialog } from "../components/OpenProjectDialog";
 import { useConnection } from "../connection";
 import { NotesDrawer } from "../components/NotesDrawer";
-import { PointerDocTip } from "../components/DocTip";
+import { DescriptionDrawer } from "../components/DescriptionDrawer";
 import { inFolderPath, pickFolder, pickInputFile, readProject, readProjectInfo } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
 import { saveProjectTo, useUnsaved } from "../saveProject";
@@ -47,6 +47,8 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
   const desktop = inTauri();
   /** The project whose notes are open in the drawer. */
   const [notes, setNotes] = useState<{ folder: string; entry: string } | null>(null);
+  /** The project whose description is open in its drawer. */
+  const [openDescription, setOpenDescription] = useState<{ folder: string; doc: string } | null>(null);
   const unsaved = useUnsaved();
   const { client } = useConnection();
   const loose = useProject((s) => s.loose);
@@ -316,7 +318,12 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           <ul className="flex flex-col">
             {recent.map((dir) => (
               <li key={dir} className="flex items-center gap-2 rounded-md hover:bg-muted">
-                <RecentProject dir={dir} onOpen={attempt(() => open(dir))} onNotes={(entry) => setNotes({ folder: dir, entry })} />
+                <RecentProject
+                  dir={dir}
+                  onOpen={attempt(() => open(dir))}
+                  onNotes={(entry) => setNotes({ folder: dir, entry })}
+                  onDescription={(doc) => setOpenDescription({ folder: dir, doc })}
+                />
                 <Button variant="ghost" size="icon-xs" title="Remove from the list" aria-label="Remove from the list" onClick={() => forgetRecent(dir)}>
                   <X />
                 </Button>
@@ -326,6 +333,13 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         </Panel>
       )}
       {notes && <NotesDrawer folder={notes.folder} entry={notes.entry} title={notes.folder.split(/[\\/]/).pop() ?? "Notes"} onClose={() => setNotes(null)} />}
+      {openDescription && (
+        <DescriptionDrawer
+          title={openDescription.folder.split(/[\\/]/).pop() ?? "Project"}
+          doc={openDescription.doc}
+          onClose={() => setOpenDescription(null)}
+        />
+      )}
       <OpenProjectDialog
         open={asking}
         project={project.name}
@@ -348,9 +362,19 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
   );
 }
 
-/** A recent project's entry: a Notes button (enabled when the project's project.toml names a notes page, `docs`), and
- *  the project, which shows its `@doc` comments when hovered (read from its project.toml). */
-function RecentProject({ dir, onOpen, onNotes }: { dir: string; onOpen: () => void; onNotes: (entry: string) => void }) {
+/** A recent project's entry: a Notes button (enabled when the project's project.toml names a notes page, `docs`), a
+ *  Description button (enabled when its project.toml has `@doc` comments, which it opens in a drawer), and the project. */
+function RecentProject({
+  dir,
+  onOpen,
+  onNotes,
+  onDescription,
+}: {
+  dir: string;
+  onOpen: () => void;
+  onNotes: (entry: string) => void;
+  onDescription: (doc: string) => void;
+}) {
   const [info, setInfo] = useState<{ doc: string | null; docs: string | null }>({ doc: null, docs: null });
   useEffect(() => {
     let live = true;
@@ -373,12 +397,22 @@ function RecentProject({ dir, onOpen, onNotes }: { dir: string; onOpen: () => vo
         <BookOpen data-icon="inline-start" />
         Notes
       </Button>
-      <PointerDocTip doc={info.doc} testId="project-doc">
-        <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
-          <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
-          <div className="text-xs text-muted-foreground">{dir}</div>
-        </button>
-      </PointerDocTip>
+      <Button
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={info.doc === null}
+        title={info.doc === null ? "This project has no description (no @doc comments in its project.toml)" : "Read the project's description"}
+        onClick={() => info.doc !== null && onDescription(info.doc)}
+        data-testid="recent-description"
+      >
+        <FileText data-icon="inline-start" />
+        Description
+      </Button>
+      <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
+        <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
+        <div className="text-xs text-muted-foreground">{dir}</div>
+      </button>
     </>
   );
 }
