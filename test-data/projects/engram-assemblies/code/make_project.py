@@ -24,9 +24,9 @@ PROJ = os.path.dirname(HERE)
 # ---------------- parameters ----------------
 SEED = 7                 # for the assembly codes
 N_SYMBOLS = 16
-POOL = 64                # memory neurons
-K = 8                    # neurons per assembly
-MAX_OVERLAP = 2          # most neurons any two assemblies share
+POOL = int(os.environ.get("POOL", 64))                 # memory neurons (a multiple of 8)
+K = int(os.environ.get("K", 8))                        # neurons per assembly
+MAX_OVERLAP = int(os.environ.get("MAX_OVERLAP", 2))    # most neurons any two assemblies share
 MIN_FEATURES = 6         # symbols with fewer line features are left out (too little to drive an assembly)
 SLOT_MS, ON_MS = 600, 400
 TRAIN_CYCLES = int(os.environ.get("TRAIN_CYCLES", 8))   # presentations of each symbol with the teacher
@@ -171,26 +171,51 @@ FSA = {s: feature_set(GC[s], ALL_FEATURES) for s in SYMS}   # every feature a sy
 
 
 # ---------------- assembly codes ----------------
-def make_codes():
+BALANCED = os.environ.get("BALANCED", "1") == "1"
+
+
+def make_codes(balanced):
+    """Each symbol's assembly: K pool neurons, any two assemblies sharing at most MAX_OVERLAP. With BALANCED=1 every
+    neuron also takes part in (nearly) the same number of assemblies (ceil(N_SYMBOLS * K / POOL) at most), so there
+    are no "hub" neurons shared by many memories, and no unused ones."""
     rng = random.Random(SEED)
-    for _ in range(10000):
+    cap = -(-N_SYMBOLS * K // POOL)
+    for _ in range(100000):
         codes = []
+        use = [0] * POOL
         ok = True
         for _ in range(N_SYMBOLS):
-            for _ in range(1000):
-                c = sorted(rng.sample(range(POOL), K))
+            for _ in range(2000):
+                if balanced:
+                    # draw from the least-used neurons first, so the memberships come out even
+                    free = [n for n in range(POOL) if use[n] < cap]
+                    if len(free) < K:
+                        break
+                    least = min(use[n] for n in free)
+                    pref = [n for n in free if use[n] == least]
+                    rest = [n for n in free if use[n] != least]
+                    rng.shuffle(pref); rng.shuffle(rest)
+                    pick = (pref + rest)[:K] if len(pref) >= K else pref + rng.sample(rest, K - len(pref))
+                    c = sorted(pick)
+                else:
+                    c = sorted(rng.sample(range(POOL), K))
                 if all(len(set(c) & set(o)) <= MAX_OVERLAP for o in codes):
                     codes.append(c)
+                    for n in c:
+                        use[n] += 1
                     break
             else:
                 ok = False
                 break
-        if ok:
+            if len(codes) < len(set(map(tuple, codes))) or not ok:
+                break
+        if ok and len(codes) == N_SYMBOLS:
             return codes
     raise RuntimeError("no codes found")
 
 
-CODES = make_codes()
+CODES = make_codes(BALANCED)
+CODES_RANDOM = make_codes(False)   # the plain random draw, for comparison in the docs
 
 
 def partial(glyph_cells):
@@ -294,7 +319,7 @@ def network():
         w("    (name=feat-v2, type=feature, grid=(origin=[260, 280, 0], spacing=[20, 20, 20], shape=[5, 6, 1])),")
         w("    (name=feat-r2, type=feature, grid=(origin=[160, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
         w("    (name=feat-f2, type=feature, grid=(origin=[260, 440, 0], spacing=[20, 20, 20], shape=[4, 6, 1])),")
-    w(f"    (name=mem, type=memory, grid=(origin=[400, 0, 0], spacing=[15, 15, 15], shape=[8, 8, 1])),")
+    w(f"    (name=mem, type=memory, grid=(origin=[400, 0, 0], spacing=[15, 15, 15], shape=[8, {POOL // 8}, 1])),")
     w("    (name=inhibitory, type=interneuron, count=12, line=(from=[560, 0, 0], to=[560, 110, 0])),")
     w("],")
     w("neurons=[")
@@ -462,7 +487,7 @@ def main():
     for name, text in inputs().items():
         open(os.path.join(proj, name), "w").write(text)
     design = {
-        "symbols": SYMS, "codes": CODES, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
+        "symbols": SYMS, "codes": CODES, "codes_random": CODES_RANDOM, "balanced": BALANCED, "pool": POOL, "k": K, "slot_ms": SLOT_MS, "on_ms": ON_MS,
         "train_end_ms": TRAIN_END_MS, "partial_from_ms": PARTIAL_FROM_MS, "duration_s": DURATION_S,
         "glyph_cells": {s: sorted(GC[s]) for s in SYMS},
         "features": {s: sorted(FSA[s]) for s in SYMS},

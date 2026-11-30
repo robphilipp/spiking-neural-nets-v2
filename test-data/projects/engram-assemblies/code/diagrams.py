@@ -158,7 +158,16 @@ def overview(sym="A"):
 
 
 # ---------- 2. assemblies in the pool ----------
-def assemblies(show=("A", "E", "K", "M")):
+def overlapping_four():
+    """Four symbols whose assemblies share the most neurons with each other (to show the overlap)."""
+    import itertools
+    best = max(itertools.combinations(range(N), 4),
+               key=lambda q: sum(len(set(CODES[a]) & set(CODES[b])) for a, b in itertools.combinations(q, 2)))
+    return tuple(SYMS[i] for i in best)
+
+
+def assemblies(show=None):
+    show = show or overlapping_four()
     cols = ["#257de0", "#f47230", "#00b894", "#d23c8c"]
     fig, axs = plt.subplots(1, 2, figsize=(13, 5.6), gridspec_kw={"width_ratios": [1.1, 1]})
     ax = axs[0]; ax.set_xlim(-1.5, 8.5); ax.set_ylim(-2.2, 8.6); ax.set_aspect("equal"); ax.axis("off")
@@ -177,18 +186,26 @@ def assemblies(show=("A", "E", "K", "M")):
         ax.add_patch(Circle((0.2 + k * 2.1, -1.6), 0.22, fc=cols[k], ec="white")); ax.text(0.5 + k * 2.1, -1.6, f"\"{s}\"", va="center", fontsize=9, color=INK)
     ax.text(3.5, 8.2, "a split circle is a neuron in two of these assemblies", ha="center", fontsize=8, color=INK)
     ax = axs[1]
-    mem = [sum(n in c for c in CODES) for n in range(DESIGN["pool"])]
-    counts = [mem.count(k) for k in range(max(mem) + 1)]
-    ax.bar(range(len(counts)), counts, color=ENGON, width=0.7); ax.set_ylim(0, max(counts) * 1.45)
-    for k, v in enumerate(counts):
-        ax.text(k, v + 0.4, str(v), ha="center", fontsize=8.5, color=INK)
+    def counts(codes):
+        mem = [sum(n in c for c in codes) for n in range(DESIGN["pool"])]
+        return [mem.count(k) for k in range(6)]
+    rnd, bal = counts(DESIGN.get("codes_random", CODES)), counts(CODES)
+    x = np.arange(6)
+    ax.bar(x - 0.2, rnd, 0.38, color="#9FC99B", label="random draw")
+    ax.bar(x + 0.2, bal, 0.38, color=ENGON, label="balanced draw (used)")
+    for k in range(6):
+        for dx, v in ((-0.2, rnd[k]), (0.2, bal[k])):
+            if v:
+                ax.text(k + dx, v + 0.6, str(v), ha="center", fontsize=8, color=INK)
+    ax.set_xticks(x); ax.set_ylim(0, max(rnd + bal) * 1.35); ax.legend(loc="center right", frameon=False, fontsize=8.5)
     ax.set_xlabel("assemblies a neuron belongs to"); ax.set_ylabel("neurons")
     ax.set_title("Each neuron takes part in several memories", fontsize=11, fontweight="bold", color=INK)
     ax.spines[["top", "right"]].set_visible(False)
     pairs = [len(set(a) & set(b)) for i, a in enumerate(CODES) for b in CODES[i + 1:]]
+    pr = [len(set(a) & set(b)) for i, a in enumerate(DESIGN.get("codes_random", CODES)) for b in DESIGN.get("codes_random", CODES)[i + 1:]]
     ax.text(0.98, 0.95, f"{N} assemblies × {DESIGN['k']} = {N * DESIGN['k']} memberships in {DESIGN['pool']} neurons\n"
                         f"as separate groups of {DESIGN['k']}, {DESIGN['pool']} neurons hold {DESIGN['pool'] // DESIGN['k']} symbols\n"
-                        f"two assemblies share 0–{max(pairs)} neurons (mean {np.mean(pairs):.1f})",
+                        f"two assemblies share 0–{max(pairs)} neurons: mean {np.mean(pairs):.2f} (random draw {np.mean(pr):.2f})",
             transform=ax.transAxes, ha="right", va="top", fontsize=8.5, color=INK)
     plt.tight_layout()
     save(fig, "assemblies.png")
