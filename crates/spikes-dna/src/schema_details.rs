@@ -3,9 +3,10 @@
 //! and when it's ignored. Keyed by the record that defines the key (a population's `threshold` is
 //! `neuronSettings.threshold`). Markdown, written for readers who know neurons but not this code.
 //!
-//! Each entry follows the same shape: what the setting is for and what changing it does, in plain words; then,
-//! where it helps, the equation (on its own line, symbols explained); then short labelled notes — **Values**,
-//! **Ignored**, **Tip**, **Note**.
+//! Each entry follows the same shape: for a key named for a term of art (potentiation, refractory period, eligibility
+//! trace, …), first the term in bold and what it is, in neuroscience; then what the setting is for and what changing
+//! it does, in plain words; then, where it helps, the equation (on its own line, symbols explained); then short
+//! labelled notes — **Values**, **Ignored**, **Tip**, **Note**.
 //!
 //! Every key has an entry (a test checks), so a new key can't go undocumented. Keep the text true to the model:
 //! the equations are the ones `spikes-model` computes.
@@ -74,12 +75,16 @@ Neurons are named `<name>-0`, `<name>-1`, … and the population's name stands f
     (
         "network",
         "stickiness",
-        r"Functions that protect learned weights from fading. A synapse with `decay` slowly returns to its equilibrium weight; stickiness slows that return for synapses left alone for a long time. Give synapses `stickiness=<name>`. `none` is built in and is the default.",
+        r"**Synaptic consolidation:** the process by which a synapse's learned change becomes stable over time, so that it resists fading. Stickiness is a simple model of it.
+
+Functions that protect learned weights from fading. A synapse with `decay` slowly returns to its equilibrium weight; stickiness slows that return for synapses left alone for a long time. Give synapses `stickiness=<name>`. `none` is built in and is the default.",
     ),
     (
         "network",
         "modulators",
-        r"Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).
+        r"**Neuromodulator:** a chemical, such as dopamine, acetylcholine, serotonin or noradrenaline, that a few neurons release to many others at once, and that changes how those neurons behave (their excitability, or how they learn) rather than making them fire directly.
+
+Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).
 
 **Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer).",
     ),
@@ -95,7 +100,9 @@ Neurons are named `<name>-0`, `<name>-1`, … and the population's name stands f
     (
         "neuronSettings",
         "dynamics",
-        r"Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.
+        r"**Neuron dynamics:** how a neuron's membrane potential changes between spikes. An *integrator* adds up its inputs and leaks back toward rest, so it fires when enough input arrives close together; a *resonator*'s potential oscillates after an input, so it responds best to inputs at a particular frequency. A *monostable* neuron has one stable state, rest, and fires once each time it reaches the threshold; a *bistable* one also has a state of steady firing that it can be switched into and out of.
+
+Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.
 
 - `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.
 - `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.
@@ -107,14 +114,18 @@ Neurons are named `<name>-0`, `<name>-1`, … and the population's name stands f
     (
         "neuronSettings",
         "inhibitory",
-        r"Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.
+        r"**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.
+
+Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.
 
 It only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour.",
     ),
     (
         "neuronSettings",
         "threshold",
-        r"How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.
+        r"**Firing threshold:** the membrane potential at which a neuron fires an action potential (a spike).
+
+How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.
 
 The neuron fires when
 
@@ -134,7 +145,9 @@ The neuron fires when
     (
         "neuronSettings",
         "tonic_on_threshold",
-        r"For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.
+        r"**Tonic firing:** steady, repetitive firing that, once started, keeps going without further input, as opposed to *phasic* firing, a single spike or brief burst in response to an input.
+
+For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.
 
 **Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.
 
@@ -145,7 +158,9 @@ The neuron fires when
     (
         "neuronSettings",
         "tonic_off_threshold",
-        r"For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.
+        r"**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).
+
+For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.
 
 Without further input, steady firing lasts about
 
@@ -162,7 +177,9 @@ Without further input, steady firing lasts about
     (
         "neuronSettings",
         "tonic_rate",
-        r"For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).
+        r"**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).
+
+For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).
 
 **Note:** steady spikes ignore the refractory period and the rise time.
 
@@ -173,7 +190,9 @@ Without further input, steady firing lasts about
     (
         "neuronSettings",
         "refractory_period",
-        r"A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).
+        r"**Absolute refractory period:** the brief time after a spike during which a neuron can't fire again, however strong its input, while the ion channels that make the spike recover.
+
+A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).
 
 **Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.
 
@@ -182,7 +201,9 @@ Without further input, steady firing lasts about
     (
         "neuronSettings",
         "relative_refractoriness",
-        r"Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.
+        r"**Relative refractory period:** the time just after the absolute refractory period during which a neuron can fire again, but only with stronger input than usual, because its membrane is still recovering from the spike.
+
+Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.
 
 A term is added to the potential when it's compared with the threshold:
 
@@ -198,7 +219,9 @@ With the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory 
     (
         "neuronSettings",
         "resting_potential",
-        r"Where the potential goes after a spike, and (for integrators) the lowest it can go.
+        r"**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.
+
+Where the potential goes after a spike, and (for integrators) the lowest it can go.
 
 **Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.
 
@@ -207,7 +230,9 @@ Resonators reset here after a spike, but their ringing isn't limited by it.",
     (
         "neuronSettings",
         "decay_time",
-        r"How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.
+        r"**Membrane time constant (τ):** how quickly a neuron's membrane potential leaks back toward rest after an input. In a real neuron it's set by the membrane's resistance and capacitance.
+
+How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.
 
 Between inputs the potential leaks toward 0 mV:
 
@@ -242,7 +267,9 @@ After τ, about 37% of the potential remains; after 3τ, about 5%.
     (
         "neuronSettings",
         "membrane_noise",
-        r"Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.
+        r"**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.
+
+Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.
 
 The noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets
 
@@ -259,7 +286,9 @@ The noise grows with the time since the neuron's last event, like a random walk.
     (
         "neuronSettings",
         "spike_potential",
-        r"The size of the signal this neuron's spikes send. Each neuron it connects to receives
+        r"**Spike (action potential):** the brief, all-or-nothing electrical pulse a neuron fires when its potential reaches the threshold. It travels along the neuron's axon to the neurons it connects to.
+
+The size of the signal this neuron's spikes send. Each neuron it connects to receives
 
 `sign × weight × spike_potential`
 
@@ -274,7 +303,9 @@ The noise grows with the time since the neuron's last event, like a random walk.
     (
         "neuronSettings",
         "conduction_speed",
-        r"How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:
+        r"**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.
+
+How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:
 
 `arrival delay = delay + distance / conduction_speed`
 
@@ -290,7 +321,9 @@ At 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down 
     (
         "neuronSettings",
         "intrinsic_plasticity",
-        r"Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).
+        r"**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.
+
+Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).
 
 The neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike
 
@@ -307,7 +340,9 @@ so each increase is smaller than the last. Between spikes, `b` fades back toward
     (
         "neuronSettings",
         "homeostasis",
-        r"Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.
+        r"**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.
+
+Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.
 
 The neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by
 
@@ -327,7 +362,9 @@ within `min_shift` and `max_shift`.
     (
         "neuronSettings",
         "resonance",
-        r"Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.
+        r"**Resonance:** a neuron's tendency to respond most strongly to inputs at a particular frequency, because its membrane potential oscillates (rings) after an input instead of simply leaking back to rest.
+
+Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.
 
 The state is a damped oscillation (potential `u` plus a hidden partner `x`):
 
@@ -348,7 +385,9 @@ In other words: `u` swings up and down at `frequency`, and the swings shrink by 
     (
         "neuronSettings",
         "receptors",
-        r"How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.
+        r"**Neuromodulator receptor:** a protein on a neuron that a neuromodulator binds to, through which the modulator changes the neuron's behavior: its excitability, for example, or how its synapses learn.
+
+How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.
 
 With several receptors, gains multiply and direct effects add. A gain never goes below zero.
 
@@ -357,7 +396,9 @@ With several receptors, gains multiply and direct effects add. A gain never goes
     (
         "neuronSettings",
         "releases",
-        r"Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.
+        r"**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.
+
+Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.
 
 **Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning.",
     ),
@@ -606,21 +647,27 @@ The default, 10 minutes, makes it long-lasting.
     (
         "resonance",
         "frequency",
-        r"The frequency the neuron rings at. Inputs about `1 / frequency` apart add up best (at 20 Hz, every 50 ms); inputs at other intervals partly cancel. A bistable resonator fires once per cycle while firing steadily.
+        r"**Resonant frequency:** the frequency at which a resonator's membrane potential oscillates after an input, and so the input frequency it responds to most strongly.
+
+The frequency the neuron rings at. Inputs about `1 / frequency` apart add up best (at 20 Hz, every 50 ms); inputs at other intervals partly cancel. A bistable resonator fires once per cycle while firing steadily.
 
 **Values:** must be positive.",
     ),
     (
         "resonance",
         "damping_time",
-        r"How long the ringing lasts: its size fades as `e^(−Δ/τ)`. When this is several cycles long, the neuron is sharply tuned to its frequency. When it's short, the ringing dies before it matters, and the neuron behaves more like an integrator.
+        r"**Damping:** the gradual shrinking of an oscillation over time. The damping time constant is how long it takes the oscillation to shrink to 1/e (about 37%) of its size.
+
+How long the ringing lasts: its size fades as `e^(−Δ/τ)`. When this is several cycles long, the neuron is sharply tuned to its frequency. When it's short, the ringing dies before it matters, and the neuron behaves more like an integrator.
 
 **Values:** 0 or less means the ringing never fades.",
     ),
     (
         "resonance",
         "limit_cycle",
-        r"For bistable resonators: the size, in mV, of the steady oscillation the neuron settles into once it fires. It fires once per cycle, at the peak.
+        r"**Limit cycle:** a stable, repeating oscillation that a system settles into, and returns to after small disturbances. In a bistable resonator, it's the state of steady firing.
+
+For bistable resonators: the size, in mV, of the steady oscillation the neuron settles into once it fires. It fires once per cycle, at the peak.
 
 **Values:** required for bistable resonators, and larger than `separatrix`.
 
@@ -629,7 +676,9 @@ The default, 10 minutes, makes it long-lasting.
     (
         "resonance",
         "separatrix",
-        r"For bistable resonators: how hard it is to stop the steady firing. An input pulse knocks the oscillation off its cycle. If that leaves it smaller than this radius (in mV), steady firing stops and the neuron rings down to rest. Otherwise it carries on, but with its timing shifted.
+        r"**Separatrix:** the boundary between the states that lead to one outcome and those that lead to another: here, between the states that keep firing steadily and those that return to rest.
+
+For bistable resonators: how hard it is to stop the steady firing. An input pulse knocks the oscillation off its cycle. If that leaves it smaller than this radius (in mV), steady firing stops and the neuron rings down to rest. Otherwise it carries on, but with its timing shifted.
 
 **Tip:** a smaller separatrix needs a bigger or better-timed inhibitory pulse to stop the firing.
 
@@ -733,7 +782,9 @@ Negative values make the neuron easier to fire; positive values make it harder."
     (
         "receptor",
         "plasticity_gain",
-        r"Speeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by
+        r"**Metaplasticity:** a change in how readily synapses learn, rather than in the synapses themselves. Neuromodulators such as acetylcholine and dopamine are thought to gate learning this way.
+
+Speeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by
 
 `max(0, 1 + plasticity_gain × c)`
 
@@ -746,7 +797,9 @@ Negative values make the neuron easier to fire; positive values make it harder."
     (
         "receptor",
         "eligibility_time",
-        r"Turns on **reward-based (three-factor) learning**, together with `learning_rate`. Spike timing alone no longer changes the weights. Instead it *marks* the synapses involved (an eligibility trace), and the marks fade with this time constant. Weights only change while the modulator (the reward signal) is present:
+        r"**Eligibility trace:** a short-lived, fading mark that well-timed spikes leave on a synapse, recording that it could be strengthened or weakened if a reward signal arrives before the mark fades. **Three-factor learning** needs three things to change a synapse: the presynaptic spike, the postsynaptic spike, and a third, neuromodulatory signal, such as dopamine for reward.
+
+Turns on **reward-based (three-factor) learning**, together with `learning_rate`. Spike timing alone no longer changes the weights. Instead it *marks* the synapses involved (an eligibility trace), and the marks fade with this time constant. Weights only change while the modulator (the reward signal) is present:
 
 `Δw = learning_rate × ∫ e(t) × c(t) dt`
 
@@ -764,7 +817,9 @@ So a reward that arrives within roughly this time after some activity reinforces
     (
         "receptor",
         "learning_rate",
-        r"For reward-based learning (with `eligibility_time`): how much the weights change per unit of eligibility × concentration × second.
+        r"**Learning rate:** how large each weight change is for a given learning signal.
+
+For reward-based learning (with `eligibility_time`): how much the weights change per unit of eligibility × concentration × second.
 
 **Values:** negative values make the modulator act as punishment instead of reward.
 
@@ -796,7 +851,9 @@ So a reward that arrives within roughly this time after some activity reinforces
     (
         "synapseSettings",
         "weight",
-        r"How strong the connection is. Each spike that arrives through it changes the receiver's potential by
+        r"**Synaptic weight:** the strength of a connection: how much a spike arriving through it changes the receiving neuron's membrane potential. In the brain, it's set by how much neurotransmitter is released and how many receptors receive it.
+
+How strong the connection is. Each spike that arrives through it changes the receiver's potential by
 
 `sign × weight × spike_potential`
 
@@ -812,7 +869,9 @@ So a reward that arrives within roughly this time after some activity reinforces
     (
         "synapseSettings",
         "equilibrium",
-        r"The weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.
+        r"**Equilibrium weight:** the weight a synapse returns to when nothing changes it: the resting point of its weight decay.
+
+The weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.
 
 **Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.
 
@@ -821,14 +880,18 @@ So a reward that arrives within roughly this time after some activity reinforces
     (
         "synapseSettings",
         "sign",
-        r"Whether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.
+        r"**Excitatory and inhibitory synapses:** an excitatory synapse makes the receiving neuron more likely to fire, by raising its membrane potential; an inhibitory one makes it less likely, by lowering it.
+
+Whether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.
 
 **Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection.",
     ),
     (
         "synapseSettings",
         "delay",
-        r"The time a spike takes to cross the synapse. The total time from spike to arrival is
+        r"**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).
+
+The time a spike takes to cross the synapse. The total time from spike to arrival is
 
 `delay + distance / conduction_speed`
 
@@ -845,7 +908,9 @@ Delays shape timing-dependent behaviour: STDP, resonance, and waves of activity.
     (
         "synapseSettings",
         "learning",
-        r"The STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.
+        r"**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic and postsynaptic neurons' spikes: a presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation), and one shortly after weakens it (depression).
+
+The STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.
 
 **Values:** default `flat`, no learning.
 
@@ -863,7 +928,9 @@ Delays shape timing-dependent behaviour: STDP, resonance, and waves of activity.
     (
         "synapseSettings",
         "decay",
-        r"Makes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:
+        r"**Weight decay:** the gradual return of a synapse's weight toward its equilibrium over time, so that changes not reinforced by further learning fade: a simple model of forgetting.
+
+Makes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:
 
 `w ← w_eq + (w − w_eq) × e^(−Δ/τ)`
 
@@ -888,7 +955,9 @@ Delays shape timing-dependent behaviour: STDP, resonance, and waves of activity.
     (
         "synapseSettings",
         "release",
-        r"Makes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):
+        r"**Transmitter release:** when a spike reaches a synapse, the sender releases neurotransmitter from small sacs (vesicles). In real synapses this is probabilistic: a spike sometimes releases nothing.
+
+Makes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):
 
 `p = 1 − e^(−C × V)`
 
@@ -962,7 +1031,9 @@ before any decay, and is then clamped to the `limits`.
     (
         "release",
         "facilitation_base",
-        r"C₀, how reliable the synapse is when it hasn't been used recently. Higher means more spikes get through. Recent spikes add to it:
+        r"**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes, lasting tens to hundreds of milliseconds, caused by calcium that builds up in the sender's terminal.
+
+C₀, how reliable the synapse is when it hasn't been used recently. Higher means more spikes get through. Recent spikes add to it:
 
 `C = C₀ + Σ facilitation_step × e^(−Δ/facilitation_time)`
 
@@ -976,21 +1047,27 @@ before any decay, and is then clamped to the `limits`.
     (
         "release",
         "facilitation_step",
-        r"How much each arriving spike (released or not) boosts reliability for the next ones. This is what makes bursts more likely to get through.
+        r"**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes (see `facilitation_base`).
+
+How much each arriving spike (released or not) boosts reliability for the next ones. This is what makes bursts more likely to get through.
 
 **Values:** default 0.1.",
     ),
     (
         "release",
         "facilitation_time",
-        r"How long the boost from a spike lasts (its time constant).
+        r"**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes (see `facilitation_base`).
+
+How long the boost from a spike lasts (its time constant).
 
 **Values:** default 100 ms.",
     ),
     (
         "release",
         "depletion_base",
-        r"V₀, the vesicles available when the synapse is fully rested. Each release uses some up:
+        r"**Vesicle depletion:** a temporary drop in what a synapse can release after a burst of releases, because its ready supply of vesicles is used up faster than it's replaced. It's one cause of short-term synaptic depression.
+
+V₀, the vesicles available when the synapse is fully rested. Each release uses some up:
 
 `V = max(0, V₀ − Σ depletion_step × e^(−Δ/depletion_time))`
 
@@ -1006,14 +1083,18 @@ When none are left, nothing is released.
     (
         "release",
         "depletion_step",
-        r"How many vesicles each successful release uses. With the defaults (V₀ = 10, step 1), about ten releases in quick succession exhaust the synapse.
+        r"**Vesicle depletion:** a temporary drop in what a synapse can release after a burst, as its ready vesicles are used up (see `depletion_base`).
+
+How many vesicles each successful release uses. With the defaults (V₀ = 10, step 1), about ten releases in quick succession exhaust the synapse.
 
 **Values:** default 1.",
     ),
     (
         "release",
         "depletion_time",
-        r"How quickly used vesicles are replaced (time constant). Longer means a burst leaves the synapse weak for longer.
+        r"**Vesicle depletion:** a temporary drop in what a synapse can release after a burst, as its ready vesicles are used up (see `depletion_base`).
+
+How quickly used vesicles are replaced (time constant). Longer means a burst leaves the synapse weak for longer.
 
 **Values:** default 100 ms.",
     ),
@@ -1088,7 +1169,9 @@ When none are left, nothing is released.
     (
         "learningRule",
         "rule",
-        r"Which spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.
+        r"**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.
+
+Which spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.
 
 - **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.
 - **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.
@@ -1104,7 +1187,9 @@ The rules differ in their timing windows and in how they treat the weight limits
     (
         "learningRule",
         "depression",
-        r"For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by
+        r"**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).
+
+For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by
 
 `−depression × e^(−Δ/depression_time)`
 
@@ -1118,14 +1203,18 @@ For `stdp_soft`, the change is also multiplied by `w − min`: the weight's dist
     (
         "learningRule",
         "depression_time",
-        r"For `stdp_hard` and `stdp_soft`: how long after the receiver fires a spike still weakens the synapse (the window's time constant). Spikes arriving several times later than this barely matter.
+        r"**Depression window:** how long after a postsynaptic spike a presynaptic spike can come and still cause long-term depression. Its time constant sets how quickly the effect falls off as the gap grows.
+
+For `stdp_hard` and `stdp_soft`: how long after the receiver fires a spike still weakens the synapse (the window's time constant). Spikes arriving several times later than this barely matter.
 
 **Values:** required.",
     ),
     (
         "learningRule",
         "potentiation",
-        r"For `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by
+        r"**Potentiation:** long-term potentiation, or LTP, strengthens a synapse when a presynaptic neuron (the sender) fires shortly before a postsynaptic neuron (the receiver).
+
+For `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by
 
 `potentiation × Σ e^(−d/potentiation_time)`
 
@@ -1140,14 +1229,18 @@ For `stdp_soft`, the change is also multiplied by `max − w`: the weight's dist
     (
         "learningRule",
         "potentiation_time",
-        r"For `stdp_hard` and `stdp_soft`: how far before the receiver's spike an input still counts for strengthening (the window's time constant). Inputs much earlier than this barely count.
+        r"**Potentiation window:** how far before a postsynaptic spike a presynaptic spike can come and still cause long-term potentiation. Its time constant sets how quickly the effect falls off as the gap grows.
+
+For `stdp_hard` and `stdp_soft`: how far before the receiver's spike an input still counts for strengthening (the window's time constant). Inputs much earlier than this barely count.
 
 **Values:** required.",
     ),
     (
         "learningRule",
         "baseline",
-        r"For `stdp_alpha`: the window's value far from the spike, β. The window is
+        r"**STDP window:** the curve that gives the weight change for each time difference between a presynaptic and a postsynaptic spike. The baseline is its value for time differences far from zero.
+
+For `stdp_alpha`: the window's value far from the spike, β. The window is
 
 `α(t) = max(β, e × (1 − β) × x × e^(−x) + β)`, with `x = (t₀ − t) / time`
 
@@ -1173,7 +1266,9 @@ Strengthening sums the window over the inputs since the receiver's previous spik
     (
         "learningRule",
         "rate",
-        r"For `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.
+        r"**Learning rate:** a factor that scales the size of every weight change.
+
+For `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.
 
 **Values:** required; in weight units.",
     ),
@@ -1212,7 +1307,9 @@ Strengthening sums the window over the inputs since the receiver's previous spik
     (
         "modulator",
         "clearance_time",
-        r"How quickly the modulator is cleared away after a release. Each release that reaches a neuron adds
+        r"**Clearance:** the removal of a neuromodulator after its release, by reuptake into cells and by enzymes that break it down. It limits how long the modulator's effect lasts.
+
+How quickly the modulator is cleared away after a release. Each release that reaches a neuron adds
 
 `c(t) = amplitude × e^(−(t − arrival) / clearance_time)`
 

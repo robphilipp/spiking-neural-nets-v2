@@ -82,7 +82,7 @@
           "type": "list",
           "record": "stickiness"
         },
-        "details": "Functions that protect learned weights from fading. A synapse with `decay` slowly returns to its equilibrium weight; stickiness slows that return for synapses left alone for a long time. Give synapses `stickiness=<name>`. `none` is built in and is the default."
+        "details": "**Synaptic consolidation:** the process by which a synapse's learned change becomes stable over time, so that it resists fading. Stickiness is a simple model of it.\n\nFunctions that protect learned weights from fading. A synapse with `decay` slowly returns to its equilibrium weight; stickiness slows that return for synapses left alone for a long time. Give synapses `stickiness=<name>`. `none` is built in and is the default."
       },
       {
         "key": "modulators",
@@ -91,7 +91,7 @@
           "type": "list",
           "record": "modulator"
         },
-        "details": "Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).\n\n**Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer)."
+        "details": "**Neuromodulator:** a chemical, such as dopamine, acetylcholine, serotonin or noradrenaline, that a few neurons release to many others at once, and that changes how those neurons behave (their excitability, or how they learn) rather than making them fire directly.\n\nNeuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).\n\n**Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer)."
       }
     ]
   },
@@ -128,7 +128,7 @@
           ]
         },
         "default": "monostable_integrator",
-        "details": "Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
+        "details": "**Neuron dynamics:** how a neuron's membrane potential changes between spikes. An *integrator* adds up its inputs and leaks back toward rest, so it fires when enough input arrives close together; a *resonator*'s potential oscillates after an input, so it responds best to inputs at a particular frequency. A *monostable* neuron has one stable state, rest, and fires once each time it reaches the threshold; a *bistable* one also has a state of steady firing that it can be switched into and out of.\n\nIntegrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
       },
       {
         "key": "inhibitory",
@@ -137,7 +137,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
       },
       {
         "key": "threshold",
@@ -153,7 +153,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
+        "details": "**Firing threshold:** the membrane potential at which a neuron fires an action potential (a spike).\n\nHow high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
       },
       {
         "key": "tonic_on_threshold",
@@ -167,7 +167,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that, once started, keeps going without further input, as opposed to *phasic* firing, a single spike or brief burst in response to an input.\n\nFor bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_off_threshold",
@@ -181,7 +181,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_rate",
@@ -195,7 +195,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
       },
       {
         "key": "refractory_period",
@@ -206,7 +206,7 @@
           "unit": "ms"
         },
         "default": "20 ms",
-        "details": "A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
+        "details": "**Absolute refractory period:** the brief time after a spike during which a neuron can't fire again, however strong its input, while the ion channels that make the spike recover.\n\nA dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
       },
       {
         "key": "relative_refractoriness",
@@ -217,7 +217,7 @@
           "unit": "µWb"
         },
         "default": "0.08 µWb",
-        "details": "Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
+        "details": "**Relative refractory period:** the time just after the absolute refractory period during which a neuron can fire again, but only with stronger input than usual, because its membrane is still recovering from the spike.\n\nMakes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "resting_potential",
@@ -228,7 +228,7 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "Where the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
       },
       {
         "key": "decay_time",
@@ -239,7 +239,7 @@
           "unit": "ms"
         },
         "default": "250 ms",
-        "details": "How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
+        "details": "**Membrane time constant (τ):** how quickly a neuron's membrane potential leaks back toward rest after an input. In a real neuron it's set by the membrane's resistance and capacitance.\n\nHow quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
       },
       {
         "key": "rise_time",
@@ -261,7 +261,7 @@
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -272,7 +272,7 @@
           "unit": "mV"
         },
         "default": "1 mV",
-        "details": "The size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
+        "details": "**Spike (action potential):** the brief, all-or-nothing electrical pulse a neuron fires when its potential reaches the threshold. It travels along the neuron's axon to the neurons it connects to.\n\nThe size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
       },
       {
         "key": "conduction_speed",
@@ -283,7 +283,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -292,7 +292,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
       },
       {
         "key": "homeostasis",
@@ -301,7 +301,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "resonance",
@@ -314,7 +314,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
+        "details": "**Resonance:** a neuron's tendency to respond most strongly to inputs at a particular frequency, because its membrane potential oscillates (rings) after an input instead of simply leaking back to rest.\n\nMakes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
       },
       {
         "key": "receptors",
@@ -323,7 +323,7 @@
           "type": "list",
           "record": "receptor"
         },
-        "details": "How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
+        "details": "**Neuromodulator receptor:** a protein on a neuron that a neuromodulator binds to, through which the modulator changes the neuron's behavior: its excitability, for example, or how its synapses learn.\n\nHow this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
       },
       {
         "key": "releases",
@@ -332,7 +332,7 @@
           "type": "record",
           "record": "modulatorRelease"
         },
-        "details": "Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+        "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
       }
     ]
   },
@@ -372,7 +372,7 @@
           ]
         },
         "default": "monostable_integrator",
-        "details": "Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
+        "details": "**Neuron dynamics:** how a neuron's membrane potential changes between spikes. An *integrator* adds up its inputs and leaks back toward rest, so it fires when enough input arrives close together; a *resonator*'s potential oscillates after an input, so it responds best to inputs at a particular frequency. A *monostable* neuron has one stable state, rest, and fires once each time it reaches the threshold; a *bistable* one also has a state of steady firing that it can be switched into and out of.\n\nIntegrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
       },
       {
         "key": "inhibitory",
@@ -381,7 +381,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
       },
       {
         "key": "threshold",
@@ -397,7 +397,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
+        "details": "**Firing threshold:** the membrane potential at which a neuron fires an action potential (a spike).\n\nHow high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
       },
       {
         "key": "tonic_on_threshold",
@@ -411,7 +411,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that, once started, keeps going without further input, as opposed to *phasic* firing, a single spike or brief burst in response to an input.\n\nFor bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_off_threshold",
@@ -425,7 +425,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_rate",
@@ -439,7 +439,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
       },
       {
         "key": "refractory_period",
@@ -450,7 +450,7 @@
           "unit": "ms"
         },
         "default": "20 ms",
-        "details": "A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
+        "details": "**Absolute refractory period:** the brief time after a spike during which a neuron can't fire again, however strong its input, while the ion channels that make the spike recover.\n\nA dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
       },
       {
         "key": "relative_refractoriness",
@@ -461,7 +461,7 @@
           "unit": "µWb"
         },
         "default": "0.08 µWb",
-        "details": "Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
+        "details": "**Relative refractory period:** the time just after the absolute refractory period during which a neuron can fire again, but only with stronger input than usual, because its membrane is still recovering from the spike.\n\nMakes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "resting_potential",
@@ -472,7 +472,7 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "Where the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
       },
       {
         "key": "decay_time",
@@ -483,7 +483,7 @@
           "unit": "ms"
         },
         "default": "250 ms",
-        "details": "How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
+        "details": "**Membrane time constant (τ):** how quickly a neuron's membrane potential leaks back toward rest after an input. In a real neuron it's set by the membrane's resistance and capacitance.\n\nHow quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
       },
       {
         "key": "rise_time",
@@ -505,7 +505,7 @@
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -516,7 +516,7 @@
           "unit": "mV"
         },
         "default": "1 mV",
-        "details": "The size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
+        "details": "**Spike (action potential):** the brief, all-or-nothing electrical pulse a neuron fires when its potential reaches the threshold. It travels along the neuron's axon to the neurons it connects to.\n\nThe size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
       },
       {
         "key": "conduction_speed",
@@ -527,7 +527,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -536,7 +536,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
       },
       {
         "key": "homeostasis",
@@ -545,7 +545,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "resonance",
@@ -558,7 +558,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
+        "details": "**Resonance:** a neuron's tendency to respond most strongly to inputs at a particular frequency, because its membrane potential oscillates (rings) after an input instead of simply leaking back to rest.\n\nMakes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
       },
       {
         "key": "receptors",
@@ -567,7 +567,7 @@
           "type": "list",
           "record": "receptor"
         },
-        "details": "How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
+        "details": "**Neuromodulator receptor:** a protein on a neuron that a neuromodulator binds to, through which the modulator changes the neuron's behavior: its excitability, for example, or how its synapses learn.\n\nHow this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
       },
       {
         "key": "releases",
@@ -576,7 +576,7 @@
           "type": "record",
           "record": "modulatorRelease"
         },
-        "details": "Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+        "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
       }
     ]
   },
@@ -634,7 +634,7 @@
           ]
         },
         "default": "monostable_integrator",
-        "details": "Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
+        "details": "**Neuron dynamics:** how a neuron's membrane potential changes between spikes. An *integrator* adds up its inputs and leaks back toward rest, so it fires when enough input arrives close together; a *resonator*'s potential oscillates after an input, so it responds best to inputs at a particular frequency. A *monostable* neuron has one stable state, rest, and fires once each time it reaches the threshold; a *bistable* one also has a state of steady firing that it can be switched into and out of.\n\nIntegrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
       },
       {
         "key": "inhibitory",
@@ -643,7 +643,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
       },
       {
         "key": "threshold",
@@ -659,7 +659,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
+        "details": "**Firing threshold:** the membrane potential at which a neuron fires an action potential (a spike).\n\nHow high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
       },
       {
         "key": "tonic_on_threshold",
@@ -673,7 +673,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that, once started, keeps going without further input, as opposed to *phasic* firing, a single spike or brief burst in response to an input.\n\nFor bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_off_threshold",
@@ -687,7 +687,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_rate",
@@ -701,7 +701,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
       },
       {
         "key": "refractory_period",
@@ -712,7 +712,7 @@
           "unit": "ms"
         },
         "default": "20 ms",
-        "details": "A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
+        "details": "**Absolute refractory period:** the brief time after a spike during which a neuron can't fire again, however strong its input, while the ion channels that make the spike recover.\n\nA dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
       },
       {
         "key": "relative_refractoriness",
@@ -723,7 +723,7 @@
           "unit": "µWb"
         },
         "default": "0.08 µWb",
-        "details": "Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
+        "details": "**Relative refractory period:** the time just after the absolute refractory period during which a neuron can fire again, but only with stronger input than usual, because its membrane is still recovering from the spike.\n\nMakes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "resting_potential",
@@ -734,7 +734,7 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "Where the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
       },
       {
         "key": "decay_time",
@@ -745,7 +745,7 @@
           "unit": "ms"
         },
         "default": "250 ms",
-        "details": "How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
+        "details": "**Membrane time constant (τ):** how quickly a neuron's membrane potential leaks back toward rest after an input. In a real neuron it's set by the membrane's resistance and capacitance.\n\nHow quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
       },
       {
         "key": "rise_time",
@@ -767,7 +767,7 @@
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -778,7 +778,7 @@
           "unit": "mV"
         },
         "default": "1 mV",
-        "details": "The size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
+        "details": "**Spike (action potential):** the brief, all-or-nothing electrical pulse a neuron fires when its potential reaches the threshold. It travels along the neuron's axon to the neurons it connects to.\n\nThe size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
       },
       {
         "key": "conduction_speed",
@@ -789,7 +789,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -798,7 +798,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
       },
       {
         "key": "homeostasis",
@@ -807,7 +807,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "resonance",
@@ -820,7 +820,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
+        "details": "**Resonance:** a neuron's tendency to respond most strongly to inputs at a particular frequency, because its membrane potential oscillates (rings) after an input instead of simply leaking back to rest.\n\nMakes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
       },
       {
         "key": "receptors",
@@ -829,7 +829,7 @@
           "type": "list",
           "record": "receptor"
         },
-        "details": "How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
+        "details": "**Neuromodulator receptor:** a protein on a neuron that a neuromodulator binds to, through which the modulator changes the neuron's behavior: its excitability, for example, or how its synapses learn.\n\nHow this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
       },
       {
         "key": "releases",
@@ -838,7 +838,7 @@
           "type": "record",
           "record": "modulatorRelease"
         },
-        "details": "Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+        "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
       }
     ]
   },
@@ -948,7 +948,7 @@
           ]
         },
         "default": "monostable_integrator",
-        "details": "Integrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
+        "details": "**Neuron dynamics:** how a neuron's membrane potential changes between spikes. An *integrator* adds up its inputs and leaks back toward rest, so it fires when enough input arrives close together; a *resonator*'s potential oscillates after an input, so it responds best to inputs at a particular frequency. A *monostable* neuron has one stable state, rest, and fires once each time it reaches the threshold; a *bistable* one also has a state of steady firing that it can be switched into and out of.\n\nIntegrators add up their inputs; resonators respond to their rhythm. Monostable neurons fire once when they reach the threshold; bistable ones switch into steady firing.\n\n- `monostable_integrator` (default): the classic leaky integrate-and-fire neuron. Inputs add up and leak away (`decay_time`); reaching `threshold` fires one spike and resets it.\n- `bistable_integrator`: like the above, but reaching `tonic_on_threshold` switches it into **steady firing** at `tonic_rate`, which lasts until its potential has leaked below `tonic_off_threshold`. A memory of a strong input.\n- `monostable_resonator`: its potential rings at a frequency (`resonance`) as it fades. Inputs that arrive in step with the ringing build up; out-of-step inputs cancel. So it responds to input *rhythms*, not just input strength.\n- `bistable_resonator`: a resonator that, once it fires, keeps firing once per cycle until a well-timed input knocks it back to rest.\n\n**Ignored:** settings that don't belong to the chosen dynamics are ignored: `threshold` for bistable integrators; `resonance` for integrators; `decay_time` and `rise_time` for resonators; the `tonic_*` settings for everything but bistable integrators."
       },
       {
         "key": "inhibitory",
@@ -957,7 +957,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
       },
       {
         "key": "threshold",
@@ -973,7 +973,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "How high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
+        "details": "**Firing threshold:** the membrane potential at which a neuron fires an action potential (a spike).\n\nHow high the potential must get for the neuron to fire. A higher threshold needs more (or better-timed) input; a lower one makes the neuron fire more easily.\n\nThe neuron fires when\n\n`u + η + b + m ≥ θ × g`\n\n- `u`: the membrane potential\n- `η`: relative refractoriness, briefly negative after a spike\n- `b`: the excitability shift from intrinsic plasticity and homeostasis\n- `m`: direct excitation from modulators\n- `θ`: this threshold\n- `g`: the receptors' threshold gain (1 without modulators)\n\n**Note:** an integrator can only reach the threshold when an input arrives (or a modulator pushes it). A resonator can also cross on its own, as its ringing swings up after an input; that moment is computed exactly.\n\n**Ignored:** for `bistable_integrator`, which uses `tonic_on_threshold`."
       },
       {
         "key": "tonic_on_threshold",
@@ -987,7 +987,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that, once started, keeps going without further input, as opposed to *phasic* firing, a single spike or brief burst in response to an input.\n\nFor bistable integrators: the potential that switches the neuron into steady (tonic) firing. It takes the place of `threshold`.\n\n**Note:** the potential can't rise above this value. Extra input while the neuron fires steadily keeps it topped up (prolonging the firing) rather than raising it further.\n\n**Values:** keep it above `tonic_off_threshold`.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_off_threshold",
@@ -1001,7 +1001,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: steady firing stops once the potential has leaked below this value. The lower it is, the longer the neuron keeps firing after its input stops.\n\nWithout further input, steady firing lasts about\n\n`decay_time × ln(tonic_on_threshold / tonic_off_threshold)`\n\n- `ln`: the natural logarithm. With the defaults (15 mV and 10 mV, 250 ms), about 100 ms.\n\n**Note:** the potential keeps leaking during steady firing, and inputs still add to it, so ongoing input extends the firing. The check happens at each steady spike.\n\n**Values:** keep it below `tonic_on_threshold`. At or above it, firing stops after one spike.\n\n**Ignored:** for other dynamics."
       },
       {
         "key": "tonic_rate",
@@ -1015,7 +1015,7 @@
         "only": [
           "bistable_integrator"
         ],
-        "details": "For bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
+        "details": "**Tonic firing:** steady, repetitive firing that keeps going without further input (see `tonic_on_threshold`).\n\nFor bistable integrators: how fast the neuron fires while firing steadily, one spike every `1 / tonic_rate` (10 Hz: every 100 ms).\n\n**Note:** steady spikes ignore the refractory period and the rise time.\n\n**Values:** must be positive.\n\n**Ignored:** for other dynamics. A bistable resonator fires once per resonance cycle instead."
       },
       {
         "key": "refractory_period",
@@ -1026,7 +1026,7 @@
           "unit": "ms"
         },
         "default": "20 ms",
-        "details": "A dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
+        "details": "**Absolute refractory period:** the brief time after a spike during which a neuron can't fire again, however strong its input, while the ion channels that make the spike recover.\n\nA dead time after each spike, during which the neuron can't fire again. It caps how fast the neuron can fire (20 ms: at most about 50 Hz).\n\n**Note:** input that arrives during this time is **lost**, not saved for later. Integrators are held at `resting_potential`; resonators keep ringing but ignore inputs. Signals arriving then still count for learning (STDP depression). Afterwards, `relative_refractoriness` makes firing harder for a little longer.\n\n**Values:** 0 turns it off. Steady (tonic) firing ignores it."
       },
       {
         "key": "relative_refractoriness",
@@ -1037,7 +1037,7 @@
           "unit": "µWb"
         },
         "default": "0.08 µWb",
-        "details": "Makes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
+        "details": "**Relative refractory period:** the time just after the absolute refractory period during which a neuron can fire again, but only with stronger input than usual, because its membrane is still recovering from the spike.\n\nMakes the neuron harder to fire just after the refractory period ends, easing off over time. It softens the hard cut-off of the refractory period.\n\nA term is added to the potential when it's compared with the threshold:\n\n`η(s) = −η₀ / s`\n\n- `η₀`: this setting (1 µWb is 1 mV·ms)\n- `s`: milliseconds since the refractory period ended\n\nWith the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory period, and 0.008 mV more after 10 ms. Small unless you raise it.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "resting_potential",
@@ -1048,7 +1048,7 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "Where the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
       },
       {
         "key": "decay_time",
@@ -1059,7 +1059,7 @@
           "unit": "ms"
         },
         "default": "250 ms",
-        "details": "How quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
+        "details": "**Membrane time constant (τ):** how quickly a neuron's membrane potential leaks back toward rest after an input. In a real neuron it's set by the membrane's resistance and capacitance.\n\nHow quickly an integrator forgets its input: the membrane time constant τ. With a long τ, inputs spread out in time still add up; with a short one, only inputs that arrive close together can make the neuron fire, so it acts as a coincidence detector.\n\nBetween inputs the potential leaks toward 0 mV:\n\n`u(t + Δ) = u(t) × e^(−Δ/τ)`\n\n- `u(t)`: the potential at time `t`\n- `Δ`: the time since then (until the next input)\n- `τ`: this setting, `decay_time`\n\nAfter τ, about 37% of the potential remains; after 3τ, about 5%.\n\n**Values:** 0 or less means no leak.\n\n**Ignored:** for resonators, which use `resonance.damping_time`."
       },
       {
         "key": "rise_time",
@@ -1081,7 +1081,7 @@
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -1092,7 +1092,7 @@
           "unit": "mV"
         },
         "default": "1 mV",
-        "details": "The size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
+        "details": "**Spike (action potential):** the brief, all-or-nothing electrical pulse a neuron fires when its potential reaches the threshold. It travels along the neuron's axon to the neurons it connects to.\n\nThe size of the signal this neuron's spikes send. Each neuron it connects to receives\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for an excitatory synapse, −1 for an inhibitory one\n- `weight`: the synapse's current weight\n- `spike_potential`: this setting, on the sending neuron\n\n(scaled by the receiver's modulator gains, if any), after the connection's delay.\n\n**Tip:** with the default 1 mV, a synapse's weight is simply how many mV a spike adds to the receiver."
       },
       {
         "key": "conduction_speed",
@@ -1103,7 +1103,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "How fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -1112,7 +1112,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "Lets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
       },
       {
         "key": "homeostasis",
@@ -1121,7 +1121,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "resonance",
@@ -1134,7 +1134,7 @@
           "monostable_resonator",
           "bistable_resonator"
         ],
-        "details": "Makes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
+        "details": "**Resonance:** a neuron's tendency to respond most strongly to inputs at a particular frequency, because its membrane potential oscillates (rings) after an input instead of simply leaking back to rest.\n\nMakes the neuron ring at a frequency, like a tuning fork, instead of simply leaking. Inputs that arrive in time with the ringing add up; inputs out of step cancel. So the neuron prefers inputs that repeat at its frequency.\n\nThe state is a damped oscillation (potential `u` plus a hidden partner `x`):\n\n`(x + i·u)(t + Δ) = (x + i·u)(t) × e^((−1/damping_time + i·2π·frequency) × Δ)`\n\n- `u`: the membrane potential (what's compared with the threshold)\n- `x`: its partner in the oscillation (when `u` is at a peak, `x` is 0, and vice versa)\n- `i`: the imaginary unit; the pair `x + i·u` turns in a circle as it shrinks\n- `t`: a moment; `Δ`: the time since then\n- `damping_time`, `frequency`: settings of this record\n\nIn other words: `u` swings up and down at `frequency`, and the swings shrink by `e^(−Δ/damping_time)`. Each input bumps `u`.\n\n**Values:** required for `monostable_resonator` and `bistable_resonator`.\n\n**Ignored:** for integrators."
       },
       {
         "key": "receptors",
@@ -1143,7 +1143,7 @@
           "type": "list",
           "record": "receptor"
         },
-        "details": "How this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
+        "details": "**Neuromodulator receptor:** a protein on a neuron that a neuromodulator binds to, through which the modulator changes the neuron's behavior: its excitability, for example, or how its synapses learn.\n\nHow this neuron responds to neuromodulators, one entry per modulator. Each effect is proportional to the modulator's concentration `c` where the neuron is. When there's no modulator, nothing changes.\n\nWith several receptors, gains multiply and direct effects add. A gain never goes below zero.\n\n**Note:** the input gains change input from other neurons only. External input (sensors, background input, stimulation from the Run page) isn't scaled."
       },
       {
         "key": "releases",
@@ -1152,7 +1152,7 @@
           "type": "record",
           "record": "modulatorRelease"
         },
-        "details": "Makes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+        "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
       }
     ]
   },
@@ -1447,7 +1447,7 @@
           "unit": "Hz"
         },
         "required": true,
-        "details": "The frequency the neuron rings at. Inputs about `1 / frequency` apart add up best (at 20 Hz, every 50 ms); inputs at other intervals partly cancel. A bistable resonator fires once per cycle while firing steadily.\n\n**Values:** must be positive."
+        "details": "**Resonant frequency:** the frequency at which a resonator's membrane potential oscillates after an input, and so the input frequency it responds to most strongly.\n\nThe frequency the neuron rings at. Inputs about `1 / frequency` apart add up best (at 20 Hz, every 50 ms); inputs at other intervals partly cancel. A bistable resonator fires once per cycle while firing steadily.\n\n**Values:** must be positive."
       },
       {
         "key": "damping_time",
@@ -1458,7 +1458,7 @@
           "unit": "ms"
         },
         "required": true,
-        "details": "How long the ringing lasts: its size fades as `e^(−Δ/τ)`. When this is several cycles long, the neuron is sharply tuned to its frequency. When it's short, the ringing dies before it matters, and the neuron behaves more like an integrator.\n\n**Values:** 0 or less means the ringing never fades."
+        "details": "**Damping:** the gradual shrinking of an oscillation over time. The damping time constant is how long it takes the oscillation to shrink to 1/e (about 37%) of its size.\n\nHow long the ringing lasts: its size fades as `e^(−Δ/τ)`. When this is several cycles long, the neuron is sharply tuned to its frequency. When it's short, the ringing dies before it matters, and the neuron behaves more like an integrator.\n\n**Values:** 0 or less means the ringing never fades."
       },
       {
         "key": "limit_cycle",
@@ -1468,7 +1468,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "For bistable resonators: the size, in mV, of the steady oscillation the neuron settles into once it fires. It fires once per cycle, at the peak.\n\n**Values:** required for bistable resonators, and larger than `separatrix`.\n\n**Ignored:** for monostable resonators."
+        "details": "**Limit cycle:** a stable, repeating oscillation that a system settles into, and returns to after small disturbances. In a bistable resonator, it's the state of steady firing.\n\nFor bistable resonators: the size, in mV, of the steady oscillation the neuron settles into once it fires. It fires once per cycle, at the peak.\n\n**Values:** required for bistable resonators, and larger than `separatrix`.\n\n**Ignored:** for monostable resonators."
       },
       {
         "key": "separatrix",
@@ -1478,7 +1478,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "For bistable resonators: how hard it is to stop the steady firing. An input pulse knocks the oscillation off its cycle. If that leaves it smaller than this radius (in mV), steady firing stops and the neuron rings down to rest. Otherwise it carries on, but with its timing shifted.\n\n**Tip:** a smaller separatrix needs a bigger or better-timed inhibitory pulse to stop the firing.\n\n**Values:** required for bistable resonators, and smaller than `limit_cycle`."
+        "details": "**Separatrix:** the boundary between the states that lead to one outcome and those that lead to another: here, between the states that keep firing steadily and those that return to rest.\n\nFor bistable resonators: how hard it is to stop the steady firing. An input pulse knocks the oscillation off its cycle. If that leaves it smaller than this radius (in mV), steady firing stops and the neuron rings down to rest. Otherwise it carries on, but with its timing shifted.\n\n**Tip:** a smaller separatrix needs a bigger or better-timed inhibitory pulse to stop the firing.\n\n**Values:** required for bistable resonators, and smaller than `limit_cycle`."
       }
     ]
   },
@@ -1587,7 +1587,7 @@
           "type": "number"
         },
         "default": "0",
-        "details": "Speeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by\n\n`max(0, 1 + plasticity_gain × c)`\n\n- `c`: the modulator's concentration at the neuron\n\n**Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.\n\n**Ignored:** with three-factor learning (`eligibility_time`), which has its own rate."
+        "details": "**Metaplasticity:** a change in how readily synapses learn, rather than in the synapses themselves. Neuromodulators such as acetylcholine and dopamine are thought to gate learning this way.\n\nSpeeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by\n\n`max(0, 1 + plasticity_gain × c)`\n\n- `c`: the modulator's concentration at the neuron\n\n**Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.\n\n**Ignored:** with three-factor learning (`eligibility_time`), which has its own rate."
       },
       {
         "key": "eligibility_time",
@@ -1597,7 +1597,7 @@
           "quantity": "time",
           "unit": "ms"
         },
-        "details": "Turns on **reward-based (three-factor) learning**, together with `learning_rate`. Spike timing alone no longer changes the weights. Instead it *marks* the synapses involved (an eligibility trace), and the marks fade with this time constant. Weights only change while the modulator (the reward signal) is present:\n\n`Δw = learning_rate × ∫ e(t) × c(t) dt`\n\n- `Δw`: the change in the synapse's weight\n- `e(t)`: the synapse's eligibility trace at time `t`: the STDP changes it has collected, fading with `eligibility_time`\n- `c(t)`: the modulator's concentration at the neuron at time `t`\n- `∫ … dt`: summed over time (in seconds), so both the size and the duration of the reward count\n\nSo a reward that arrives within roughly this time after some activity reinforces that activity.\n\n**Values:** give both `eligibility_time` and `learning_rate`, or neither.\n\n**Note:** synapses need a `learning` rule to be marked at all. Only the neuron's first three-factor receptor is used."
+        "details": "**Eligibility trace:** a short-lived, fading mark that well-timed spikes leave on a synapse, recording that it could be strengthened or weakened if a reward signal arrives before the mark fades. **Three-factor learning** needs three things to change a synapse: the presynaptic spike, the postsynaptic spike, and a third, neuromodulatory signal, such as dopamine for reward.\n\nTurns on **reward-based (three-factor) learning**, together with `learning_rate`. Spike timing alone no longer changes the weights. Instead it *marks* the synapses involved (an eligibility trace), and the marks fade with this time constant. Weights only change while the modulator (the reward signal) is present:\n\n`Δw = learning_rate × ∫ e(t) × c(t) dt`\n\n- `Δw`: the change in the synapse's weight\n- `e(t)`: the synapse's eligibility trace at time `t`: the STDP changes it has collected, fading with `eligibility_time`\n- `c(t)`: the modulator's concentration at the neuron at time `t`\n- `∫ … dt`: summed over time (in seconds), so both the size and the duration of the reward count\n\nSo a reward that arrives within roughly this time after some activity reinforces that activity.\n\n**Values:** give both `eligibility_time` and `learning_rate`, or neither.\n\n**Note:** synapses need a `learning` rule to be marked at all. Only the neuron's first three-factor receptor is used."
       },
       {
         "key": "learning_rate",
@@ -1605,7 +1605,7 @@
         "value": {
           "type": "number"
         },
-        "details": "For reward-based learning (with `eligibility_time`): how much the weights change per unit of eligibility × concentration × second.\n\n**Values:** negative values make the modulator act as punishment instead of reward.\n\n**Note:** changes still respect the synapse's `limits`."
+        "details": "**Learning rate:** how large each weight change is for a given learning signal.\n\nFor reward-based learning (with `eligibility_time`): how much the weights change per unit of eligibility × concentration × second.\n\n**Values:** negative values make the modulator act as punishment instead of reward.\n\n**Note:** changes still respect the synapse's `limits`."
       },
       {
         "key": "direct_potential",
@@ -1655,7 +1655,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "How strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
+        "details": "**Synaptic weight:** the strength of a connection: how much a spike arriving through it changes the receiving neuron's membrane potential. In the brain, it's set by how much neurotransmitter is released and how many receptors receive it.\n\nHow strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
       },
       {
         "key": "equilibrium",
@@ -1663,7 +1663,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "The weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
+        "details": "**Equilibrium weight:** the weight a synapse returns to when nothing changes it: the resting point of its weight decay.\n\nThe weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
       },
       {
         "key": "sign",
@@ -1675,7 +1675,7 @@
             "inhibitory"
           ]
         },
-        "details": "Whether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
+        "details": "**Excitatory and inhibitory synapses:** an excitatory synapse makes the receiving neuron more likely to fire, by raising its membrane potential; an inhibitory one makes it less likely, by lowering it.\n\nWhether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
       },
       {
         "key": "delay",
@@ -1686,7 +1686,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "The time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -1695,7 +1695,7 @@
           "type": "reference",
           "to": "learning"
         },
-        "details": "The STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic and postsynaptic neurons' spikes: a presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation), and one shortly after weakens it (depression).\n\nThe STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
       },
       {
         "key": "stickiness",
@@ -1713,7 +1713,7 @@
           "type": "record",
           "record": "decay"
         },
-        "details": "Makes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
+        "details": "**Weight decay:** the gradual return of a synapse's weight toward its equilibrium over time, so that changes not reinforced by further learning fade: a simple model of forgetting.\n\nMakes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
       },
       {
         "key": "limits",
@@ -1731,7 +1731,7 @@
           "type": "record",
           "record": "release"
         },
-        "details": "Makes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
+        "details": "**Transmitter release:** when a spike reaches a synapse, the sender releases neurotransmitter from small sacs (vesicles). In real synapses this is probabilistic: a spike sometimes releases nothing.\n\nMakes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
       },
       {
         "key": "weight_noise",
@@ -1772,7 +1772,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "How strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
+        "details": "**Synaptic weight:** the strength of a connection: how much a spike arriving through it changes the receiving neuron's membrane potential. In the brain, it's set by how much neurotransmitter is released and how many receptors receive it.\n\nHow strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
       },
       {
         "key": "equilibrium",
@@ -1780,7 +1780,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "The weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
+        "details": "**Equilibrium weight:** the weight a synapse returns to when nothing changes it: the resting point of its weight decay.\n\nThe weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
       },
       {
         "key": "sign",
@@ -1792,7 +1792,7 @@
             "inhibitory"
           ]
         },
-        "details": "Whether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
+        "details": "**Excitatory and inhibitory synapses:** an excitatory synapse makes the receiving neuron more likely to fire, by raising its membrane potential; an inhibitory one makes it less likely, by lowering it.\n\nWhether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
       },
       {
         "key": "delay",
@@ -1803,7 +1803,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "The time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -1812,7 +1812,7 @@
           "type": "reference",
           "to": "learning"
         },
-        "details": "The STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic and postsynaptic neurons' spikes: a presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation), and one shortly after weakens it (depression).\n\nThe STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
       },
       {
         "key": "stickiness",
@@ -1830,7 +1830,7 @@
           "type": "record",
           "record": "decay"
         },
-        "details": "Makes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
+        "details": "**Weight decay:** the gradual return of a synapse's weight toward its equilibrium over time, so that changes not reinforced by further learning fade: a simple model of forgetting.\n\nMakes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
       },
       {
         "key": "limits",
@@ -1848,7 +1848,7 @@
           "type": "record",
           "record": "release"
         },
-        "details": "Makes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
+        "details": "**Transmitter release:** when a spike reaches a synapse, the sender releases neurotransmitter from small sacs (vesicles). In real synapses this is probabilistic: a spike sometimes releases nothing.\n\nMakes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
       },
       {
         "key": "weight_noise",
@@ -1913,7 +1913,7 @@
           "type": "number"
         },
         "default": "5",
-        "details": "C₀, how reliable the synapse is when it hasn't been used recently. Higher means more spikes get through. Recent spikes add to it:\n\n`C = C₀ + Σ facilitation_step × e^(−Δ/facilitation_time)`\n\n- `C`: the current facilitation\n- `C₀`: this setting\n- `Σ`: a sum over every earlier spike that arrived at the synapse (released or not)\n- `Δ`: how long ago that spike arrived\n\n**Values:** default 5."
+        "details": "**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes, lasting tens to hundreds of milliseconds, caused by calcium that builds up in the sender's terminal.\n\nC₀, how reliable the synapse is when it hasn't been used recently. Higher means more spikes get through. Recent spikes add to it:\n\n`C = C₀ + Σ facilitation_step × e^(−Δ/facilitation_time)`\n\n- `C`: the current facilitation\n- `C₀`: this setting\n- `Σ`: a sum over every earlier spike that arrived at the synapse (released or not)\n- `Δ`: how long ago that spike arrived\n\n**Values:** default 5."
       },
       {
         "key": "facilitation_step",
@@ -1922,7 +1922,7 @@
           "type": "number"
         },
         "default": "0.1",
-        "details": "How much each arriving spike (released or not) boosts reliability for the next ones. This is what makes bursts more likely to get through.\n\n**Values:** default 0.1."
+        "details": "**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes (see `facilitation_base`).\n\nHow much each arriving spike (released or not) boosts reliability for the next ones. This is what makes bursts more likely to get through.\n\n**Values:** default 0.1."
       },
       {
         "key": "facilitation_time",
@@ -1933,7 +1933,7 @@
           "unit": "ms"
         },
         "default": "100 ms",
-        "details": "How long the boost from a spike lasts (its time constant).\n\n**Values:** default 100 ms."
+        "details": "**Short-term facilitation:** a temporary rise in a synapse's chance of releasing neurotransmitter after recent spikes (see `facilitation_base`).\n\nHow long the boost from a spike lasts (its time constant).\n\n**Values:** default 100 ms."
       },
       {
         "key": "depletion_base",
@@ -1942,7 +1942,7 @@
           "type": "number"
         },
         "default": "10",
-        "details": "V₀, the vesicles available when the synapse is fully rested. Each release uses some up:\n\n`V = max(0, V₀ − Σ depletion_step × e^(−Δ/depletion_time))`\n\n- `V`: the vesicles available now\n- `V₀`: this setting\n- `Σ`: a sum over every earlier successful release\n- `Δ`: how long ago that release was\n\nWhen none are left, nothing is released.\n\n**Values:** default 10."
+        "details": "**Vesicle depletion:** a temporary drop in what a synapse can release after a burst of releases, because its ready supply of vesicles is used up faster than it's replaced. It's one cause of short-term synaptic depression.\n\nV₀, the vesicles available when the synapse is fully rested. Each release uses some up:\n\n`V = max(0, V₀ − Σ depletion_step × e^(−Δ/depletion_time))`\n\n- `V`: the vesicles available now\n- `V₀`: this setting\n- `Σ`: a sum over every earlier successful release\n- `Δ`: how long ago that release was\n\nWhen none are left, nothing is released.\n\n**Values:** default 10."
       },
       {
         "key": "depletion_step",
@@ -1951,7 +1951,7 @@
           "type": "number"
         },
         "default": "1",
-        "details": "How many vesicles each successful release uses. With the defaults (V₀ = 10, step 1), about ten releases in quick succession exhaust the synapse.\n\n**Values:** default 1."
+        "details": "**Vesicle depletion:** a temporary drop in what a synapse can release after a burst, as its ready vesicles are used up (see `depletion_base`).\n\nHow many vesicles each successful release uses. With the defaults (V₀ = 10, step 1), about ten releases in quick succession exhaust the synapse.\n\n**Values:** default 1."
       },
       {
         "key": "depletion_time",
@@ -1962,7 +1962,7 @@
           "unit": "ms"
         },
         "default": "100 ms",
-        "details": "How quickly used vesicles are replaced (time constant). Longer means a burst leaves the synapse weak for longer.\n\n**Values:** default 100 ms."
+        "details": "**Vesicle depletion:** a temporary drop in what a synapse can release after a burst, as its ready vesicles are used up (see `depletion_base`).\n\nHow quickly used vesicles are replaced (time constant). Longer means a burst leaves the synapse weak for longer.\n\n**Values:** default 100 ms."
       }
     ]
   },
@@ -2053,7 +2053,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "How strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
+        "details": "**Synaptic weight:** the strength of a connection: how much a spike arriving through it changes the receiving neuron's membrane potential. In the brain, it's set by how much neurotransmitter is released and how many receptors receive it.\n\nHow strong the connection is. Each spike that arrives through it changes the receiver's potential by\n\n`sign × weight × spike_potential`\n\n- `sign`: +1 for excitatory, −1 for inhibitory (see `sign`)\n- `spike_potential`: the sending neuron's setting\n\n(with the default spike_potential of 1 mV, the weight is that change in mV).\n\n**Values:** a number, or a random value per synapse: `uniform(low, high)` or `normal(mean, sd)`. Random weights are drawn when the network is built, from the Run page's seed. A negative weight reverses the connection's effect.\n\n**Note:** required, on the connection or its synapse type. Learning, decay and noise change it during a run; `limits` keeps it in bounds."
       },
       {
         "key": "equilibrium",
@@ -2061,7 +2061,7 @@
         "value": {
           "type": "weight"
         },
-        "details": "The weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
+        "details": "**Equilibrium weight:** the weight a synapse returns to when nothing changes it: the resting point of its weight decay.\n\nThe weight that `decay` slowly pulls the synapse back to, so learned changes fade toward it.\n\n**Values:** default: the synapse's own starting weight. A distribution draws a separate value for each synapse.\n\n**Ignored:** without `decay`."
       },
       {
         "key": "sign",
@@ -2073,7 +2073,7 @@
             "inhibitory"
           ]
         },
-        "details": "Whether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
+        "details": "**Excitatory and inhibitory synapses:** an excitatory synapse makes the receiving neuron more likely to fire, by raising its membrane potential; an inhibitory one makes it less likely, by lowering it.\n\nWhether the connection excites (`excitatory`) or inhibits (`inhibitory`) the receiver.\n\n**Values:** default: inhibitory if the sending neuron is `inhibitory`, excitatory otherwise. Setting it lets one neuron make both kinds of connection."
       },
       {
         "key": "delay",
@@ -2084,7 +2084,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "The time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2093,7 +2093,7 @@
           "type": "reference",
           "to": "learning"
         },
-        "details": "The STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic and postsynaptic neurons' spikes: a presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation), and one shortly after weakens it (depression).\n\nThe STDP rule (a name from `learning_rules`) that changes this synapse's weight according to spike timing.\n\n**Values:** default `flat`, no learning.\n\n**Note:** if the receiving neuron has a three-factor receptor, the rule's changes mark the synapse for reward-based learning instead of changing it directly."
       },
       {
         "key": "stickiness",
@@ -2111,7 +2111,7 @@
           "type": "record",
           "record": "decay"
         },
-        "details": "Makes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
+        "details": "**Weight decay:** the gradual return of a synapse's weight toward its equilibrium over time, so that changes not reinforced by further learning fade: a simple model of forgetting.\n\nMakes the weight drift back toward `equilibrium` over time, so learning fades unless it's refreshed:\n\n`w ← w_eq + (w − w_eq) × e^(−Δ/τ)`\n\n- `w`: the weight; `←` means the new weight is computed from the old one\n- `w_eq`: the `equilibrium` weight\n- `Δ`: the time since the synapse was last used\n- `τ`: the decay's `time`\n\n**Note:** applied whenever the synapse is next used (a spike arrives or the receiver fires), covering the time since its last use.\n\n**Values:** default no decay."
       },
       {
         "key": "limits",
@@ -2129,7 +2129,7 @@
           "type": "record",
           "record": "release"
         },
-        "details": "Makes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
+        "details": "**Transmitter release:** when a spike reaches a synapse, the sender releases neurotransmitter from small sacs (vesicles). In real synapses this is probabilistic: a spike sometimes releases nothing.\n\nMakes the synapse **unreliable**, like a real one: each arriving spike gets through only with some probability, which rises with recent use (facilitation) and falls as the synapse runs out of vesicles (depletion):\n\n`p = 1 − e^(−C × V)`\n\n- `p`: the probability that a spike gets through\n- `C`: facilitation, which grows with recent spikes (see `facilitation_base`)\n- `V`: available vesicles, used up by recent releases (see `depletion_base`)\n\nWith large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.\n\n**Values:** `release=()` uses standard settings (C₀ = 5, V₀ = 10). With these the synapse nearly always transmits, until a burst wears it out. Default: no `release`, every spike gets through.\n\n**Note:** a spike that isn't released has no effect at all, not even on learning. Random numbers come from the Run page's seed."
       },
       {
         "key": "weight_noise",
@@ -2168,7 +2168,7 @@
           ]
         },
         "required": true,
-        "details": "Which spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.\n\nWhich spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead."
       },
       {
         "key": "depression",
@@ -2181,7 +2181,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by\n\n`−depression × e^(−Δ/depression_time)`\n\n- `Δ`: the time between the receiver's last spike and this spike's arrival\n- `depression`, `depression_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.\n\n**Values:** required; in weight units, so choose it relative to your weights."
+        "details": "**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by\n\n`−depression × e^(−Δ/depression_time)`\n\n- `Δ`: the time between the receiver's last spike and this spike's arrival\n- `depression`, `depression_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.\n\n**Values:** required; in weight units, so choose it relative to your weights."
       },
       {
         "key": "depression_time",
@@ -2196,7 +2196,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "For `stdp_hard` and `stdp_soft`: how long after the receiver fires a spike still weakens the synapse (the window's time constant). Spikes arriving several times later than this barely matter.\n\n**Values:** required."
+        "details": "**Depression window:** how long after a postsynaptic spike a presynaptic spike can come and still cause long-term depression. Its time constant sets how quickly the effect falls off as the gap grows.\n\nFor `stdp_hard` and `stdp_soft`: how long after the receiver fires a spike still weakens the synapse (the window's time constant). Spikes arriving several times later than this barely matter.\n\n**Values:** required."
       },
       {
         "key": "potentiation",
@@ -2209,7 +2209,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "For `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by\n\n`potentiation × Σ e^(−d/potentiation_time)`\n\n- `Σ`: a sum over every spike that came through this synapse since the receiver's previous spike\n- `d`: for each of those spikes, how long before the receiver's new spike it arrived (so recent inputs count most)\n- `potentiation`, `potentiation_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.\n\n**Values:** required; in weight units."
+        "details": "**Potentiation:** long-term potentiation, or LTP, strengthens a synapse when a presynaptic neuron (the sender) fires shortly before a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by\n\n`potentiation × Σ e^(−d/potentiation_time)`\n\n- `Σ`: a sum over every spike that came through this synapse since the receiver's previous spike\n- `d`: for each of those spikes, how long before the receiver's new spike it arrived (so recent inputs count most)\n- `potentiation`, `potentiation_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.\n\n**Values:** required; in weight units."
       },
       {
         "key": "potentiation_time",
@@ -2224,7 +2224,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "For `stdp_hard` and `stdp_soft`: how far before the receiver's spike an input still counts for strengthening (the window's time constant). Inputs much earlier than this barely count.\n\n**Values:** required."
+        "details": "**Potentiation window:** how far before a postsynaptic spike a presynaptic spike can come and still cause long-term potentiation. Its time constant sets how quickly the effect falls off as the gap grows.\n\nFor `stdp_hard` and `stdp_soft`: how far before the receiver's spike an input still counts for strengthening (the window's time constant). Inputs much earlier than this barely count.\n\n**Values:** required."
       },
       {
         "key": "baseline",
@@ -2236,7 +2236,7 @@
         "only": [
           "stdp_alpha"
         ],
-        "details": "For `stdp_alpha`: the window's value far from the spike, β. The window is\n\n`α(t) = max(β, e × (1 − β) × x × e^(−x) + β)`, with `x = (t₀ − t) / time`\n\n- `α(t)`: the window's value for a spike `t` away from the receiver's spike\n- `β`: this setting, `baseline`\n- `e`: Euler's number, 2.718…\n- `t₀`: a shift, computed from `β`, that makes α(0) = 0 (no change for exactly simultaneous spikes)\n- `time`: this rule's `time` setting\n\nStrengthening sums the window over the inputs since the receiver's previous spike; weakening uses `α(Δ) × e^(−Δ/time)` for a spike arriving Δ after the receiver's spike. Both are multiplied by `rate`.\n\n**Note:** a negative baseline makes poorly timed pairings weaken the synapse.\n\n**Values:** required."
+        "details": "**STDP window:** the curve that gives the weight change for each time difference between a presynaptic and a postsynaptic spike. The baseline is its value for time differences far from zero.\n\nFor `stdp_alpha`: the window's value far from the spike, β. The window is\n\n`α(t) = max(β, e × (1 − β) × x × e^(−x) + β)`, with `x = (t₀ − t) / time`\n\n- `α(t)`: the window's value for a spike `t` away from the receiver's spike\n- `β`: this setting, `baseline`\n- `e`: Euler's number, 2.718…\n- `t₀`: a shift, computed from `β`, that makes α(0) = 0 (no change for exactly simultaneous spikes)\n- `time`: this rule's `time` setting\n\nStrengthening sums the window over the inputs since the receiver's previous spike; weakening uses `α(Δ) × e^(−Δ/time)` for a spike arriving Δ after the receiver's spike. Both are multiplied by `rate`.\n\n**Note:** a negative baseline makes poorly timed pairings weaken the synapse.\n\n**Values:** required."
       },
       {
         "key": "time",
@@ -2262,7 +2262,7 @@
         "only": [
           "stdp_alpha"
         ],
-        "details": "For `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.\n\n**Values:** required; in weight units."
+        "details": "**Learning rate:** a factor that scales the size of every weight change.\n\nFor `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.\n\n**Values:** required; in weight units."
       }
     ]
   },
@@ -2314,7 +2314,7 @@
           "unit": "ms"
         },
         "required": true,
-        "details": "How quickly the modulator is cleared away after a release. Each release that reaches a neuron adds\n\n`c(t) = amplitude × e^(−(t − arrival) / clearance_time)`\n\n- `c(t)`: that release's concentration at the neuron at time `t`\n- `amplitude`: the released `amount`, weakened by `falloff` over the distance\n- `arrival`: when the release reached the neuron (after `latency` and travel at `speed`)\n\nand the concentration is the sum of all of them. Longer clearance lets releases overlap and build up; shorter makes each one a brief pulse.\n\n**Values:** required; positive."
+        "details": "**Clearance:** the removal of a neuromodulator after its release, by reuptake into cells and by enzymes that break it down. It limits how long the modulator's effect lasts.\n\nHow quickly the modulator is cleared away after a release. Each release that reaches a neuron adds\n\n`c(t) = amplitude × e^(−(t − arrival) / clearance_time)`\n\n- `c(t)`: that release's concentration at the neuron at time `t`\n- `amplitude`: the released `amount`, weakened by `falloff` over the distance\n- `arrival`: when the release reached the neuron (after `latency` and travel at `speed`)\n\nand the concentration is the sum of all of them. Longer clearance lets releases overlap and build up; shorter makes each one a brief pulse.\n\n**Values:** required; positive."
       },
       {
         "key": "reach",
