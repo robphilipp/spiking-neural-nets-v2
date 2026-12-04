@@ -1,12 +1,13 @@
 // The network in 3D: neurons at their positions, spikes flashing, connections of the selection; hover a neuron for its
-// name, position and current state, click to inspect it, shift-drag a box to select a region (it becomes the raster's
+// name, position and current state, and its outgoing connections (hold shift for only those, ctrl for its incoming ones), click to inspect it, shift-drag a box to select a region (it becomes the raster's
 // rows). Small networks are instanced spheres;
 // big ones are point sprites (one vertex per neuron), so 100k+ neurons are one cheap draw call either way.
 
 import { lastSpikeText } from "../neuronText";
+import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { cssColor, useThemeMode } from "../theme";
 import type { Frame, Network, NeuronState, SensorInfo } from "@spikes/client";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -239,6 +240,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     neurons: Drawable;
     /** The selected neurons' connections (every connection is drawn faintly besides). */
     lines: THREE.LineSegments;
+    /** The hovered neuron's outgoing (or, with ctrl held, incoming) connections. */
+    hoverLines: THREE.LineSegments;
     flash: Float32Array;
     /** Neurons currently lit (so each frame touches only them). */
     lit: Set<number>;
@@ -256,6 +259,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   } | null>(null);
   /** The neuron under the pointer, and where the pointer is (in the view). */
   const [hover, setHover] = useState<{ neuron: number; x: number; y: number } | null>(null);
+  /** The modifier keys held: shift shows only the hovered neuron's outgoing connections, ctrl only its incoming ones
+   *  (either hides its tooltip). */
+  const [keys, setKeys] = useState({ shift: false, ctrl: false });
+  /** The hovered neuron's connections shown: its incoming ones while ctrl is held, otherwise its outgoing ones. */
+  const direction: "incoming" | "outgoing" = keys.ctrl ? "incoming" : "outgoing";
   const [hoverState, setHoverState] = useState<NeuronState | null>(null);
   const hoverFrame = useRef(0);
   /** Counts scene builds (a new network or theme), so the selection's lines are redrawn into each. */
@@ -403,11 +411,20 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     halo.renderOrder = 10;
     halo.visible = false;
     world.add(halo);
+    // The hovered neuron's outgoing connections, in the halo's colour: drawn over everything, like the halo, so none
+    // hide behind other neurons.
+    const hoverLines = new THREE.LineSegments(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color: cssColor("--highlight"), transparent: true, opacity: 0.9, depthTest: false }),
+    );
+    hoverLines.renderOrder = 9;
+    world.add(hoverLines);
     scene.current = {
       renderer,
       camera,
       neurons,
       lines,
+      hoverLines,
       flash,
       lit: litSet,
       base,
@@ -430,6 +447,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       allGeometry.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
+      hoverLines.geometry.dispose();
       (halo.material as THREE.Material).dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -574,7 +592,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
   }, [sensors]);
 
-  // For tests and debugging: where a neuron is in the view (px from its top left).
+  // For tests and debugging: where a neuron is in the view (px from its top left), and the connections highlighted for the
+  // hovered neuron (each `[from, to]`, by the neurons' positions).
   useEffect(() => {
     Object.assign(window, {
       __spikes3d: {
@@ -585,9 +604,19 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
           const v = new THREE.Vector3(...p).project(s.camera);
           return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
         },
+        hoverDirection: () => direction,
+        hoverLines: () => {
+          const positions = scene.current?.hoverLines.geometry.getAttribute("position");
+          if (!positions) return [];
+          const lines: Array<[number[], number[]]> = [];
+          for (let i = 0; i + 1 < positions.count; i += 2) {
+            lines.push([[positions.getX(i), positions.getY(i), positions.getZ(i)], [positions.getX(i + 1), positions.getY(i + 1), positions.getZ(i + 1)]]);
+          }
+          return lines;
+        },
       },
     });
-  }, [network, width, height]);
+  }, [network, width, height, direction]);
 
   // Tooltips turned off: nothing is hovered.
   useEffect(() => {
@@ -603,15 +632,49 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     onHover?.(hoverNeuron);
   }, [hoverNeuron]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Hover: the halo follows the neuron under the pointer.
+  // Each neuron's connections, both ways (for highlighting the hovered neuron's).
+  const outgoing = useMemo(() => outgoingOf(network), [network]);
+  const incoming = useMemo(() => incomingOf(network), [network]);
+
+  // The modifier keys, as they're pressed and released (so holding one changes the view without moving the pointer).
+  useEffect(() => {
+    const update = (e: KeyboardEvent) =>
+      setKeys((old) => (old.shift === e.shiftKey && old.ctrl === e.ctrlKey ? old : { shift: e.shiftKey, ctrl: e.ctrlKey }));
+    const release = () => setKeys({ shift: false, ctrl: false });
+    window.addEventListener("keydown", update);
+    window.addEventListener("keyup", update);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", update);
+      window.removeEventListener("keyup", update);
+      window.removeEventListener("blur", release);
+    };
+  }, []);
+
+  // Hover: the halo follows the neuron under the pointer, and its connections are highlighted: outgoing ones in the
+  // halo's colour, incoming ones in another.
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
-    const position = hover ? network.neurons[hover.neuron]?.position : undefined;
+    const at = hover?.neuron;
+    const position = at !== undefined ? network.neurons[at]?.position : undefined;
     s.halo.visible = position !== undefined;
     if (position) s.halo.position.set(...position);
+    const index: ConnectionIndex = direction === "incoming" ? incoming : outgoing;
+    const points: number[] = [];
+    if (at !== undefined && position) {
+      for (let k = index.offsets[at]!; k < index.offsets[at + 1]!; k++) {
+        const other = network.neurons[index.neurons[k]!]!.position;
+        // (each line from the sending neuron to the receiving one)
+        if (direction === "incoming") points.push(...other, ...position);
+        else points.push(...position, ...other);
+      }
+    }
+    s.hoverLines.geometry.dispose();
+    s.hoverLines.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    (s.hoverLines.material as THREE.LineBasicMaterial).color.set(cssColor(direction === "incoming" ? "--highlight-incoming" : "--highlight"));
     s.invalidate();
-  }, [hover?.neuron, network, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover?.neuron, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The hovered neuron's state, refreshed while it's hovered.
   const hovered = hover?.neuron;
@@ -717,7 +780,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerLeave}
       >
-        {hover && hoveredNeuron && (
+        {/* (hidden while shift or ctrl is held, to show the neuron's connections unobstructed) */}
+        {hover && hoveredNeuron && !keys.shift && !keys.ctrl && (
           <div
             role="tooltip"
             data-testid="neuron-tooltip"
@@ -777,7 +841,10 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        {tooltips ? (queryState ? "Hover a neuron for its state, drag" : "Hover a neuron for details, drag") : "Drag"} to orbit, shift- or ctrl-scroll (or pinch) to zoom,{" "}
+        {tooltips
+          ? `Hover a neuron for its ${queryState ? "state" : "details"} and outgoing connections (hold shift for just the outgoing connections, ctrl for the incoming ones), drag`
+          : "Drag"}{" "}
+        to orbit, shift- or ctrl-scroll (or pinch) to zoom,{" "}
         {pickHint ?? "click a neuron to inspect it, shift-drag to select a region for the raster."}
         {sensors.length > 0 && " Green diamonds are sensors, with lines to the neurons they drive; they light up while their data flows."}
       </p>

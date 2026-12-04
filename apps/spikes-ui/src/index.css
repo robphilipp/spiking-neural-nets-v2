@@ -55,6 +55,8 @@
     /* The app's own: chart series and highlights, a status green and amber. */
     --series: #1f5fbf;
     --highlight: #b85c00;
+    /* A hovered neuron's incoming connections (its outgoing ones are in --highlight). */
+    --highlight-incoming: #7a2fd0;
     --success: oklch(0.6 0.15 150);
     --warning: oklch(0.7 0.16 70);
     --background: oklch(1 0 0);
@@ -94,6 +96,7 @@
 .dark {
     --series: #7cb7ff;
     --highlight: #ffb86b;
+    --highlight-incoming: #c39bff;
     --success: oklch(0.7 0.15 150);
     --warning: oklch(0.78 0.15 75);
     --background: oklch(0.145 0 0);

@@ -67,9 +67,43 @@ test("hovering a neuron highlights it and shows its name, position and state", a
   await expect(page.getByTestId("neuron-tooltip-state")).toContainText(/Spikes\s*\d+/);
   await page.screenshot({ path: "test-results/neuron-tooltip.png" });
 
-  // Away from the view: gone.
+  // Its outgoing connections are highlighted: one line from it to each neuron it connects to (in the ring, the next one).
+  const hoverLines = () =>
+    page.evaluate(() => (window as unknown as { __spikes3d: { hoverLines: () => Array<[number[], number[]]> } }).__spikes3d.hoverLines());
+  await expect.poll(async () => (await hoverLines()).length).toBeGreaterThan(0);
+  const lines = await hoverLines();
+  const hovered = lines[0]![0].join(",");
+  expect(lines.every(([from]) => from.join(",") === hovered)).toBe(true); // all from the hovered neuron
+  const direction = () =>
+    page.evaluate(() => (window as unknown as { __spikes3d: { hoverDirection: () => string } }).__spikes3d.hoverDirection());
+
+  // Shift held: no tooltip, just the outgoing connections; released, the tooltip is back.
+  await page.keyboard.down("Shift");
+  await expect(tooltip).toBeHidden();
+  await expect.poll(direction).toBe("outgoing");
+  expect(await hoverLines()).toEqual(lines);
+  await page.screenshot({ path: "test-results/neuron-outgoing.png" });
+  await page.keyboard.up("Shift");
+  await expect(tooltip).toBeVisible();
+
+  // Ctrl held: no tooltip, and the incoming connections instead, each from a sender to the hovered neuron.
+  await page.keyboard.down("Control");
+  await expect(tooltip).toBeHidden();
+  await expect.poll(direction).toBe("incoming");
+  await expect.poll(async () => (await hoverLines()).length).toBeGreaterThan(0);
+  const incoming = await hoverLines();
+  expect(incoming.every(([, to]) => to.join(",") === hovered)).toBe(true);
+  expect(incoming.some(([from]) => from.join(",") === hovered)).toBe(false); // (the ring has no self-connections)
+  await page.screenshot({ path: "test-results/neuron-incoming.png" });
+  await page.keyboard.up("Control");
+  await expect(tooltip).toBeVisible();
+  await expect.poll(direction).toBe("outgoing");
+  expect(await hoverLines()).toEqual(lines);
+
+  // Away from the view: gone, and so are its connections' highlights.
   await page.mouse.move(b.x + b.width / 2, b.y + b.height + 200);
   await expect(tooltip).toBeHidden();
+  await expect.poll(async () => (await hoverLines()).length).toBe(0);
 
   // Tooltips off (on by default): hovering shows nothing, until they're on again.
   const toggle = page.getByTestId("show-tooltips");
