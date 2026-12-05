@@ -271,3 +271,51 @@ test("the 3D view can fill the window, with the run's main numbers at its top", 
   await expect(full).toHaveCount(0);
   await page.getByTestId("stop").click();
 });
+
+test("connections are coloured by their sign, and a hovered neuron's more intensely", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "simple-wta", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByTestId("network-3d").locator("canvas")).toBeVisible();
+
+  type Hook = {
+    __spikes3d: {
+      project: (i: number) => { x: number; y: number } | null;
+      hoverLines: () => unknown[];
+      hoverColours: () => string[];
+      highlightColours: () => { excitatory: string; inhibitory: string };
+    };
+  };
+  const hook = <T,>(fn: (h: Hook["__spikes3d"], arg: number) => T, arg = 0) =>
+    page.evaluate(([source, a]) => new Function("h", "a", `return (${source})(h, a)`)((window as unknown as Hook).__spikes3d, a), [fn.toString(), arg] as const) as Promise<T>;
+  const { excitatory, inhibitory } = await hook((h) => h.highlightColours());
+  expect(excitatory).not.toBe(inhibitory);
+
+  // Hover each neuron in turn: every highlighted connection is in its sign's colour, and the network has both.
+  const view = page.getByTestId("network-3d");
+  const b = (await view.boundingBox())!;
+  const count = Number((await page.getByText(/\d+ neurons/).first().innerText()).match(/(\d+) neurons/)![1]);
+  const seen = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    const at = await hook((h, a) => h.project(a), i);
+    if (!at) continue;
+    await page.mouse.move(b.x + at.x, b.y + at.y);
+    await page.waitForTimeout(60);
+    for (const colour of await hook((h) => h.hoverColours())) {
+      expect([excitatory, inhibitory]).toContain(colour);
+      seen.add(colour);
+    }
+    if (seen.size === 2 && i > 0) {
+      await page.screenshot({ path: "test-results/network-3d-signs.png" });
+      break;
+    }
+  }
+  expect([...seen].sort()).toEqual([excitatory, inhibitory].sort());
+});

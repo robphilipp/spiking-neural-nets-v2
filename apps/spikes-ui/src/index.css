@@ -55,9 +55,11 @@
     /* The app's own: chart series and highlights, a status green and amber. */
     --series: #1f5fbf;
     --highlight: #b85c00;
-    /* A hovered neuron's outgoing and incoming connections (vivid, and apart from the spikes' orange flash). */
-    --highlight-outgoing: #e0006d;
-    --highlight-incoming: #7c3aed;
+    /* Connections in the 3D view, by their sign: as drawn, and, more intense, for the hovered neuron's. */
+    --connection-excitatory: #2f6fa8;
+    --connection-inhibitory: #c2366e;
+    --highlight-excitatory: #0057d9;
+    --highlight-inhibitory: #e3004f;
     --success: oklch(0.6 0.15 150);
     --warning: oklch(0.7 0.16 70);
     --background: oklch(1 0 0);
@@ -97,8 +99,10 @@
 .dark {
     --series: #7cb7ff;
     --highlight: #ffb86b;
-    --highlight-outgoing: #ff5cad;
-    --highlight-incoming: #b58cff;
+    --connection-excitatory: #7fb3e0;
+    --connection-inhibitory: #ef86b4;
+    --highlight-excitatory: #57a6ff;
+    --highlight-inhibitory: #ff4f8b;
     --success: oklch(0.7 0.15 150);
     --warning: oklch(0.78 0.15 75);
     --background: oklch(0.145 0 0);
