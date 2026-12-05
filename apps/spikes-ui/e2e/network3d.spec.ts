@@ -218,3 +218,49 @@ test("the 3D view keeps its rotation, position and zoom when leaving the page an
     expect(back[i]!.y).toBeCloseTo(moved[i]!.y, 0);
   }
 });
+
+test("the 3D view can fill the window, with the run's main numbers at its top", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "ring", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await addBackground(page, { neurons: "hidden-1", hz: 20, mv: 10 });
+  await page.getByTestId("build").click();
+  await expect(page.getByText("25 neurons")).toBeVisible();
+  await page.getByTestId("start").click();
+
+  await page.getByTestId("full-window").click();
+  const full = page.getByTestId("full-window-view");
+  await expect(full).toBeVisible();
+  // Over the whole window, and the view (one, not one here and one in the page) nearly as large.
+  expect(await full.boundingBox()).toEqual({ x: 0, y: 0, width: 1400, height: 900 });
+  await expect(page.getByTestId("network-3d")).toHaveCount(1);
+  await expect.poll(async () => (await full.locator("canvas").boundingBox())?.width ?? 0).toBeGreaterThan(1300);
+  expect((await full.locator("canvas").boundingBox())!.height).toBeGreaterThan(700);
+
+  // The strip: the run's state, the network and the input file, and the numbers, which keep moving while it runs.
+  const strip = page.getByTestId("full-window-stats");
+  await expect(strip).toContainText("running");
+  await expect(page.getByTestId("strip-network")).toHaveText("ring");
+  await expect(strip).toContainText("25 neurons · 125 synapses");
+  await expect(page.getByTestId("strip-input")).toContainText("inputs");
+  for (const label of ["Simulated", "Speed", "Behind", "Frames", "Spikes", "Detail", "Dropped"]) await expect(strip).toContainText(label);
+  const simulated = async () => Number((await page.getByTestId("strip-sim-time").innerText()).match(/([\d.]+) s/)![1]);
+  const before = await simulated();
+  await expect.poll(simulated, { timeout: 5000 }).toBeGreaterThan(before);
+  await page.screenshot({ path: "test-results/network-3d-full-window.png" });
+
+  // Back by the button, and by Escape.
+  await page.getByTestId("exit-full-window").click();
+  await expect(full).toHaveCount(0);
+  await expect(page.getByTestId("network-3d").locator("canvas")).toBeVisible();
+  await page.getByTestId("full-window").click();
+  await expect(full).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(full).toHaveCount(0);
+  await page.getByTestId("stop").click();
+});

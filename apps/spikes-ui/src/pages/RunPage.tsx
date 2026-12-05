@@ -1,5 +1,5 @@
 import { Lod, type Neuron, type SensorInfo, type Trial } from "@spikes/client";
-import { Hammer, Info, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
+import { Hammer, Info, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -25,6 +25,7 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
+import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
 import { useConnection } from "../connection";
@@ -84,6 +85,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [region, setRegion] = useState<number[] | null>(null);
   const [picked, setPicked] = useState<Neuron[]>([]);
   const [show3d, setShow3d] = useState(true);
+  /** The 3D view filling the whole window, with the run's main numbers at its top. */
+  const [full3d, setFull3d] = useState(false);
   const tooltips = useSettings((s) => s.tooltips);
   const [windowMs, setWindowMs] = useState(20_000);
   const timeDomain = useTimeDomain(windowMs);
@@ -236,6 +239,64 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // Realtime sources on in the file: what the run will try to stream.
   const wantsRealtime = (inputs?.sources ?? []).filter((x) => x.enabled && isRealtime(x));
   const streaming = realtime.filter((x) => x.state === "streaming").length;
+
+  // The run's numbers, for the stats panel and the full-window view's strip.
+  const simMs = shown?.simMs ?? session.simMs;
+  const speedText = !shown || shown.speed === 0 ? "—" : Number.isFinite(shown.speed) ? `×${shown.speed.toPrecision(3)}` : "max";
+  const lagMs = shown?.lagMs ?? 0;
+  const detailText = shown ? (["exact", "counts", "cells"][shown.lod] ?? "?") : "—";
+  const dropped = shown ? shown.droppedFrames + shown.droppedEvents : 0;
+  /** The input file the run uses: the one the network was built with, else (a session opened as it was) the one selected. */
+  const runInputs: string | null = (() => {
+    if (builtInputs === null) return inputsName;
+    try {
+      return (JSON.parse(builtInputs) as [string | null, unknown])[0];
+    } catch {
+      return inputsName;
+    }
+  })();
+  const stripItems: StripItem[] = [
+    { label: "Input", value: runInputs === null ? "none" : runInputs.replace(/\.inputs\.toml$/, ""), warn: needsRebuild, testId: "strip-input" },
+    { label: "Simulated", value: `${(simMs / 1000).toFixed(1)} s`, testId: "strip-sim-time" },
+    ...(trials.length > 0 ? [{ label: "Trial", value: trialAt(trials, simMs) }] : []),
+    { label: "Speed", value: speedText },
+    { label: "Behind", value: `${lagMs.toFixed(1)} ms`, warn: lagMs > 20 },
+    { label: "Frames", value: `${shown?.framesPerS ?? 0}/s` },
+    { label: "Spikes", value: `${(shown?.spikesPerS ?? 0).toLocaleString()}/s` },
+    { label: "Detail", value: detailText, warn: !!shown && shown.lod !== Lod.Exact },
+    { label: "Dropped", value: `${shown?.droppedFrames ?? 0} frames · ${shown?.droppedEvents ?? 0} events`, warn: dropped > 0 },
+  ];
+  const tooltipsToggle = (label: string) => (
+    <Toggle
+      label={label}
+      checked={tooltips}
+      onChange={(on) => updateSettings({ tooltips: on })}
+      testId="show-tooltips"
+      title="Show the name, position and state of the neuron under the pointer"
+    />
+  );
+  /** The 3D view at a size: in the Network panel, or filling the window (one or the other, never both at once; they
+   *  share the camera, through `viewKey`). */
+  const view3d = (w: number, h: number) =>
+    network &&
+    live && (
+      <Network3D
+        network={network}
+        frames={live.frames}
+        width={w}
+        height={h}
+        selected={picked.map((n) => n.index)}
+        sensors={sensors}
+        onPick={(i) => {
+          const neuron = network.neurons[i];
+          if (neuron) setPicked([neuron]);
+        }}
+        onRegion={setRegion}
+        queryState={queryState}
+        tooltips={tooltips}
+        viewKey="run"
+      />
+    );
 
   return (
     <div className="flex flex-col gap-3">
@@ -515,14 +576,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
 
       <Panel>
         <div className="flex flex-wrap gap-x-8 gap-y-2" data-testid="timing">
-          <Stat label="Simulated time" value={`${((shown?.simMs ?? session.simMs) / 1000).toFixed(1)} s`} />
-          {trials.length > 0 && <Stat label="Trial" value={trialAt(trials, shown?.simMs ?? session.simMs)} testId="trial" />}
-          <Stat label="Speed" value={!shown || shown.speed === 0 ? "—" : Number.isFinite(shown.speed) ? `×${shown.speed.toPrecision(3)}` : "max"} />
-          <Stat label="Behind the clock" value={`${(shown?.lagMs ?? 0).toFixed(1)} ms`} warn={(shown?.lagMs ?? 0) > 20} />
+          <Stat label="Simulated time" value={`${(simMs / 1000).toFixed(1)} s`} />
+          {trials.length > 0 && <Stat label="Trial" value={trialAt(trials, simMs)} testId="trial" />}
+          <Stat label="Speed" value={speedText} />
+          <Stat label="Behind the clock" value={`${lagMs.toFixed(1)} ms`} warn={lagMs > 20} />
           <Stat label="Frames" value={`${shown?.framesPerS ?? 0}/s`} />
           <Stat label="Spikes" value={`${(shown?.spikesPerS ?? 0).toLocaleString()}/s`} />
-          <Stat label="Detail" value={shown ? (["exact", "counts", "cells"][shown.lod] ?? "?") : "—"} warn={!!shown && shown.lod !== Lod.Exact} />
-          <Stat label="Dropped" value={`${shown?.droppedFrames ?? 0} frames · ${shown?.droppedEvents ?? 0} events`} warn={!!shown && shown.droppedFrames + shown.droppedEvents > 0} />
+          <Stat label="Detail" value={detailText} warn={!!shown && shown.lod !== Lod.Exact} />
+          <Stat label="Dropped" value={`${shown?.droppedFrames ?? 0} frames · ${shown?.droppedEvents ?? 0} events`} warn={dropped > 0} />
         </div>
       </Panel>
 
@@ -533,33 +594,37 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           <div className="flex items-center gap-3">
             <Heading className="flex-1">Network</Heading>
             <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
+            {show3d && tooltipsToggle("Show tooltips")}
             {show3d && (
-              <Toggle
-                label="Show tooltips"
-                checked={tooltips}
-                onChange={(on) => updateSettings({ tooltips: on })}
-                testId="show-tooltips"
-                title="Show the name, position and state of the neuron under the pointer"
-              />
+              <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
+                <Maximize2 data-icon="inline-start" />
+                Full window
+              </Button>
             )}
           </div>
-          {show3d && (
-            <Network3D
-              network={network}
-              frames={live.frames}
-              width={width}
-              height={420}
-              selected={picked.map((n) => n.index)}
-              sensors={sensors}
-              onPick={(i) => {
-                const neuron = network.neurons[i];
-                if (neuron) setPicked([neuron]);
-              }}
-              onRegion={setRegion}
-              queryState={queryState}
-              tooltips={tooltips}
-              viewKey="run"
-            />
+          {show3d && !full3d && view3d(width, 420)}
+          {show3d && full3d && (
+            <>
+              <p className="text-xs text-muted-foreground">The 3D view is filling the window.</p>
+              <FullWindowView
+                title={
+                  <>
+                    <StateBadge state={state} />
+                    <span className="truncate" data-testid="strip-network">
+                      {session.name}
+                    </span>
+                    <span className="font-normal text-muted-foreground tabular-nums">
+                      {network.neurons.length.toLocaleString()} neurons · {network.synapses.length.toLocaleString()} synapses
+                    </span>
+                  </>
+                }
+                items={stripItems}
+                actions={tooltipsToggle("Tooltips")}
+                onExit={() => setFull3d(false)}
+              >
+                {(w, h) => view3d(w, h)}
+              </FullWindowView>
+            </>
           )}
           {sensors.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5" data-testid="sensor-legend">
