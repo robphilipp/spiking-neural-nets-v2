@@ -74,6 +74,12 @@ test("hovering a neuron highlights it and shows its name, position and state", a
   const lines = await hoverLines();
   const hovered = lines[0]![0].join(",");
   expect(lines.every(([from]) => from.join(",") === hovered)).toBe(true); // all from the hovered neuron
+  // The other connections are dimmed meanwhile (all of them, and the selection's), but still drawn.
+  const dimmed = () => page.evaluate(() => (window as unknown as { __spikes3d: { dimmed: () => number[] } }).__spikes3d.dimmed());
+  const [faintHovered, selectionHovered] = await dimmed();
+  expect(faintHovered).toBeGreaterThan(0);
+  expect(faintHovered).toBeLessThan(0.18);
+  expect(selectionHovered).toBeLessThan(0.7);
   const direction = () =>
     page.evaluate(() => (window as unknown as { __spikes3d: { hoverDirection: () => string } }).__spikes3d.hoverDirection());
 
@@ -104,6 +110,7 @@ test("hovering a neuron highlights it and shows its name, position and state", a
   await page.mouse.move(b.x + b.width / 2, b.y + b.height + 200);
   await expect(tooltip).toBeHidden();
   await expect.poll(async () => (await hoverLines()).length).toBe(0);
+  expect(await dimmed()).toEqual([0.18, 0.7]); // (back to how they were)
 
   // Tooltips off (on by default): hovering shows nothing, until they're on again.
   const toggle = page.getByTestId("show-tooltips");

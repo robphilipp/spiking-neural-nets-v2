@@ -11,10 +11,18 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 
 const FLASH_MS = 200; // wall-clock fade of a spike flash
 /** Above this many neurons, draw them as point sprites (one vertex each) instead of spheres. */
 const SPHERES_UP_TO = 5000;
+/** The width (px) of the hovered neuron's connections: thin, so they don't hide the network (their colour makes them
+ *  stand out). Drawn as wide lines, so this can be any width (plain lines are always 1 px). */
+const HOVER_LINE_WIDTH = 1;
+/** While a neuron is hovered, the other connections are drawn at this fraction of their opacity: quieter, still seen. */
+const HOVER_DIM = 0.45;
 /** Up to this many connections, all are drawn faintly. */
 const MAX_FAINT_LINES = 50_000;
 
@@ -238,10 +246,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     renderer: THREE.WebGLRenderer;
     camera: THREE.PerspectiveCamera;
     neurons: Drawable;
-    /** The selected neurons' connections (every connection is drawn faintly besides). */
+    /** Every connection, faintly (dimmed while a neuron is hovered). */
+    faint: THREE.LineSegments;
+    /** The selected neurons' connections (dimmed while a neuron is hovered). */
     lines: THREE.LineSegments;
-    /** The hovered neuron's outgoing (or, with ctrl held, incoming) connections. */
-    hoverLines: THREE.LineSegments;
+    /** The two's opacities when nothing is hovered. */
+    opacity: { faint: number; lines: number };
+    /** The hovered neuron's outgoing (or, with ctrl held, incoming) connections, as wide lines; and their ends. */
+    hoverLines: LineSegments2;
+    hoverPoints: number[];
     flash: Float32Array;
     /** Neurons currently lit (so each frame touches only them). */
     lit: Set<number>;
@@ -358,14 +371,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const allGeometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(all, 3));
     // The theme's text colours carry their own alpha, which three.js ignores: use plain ink and set the opacity.
     const ink = mode === "dark" ? 0xffffff : 0x000000;
+    const opacity = { faint: n > 500 ? 0.07 : 0.18, lines: 0.7 };
     const faint = new THREE.LineSegments(
       allGeometry,
-      new THREE.LineBasicMaterial({ color: ink, transparent: true, opacity: n > 500 ? 0.07 : 0.18 }),
+      new THREE.LineBasicMaterial({ color: ink, transparent: true, opacity: opacity.faint }),
     );
     world.add(faint);
     const lines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: ink, transparent: true, opacity: 0.7 }),
+      new THREE.LineBasicMaterial({ color: ink, transparent: true, opacity: opacity.lines }),
     );
     world.add(lines);
 
@@ -411,20 +425,23 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     halo.renderOrder = 10;
     halo.visible = false;
     world.add(halo);
-    // The hovered neuron's outgoing connections, in the halo's colour: drawn over everything, like the halo, so none
-    // hide behind other neurons.
-    const hoverLines = new THREE.LineSegments(
-      new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: cssColor("--highlight"), transparent: true, opacity: 0.9, depthTest: false }),
-    );
+    // The hovered neuron's connections (see HOVER_LINE_WIDTH), drawn over everything, like the halo, so none hide behind
+    // other neurons.
+    const hoverMaterial = new LineMaterial({ color: cssColor("--highlight-outgoing"), linewidth: HOVER_LINE_WIDTH, transparent: true, depthTest: false });
+    hoverMaterial.resolution.set(width, height);
+    const hoverLines = new LineSegments2(new LineSegmentsGeometry(), hoverMaterial);
     hoverLines.renderOrder = 9;
+    hoverLines.visible = false;
     world.add(hoverLines);
     scene.current = {
       renderer,
       camera,
       neurons,
+      faint,
       lines,
+      opacity,
       hoverLines,
+      hoverPoints: [],
       flash,
       lit: litSet,
       base,
@@ -448,6 +465,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
       hoverLines.geometry.dispose();
+      hoverMaterial.dispose();
       (halo.material as THREE.Material).dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -481,6 +499,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const s = scene.current;
     if (!s) return;
     s.renderer.setSize(width, height);
+    s.hoverLines.material.resolution.set(width, height);
     s.camera.aspect = width / height;
     s.camera.updateProjectionMatrix();
     s.invalidate();
@@ -606,13 +625,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         },
         hoverDirection: () => direction,
         hoverLines: () => {
-          const positions = scene.current?.hoverLines.geometry.getAttribute("position");
-          if (!positions) return [];
+          const points = scene.current?.hoverPoints ?? [];
           const lines: Array<[number[], number[]]> = [];
-          for (let i = 0; i + 1 < positions.count; i += 2) {
-            lines.push([[positions.getX(i), positions.getY(i), positions.getZ(i)], [positions.getX(i + 1), positions.getY(i + 1), positions.getZ(i + 1)]]);
-          }
+          for (let i = 0; i + 5 < points.length; i += 6) lines.push([points.slice(i, i + 3), points.slice(i + 3, i + 6)]);
           return lines;
+        },
+        // The other connections' opacity: [all, the selection's].
+        dimmed: () => {
+          const s = scene.current;
+          if (!s) return null;
+          return [(s.faint.material as THREE.LineBasicMaterial).opacity, (s.lines.material as THREE.LineBasicMaterial).opacity];
         },
       },
     });
@@ -651,8 +673,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     };
   }, []);
 
-  // Hover: the halo follows the neuron under the pointer, and its connections are highlighted: outgoing ones in the
-  // halo's colour, incoming ones in another.
+  // Hover: the halo follows the neuron under the pointer, and its connections are highlighted in vivid colours (outgoing
+  // ones in one colour, incoming ones in another), with the other connections dimmed (still seen).
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
@@ -670,9 +692,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         else points.push(...position, ...other);
       }
     }
+    s.hoverPoints = points;
     s.hoverLines.geometry.dispose();
-    s.hoverLines.geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-    (s.hoverLines.material as THREE.LineBasicMaterial).color.set(cssColor(direction === "incoming" ? "--highlight-incoming" : "--highlight"));
+    s.hoverLines.geometry = new LineSegmentsGeometry();
+    if (points.length > 0) s.hoverLines.geometry.setPositions(points);
+    s.hoverLines.visible = points.length > 0;
+    s.hoverLines.material.color.set(cssColor(direction === "incoming" ? "--highlight-incoming" : "--highlight-outgoing"));
+    const dim = position !== undefined ? HOVER_DIM : 1;
+    (s.faint.material as THREE.LineBasicMaterial).opacity = s.opacity.faint * dim;
+    (s.lines.material as THREE.LineBasicMaterial).opacity = s.opacity.lines * dim;
     s.invalidate();
   }, [hover?.neuron, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
