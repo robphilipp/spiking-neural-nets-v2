@@ -25,6 +25,8 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
+import { NeuronMatchField } from "../components/NeuronMatchField";
+import { compileMatch, type NeuronMatch } from "../neuronMatch";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
@@ -80,7 +82,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setAsFastAsPossible = (on: boolean) => runSettingsChanged({ speed: on ? null : speedOf(speedLog) });
   const [durationText, setDurationText] = useState(run.durationS === null ? "" : String(run.durationS));
   useEffect(() => setDurationText(run.durationS === null ? "" : String(run.durationS)), [run.durationS]);
-  const [filter, setFilter] = useState("");
+  /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
+   *  regular expression. */
+  const [filter, setFilter] = useState<NeuronMatch>({ mode: "prefix", pattern: "" });
   /** Neurons selected in the 3D view: the raster's rows, instead of the name filter. */
   const [region, setRegion] = useState<number[] | null>(null);
   const [picked, setPicked] = useState<Neuron[]>([]);
@@ -147,7 +151,10 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const selection = useMemo(() => {
     const neurons = network?.neurons ?? [];
     if (region) return region.slice(0, MAX_ROWS).map((i) => neurons[i]!).filter(Boolean);
-    return neurons.filter((n) => !filter || n.name.startsWith(filter)).slice(0, MAX_ROWS);
+    // (an invalid regular expression matches nothing: the field says why)
+    const compiled = compileMatch(filter);
+    if ("error" in compiled) return [];
+    return neurons.filter((n) => compiled.test(n.name)).slice(0, MAX_ROWS);
   }, [network, filter, region]);
   // A new network (rebuild, or connections changed): forget selections that may not fit it.
   useEffect(() => {
@@ -653,7 +660,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               </button>
             </Badge>
           )}
-          <Field label="Show neurons starting with" width={240} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <NeuronMatchField label="Show neurons" width={260} value={filter} onChange={setFilter} neurons={network?.neurons} testId="spikes-filter" />
           <Choice
             label="Time window"
             width={120}

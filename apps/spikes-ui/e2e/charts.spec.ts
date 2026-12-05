@@ -36,14 +36,25 @@ test("changing the raster's neurons keeps what it showed; chart settings apply a
   expect(Object.keys(all)).toHaveLength(25);
 
   // Fewer rows: the ones still shown keep their spikes.
-  await page.getByLabel("Show neurons starting with").fill("hidden-10");
+  const filter = page.getByTestId("spikes-filter");
+  await filter.getByRole("textbox").fill("hidden-10");
   await expect.poll(async () => Object.keys(await rasterRows(page)).length).toBeLessThan(25);
   const some = await rasterRows(page);
   for (const [name, n] of Object.entries(some)) expect(n, name).toBe(all[name]);
   expect(total(some)).toBeGreaterThan(0);
 
+  // By a regular expression (the toggle inside the field): the neurons whose names end in 0 or 5.
+  await filter.getByRole("radio", { name: "Regex" }).click();
+  await filter.getByRole("textbox").fill("[05]$");
+  await expect.poll(async () => Object.keys(await rasterRows(page)).sort()).toEqual(Object.keys(all).filter((n) => /[05]$/.test(n)).sort());
+  await expect(page.getByTestId("spikes-filter-count")).toHaveText(`· ${Object.keys(all).filter((n) => /[05]$/.test(n)).length}`);
+  // An invalid one says why, and shows no rows.
+  await filter.getByRole("textbox").fill("[");
+  await expect(filter).toContainText("not a regular expression");
+  await filter.getByRole("radio", { name: "Starts with" }).click();
+
   // All rows again: every spike is back (the others' from the whole-network stream).
-  await page.getByLabel("Show neurons starting with").fill("");
+  await filter.getByRole("textbox").fill("");
   await expect.poll(async () => Object.keys(await rasterRows(page)).length).toBe(25);
   expect(await rasterRows(page)).toEqual(all);
 

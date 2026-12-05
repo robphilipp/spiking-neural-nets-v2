@@ -4,18 +4,22 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { compileMatch, type MatchMode, type NeuronMatch } from "../neuronMatch";
 
-const MODES: Array<{ mode: MatchMode; label: string; title: string }> = [
-  { mode: "prefix", label: "Starts with", title: "Neurons whose names start with this text" },
+/** The match modes, as the toggle inside the input shows them: short marks, with their names for screen readers and
+ *  their meanings on hover. */
+const MODES: Array<{ mode: MatchMode; mark: string; label: string; title: string }> = [
+  { mode: "prefix", mark: "abc…", label: "Starts with", title: "Starts with: neurons whose names start with this text" },
   {
     mode: "regex",
+    mark: ".*",
     label: "Regex",
-    title: "Neurons whose names match this regular expression (anywhere in the name: use ^ and $ to anchor), e.g. ^AS[HK]",
+    title: "Regex: neurons whose names match this regular expression (anywhere in the name: use ^ and $ to anchor), e.g. ^AS[HK]",
   },
 ];
 
 /**
- * Picks neurons by name, for an input: a prefix, or a regular expression (the toggle in the label row). Shows how
- * many of `neurons` match (when given), and says so when a regular expression is invalid.
+ * Picks neurons by name: names starting with some text, or matching a regular expression. Which, is a toggle inside the
+ * input, on its right. Shows how many of `neurons` match (when given), and says so when a regular expression is
+ * invalid.
  */
 export function NeuronMatchField({
   label,
@@ -46,39 +50,52 @@ export function NeuronMatchField({
           {label}
         </Label>
         {count !== null && (
-          <span className={cn("text-xs tabular-nums", count === 0 ? "text-destructive" : "text-muted-foreground")} data-testid={testId && `${testId}-count`} title={`${count} neuron${count === 1 ? "" : "s"} match`}>
+          <span
+            className={cn("text-xs tabular-nums", count === 0 ? "text-destructive" : "text-muted-foreground")}
+            data-testid={testId && `${testId}-count`}
+            title={`${count} neuron${count === 1 ? "" : "s"} match`}
+          >
             · {count}
           </span>
         )}
-        <div className="ml-auto flex shrink-0 overflow-hidden rounded-md border text-[11px]" role="radiogroup" aria-label={`${label}: match by`}>
+      </div>
+      <div className="relative">
+        <Input
+          id={id}
+          value={value.pattern}
+          placeholder={placeholder ?? (value.mode === "regex" ? "e.g. ^AS[HK]" : undefined)}
+          spellCheck={false}
+          aria-invalid={error ? true : undefined}
+          title={error ?? undefined}
+          className={cn("pr-[4.75rem]", value.mode === "regex" && "font-mono")}
+          onChange={(e) => onChange({ ...value, pattern: e.target.value })}
+        />
+        {/* The match mode, inside the input on the right. */}
+        <div
+          className="absolute top-1/2 right-1 flex -translate-y-1/2 overflow-hidden rounded-md border text-[11px]"
+          role="radiogroup"
+          aria-label={`${label}: match by`}
+        >
           {MODES.map((m) => (
             <button
               key={m.mode}
               type="button"
               role="radio"
               aria-checked={value.mode === m.mode}
+              aria-label={m.label}
               title={m.title}
               className={cn(
-                "px-1.5 leading-4 whitespace-nowrap",
+                "px-1.5 leading-5 whitespace-nowrap",
+                m.mode === "regex" && "font-mono",
                 value.mode === m.mode ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
               )}
               onClick={() => onChange({ ...value, mode: m.mode })}
             >
-              {m.label}
+              {m.mark}
             </button>
           ))}
         </div>
       </div>
-      <Input
-        id={id}
-        value={value.pattern}
-        placeholder={placeholder ?? (value.mode === "regex" ? "e.g. ^AS[HK]" : undefined)}
-        spellCheck={false}
-        aria-invalid={error ? true : undefined}
-        title={error ?? undefined}
-        className={value.mode === "regex" ? "font-mono" : undefined}
-        onChange={(e) => onChange({ ...value, pattern: e.target.value })}
-      />
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
