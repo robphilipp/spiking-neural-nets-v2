@@ -17,6 +17,7 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
 [Step 2: learning one assembly](#step-2-learning-one-assembly) · [Step 3: rate control](#step-3-rate-control) ·
 [Step 4: recall](#step-4-recall) · [Step 5: several assemblies](#step-5-several-assemblies) ·
 [The current network](#the-current-network) · [Step 6: allocation and linking](#step-6-allocation-and-linking) ·
+[Step 7: continual learning](#step-7-continual-learning) ·
 [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
@@ -53,6 +54,12 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
   excitability there is no linking at either gap. But part of the linking doesn't depend on the gap (stronger engrams
   reignite each other through shared cells), and with three assemblies encoded in turn, excitability brings the
   merging back. So it is a variant (`variants/step6-excitability.boo`), not part of `network.boo`.
+- **With learning always on, memories last but slowly merge** (step 7). Without the gate, spontaneous reactivation
+  keeps each assembly's weights at 1.7 mV for 10 minutes, but from about 3 minutes on, the background and the other
+  assemblies wire into them: by 610 s the links between assemblies have grown from 0.25 to 0.60–0.70 mV and the idle
+  rates from 7 to 15–24 Hz, and still rising. Weight decay stops that but erases the memories (300 s decay: recall
+  halves in 4 minutes), and rehearsal doesn't rescue them. The gate is still needed; the missing piece is probably
+  synaptic normalization.
 
 ## Plan
 
@@ -64,7 +71,7 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
 | 4 | Recall: cue 10–80% of the assembly; completion against cue size; depletion (`release`) to end each burst | **done** (no depletion) |
 | 5 | Several assemblies: interference, and the within- and between-assembly weights over time | **done**, with the new `istdp` rule and a 1.8 mV cap |
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
-| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | the rule exists now (step 5) |
+| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | **done**: they merge slowly even with `istdp`; decay erases them |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -449,12 +456,88 @@ assembly to the next one when they are encoded one after another, and `istdp` at
 excitable assemblies down. So `network.boo` doesn't have excitability; the step 6 network is
 `variants/step6-excitability.boo`.
 
+## Step 7: continual learning
+
+Until now a gate switched E→E learning on only while a memory was presented. In the brain there is no such clean
+switch, so step 7 asks what happens with learning always on: do the memories survive the network's own background
+activity, and do they stay separate?
+
+### The protocol
+
+`continual-310.inputs.toml` and `continual-610.inputs.toml`: the three assemblies of step 5 (A 0–79, B 80–159,
+C 140–219) encoded the same way at 0–60 s, then background only, then the step 5 cues in the last 30 s. The gate
+never fires, so `stdp_ee` runs the whole time, during the background and the cues too. `istdp` runs as before.
+Seed 1 throughout.
+
+### Learning always on
+
+| t (s) | Within A / B / C | Background → B / C | A↔B / A↔C / B↔C | Background → background | Idle rates A / B / C (Hz) |
+| --- | --- | --- | --- | --- | --- |
+| 60 | 1.67 / 1.61 / 1.68 | 0.30 / 0.29 | 0.25 / 0.25 / 0.91 | 0.17 | 6.6 / 6.9 / 7.6 |
+| 180 | 1.69 / 1.64 / 1.71 | 0.30 / 0.31 | 0.26 / 0.26 / 0.93 | 0.12 | |
+| 300 | 1.71 / 1.65 / 1.72 | 0.37 / 0.41 | 0.32 / 0.34 / 0.96 | 0.10 | 6.8 / 8.8 / 10.3 (at 270 s) |
+| 420 | 1.72 / 1.66 / 1.73 | 0.50 / 0.58 | 0.42 / 0.47 / 1.01 | 0.10 | 11.2 / 13.2 / 15.9 |
+| 610 | 1.73 / 1.69 / 1.74 | 0.75 / 0.88 | 0.60 / 0.70 / 1.13 | 0.10 | 15.0 / 19.5 / 23.5 (at 570 s) |
+
+(Weights in mV. With the gate, the same 310 s run stays flat: every class within 0.01 mV of its 60 s value,
+idle rates 6.0–7.4 Hz.)
+
+- **The memories don't fade.** Each assembly fires above the rule's 12 Hz threshold in its spontaneous
+  reactivations, so its own weights are kept up, even creep up. Recall at 280 s is as good as with the gate
+  (0.31–0.39 extra spikes per cell to a half cue, against 0.28–0.32).
+- **The background unlearns.** Background cells fire at 4–5 Hz, below the threshold, so the weights between them
+  fall from 0.20 to 0.10 mV. That makes the assemblies stand out more at first.
+- **Then the assemblies capture their inputs.** After about 3 minutes, the synapses from background cells and from
+  the other assemblies onto B and C start to grow, because the assemblies now fire fast enough that any input which
+  happens to precede their bursts gets potentiated. They fire more, which potentiates more. The idle rates triple by
+  10 minutes, the links between assemblies more than double, and nothing in the table has levelled off. By 610 s a cue
+  to A makes C fire 0.19 extra spikes per cell (about 0 in a 95 s run). `istdp` raises their inhibition, but more slowly than
+  the excitation grows.
+
+So the instability step 5 fixed at the timescale of encoding comes back, slower, when learning never stops.
+
+### Weight decay and rehearsal
+
+`variants/step7-decay.boo` adds `decay=(time=…)` to the E→E synapses: every weight relaxes toward 0.2 mV. Since
+the recording only holds learning changes, `assembly_stats.py --decay-s` decays each weight from its last change.
+
+| E→E decay | Within the assemblies at 310 s | Links between them | Idle rates at 270 s (Hz) | Recall to a half cue at the end |
+| --- | --- | --- | --- | --- |
+| none | 1.66–1.73 | 0.32–0.36, rising | 6.8–10.3 | 0.31–0.39 |
+| 300 s | 0.99–1.16 | 0.15–0.16 | 4.6–5.5 | 0.13–0.17 |
+| 100 s | 0.26–0.32 | 0.14 | 3.8–4.2 | ≈ 0 |
+| 300 s, with rehearsal | 1.04–1.21 | 0.15–0.17 | 4.5–5.9 | 0.13–0.16 |
+| none, with rehearsal | 1.67–1.73 | 0.34–0.37, rising | 7.2–10.9 | 0.29–0.34 |
+
+- **Decay stops the merging, and the memories with it.** Spontaneous reactivation doesn't hold an assembly against
+  decay: as it weakens it reactivates less, and decays faster. With a 300 s time constant the assemblies keep about
+  60% of their learned weight at 310 s, and recall halves; with 100 s they are gone.
+- **Rehearsal doesn't rescue them** (`continual-rehearse.inputs.toml`: five cue kicks to half of each assembly every
+  30 s). A short cue makes the assembly fire one burst, about 2 spikes per cell, which isn't enough potentiation to
+  outweigh the decay, and without decay it doesn't stop the drift either.
+
+### What it means
+
+With these rules there is no setting in which memories are both kept and kept apart while learning is on: what
+keeps an assembly (it reactivates above the rate threshold) is the same thing that makes it capture its inputs, and
+what stops the capture (decay) is indifferent to which weights matter. The gate is still needed.
+
+The models that do this (Litwin-Kumar & Doiron 2014, Zenke et al. 2015) have a piece this network lacks: **synaptic
+normalization**, or a fast homeostatic term in the E→E rule, that holds each cell's total excitatory input fixed. An
+assembly cell's inputs from its own assembly, being strong, would then take up its budget, and a background synapse
+could only grow by taking from them, so capture would be self-limiting instead of runaway. That needs an engine
+change (a per-neuron constraint across a neuron's incoming synapses); it is the next thing to add if continual
+learning matters.
+
 ## Open issues
 
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
   one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
   denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
   inhibitory cells (E→I is fixed now). Excitability (step 6) strengthens recall but brings back merging.
+- **Continual learning needs normalization.** With the gate off, assemblies slowly capture their inputs and each
+  other (step 7); decay stops that only by erasing them. Synaptic normalization (each cell's total excitatory input
+  held fixed) is the likely fix, and isn't in the engine.
 - **Linking and separation pull against each other.** Excitability links memories encoded close in time, but also
   binds every assembly to the next one encoded. A network that does both needs something that tells "close in time"
   from "next": for example excitability that decays faster than the time between unrelated memories, or `istdp`
@@ -480,11 +563,13 @@ excitable assemblies down. So `network.boo` doesn't have excitability; the step 
 | `variants/step1-baseline.boo` | The step 1 network: no learning, no gate |
 | `variants/step4-one-assembly.boo` | The step 2–4 network: cap 2.5 mV, no `istdp` |
 | `variants/step6-excitability.boo` | `network.boo` plus LTP-IE excitability (0.02 mV, 10 s), for the link protocols |
+| `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
 | `three-assemblies.inputs.toml` | Encode A, B and C (B and C share 20 cells), then cue each (step 5) |
 | `link-short.inputs.toml`, `link-long.inputs.toml` | Encode A and B (random pools of 200) 2 s or 60 s apart, then cue each (step 6) |
+| `continual-310.inputs.toml`, `continual-610.inputs.toml`, `continual-rehearse.inputs.toml` | The three assemblies with learning always on, 310 s or 610 s, the last with rehearsal (step 7) |
 | `code/pools.json` | The step 6 pools, cues and timing (written by `make_inputs.py`) |
 | `code/make_inputs.py` | Writes the three input files; edit it rather than the files |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |

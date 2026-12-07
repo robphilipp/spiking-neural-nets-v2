@@ -19,7 +19,7 @@
 
 name = "engram-ei"
 network = "network.boo"
-inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "baseline.inputs.toml" ]
+inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "continual-310.inputs.toml", "continual-rehearse.inputs.toml", "continual-610.inputs.toml", "baseline.inputs.toml" ]
 selected_inputs = "encode-and-recall.inputs.toml"
 docs = "docs/notes.md"
 

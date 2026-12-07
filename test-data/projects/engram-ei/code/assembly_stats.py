@@ -1,10 +1,14 @@
 """Assembly statistics for a recorded engram-ei run: does an assembly form, and does the rest of the network stay put?
 
     python assembly_stats.py RECORD_DIR [--assembly A=0-79 ...] [--times 0,5,10,...] [--windows NAME:START-END ...]
+        [--decay-s TAU]
 
 --assembly NAME=FIRST-LAST names a range of exc- cells (default A=0-79). For each snapshot time (seconds) it prints the
 mean E->E weight within each assembly, into it from the rest, out of it to the rest, and between non-members. For each
 window it prints the firing rate of each assembly and of the other exc cells, and Golomb's chi for all exc cells.
+
+--decay-s TAU: the E->E synapses decay toward their starting weight with time constant TAU seconds (`decay=(time=…)`).
+The recording holds only learning changes, so each weight is decayed from its last change to the snapshot time.
 """
 import sys
 import numpy as np
@@ -87,6 +91,7 @@ def main():
     key = np.asarray(wt.column("post"), dtype=np.uint64) * np.uint64(1 << 20) + np.asarray(wt.column("synapse"), dtype=np.uint64)
     after = np.asarray(wt.column("after"), dtype=np.float64)
     order = np.lexsort((t, key)); t, key, after = t[order], key[order], after[order]
+    decay_s = float(arg_list("--decay-s", ["0"])[0])
 
     print(run)
     header = "  t (s) " + "".join(f"{c:>13}" for c in classes)
@@ -94,14 +99,18 @@ def main():
     print(header)
     for T in times:
         sel = t <= T
-        k, w = key[sel], after[sel]
+        k, w, tl = key[sel], after[sel], t[sel]
         if len(k):
             last = np.r_[k[1:] != k[:-1], True]
-            k, w = k[last], w[last]
+            k, w, tl = k[last], w[last], tl[last]
         cur = w0.copy()
+        since = np.full(len(w0), T)  # time since the last change (or since 0)
         pos = np.searchsorted(key0, k)
         ok = (pos < len(key0)) & (key0[np.minimum(pos, len(key0) - 1)] == k)
         cur[pos[ok]] = w[ok]
+        since[pos[ok]] = T - tl[ok]
+        if decay_s > 0:
+            cur = w0 + (cur - w0) * np.exp(-since / decay_s)
         print(f"  {T:5.1f} " + "".join(f"{cur[m].mean():13.3f}" for m in classes.values()))
 
     if windows:

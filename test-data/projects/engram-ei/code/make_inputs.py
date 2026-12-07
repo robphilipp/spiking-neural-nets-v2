@@ -11,6 +11,9 @@
 - link-short.inputs.toml, link-long.inputs.toml: memories A and B, each a moderate drive to a random pool of 200
   exc cells (the pools share about 40 cells by chance), encoded 2 s or 60 s apart; then cues to part of each pool
   (step 6). The pools are written to code/pools.json for the analysis.
+- continual-310.inputs.toml, continual-610.inputs.toml: the three assemblies with learning on throughout (the gate
+  never fires), then background only, and the cues of three-assemblies at the end (step 7).
+- continual-rehearse.inputs.toml: continual-310 plus rehearsal: 5 cue kicks to half of each assembly every 30 s.
 """
 import json
 import os
@@ -204,6 +207,61 @@ encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
     return "".join(out) + gate_src, meta
 
 
+# Step 7: continual learning (no gate).
+CONTINUAL_DURATIONS_S = [310, 610]
+REHEARSE_EVERY_MS = 30000
+REHEARSE_KICKS = 5
+
+
+def continual(duration_s, rehearse=False):
+    out = []
+    end = len(MULTI) * MULTI_ENCODE_MS
+    for j, (name, cells) in enumerate(MULTI.items()):
+        t0, t1 = j * MULTI_ENCODE_MS, (j + 1) * MULTI_ENCODE_MS
+        out.append(f'''
+# Encoding {name} (exc-{cells.start} to exc-{cells.stop - 1}): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "encode-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{duration_s} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+''')
+    cue_from = duration_s * 1000 - len(MULTI_CUES) * CUE_BLOCK_MS
+    for j, (name, cells) in enumerate(MULTI_CUES):
+        t0 = cue_from + j * CUE_BLOCK_MS
+        t1 = t0 + CUE_BLOCK_MS
+        out.append(f'''
+# Recall cue {name}: exc-{cells.start} to exc-{cells.stop - 1}, a 20 ms kick (500 Hz x 4 mV) every 500 ms, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "cue-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{duration_s} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
+''')
+    if rehearse:
+        for j, (name, cells) in enumerate(list(MULTI_CUES)[:3]):
+            off = end + j * (REHEARSE_EVERY_MS // 3)
+            stop = cue_from - CUE_BLOCK_MS * 2
+            out.append(f'''
+# Rehearsal of {name[0]}: {REHEARSE_KICKS} kicks to exc-{cells.start} to exc-{cells.stop - 1}, 500 ms apart, every {REHEARSE_EVERY_MS // 1000} s, {off / 1000:.0f}-{stop / 1000:.0f} s.
+[[source]]
+name = "rehearse-{name[0]}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{duration_s} s"
+formula = "(t >= {off} ? 1 : 0) * (t < {stop} ? 1 : 0) * pulse(t - {off}, {REHEARSE_EVERY_MS}, {REHEARSE_KICKS * 500}) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
+''')
+    return "".join(out) + gate("0", duration_s, "Learning on throughout: the gate never fires."), cue_from
+
+
 def doc(title, lines):
     body = "\n".join("# " + l if l else "#" for l in lines)
     return f"# @doc[start]\n# # {title}\n#\n{body}\n# @doc[end]\n"
@@ -276,6 +334,21 @@ def main():
             "The pools share about 40 cells. Step 6: do memories encoded close in time share more cells (and recall each",
             "other)? Pools and cues are in `code/pools.json`. See `docs/notes.md`.",
         ]) + f'\ndescription = "Encode A, then B {gap} s later; cue each."\n' + background() + body)
+    for duration_s, rehearse in [(d, False) for d in CONTINUAL_DURATIONS_S] + [(310, True)]:
+        body, cue_from = continual(duration_s, rehearse)
+        name = "continual-rehearse" if rehearse else f"continual-{duration_s}"
+        end = len(MULTI) * MULTI_ENCODE_MS
+        write(f"{name}.inputs.toml", doc(f"Continual learning, {duration_s} s" + (", with rehearsal" if rehearse else ""), [
+            "| Time | Phase |",
+            "| --- | --- |",
+        ] + [f"| {j * MULTI_ENCODE_MS // 1000}-{(j + 1) * MULTI_ENCODE_MS // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
+             for j, (n, c) in enumerate(MULTI.items())] + [
+            f"| {end // 1000}-{cue_from // 1000} s | Background only" + (f"; every {REHEARSE_EVERY_MS // 1000} s, {REHEARSE_KICKS} cue kicks to half of each assembly (rehearsal)" if rehearse else "") + " |",
+            f"| {cue_from // 1000}-{duration_s} s | **Recall:** cues to half of A, B and C, then a quarter of each, 5 s each |",
+            "",
+            "Learning stays on the whole time: the gate never fires. Step 7: do the memories last, and do they stay",
+            "separate? See `docs/notes.md`.",
+        ]) + f'\ndescription = "Three assemblies with learning always on, {duration_s} s."\n' + background() + body)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)
 
