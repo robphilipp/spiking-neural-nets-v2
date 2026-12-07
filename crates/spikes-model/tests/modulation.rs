@@ -4,8 +4,8 @@ use rand_core::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_model::modulation::{pulse_integral, pulse_level};
 use spikes_model::{
-    ExponentialStdp, Input, LearningRule, Model, Modulators, NeuronParams, NeuronState, Pulse, Receptor, Sign, Synapse,
-    SynapseParams, ThreeFactor, WeightChange,
+    ExponentialStdp, InhibitoryStdp, Input, LearningRule, Model, Modulators, NeuronParams, NeuronState, Pulse,
+    Receptor, Sign, Synapse, SynapseParams, ThreeFactor, WeightChange,
 };
 use tempo_core::{SimDuration, SimTime};
 
@@ -235,4 +235,39 @@ fn three_factor_learning_waits_for_the_modulator() {
     let got = run(dopamine);
     assert!(got > 0.0);
     assert!((got - expected).abs() < 1e-6, "{got} vs {expected}");
+}
+
+#[test]
+fn inhibitory_stdp_ignores_a_plasticity_gate() {
+    // A gate that switches STDP off (gain −1 at concentration ≥ 1) is present throughout.
+    let mut rig = Rig::new(
+        Receptor {
+            plasticity: -1.0,
+            ..Receptor::new(0)
+        },
+        pulse_at(0.0),
+    );
+    let rule = InhibitoryStdp {
+        learning_rate: 0.1,
+        time_ms: 20.0,
+        target_rate_hz: 5.0,
+    };
+    rig.synapse_params = vec![SynapseParams {
+        learning: LearningRule::Inhibitory(rule),
+        ..SynapseParams::fixed()
+    }];
+    // Before the receiver has ever fired, a signal weakens the synapse by η·α.
+    rig.synaptic(1.0, 1.0);
+    let change = rig.changes.pop().expect("istdp learns while the gate is on");
+    assert!((f64::from(change.after - change.before) + 0.1 * rule.offset()).abs() < 1e-6);
+    // The receiver fires 1 ms after a second signal: strengthened by η·T0.
+    rig.synaptic(10.0, 1.0);
+    rig.changes.clear();
+    rig.input(11.0, Input::External { mv: 20.0 });
+    let change = rig.changes.pop().expect("potentiation at the receiver's spike");
+    let t0 = (-1.0f64 / 20.0).exp() + (-10.0f64 / 20.0).exp();
+    assert!(
+        (f64::from(change.after - change.before) - 0.1 * t0).abs() < 1e-5,
+        "{change:?}"
+    );
 }

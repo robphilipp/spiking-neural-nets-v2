@@ -14,6 +14,15 @@
 //! give its sum exactly too, except that v1 clamps each term at the baseline and here the clamp is applied to the
 //! total (they differ only when the alpha function's zero offset is negative and signals arrive very close to the
 //! spike). The traces use constant memory per synapse, however busy the neuron.
+//!
+//! **Inhibitory STDP** (`istdp`, after Vogels et al. 2011, *Science* 334:1569) is meant for inhibitory synapses onto
+//! excitatory neurons. It is symmetric in timing and holds the receiver near a target rate: a signal arriving
+//! changes the weight by `η·(e^(−Δ/τ) − α)`, with `Δ` the time since the receiver last fired, and a spike of the
+//! receiver changes it by `η·T0`. Cells that fire above the target get more inhibition, cells below it less. The
+//! original rule uses traces over all of the receiver's spikes and all signals; here only the receiver's last spike
+//! counts, and `T0` covers the signals since then, like the other rules. With that, `α = 2·r₀·τ/(1 + r₀·τ)` makes the
+//! expected change zero at exactly the target rate `r₀` for independent Poisson spike trains (the original's
+//! `α = 2·r₀·τ` would put it at `r₀/(1 − r₀·τ)`).
 
 use crate::units::heaviside;
 
@@ -28,6 +37,27 @@ pub enum LearningRule {
     SoftLimit(ExponentialStdp),
     /// Alpha-function learning (`fnc=stdp_alpha`).
     Alpha(AlphaStdp),
+    /// Inhibitory STDP toward a target rate (`rule=istdp`, Vogels et al. 2011).
+    Inhibitory(InhibitoryStdp),
+}
+
+/// Inhibitory STDP (see the module docs).
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InhibitoryStdp {
+    /// Learning rate `η`, in weight units.
+    pub learning_rate: f64,
+    /// Time constant `τ` of the timing window, in ms.
+    pub time_ms: f64,
+    /// The receiver's target rate `r₀`, in Hz.
+    pub target_rate_hz: f64,
+}
+
+impl InhibitoryStdp {
+    /// The depression offset `α = 2·r₀·τ/(1 + r₀·τ)`, which balances the rule at the target rate.
+    pub fn offset(&self) -> f64 {
+        let x = self.target_rate_hz * self.time_ms / 1e3;
+        2.0 * x / (1.0 + x)
+    }
 }
 
 /// Parameters of the exponential STDP windows.
@@ -107,6 +137,23 @@ impl LearningRule {
             Self::None => f64::INFINITY,
             Self::HardLimit(p) | Self::SoftLimit(p) => p.excitation_period_ms,
             Self::Alpha(a) => a.time_constant_ms,
+            Self::Inhibitory(p) => p.time_ms,
+        }
+    }
+
+    /// `true` if neuromodulation leaves this rule alone: `plasticity_gain` doesn't scale it, and three-factor
+    /// learning doesn't turn its changes into eligibility. Inhibitory STDP is homeostatic, so it keeps running
+    /// while a gate switches the other rules off.
+    pub fn ignores_modulation(&self) -> bool {
+        matches!(self, Self::Inhibitory(_))
+    }
+
+    /// The change for a signal that arrives at a receiver that has never fired: only inhibitory STDP's offset
+    /// (`−η·α`); the other rules need a receiver spike.
+    pub fn depression_before_any_spike(&self, weight: f64, min: f64) -> f64 {
+        match self {
+            Self::Inhibitory(p) => -heaviside(weight - min) * p.learning_rate * p.offset(),
+            _ => 0.0,
         }
     }
 
@@ -132,6 +179,7 @@ impl LearningRule {
                     + beta * f64::from(count);
                 (a.learning_rate * heaviside(max - weight) * sum.max(beta * f64::from(count))).max(0.0)
             }
+            Self::Inhibitory(p) => heaviside(max - weight) * p.learning_rate * t0,
         }
     }
 
@@ -148,6 +196,12 @@ impl LearningRule {
             Self::Alpha(a) => {
                 (a.learning_rate * heaviside(weight - min) * a.alpha(delta_ms) * (-delta_ms / a.time_constant_ms).exp())
                     .min(0.0)
+            }
+            // Not only depression: a signal soon after the receiver fired strengthens the synapse. The upper limit
+            // is applied when the change is.
+            Self::Inhibitory(p) => {
+                let dw = p.learning_rate * ((-delta_ms / p.time_ms).exp() - p.offset());
+                if dw < 0.0 { heaviside(weight - min) * dw } else { dw }
             }
         }
     }
@@ -218,5 +272,83 @@ mod tests {
         let direct: f64 = ds.iter().map(|d| (a.learning_rate * a.alpha(-d)).max(0.0)).sum();
         let traced = rule.potentiation(t0, t1, ds.len() as u32, 1.0, 5.0);
         assert!((traced - direct).abs() < 1e-12, "{traced} vs {direct}");
+    }
+
+    #[test]
+    fn inhibitory_offset_and_changes() {
+        let p = InhibitoryStdp {
+            learning_rate: 0.1,
+            time_ms: 20.0,
+            target_rate_hz: 5.0,
+        };
+        // r0·τ = 0.1, so α = 0.2/1.1.
+        assert!((p.offset() - 0.2 / 1.1).abs() < 1e-15);
+        let rule = LearningRule::Inhibitory(p);
+        assert!((rule.potentiation(2.0, 0.0, 2, 1.0, 5.0) - 0.2).abs() < 1e-15);
+        assert_eq!(rule.potentiation(2.0, 0.0, 2, 5.0, 5.0), 0.0, "at the upper bound");
+        // Right after the receiver fired: strengthens; long after: weakens by η·α.
+        assert!((rule.depression(0.0, 1.0, 0.0) - 0.1 * (1.0 - p.offset())).abs() < 1e-15);
+        assert!((rule.depression(1e6, 1.0, 0.0) + 0.1 * p.offset()).abs() < 1e-15);
+        assert_eq!(rule.depression(1e6, 0.0, 0.0), 0.0, "at the lower bound");
+        assert!((rule.depression_before_any_spike(1.0, 0.0) + 0.1 * p.offset()).abs() < 1e-15);
+        assert!(rule.ignores_modulation());
+        assert!(!LearningRule::HardLimit(exp_rule()).ignores_modulation());
+        assert_eq!(
+            LearningRule::HardLimit(exp_rule()).depression_before_any_spike(1.0, 0.0),
+            0.0
+        );
+    }
+
+    /// The summed change over independent Poisson trains, applying the rule the way a neuron does: traces decay
+    /// with τ, a signal adds 1 to T0 and is "depressed" against the receiver's last spike, and a receiver spike
+    /// potentiates by T0 and resets it. Returns the change per second.
+    fn inhibitory_drift(rule: &LearningRule, pre_hz: f64, post_hz: f64, seconds: f64, seed: u64) -> f64 {
+        use rand_core::{Rng, SeedableRng};
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(seed);
+        let tau = rule.trace_time_constant_ms();
+        let end = seconds * 1e3;
+        // An exponential interval, in ms (uniform from the top 53 bits).
+        let next = |rate: f64, rng: &mut rand_xoshiro::Xoshiro256PlusPlus| {
+            let u = (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+            -1e3 / rate * (1.0 - u).ln()
+        };
+        let (mut t_pre, mut t_post) = (next(pre_hz, &mut rng), next(post_hz, &mut rng));
+        let (mut now, mut t0, mut last_post, mut total) = (0.0, 0.0, None::<f64>, 0.0);
+        while now < end {
+            let t = t_pre.min(t_post);
+            t0 *= (-(t - now) / tau).exp();
+            now = t;
+            if t_pre <= t_post {
+                total += match last_post {
+                    Some(f) => rule.depression(now - f, 1.0, f64::NEG_INFINITY),
+                    None => rule.depression_before_any_spike(1.0, f64::NEG_INFINITY),
+                };
+                t0 += 1.0;
+                t_pre += next(pre_hz, &mut rng);
+            } else {
+                total += rule.potentiation(t0, 0.0, 1, 1.0, f64::INFINITY);
+                t0 = 0.0;
+                last_post = Some(now);
+                t_post += next(post_hz, &mut rng);
+            }
+        }
+        total / seconds
+    }
+
+    #[test]
+    fn inhibitory_rule_balances_at_the_target_rate() {
+        let rule = LearningRule::Inhibitory(InhibitoryStdp {
+            learning_rate: 0.01,
+            time_ms: 20.0,
+            target_rate_hz: 5.0,
+        });
+        let pre = 10.0;
+        // Analytically the drift is η·ρ·(2·r·τ/(1 + r·τ) − α): 0 at r = r0, about ±η·ρ·(0.1..0.3) at r0/2 and 2·r0.
+        let at = inhibitory_drift(&rule, pre, 5.0, 20_000.0, 1);
+        let below = inhibitory_drift(&rule, pre, 2.5, 20_000.0, 2);
+        let above = inhibitory_drift(&rule, pre, 10.0, 20_000.0, 3);
+        assert!(at.abs() < 0.002, "at the target: {at}");
+        assert!(below < -0.005, "below the target: {below}");
+        assert!(above > 0.005, "above the target: {above}");
     }
 }

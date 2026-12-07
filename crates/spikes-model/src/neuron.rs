@@ -481,18 +481,21 @@ impl Model<'_> {
     }
 
     /// Applies an STDP change: to the eligibility trace for three-factor learning, otherwise to the weight
-    /// (scaled by the plasticity modulation).
+    /// (scaled by the plasticity modulation). A rule that ignores modulation (inhibitory STDP) always changes the
+    /// weight directly, unscaled.
     fn learn(&self, syn: &mut Synapse, index: u32, dw: f64, fx: &Effects, changes: &mut Vec<WeightChange>) {
         if dw == 0.0 {
             return;
         }
-        if self.three_factor().is_some() {
+        let params = &self.synapses[usize::from(syn.params)];
+        let direct = params.learning.ignores_modulation();
+        if !direct && self.three_factor().is_some() {
             syn.eligibility += dw as f32;
             return;
         }
-        let params = &self.synapses[usize::from(syn.params)];
+        let gain = if direct { 1.0 } else { fx.plasticity };
         let before = syn.weight;
-        syn.weight = params.limit.apply(f64::from(before) + dw * fx.plasticity) as f32;
+        syn.weight = params.limit.apply(f64::from(before) + dw * gain) as f32;
         if syn.weight != before {
             changes.push(WeightChange {
                 synapse: index,
@@ -550,17 +553,20 @@ impl Model<'_> {
         }
     }
 
-    /// STDP depression for a signal that arrived after the last spike without causing a new one.
+    /// STDP depression for a signal that arrived after the last spike without causing a new one. Before the
+    /// neuron's first spike only inhibitory STDP changes anything (its offset).
     fn depress(&self, st: &NeuronState, syns: &mut [Synapse], event: Event, changes: &mut Vec<WeightChange>) {
-        let (Some(index), Some(fired)) = (event.synapse, st.last_fire) else {
+        let Some(index) = event.synapse else {
             return;
         };
         let syn = &mut syns[index as usize];
         let params = &self.synapses[usize::from(syn.params)];
         let (lower, _) = params.limit.bounds();
-        let dw = params
-            .learning
-            .depression(since_ms(event.now, fired), f64::from(syn.weight), lower);
+        let weight = f64::from(syn.weight);
+        let dw = match st.last_fire {
+            Some(fired) => params.learning.depression(since_ms(event.now, fired), weight, lower),
+            None => params.learning.depression_before_any_spike(weight, lower),
+        };
         self.learn(syn, index, dw, &event.fx, changes);
     }
 

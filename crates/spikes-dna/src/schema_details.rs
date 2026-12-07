@@ -1171,7 +1171,7 @@ How quickly used vesicles are replaced (time constant). Longer means a burst lea
         "rule",
         r"**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.
 
-Which spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.
+Which spike-timing rule to use. The first three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).
 
 - **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.
 - **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.
@@ -1181,8 +1181,9 @@ The rules differ in their timing windows and in how they treat the weight limits
 - `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.
 - `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.
 - `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).
+- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.
 
-**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead.",
+**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Neither applies to `istdp`, which keeps running while modulators switch the other rules off.",
     ),
     (
         "learningRule",
@@ -1261,6 +1262,8 @@ Strengthening sums the window over the inputs since the receiver's previous spik
         "time",
         r"For `stdp_alpha`: the width of the timing window. The window peaks about this long from the spike and fades after a few times this.
 
+For `istdp`: the time constant τ of the timing window. Inhibition arriving within a few τ of a receiver spike, before or after it, strengthens the synapse.
+
 **Values:** required.",
     ),
     (
@@ -1270,7 +1273,25 @@ Strengthening sums the window over the inputs since the receiver's previous spik
 
 For `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.
 
+For `istdp`: η in the rule's changes:
+
+- when an inhibitory spike arrives Δ after the receiver's last spike: `η × (e^(−Δ/τ) − α)`, so a spike long after weakens the synapse by `η × α`
+- when the receiver fires: `η × Σ e^(−d/τ)`, over the inhibitory spikes that arrived since its previous spike, `d` before this one
+
+with `α = 2·r₀·τ / (1 + r₀·τ)` (`r₀`: `target_rate`; `τ`: `time`). For independent spike trains the changes then cancel when the receiver fires at the target rate.
+
 **Values:** required; in weight units.",
+    ),
+    (
+        "learningRule",
+        "target_rate",
+        r"**Inhibitory plasticity:** the adjustment of inhibitory synapses, which in cortex helps keep excitation and inhibition in balance and holds neurons near a preferred firing rate.
+
+For `istdp`: the receiver's target firing rate `r₀`. Inhibition onto a receiver that fires faster than this strengthens; onto one that fires slower, it weakens, until the receiver fires at about this rate (as far as the synapse's `limits` allow).
+
+**Note:** only the receiver's most recent spike counts in the timing window (Vogels et al. use a trace over all its spikes). The offset `α` is chosen so that the rule still balances at this rate; at very high rates or with a long `time` the two differ a little.
+
+**Values:** required.",
     ),
     // ----- stickiness -----
     (

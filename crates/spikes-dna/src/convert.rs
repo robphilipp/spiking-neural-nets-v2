@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
-    AlphaStdp, ExponentialStdp, Homeostasis, IntrinsicParams, LearningRule, NeuronKind, NeuronParams, Receptor,
-    Release, Resonance, Sign, Stickiness, ThreeFactor, WeightDecay, WeightLimit,
+    AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule, NeuronKind, NeuronParams,
+    Receptor, Release, Resonance, Sign, Stickiness, ThreeFactor, WeightDecay, WeightLimit,
 };
 
 use crate::Neurons;
@@ -991,6 +991,11 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
             rec.quantity("time", Quantity::Time, None, errors),
             rec.quantity("rate", Quantity::Dimensionless, None, errors),
         )),
+        "istdp" => LearningRule::Inhibitory(InhibitoryStdp {
+            learning_rate: rec.quantity("rate", Quantity::Dimensionless, None, errors),
+            time_ms: rec.quantity("time", Quantity::Time, None, errors),
+            target_rate_hz: rec.quantity("target_rate", Quantity::Frequency, None, errors),
+        }),
         _ => return None,
     };
     let name = rec.word("name", None, &[], errors);

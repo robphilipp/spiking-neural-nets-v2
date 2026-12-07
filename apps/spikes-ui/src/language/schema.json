@@ -2158,17 +2158,18 @@
       },
       {
         "key": "rule",
-        "doc": "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP.",
+        "doc": "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate.",
         "value": {
           "type": "choice",
           "values": [
             "stdp_hard",
             "stdp_soft",
-            "stdp_alpha"
+            "stdp_alpha",
+            "istdp"
           ]
         },
         "required": true,
-        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.\n\nWhich spike-timing rule to use. All three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker.\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.\n\nWhich spike-timing rule to use. The first three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Neither applies to `istdp`, which keeps running while modulators switch the other rules off."
       },
       {
         "key": "depression",
@@ -2240,7 +2241,7 @@
       },
       {
         "key": "time",
-        "doc": "Alpha time constant.",
+        "doc": "Time constant of the timing window.",
         "value": {
           "type": "quantity",
           "quantity": "time",
@@ -2248,9 +2249,10 @@
         },
         "required": true,
         "only": [
-          "stdp_alpha"
+          "stdp_alpha",
+          "istdp"
         ],
-        "details": "For `stdp_alpha`: the width of the timing window. The window peaks about this long from the spike and fades after a few times this.\n\n**Values:** required."
+        "details": "For `stdp_alpha`: the width of the timing window. The window peaks about this long from the spike and fades after a few times this.\n\nFor `istdp`: the time constant τ of the timing window. Inhibition arriving within a few τ of a receiver spike, before or after it, strengthens the synapse.\n\n**Values:** required."
       },
       {
         "key": "rate",
@@ -2260,9 +2262,24 @@
         },
         "required": true,
         "only": [
-          "stdp_alpha"
+          "stdp_alpha",
+          "istdp"
         ],
-        "details": "**Learning rate:** a factor that scales the size of every weight change.\n\nFor `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.\n\n**Values:** required; in weight units."
+        "details": "**Learning rate:** a factor that scales the size of every weight change.\n\nFor `stdp_alpha`: scales every weight change. Strengthening is never negative and weakening never positive.\n\nFor `istdp`: η in the rule's changes:\n\n- when an inhibitory spike arrives Δ after the receiver's last spike: `η × (e^(−Δ/τ) − α)`, so a spike long after weakens the synapse by `η × α`\n- when the receiver fires: `η × Σ e^(−d/τ)`, over the inhibitory spikes that arrived since its previous spike, `d` before this one\n\nwith `α = 2·r₀·τ / (1 + r₀·τ)` (`r₀`: `target_rate`; `τ`: `time`). For independent spike trains the changes then cancel when the receiver fires at the target rate.\n\n**Values:** required; in weight units."
+      },
+      {
+        "key": "target_rate",
+        "doc": "The receiver's target firing rate.",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "required": true,
+        "only": [
+          "istdp"
+        ],
+        "details": "**Inhibitory plasticity:** the adjustment of inhibitory synapses, which in cortex helps keep excitation and inhibition in balance and holds neurons near a preferred firing rate.\n\nFor `istdp`: the receiver's target firing rate `r₀`. Inhibition onto a receiver that fires faster than this strengthens; onto one that fires slower, it weakens, until the receiver fires at about this rate (as far as the synapse's `limits` allow).\n\n**Note:** only the receiver's most recent spike counts in the timing window (Vogels et al. use a trace over all its spikes). The offset `α` is chosen so that the rule still balances at this rate; at very high rates or with a long `time` the two differ a little.\n\n**Values:** required."
       }
     ]
   },

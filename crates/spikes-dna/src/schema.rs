@@ -139,7 +139,7 @@ const INTEGRATORS_AND_RESONATORS: &[&str] = &["monostable_integrator", "monostab
 const RESONATORS: &[&str] = &["monostable_resonator", "bistable_resonator"];
 
 /// The learning rules.
-pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha"];
+pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha", "istdp"];
 const EXPONENTIAL_RULES: &[&str] = &["stdp_hard", "stdp_soft"];
 
 /// The connection patterns.
@@ -714,7 +714,7 @@ pub static RECORDS: &[RecordSchema] = &[
             key(
                 "rule",
                 "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; \
-                 `stdp_alpha`: alpha-function STDP.",
+                 `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate.",
                 Value::Choice { values: RULES },
             )
             .required(),
@@ -737,9 +737,14 @@ pub static RECORDS: &[RecordSchema] = &[
             key("baseline", "Baseline.", Value::Number)
                 .only(&["stdp_alpha"])
                 .required(),
-            key("time", "Alpha time constant.", MS).only(&["stdp_alpha"]).required(),
+            key("time", "Time constant of the timing window.", MS)
+                .only(&["stdp_alpha", "istdp"])
+                .required(),
             key("rate", "Learning rate.", Value::Number)
-                .only(&["stdp_alpha"])
+                .only(&["stdp_alpha", "istdp"])
+                .required(),
+            key("target_rate", "The receiver's target firing rate.", HZ)
+                .only(&["istdp"])
                 .required(),
         ],
     },
@@ -904,6 +909,10 @@ mod tests {
         assert_eq!(
             keys("learningRule", Some("stdp_alpha")),
             ["name", "rule", "baseline", "time", "rate"]
+        );
+        assert_eq!(
+            keys("learningRule", Some("istdp")),
+            ["name", "rule", "time", "rate", "target_rate"]
         );
     }
 }

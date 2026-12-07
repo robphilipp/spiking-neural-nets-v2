@@ -28,5 +28,5 @@ pub use modulation::{Modulators, NoModulators, Pulse, Receptor, ThreeFactor};
 pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };
-pub use stdp::{AlphaStdp, ExponentialStdp, LearningRule};
+pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule};
 pub use synapse::{Release, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit};
