@@ -1,0 +1,98 @@
+# @doc[start]
+# # Control: no learning
+#
+# | Time | Phase |
+# | --- | --- |
+# | 0-20 s | **Encoding:** assembly A (exc-0 to exc-79) stimulated 1 s on, 1 s off |
+# | 20-25 s | Background only |
+# | 25-50 s | **Recall:** 20 ms cues to 10%, 20%, 40%, 60% and 80% of A, 5 s each, every 500 ms |
+#
+# The same stimulation and cues as *Encode and recall*, but learning is off throughout, so the cues show what
+# the network does without an engram. See `docs/notes.md`.
+# @doc[end]
+
+description = "For comparison: the same protocol with learning off."
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { prefix = "exc-" }
+hz = 200
+mv = 2.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 200
+mv = 2.5
+
+# Encoding: assembly A (exc-0 to exc-79) gets 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, until 20 s.
+[[source]]
+name = "encode-A"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79)$" }
+duration = "20 s"
+formula = "pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 400, mv = 2.5 }
+
+# Recall cue: the first 8 cells of A (10%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, 25-30 s.
+[[source]]
+name = "cue-10"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7)$" }
+duration = "50 s"
+formula = "(t >= 25000 ? 1 : 0) * (t < 30000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue: the first 16 cells of A (20%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, 30-35 s.
+[[source]]
+name = "cue-20"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15)$" }
+duration = "50 s"
+formula = "(t >= 30000 ? 1 : 0) * (t < 35000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue: the first 32 cells of A (40%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, 35-40 s.
+[[source]]
+name = "cue-40"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31)$" }
+duration = "50 s"
+formula = "(t >= 35000 ? 1 : 0) * (t < 40000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue: the first 48 cells of A (60%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, 40-45 s.
+[[source]]
+name = "cue-60"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47)$" }
+duration = "50 s"
+formula = "(t >= 40000 ? 1 : 0) * (t < 45000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue: the first 64 cells of A (80%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, 45-50 s.
+[[source]]
+name = "cue-80"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63)$" }
+duration = "50 s"
+formula = "(t >= 45000 ? 1 : 0) * (t < 50000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Learning off throughout.
+[[source]]
+name = "gate"
+kind = "signal"
+neurons = { prefix = "gate" }
+duration = "50 s"
+formula = "1"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 10 }

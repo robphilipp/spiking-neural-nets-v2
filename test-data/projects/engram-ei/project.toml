@@ -1,0 +1,30 @@
+# @doc[start]
+# # Engram in a recurrent E-I network
+#
+# **An engram as a cell assembly that forms in a large, randomly wired, balanced network of excitatory and
+# inhibitory spiking neurons**, without a teacher choosing its members. Built in steps (see `docs/notes.md`).
+#
+# - **Network:** 1,000 excitatory and 250 inhibitory neurons, wired at random with probability 0.1, driven by
+#   independent Poisson background. Without learning it fires asynchronously and irregularly at about 4.5 Hz.
+# - **Learning:** STDP on E->E synapses (`stdp_hard`, depression window twice the potentiation window), switched on
+#   only while a memory is being encoded (a neuromodulator gate). Inhibitory STDP (`istdp`) on I->E synapses holds
+#   every exc cell near 5 Hz all the time, so an assembly that has been encoded doesn't bind to the next one.
+# - **Result:** stimulating assembly A (exc-0 to exc-79) for 10 s strengthens its internal synapses from 0.2 to about
+#   1.65 mV and leaves the rest of the network unchanged. Afterwards a 20 ms kick to part of A makes the rest of A fire
+#   within 25 ms, in proportion to the cue, and the burst ends by itself. Three assemblies encoded one after another
+#   stay separate: a cue recalls its own.
+#
+# **Watch:** neurons starting with `exc-` in the raster; A is exc-0 to exc-79.
+# @doc[end]
+
+name = "engram-ei"
+network = "network.boo"
+inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "baseline.inputs.toml" ]
+selected_inputs = "encode-and-recall.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 50

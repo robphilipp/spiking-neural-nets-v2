@@ -1,0 +1,284 @@
+"""Writes the engram-ei input files. Edit this and run it again rather than editing the .inputs.toml files.
+
+    python code/make_inputs.py
+
+- baseline.inputs.toml: background only, learning off (step 1).
+- encode-and-recall.inputs.toml: encode assembly A (exc-0 to exc-79) for 20 s with learning on only while it is
+  stimulated, then cue 10-80% of it (steps 2-4).
+- control.inputs.toml: the same stimulation and cues with learning off throughout.
+- three-assemblies.inputs.toml: encode A, B and C one after another (B and C share 20 cells), then cue half and a
+  quarter of each (step 5).
+- link-short.inputs.toml, link-long.inputs.toml: memories A and B, each a moderate drive to a random pool of 200
+  exc cells (the pools share about 40 cells by chance), encoded 2 s or 60 s apart; then cues to part of each pool
+  (step 6). The pools are written to code/pools.json for the analysis.
+"""
+import json
+import os
+import random
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(HERE)
+
+ASSEMBLY = range(0, 80)          # assembly A: exc-0 to exc-79
+ENCODE_END_MS = 20000            # 10 presentations, 1 s on, 1 s off
+CUE_FRACTIONS = [0.1, 0.2, 0.4, 0.6, 0.8]
+CUE_FROM_MS = 25000              # each fraction gets a 5 s block, a 20 ms kick every 500 ms
+CUE_BLOCK_MS = 5000
+DURATION_S = 50
+
+
+def regex(cells):
+    return "^exc-(" + "|".join(str(i) for i in cells) + ")$"
+
+
+def background():
+    return '''
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { prefix = "exc-" }
+hz = 200
+mv = 2.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 200
+mv = 2.5
+'''
+
+
+def gate(formula, duration_s, comment):
+    return f'''
+# {comment}
+[[source]]
+name = "gate"
+kind = "signal"
+neurons = {{ prefix = "gate" }}
+duration = "{duration_s} s"
+formula = "{formula}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+'''
+
+
+def encode():
+    return f'''
+# Encoding: assembly A (exc-0 to exc-79) gets 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, until {ENCODE_END_MS / 1000:.0f} s.
+[[source]]
+name = "encode-A"
+kind = "signal"
+neurons = {{ regex = "{regex(ASSEMBLY)}" }}
+duration = "{ENCODE_END_MS / 1000:.0f} s"
+formula = "pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+'''
+
+
+def cues():
+    out = []
+    first = ASSEMBLY.start
+    for j, f in enumerate(CUE_FRACTIONS):
+        k = int(len(ASSEMBLY) * f)
+        t0 = CUE_FROM_MS + j * CUE_BLOCK_MS
+        t1 = t0 + CUE_BLOCK_MS
+        out.append(f'''
+# Recall cue: the first {k} cells of A ({int(f * 100)}%), a 20 ms kick (500 Hz x 4 mV) every 500 ms, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "cue-{int(f * 100)}"
+kind = "signal"
+neurons = {{ regex = "{regex(range(first, first + k))}" }}
+duration = "{DURATION_S} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
+''')
+    return "".join(out)
+
+
+# Step 5: three assemblies, encoded one after another. B and C overlap by 20 cells (exc-140 to exc-159).
+MULTI = {"A": range(0, 80), "B": range(80, 160), "C": range(140, 220)}
+MULTI_ENCODE_MS = 20000          # each assembly: 10 presentations, 1 s on, 1 s off
+MULTI_CUE_FROM_MS = 65000
+# Cued cells: a part of each assembly that no other assembly contains.
+MULTI_CUES = [("A-50", range(0, 40)), ("B-50", range(80, 120)), ("C-50", range(180, 220)),
+              ("A-25", range(0, 20)), ("B-25", range(80, 100)), ("C-25", range(200, 220))]
+MULTI_DURATION_S = 95
+
+
+def multi():
+    out = []
+    for j, (name, cells) in enumerate(MULTI.items()):
+        t0, t1 = j * MULTI_ENCODE_MS, (j + 1) * MULTI_ENCODE_MS
+        out.append(f'''
+# Encoding {name} (exc-{cells.start} to exc-{cells.stop - 1}): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "encode-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{MULTI_DURATION_S} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+''')
+    for j, (name, cells) in enumerate(MULTI_CUES):
+        t0 = MULTI_CUE_FROM_MS + j * CUE_BLOCK_MS
+        t1 = t0 + CUE_BLOCK_MS
+        out.append(f'''
+# Recall cue {name}: exc-{cells.start} to exc-{cells.stop - 1}, a 20 ms kick (500 Hz x 4 mV) every 500 ms, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "cue-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{MULTI_DURATION_S} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
+''')
+    return "".join(out)
+
+
+# Step 6: allocation and linking.
+POOL_SIZE = 200
+POOL_SEED = 6
+LINK_ENCODE_MS = 20000           # 10 presentations, 1 s on, 1 s off
+LINK_GAPS_S = {"short": 2, "long": 60}
+LINK_DRIVE = {"max_hz": 250, "mv": 2.5}   # 150 Hz: too little learning; 350 Hz: the memories bind even without excitability
+LINK_CUE_FRACTION = 0.5          # of the cells in one pool and not the other
+
+
+def pools():
+    rng = random.Random(POOL_SEED)
+    a = sorted(rng.sample(range(1000), POOL_SIZE))
+    b = sorted(rng.sample(range(1000), POOL_SIZE))
+    return {"A": a, "B": b}
+
+
+def link(gap_s):
+    p = pools()
+    a_only = [c for c in p["A"] if c not in p["B"]]
+    b_only = [c for c in p["B"] if c not in p["A"]]
+    rng = random.Random(POOL_SEED + 1)
+    cue = {"A": sorted(rng.sample(a_only, int(len(a_only) * LINK_CUE_FRACTION))),
+           "B": sorted(rng.sample(b_only, int(len(b_only) * LINK_CUE_FRACTION)))}
+    t_b = LINK_ENCODE_MS + gap_s * 1000
+    starts = {"A": 0, "B": t_b}
+    cue_from = t_b + LINK_ENCODE_MS + 5000
+    end_ms = cue_from + 2 * CUE_BLOCK_MS
+    out = []
+    for name, t0 in starts.items():
+        t1 = t0 + LINK_ENCODE_MS
+        out.append(f'''
+# Encoding {name}: its pool of {POOL_SIZE} cells gets {LINK_DRIVE["max_hz"]} Hz x {LINK_DRIVE["mv"]} mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "encode-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(p[name])}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {LINK_DRIVE["max_hz"]}, mv = {LINK_DRIVE["mv"]} }}
+''')
+    for j, name in enumerate(["A", "B"]):
+        t0 = cue_from + j * CUE_BLOCK_MS
+        t1 = t0 + CUE_BLOCK_MS
+        out.append(f'''
+# Recall cue {name}: half of the cells in {name}'s pool and not the other's, a 20 ms kick every 500 ms, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "cue-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cue[name])}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
+''')
+    enc = f"((t < {LINK_ENCODE_MS} ? 1 : 0) + (t >= {t_b} ? 1 : 0) * (t < {t_b + LINK_ENCODE_MS} ? 1 : 0))"
+    gate_src = gate(f"1 - {enc} * pulse(t, 2000, 1000)", end_ms // 1000,
+                    "Learning gate: the gate fires at about 100 Hz whenever no memory is being encoded.")
+    meta = {"pools": p, "cues": cue, "encode": {k: [v, v + LINK_ENCODE_MS] for k, v in starts.items()},
+            "cue_blocks": {n: [cue_from + j * CUE_BLOCK_MS, cue_from + (j + 1) * CUE_BLOCK_MS] for j, n in enumerate("AB")},
+            "end_ms": end_ms}
+    return "".join(out) + gate_src, meta
+
+
+def doc(title, lines):
+    body = "\n".join("# " + l if l else "#" for l in lines)
+    return f"# @doc[start]\n# # {title}\n#\n{body}\n# @doc[end]\n"
+
+
+PROTOCOL = [
+    "| Time | Phase |",
+    "| --- | --- |",
+    f"| 0-{ENCODE_END_MS // 1000} s | **Encoding:** assembly A (exc-0 to exc-79) stimulated 1 s on, 1 s off |",
+    f"| {ENCODE_END_MS // 1000}-{CUE_FROM_MS // 1000} s | Background only |",
+    f"| {CUE_FROM_MS // 1000}-{DURATION_S} s | **Recall:** 20 ms cues to 10%, 20%, 40%, 60% and 80% of A, 5 s each, every 500 ms |",
+]
+
+
+def write(name, text):
+    with open(os.path.join(PROJECT, name), "w") as f:
+        f.write(text)
+
+
+def main():
+    write("baseline.inputs.toml", doc("Baseline", [
+        "Independent Poisson background to every neuron, nothing else, and learning off. Step 1: the network should",
+        "sit in an asynchronous, irregular state at a few Hz. See `docs/notes.md`.",
+    ]) + '\ndescription = "Background input only, learning off."\n' + background()
+        + gate("1", DURATION_S, "Learning off throughout: the gate fires at about 100 Hz the whole time."))
+
+    write("encode-and-recall.inputs.toml", doc("Encode and recall", PROTOCOL + [
+        "",
+        "Learning is on only while A is being stimulated. Show neurons starting with `exc-` in the raster: A is",
+        "exc-0 to exc-79. See `docs/notes.md`.",
+    ]) + '\ndescription = "Encode assembly A, then recall it from partial cues."\n' + background() + encode() + cues()
+        + gate(f"t < {ENCODE_END_MS} ? 1 - pulse(t, 2000, 1000) : 1", DURATION_S,
+               "Learning gate: the gate fires at about 100 Hz whenever A is NOT being stimulated, so the weights change only during encoding."))
+
+    write("control.inputs.toml", doc("Control: no learning", PROTOCOL + [
+        "",
+        "The same stimulation and cues as *Encode and recall*, but learning is off throughout, so the cues show what",
+        "the network does without an engram. See `docs/notes.md`.",
+    ]) + '\ndescription = "For comparison: the same protocol with learning off."\n' + background() + encode() + cues()
+        + gate("1", DURATION_S, "Learning off throughout."))
+
+    end = len(MULTI) * MULTI_ENCODE_MS
+    write("three-assemblies.inputs.toml", doc("Three assemblies", [
+        "| Time | Phase |",
+        "| --- | --- |",
+    ] + [f"| {j * MULTI_ENCODE_MS // 1000}-{(j + 1) * MULTI_ENCODE_MS // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
+         for j, (n, c) in enumerate(MULTI.items())] + [
+        f"| {end // 1000}-{MULTI_CUE_FROM_MS // 1000} s | Background only |",
+        f"| {MULTI_CUE_FROM_MS // 1000}-{MULTI_DURATION_S} s | **Recall:** cues to half of A, B and C, then a quarter of each, 5 s each, every 500 ms |",
+        "",
+        "B and C share 20 cells (exc-140 to exc-159). Learning is on only while an assembly is being stimulated. Step 5:",
+        "do the assemblies stay separate, and does a cue recall only its own? See `docs/notes.md`.",
+    ]) + '\ndescription = "Encode three assemblies (two overlapping), then cue each."\n' + background() + multi()
+        + gate(f"t < {end} ? 1 - pulse(t, 2000, 1000) : 1", MULTI_DURATION_S,
+               "Learning gate: the gate fires at about 100 Hz whenever no assembly is being stimulated."))
+
+    metas = {}
+    for label, gap in LINK_GAPS_S.items():
+        body, meta = link(gap)
+        metas[label] = meta
+        e = meta["encode"]; c = meta["cue_blocks"]
+        write(f"link-{label}.inputs.toml", doc(f"Linking: B {gap} s after A", [
+            "| Time | Phase |",
+            "| --- | --- |",
+            f"| {e['A'][0] // 1000}-{e['A'][1] // 1000} s | **Encoding A**: a moderate drive to A's pool of {POOL_SIZE} cells, 1 s on, 1 s off |",
+            f"| {e['B'][0] // 1000}-{e['B'][1] // 1000} s | **Encoding B**, {gap} s after A ended: B's pool |",
+            f"| {c['A'][0] // 1000}-{c['A'][1] // 1000} s | **Cue A**: half of the cells in A's pool and not B's |",
+            f"| {c['B'][0] // 1000}-{c['B'][1] // 1000} s | **Cue B**: half of the cells in B's pool and not A's |",
+            "",
+            "The pools share about 40 cells. Step 6: do memories encoded close in time share more cells (and recall each",
+            "other)? Pools and cues are in `code/pools.json`. See `docs/notes.md`.",
+        ]) + f'\ndescription = "Encode A, then B {gap} s later; cue each."\n' + background() + body)
+    with open(os.path.join(HERE, "pools.json"), "w") as f:
+        json.dump(metas, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()

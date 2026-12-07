@@ -1,0 +1,515 @@
+# Engram in a recurrent E-I network: notes
+
+The other engram projects (`engrams`, `engrams-learning-off-neuromodulator`, `engram-assemblies`) use a teacher to
+pick which neurons hold each memory. This project asks whether engrams can form the way they are thought to in
+cortex and hippocampus: as cell assemblies in a large, randomly wired, balanced network of excitatory (E) and
+inhibitory (I) neurons. Neurons that fire together during an experience strengthen their connections, so a partial
+cue later reactivates the whole group. Inhibition keeps the network stable, makes assemblies compete, and stops recall
+from spreading.
+
+Recall is modelled as **burst-and-terminate**: a cue triggers a short burst in the assembly, which then goes quiet. The
+memory is kept in the synapses, not in ongoing activity. Persistent (attractor) recall is a possible follow-on.
+
+The ideas behind the design (why each part is needed, the two kinds of recall, and the synchrony measure) are in
+[background.md](background.md).
+
+Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
+[Step 2: learning one assembly](#step-2-learning-one-assembly) · [Step 3: rate control](#step-3-rate-control) ·
+[Step 4: recall](#step-4-recall) · [Step 5: several assemblies](#step-5-several-assemblies) ·
+[The current network](#the-current-network) · [Step 6: allocation and linking](#step-6-allocation-and-linking) ·
+[Open issues](#open-issues) · [Files](#files) ·
+[How it was measured](#how-it-was-measured)
+
+## Summary
+
+- **A balanced baseline** (step 1): 1,000 E and 250 I cells, randomly wired, fire asynchronously and irregularly at
+  about 4.5 Hz. It needs weak E→E synapses (0.2 mV); at an average of 0.4–0.5 mV the network falls into network-wide
+  bursts.
+- **Learning left on runs away** (step 2). With `stdp_soft` on every E→E synapse, the whole network ignited within
+  about 10 s, and every weight converged to the same value, erasing the assembly. Making the rule depression-heavy
+  didn't help. The soft bounds pull every synapse toward max·A+/(A+ + A−), correlated or not.
+- **What works:** `stdp_hard` with a depression window twice the potentiation window (40 ms against 20 ms), and
+  learning switched on only while a memory is being encoded (the `consolidate` gate). The assembly's internal
+  synapses grow from 0.2 to 2.1–2.3 mV, synapses from the assembly to the rest *weaken* to 0.13 mV, and the rest of
+  the network doesn't change (seeds 1–3).
+- **Recall works** (step 4). A 20 ms kick to part of the assembly makes the rest of it fire within 25 ms, in
+  proportion to the cue (0.2 extra spikes per uncued cell for a 10% cue, 1.1–1.5 for 80%). The rest of the network
+  doesn't respond, and the same cues do nothing without learning. Each recall burst ends by itself within 25 ms.
+- **Burst or persistent is set by the weight cap.** With assembly weights at about 2.1 mV recall is a burst; at 3 mV
+  the assembly latches on at about 85 Hz (persistent recall). Vesicle depletion, meant to end bursts, stopped learning
+  instead and isn't used.
+- **Several assemblies merge unless something holds the old ones down** (step 5). An encoded assembly idles above the
+  rule's 12 Hz threshold, so when the next one is encoded the two look co-active and bind. With three assemblies
+  encoded one after another, the weights between them reached 1.85–1.92 mV, as strong as within them. A lower weight
+  cap alone (1.8 mV) helped for two assemblies, but the binding still compounded with three.
+- **Inhibitory plasticity fixes it.** A Vogels-style rule, `istdp`, was added to the engine for this. It strengthens
+  the inhibition onto any exc cell firing above 5 Hz and weakens it below, all the time (the gate doesn't switch it
+  off). With it and the 1.8 mV cap, three assemblies stay separate on all three seeds: weights between A and the
+  others 0.26–0.43 mV, a cue to one assembly makes the others fire at most 0.06 extra spikes per cell, and encoded
+  assemblies idle at 6–9 Hz. The cost is weaker recall, about half the step 4 response.
+- **Excitability links memories encoded close in time** (step 6). With LTP-IE (each spike makes a cell a little
+  easier to fire, fading over 10 s), memory B encoded 2 s after A links to it more than B encoded 60 s after: the B→A
+  weights are 0.16–0.18 mV higher on all three seeds, and cross-recall is higher in 5 of 6 comparisons. Without
+  excitability there is no linking at either gap. But part of the linking doesn't depend on the gap (stronger engrams
+  reignite each other through shared cells), and with three assemblies encoded in turn, excitability brings the
+  merging back. So it is a variant (`variants/step6-excitability.boo`), not part of `network.boo`.
+
+## Plan
+
+| Step | What | Status |
+| --- | --- | --- |
+| 1 | Balanced E-I baseline, no learning: asynchronous, irregular firing at a few Hz | **done** |
+| 2 | STDP on E→E; stimulate one random subset of about 8% of the E cells | **done** (`stdp_hard`, not `stdp_soft`) |
+| 3 | Rate control: damping-only homeostasis and the `consolidate` gate | **gate done**; homeostasis tried in step 5, not used |
+| 4 | Recall: cue 10–80% of the assembly; completion against cue size; depletion (`release`) to end each burst | **done** (no depletion) |
+| 5 | Several assemblies: interference, and the within- and between-assembly weights over time | **done**, with the new `istdp` rule and a 1.8 mV cap |
+| 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
+| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | the rule exists now (step 5) |
+
+What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
+pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
+step 5 as `istdp`), synaptic normalization or scaling; homeostatic and LTP-IE intrinsic plasticity (an excitability offset); Maass-style stochastic
+release with facilitation and depletion; neuromodulator gating of plasticity; no adaptation current; weights can't be
+saved and reloaded, so encoding and recall have to happen in one run.
+
+## Step 1: the balanced baseline
+
+### The network
+
+| | Excitatory (`exc-`) | Inhibitory (`inh-`) |
+| --- | --- | --- |
+| Neurons | 1,000 | 250 |
+| Threshold, membrane τ, refractory period | 10 mV, 20 ms, 2 ms | 10 mV, 10 ms, 1 ms |
+| Resting potential (also the floor) | −10 mV | −10 mV |
+| Placement | at random in a 500 µm cube; conduction 1 m/s | the same |
+| Background | Poisson, 200 Hz × 2.5 mV per neuron | the same |
+
+Every pair of populations is wired at random with probability 0.1, so an E cell gets about 100 E inputs and 25 I
+inputs. Weights (mV per spike): E→E 0.2, E→I 0.5, I→E 6, I→I 6. The background alone puts the mean potential at about
+10 mV (200 Hz × 2.5 mV × 20 ms), right at threshold, so firing is driven by fluctuations.
+
+### Result
+
+30 s, the first second left out, seeds 1–3:
+
+| | Rate (mean ± SD across cells) | CV of inter-spike intervals | Synchrony χ (independent cells) |
+| --- | --- | --- | --- |
+| Excitatory | 4.5–4.7 ± 2.0 Hz | 0.87–0.88 | 0.047–0.048 (0.032) |
+| Inhibitory | 5.0 ± 1.7 Hz | 0.89–0.90 | 0.059 (0.063) |
+
+No cell is silent, firing is nearly Poisson-like (a CV of 1 is Poisson), and synchrony is close to what independent
+cells would give (χ ≈ 1/√N; 0 is asynchronous, 1 is fully synchronous). That is the asynchronous irregular state we need before adding learning.
+
+### What it took
+
+- **The first version fell into network-wide bursts.** With E→E at 0.5 mV and 600 Hz × 1 mV of background, almost
+  every E cell fired within 1–2 ms about every 35 ms, followed by silence (about 22–28 Hz, χ = 0.80). Lowering the drive
+  or doubling inhibition barely changed this: the bursts are an E→E runaway that inhibition only ends after the
+  fact.
+- **E→E strength is the lever.** At 0.2 mV the bursts disappear. A deeper resting floor (−30 mV) and slower
+  conduction (0.2 m/s) made little difference. Fewer, larger background inputs (200 Hz × 2.5 mV instead of 600 Hz × 1
+  mV) raised the CV from about 0.7 to 0.8–0.9.
+- **Headroom for learning.** Raising every E→E synapse (same seed, 5 s):
+
+  | E→E | Exc rate | Exc χ |
+  | --- | --- | --- |
+  | 0.2 mV | 4.5 Hz | 0.047 |
+  | 0.3 mV | 5.4 Hz | 0.059 |
+  | 0.4 mV | 7.1 Hz | 0.084 |
+  | 0.5 mV | 10.5 Hz | 0.151 |
+
+  So the *average* E→E weight has to stay below about 0.3 mV. Learning will raise weights only inside an assembly
+  (about 8% of the cells, so under 1% of E→E synapses), which should be fine. But if potentiation spreads to synapses
+  outside the assemblies (the drift found in `notes/engrams/notes.md`), the network will start to burst. That makes
+  network synchrony a useful alarm in steps 2 to 7.
+
+## Step 2: learning one assembly
+
+Assembly A is `exc-0` to `exc-79`: 8% of the E cells, scattered at random (neurons are placed at random). During
+encoding (0–20 s) A gets 400 Hz × 2.5 mV of extra Poisson input, 1 s on and 1 s off, 10 times, which drives it to
+40–90 Hz while the rest stays at about 4 Hz. Weights are reported for four classes of E→E synapse: within A (about
+660), into A from the rest (7,400), out of A to the rest (7,400), and among the rest (85,000).
+
+### First try: `stdp_soft`, learning always on
+
+Potentiation 0.01 × 20 ms, hard limit 0 to 2.5 mV, learning on throughout. The run below has depression = potentiation;
+the other rows show the weights at 30 s with more depression.
+
+| t | within A | rest→A | A→rest | rest→rest | |
+| --- | --- | --- | --- | --- | --- |
+| 0 s | 0.20 | 0.20 | 0.20 | 0.20 | |
+| 5 s | 1.10 | 0.40 | 0.51 | 0.25 | the assembly forms, but everything else rises too |
+| 10 s | 1.10 | 0.86 | 1.02 | 0.76 | the network has ignited: all cells at about 60 Hz, χ = 0.85 |
+| 30 s | 0.94 | 0.94 | 0.94 | 0.94 | every weight the same: the assembly is gone |
+| 30 s, depression 1.3× | 0.86 | 0.86 | 0.86 | 0.86 | |
+| 30 s, depression 1.6× | 0.80 | 0.80 | 0.80 | 0.80 | |
+| 30 s, depression 2× | 0.71 | 0.71 | 0.70 | 0.70 | |
+
+Two things combine:
+
+- **Soft bounds favour potentiation far more than the amplitudes suggest.** `stdp_soft` scales potentiation by
+  (max − w) and depression by (w − min). At w = 0.2 mV and max = 2.5 mV that is 2.3 against 0.2, so potentiation is
+  more than 10 times stronger. Every synapse that is paired at all is pulled toward roughly max·A+/(A+ + A−), whether
+  its pairings are signal or noise, which is the same finding as in `notes/engrams/notes.md`. Here that equilibrium
+  (0.7–1.25 mV) is far above the 0.3 mV the balanced network tolerates.
+- **Recurrence closes the loop.** As background weights rise, rates rise, which means more pairings, which raise the
+  weights further, until the network ignites. In a recurrent network every E→E synapse helps fire its target a
+  little, so pairings are slightly causal everywhere, and even a balanced rule drifts upward.
+
+### What works: `stdp_hard`, a longer depression window, and learning only during encoding
+
+- **Gate learning to encoding.** The `consolidate` gate (as in `engrams-learning-off-neuromodulator`) fires whenever A
+  is *not* being stimulated, so the weights change only during the 10 s of stimulation. This stands for a signal that
+  marks an experience worth storing (acetylcholine, novelty, arousal). With `stdp_hard` and potentiation stronger
+  than depression (0.02 × 20 ms against 0.016 × 20 ms), A's internal synapses reach 1.5 mV and the rest of the network
+  stays at 0.22 mV, but A→rest rises to 0.44 mV, which would let recall spill over.
+- **Make the depression window twice as long** (0.012 × 40 ms). For uncorrelated pre and post spikes, the drift is
+  about r_pre·r_post·[A+·τ+/(1 + r_post·τ+) − A−·τ−/(1 + r_post·τ−)] (spikes-app's derivation from the rule). With the
+  longer τ− the depression term shrinks faster as the post rate rises, so the sign depends on how fast the *target*
+  fires: net depression below about 12 Hz, net potentiation above. That is a rate threshold, like the BCM rule.
+  Synapses onto A cells (firing at 40–90 Hz) grow; synapses onto background cells (4 Hz) weaken.
+
+At 20 s (end of encoding) and 50 s (end of the run; learning is off after 20 s):
+
+| Rule | within A | rest→A | A→rest | rest→rest | A when idle | exc χ when idle |
+| --- | --- | --- | --- | --- | --- | --- |
+| `stdp_hard` 0.02 / 0.016, both 20 ms | 1.51 | 0.29 | 0.44 | 0.218 | 9 Hz | 0.061 |
+| **`stdp_hard` 0.02 × 20 ms / 0.012 × 40 ms** (seeds 1–3) | **2.11–2.25** | 0.29–0.30 | **0.12–0.13** | **0.196** | 14–18 Hz | 0.055–0.065 |
+| the same, potentiation 0.04 / 0.024, max 3 mV | 2.99 | 0.39 | 0.13 | 0.196 | **82–87 Hz** | 0.147 |
+
+The weights don't change after 20 s (to the third decimal), so the gate works. The last row is the persistent case:
+see [Step 4](#step-4-recall).
+
+## Step 3: rate control
+
+Planned as damping-only homeostasis plus the `consolidate` gate. The gate turned out to be needed already in step 2.
+With it, background rates and synchrony stay at their step 1 values through encoding and recall (exc 4.1–4.3 Hz, χ
+0.055–0.073), so homeostasis isn't needed yet. It may be once several assemblies are stored (step 5) or learning stays
+on (step 7).
+
+## Step 4: recall
+
+From 25 s, the first 8, 16, 32, 48 or 64 cells of A (10–80%) get a 20 ms kick (500 Hz × 4 mV) every 500 ms, 10 kicks
+per cue size. Around each kick, spikes per cell are counted in each group and the cell's own rate just before the
+kick is subtracted, so 0 means no response.
+
+Extra spikes per uncued A cell in the 25 ms after the kick (seeds 1–3), and the control (same protocol, learning off):
+
+| Cue | Learned | Control | Rest of exc, learned |
+| --- | --- | --- | --- |
+| 10% (8 cells) | 0.17–0.25 | −0.01 | 0.00 |
+| 20% (16) | 0.42–0.52 | 0.01 | 0.00 to −0.02 |
+| 40% (32) | 0.67–0.79 | −0.01 | −0.01 to −0.03 |
+| 60% (48) | 0.98–1.23 | −0.04 | −0.02 to −0.03 |
+| 80% (64) | 1.12–1.45 | 0.02 | −0.03 |
+
+- **The assembly completes, in proportion to the cue.** The cued cells fire about 1.6–2.5 spikes each. The uncued A
+  cells follow within 25 ms, and more strongly the larger the cue. The rest of the network doesn't respond (slightly
+  negative: the recall burst recruits inhibition, which quietens everyone else for a moment).
+- **The burst ends by itself.** 25–150 ms after the kick the uncued cells are back at their idle rate (within ±0.3
+  spikes, no consistent sign). That is burst-and-terminate without any depletion: the burst recruits inhibition, which
+  ends it.
+- **Completion is graded, not all-or-none.** The response rises roughly in step with the cue instead of jumping once
+  the cue passes a threshold. Each A cell receives only about 8 synapses from other A cells (8% × 0.1 × 1,000), so a
+  cue of k cells reaches each uncued cell through about k/10 synapses on average, with a lot of scatter.
+- **Persistent recall is one step away.** With assembly weights at their 3 mV cap (last row of the step 2 table), the
+  assembly latches on after encoding and stays at 82–87 Hz without any cue. The cue makes no difference then. So the
+  cap on the E→E weights (2.5 mV) is what keeps this network in the burst-and-terminate regime.
+
+### Vesicle depletion: tried, not used
+
+Depletion on E→E synapses (`release=(facilitation_base=1, facilitation_step=0, depletion_base=2 or 3,
+depletion_step=1, depletion_time=150 or 100 ms)`) was meant to end recall bursts. It stopped learning instead: within
+A reached only 0.48 or 0.78 mV, and recall disappeared (0.04 and 0.18 extra spikes for an 80% cue). In the engine a
+spike that isn't released has no effect at all, including on learning, and A fires fast during encoding, so most of
+its spikes go unreleased. Since inhibition already ends the bursts, depletion isn't needed.
+
+## Step 5: several assemblies
+
+`three-assemblies.inputs.toml` encodes A (`exc-0`–`exc-79`) at 0–20 s, B (`exc-80`–`exc-159`) at 20–40 s and C
+(`exc-140`–`exc-219`, sharing 20 cells with B) at 40–60 s, each the same way as A in step 2. From 65 s it cues half and
+then a quarter of each assembly, choosing cells that belong to no other assembly. `code/crosstalk_stats.py` measures
+the extra spikes per uncued cell of *every* assembly after each cue. The weights between A and B, and between A and C,
+measure merging cleanly. B↔C includes synapses onto the 20 shared cells, so it is high by construction.
+
+### With the step 4 network: the assemblies merge
+
+Seed 1, weight cap 2.5 mV. At 60 s the weights between assemblies are as strong as those within them (A↔B 1.85, A↔C
+1.92, B↔C 2.00 mV, within each 2.3 mV). After encoding, all 220 cells stay on together at about 70 Hz (χ = 0.36): one
+persistent attractor. Any cue recalls all three about equally. The run took 8.6 minutes for 95 s.
+
+**Why:** an assembly that has been encoded idles above the rule's 12 Hz threshold (A at 14–18 Hz in step 4). When the
+next assembly is encoded, the old one is pulled up further (A fired at 44 Hz while B was encoded), so the rule sees
+both as active and strengthens the synapses between them. The gate doesn't help: it is open for the new memory, and
+the old one is active at the same time.
+
+### Two assemblies: the weight cap against homeostasis
+
+A shorter test (A at 0–20 s, B at 20–40 s, then half of each cued; seed 1):
+
+| Variant | A↔B at 40 s | A while B encoded | A cue → A / B | B cue → B / A |
+| --- | --- | --- | --- | --- |
+| cap 2.5 mV (step 4) | 0.76 | 41 Hz | 1.00 / 0.37 | 0.65 / 0.50 |
+| cap 2.0 mV | 0.42 | 14 Hz | 0.65 / 0.03 | 0.51 / 0.12 |
+| **cap 1.8 mV** | **0.34** | 10 Hz | **0.55 / 0.01** | **0.46 / 0.07** |
+| cap 1.6 mV | 0.32 | 8 Hz | 0.42 / 0.00 | 0.35 / 0.05 |
+| cap 2.5, homeostasis 6 Hz, strength 0.05, floor −4 mV | 0.21 | 3 Hz | 0.14 / −0.03 | 0.06 / 0.00 |
+| cap 2.0, homeostasis 6 Hz, strength 0.01, floor −1.5 mV | 0.24 | 5 Hz | 0.41 / −0.01 | 0.23 / 0.06 |
+| cap 2.0, homeostasis 8 Hz, strength 0.02, floor −1 mV | 0.27 | 7 Hz | 0.47 / 0.00 | 0.30 / 0.06 |
+
+(Homeostasis: `homeostasis=(target_rate, strength, window=2 or 5 s, min_shift, max_shift=0 mV)` on the exc cells, so
+it can only lower excitability.) A lower cap keeps an encoded assembly's idle rate lower, so it binds less to the next
+one, but recall gets weaker. Homeostasis separates the assemblies more, but it also acts *during* encoding (the
+stimulated cells fire far above any target), so it weakens learning, most of all for the later assembly. At a −4 mV
+floor it almost abolished recall.
+
+### Three assemblies with a 1.8 mV cap: still merging, and variable
+
+| | A↔B | A↔C | B↔C | idle A / B / C after encoding | exc χ, idle |
+| --- | --- | --- | --- | --- | --- |
+| seed 1 | 0.49 | 0.54 | 1.06 | 13 / 14 / 15 Hz | 0.077 |
+| seed 2 | 0.86 | 0.97 | 1.37 | 35 / 38 / 39 Hz | 0.180 |
+
+Extra spikes per uncued cell after a cue to half of an assembly:
+
+| Cue | → A | → B | → C |
+| --- | --- | --- | --- |
+| A, seed 1 | **0.51** | 0.13 | 0.12 |
+| B, seed 1 | 0.08 | **0.55** | 0.34 |
+| C, seed 1 | 0.20 | 0.34 | **0.61** |
+| A, seed 2 | **0.59** | 0.38 | 0.43 |
+| B, seed 2 | 0.41 | **0.66** | 0.66 |
+| C, seed 2 | 0.52 | 0.71 | **0.85** |
+
+Each new assembly binds a little to every earlier one, and the binding compounds: once the earlier ones idle higher,
+the next encoding pulls them in more. In seed 2 the three are well on the way to merging. Most of the binding happens
+while C is encoded: C shares cells with B, so encoding C ignites B, and B pulls in A through what they already share.
+The weight cap alone can't fix this, so this is the point where the plan called for inhibitory plasticity (Vogels et
+al. 2011).
+
+### The engine's new rule: `istdp`
+
+Added to the v2 engine for this step (`crates/spikes-model/src/stdp.rs`, `neuron.rs`; parsing and help in
+`crates/spikes-dna`). On I→E synapses it holds each exc cell near a target rate `r₀`:
+
+- an inhibitory spike arriving Δ after the receiver last fired changes the weight by `η·(e^(−Δ/τ) − α)`
+- a receiver spike changes it by `η·Σ e^(−d/τ)`, over the inhibitory spikes since its previous spike
+
+with `α = 2·r₀·τ/(1 + r₀·τ)`. So inhibition near a receiver spike, before or after, strengthens, and every inhibitory
+spike also weakens the synapse a little. A receiver firing above `r₀` gets more inhibition, one firing below gets
+less. Vogels et al. use traces over all spikes and `α = 2·r₀·τ`. Here only the receiver's last spike counts (like the
+other rules in the engine), and the `1 + r₀·τ` makes the rule balance at exactly `r₀` for independent Poisson trains
+(checked in a unit test).
+
+**It ignores neuromodulation:** `plasticity_gain` doesn't scale it and three-factor learning doesn't defer it. So it
+keeps running while the `consolidate` gate has switched the E→E rule off. It is homeostatic, and an assembly that idles
+high between encodings needs holding down then too.
+
+In the network: `(name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz)` on the I→E synapse type, with
+limits 0–30 mV (starting at 6 mV).
+
+### With inhibitory plasticity: two assemblies
+
+The learning rate η sets a trade-off. The stimulated cells fire far above the target during encoding, so their
+inhibition grows then too, which weakens the encoding (the same problem as homeostasis, more mildly). Seed 1, cap
+2.5 mV:
+
+| η | A↔B | A while B encoded | A cue → A / B | B cue → B / A |
+| --- | --- | --- | --- | --- |
+| off | 0.76 | 41 Hz | 1.00 / 0.37 | 0.65 / 0.50 |
+| 0.02 | 0.29 | 6 Hz | 0.54 / −0.03 | 0.33 / 0.04 |
+| 0.05 | 0.24 | 4 Hz | 0.32 / −0.02 | 0.16 / 0.01 |
+| 0.1 | 0.23 | 4 Hz | 0.17 / −0.01 | 0.08 / −0.02 |
+| 0.2 | 0.22 | 3 Hz | 0.08 / 0.03 | 0.07 / 0.03 |
+
+### With inhibitory plasticity: three assemblies, seeds 1–3
+
+Weights at 60 s, idle rates (60–65 s), and the extra spikes per uncued cell after a cue to half of an assembly. "Own":
+the cued assembly; "A → B, C": the larger of B's and C's response to an A cue; "B, C → A": the larger of A's
+responses to B and C cues. B↔C and the B–C responses include the 20 shared cells.
+
+| Setting | A↔B | A↔C | B↔C | Idle A/B/C | Own A/B/C | A → B, C | B, C → A | B → C, C → B |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| cap 2.5, η 0.02, s1 | 0.31 | 0.31 | 1.16 | 8/9/10 Hz | 0.59/0.47/0.56 | 0.01 | 0.04 | 0.23, 0.28 |
+| cap 2.5, η 0.02, s2 | 0.77 | 0.91 | 1.46 | 30/33/35 Hz | 0.64/0.83/1.18 | 0.42 | 0.70 | 0.66, 0.86 |
+| cap 2.5, η 0.02, s3 | 0.52 | 0.56 | 1.62 | 15/25/22 Hz | 0.74/1.05/0.97 | 0.24 | 0.19 | 0.66, 0.77 |
+| cap 2.5, η 0.03, s1–3 | 0.28–0.49 | 0.28–0.56 | 1.05–1.41 | 7–13 Hz | 0.33–0.77 | ≤ 0.16 | ≤ 0.22 | 0.13–0.54 |
+| cap 2.0, η 0.02, s1–3 | 0.28–0.44 | 0.29–0.48 | 0.97–1.19 | 7–11 Hz | 0.37–0.69 | ≤ 0.09 | ≤ 0.15 | 0.16–0.31 |
+| **cap 1.8, η 0.02, s1** | **0.26** | **0.26** | 0.90 | 6/7/7 Hz | 0.35/0.29/0.28 | 0.01 | 0.01 | 0.10, 0.10 |
+| **cap 1.8, η 0.02, s2** | **0.39** | **0.43** | 0.95 | 9/8/9 Hz | 0.34/0.30/0.45 | 0.04 | 0.06 | 0.15, 0.19 |
+| **cap 1.8, η 0.02, s3** | **0.29** | **0.29** | 1.04 | 7/9/8 Hz | 0.51/0.59/0.39 | 0.05 | −0.01 | 0.24, 0.18 |
+
+(For comparison, cap 1.8 without `istdp`: A↔B 0.49 and 0.86, A↔C 0.54 and 0.97 on seeds 1 and 2.)
+
+Neither the cap nor the rule is enough alone. The rule holds encoded assemblies down, and the lower cap keeps them
+from idling high enough for the rule to lose. Together they keep A separate from B and C on every seed, with cross-talk
+under a tenth of the own response. That combination is now `network.boo`. The cost is recall: the own response is about
+half of what one assembly gave in step 4.
+
+## The current network
+
+`network.boo` now has the 1.8 mV cap and `istdp` (the step 4 network is kept in `variants/step4-one-assembly.boo`).
+The single-assembly protocols again, seeds 1–3:
+
+| | Step 4 network | Current network |
+| --- | --- | --- |
+| Background (`baseline`, seed 1) | exc 4.5 Hz, CV 0.88, χ 0.047 | exc 4.5 Hz, CV 0.88, χ 0.048 |
+| Within A after encoding | 2.11–2.25 mV | 1.62–1.70 mV |
+| A→rest | 0.12–0.13 mV | 0.13–0.14 mV |
+| A idle (21–25 s) | 14–18 Hz | 7–8 Hz |
+| Uncued A, extra spikes after a 10 / 20 / 40 / 60 / 80% cue | 0.17–0.25 / 0.42–0.52 / 0.67–0.79 / 0.98–1.23 / 1.12–1.45 | 0.02–0.12 / 0.12–0.21 / 0.33–0.35 / 0.46–0.67 / 0.62–0.76 |
+| Uncued A cells firing within 50 ms of an 80% cue (above baseline) | 29–34% | 41–44% |
+| Control (no learning) | ≈ 0 | ≈ 0 |
+
+Recall is weaker in spikes but more reliable: with A idling lower, a larger share of its cells respond.
+
+
+## Step 6: allocation and linking
+
+In the brain, which cells join an engram isn't decided by the input alone: cells that are more excitable at the time
+win the competition (Han et al. 2007), and two memories encoded close in time share more cells, because the cells
+recruited by the first are still excitable during the second. That links the memories: recalling one brings back the
+other (Cai et al. 2016). See [background.md](background.md#the-pieces-and-why-each-is-needed).
+
+### The protocol
+
+So far a memory's stimulus picked its engram exactly. For allocation to matter, `link-short.inputs.toml` and
+`link-long.inputs.toml` instead give each memory a **pool** of 200 random exc cells (A's and B's pools share 38 cells
+by chance; `code/pools.json`) and drive the whole pool moderately (250 Hz × 2.5 mV of extra input, 1 s on and 1 s off,
+10 times). Which pool cells fire fast enough to learn is then up to the network.
+
+| | link-short | link-long |
+| --- | --- | --- |
+| Encode A | 0–20 s | 0–20 s |
+| Encode B | 22–42 s (2 s after A) | 80–100 s (60 s after A) |
+| Cue A, then cue B (half of the cells in one pool and not the other; 20 ms kicks every 500 ms) | 47–57 s | 105–115 s |
+
+`code/link_stats.py` calls a pool cell part of its memory's **engram** if the mean weight it receives from the rest of
+its pool has grown above 0.5 mV (from 0.2). **Linking** is measured by the weights between the two engrams and by
+**cross-recall**: after a cue to A, the extra spikes per cell in B's engram cells that are *outside A's pool* (so they
+can only be reached through learned synapses), and the same the other way.
+
+Excitability is LTP-IE on the exc cells: `intrinsic_plasticity=(amplitude, step=0 mV, decay_time=10 s)`. Each spike
+raises the cell's excitability `b` by `amplitude × e^(−b)`, and `b` fades with a 10 s time constant, so 2 s after A
+the cells that encoded it are still primed, and 60 s after they aren't. (In the brain this lasts hours; everything
+here is scaled down.)
+
+### The drive
+
+Seed 1, short gap:
+
+| Drive | Excitability | Pool rate, A encoded | Engram sizes A / B | A↔B weights | Cross-recall A→B / B→A |
+| --- | --- | --- | --- | --- | --- |
+| 150 Hz | off | 16 Hz | 2 / 3 | – | – |
+| 150 Hz | 0.05 mV | 19 Hz | 12 / 16 | 0.56 / 0.52 | −0.02 / 0.00 |
+| 250 Hz | off | 27 Hz | 119 / 123 | 0.29 / 0.27 | 0.01 / 0.01 |
+| 250 Hz | 0.05 mV | 36 Hz | 172 / 189 | 0.61 / 1.38 | 0.70 / 0.79 |
+| 350 Hz | off | 51 Hz | 195 / 198 | 0.56 / 1.63 | 0.63 / 1.03 |
+
+At 150 Hz almost nothing is learned, and at 350 Hz the memories bind even without excitability, so 250 Hz is used.
+Without excitability, about 60% of each pool joins its engram. With it, 75–95% do, and the engrams are stronger (the
+weights within them 1.0–1.3 mV instead of 0.77).
+
+### Linking depends on the gap, but not only on it
+
+| Excitability | Seed | B→A weight, 2 s / 60 s gap | Cue A → B, 2 s / 60 s | Cue B → A, 2 s / 60 s | Own recall (A, B), 2 s gap |
+| --- | --- | --- | --- | --- | --- |
+| off | 1 | 0.27 / 0.27 | 0.01 / −0.03 | 0.01 / −0.02 | 0.17, 0.25 |
+| off | 2 | 0.30 / 0.27 | 0.08 / −0.01 | 0.05 / 0.01 | 0.39, 0.26 |
+| off | 3 | 0.29 / 0.27 | −0.02 / −0.02 | 0.03 / −0.02 | 0.17, 0.25 |
+| 0.05 mV | 1 | 1.38 / 1.24 | 0.70 / 0.61 | 0.79 / 0.70 | 0.84, 0.93 |
+| **0.02 mV** | 1 | **0.69 / 0.52** | **0.25 / 0.06** | **0.44 / 0.30** | 0.59, 0.70 |
+| **0.02 mV** | 2 | **1.04 / 0.88** | **0.37 / 0.31** | 0.64 / 0.66 | 0.81, 0.66 |
+| **0.02 mV** | 3 | **0.80 / 0.62** | **0.16 / 0.09** | **0.68 / 0.35** | 0.51, 0.93 |
+
+(A→B weights: 0.26–0.30 mV without excitability; 0.34–0.46 with 0.02 mV, also a little higher after the short gap.)
+
+- **Without excitability the memories stay separate** at either gap: the weights between them stay at their starting
+  0.2–0.3 mV and neither cue recalls the other.
+- **With 0.02 mV there is a timing effect:** after a 2 s gap B→A is 0.16–0.18 mV stronger than after 60 s on every
+  seed, and cross-recall is higher in 5 of the 6 comparisons (equal in the sixth). That is the linking of Cai et al.
+- **But much of the linking doesn't depend on the gap.** With 0.05 mV the 60 s gap links almost as much as the 2 s
+  gap. Excitability doesn't only prime A's cells for B; it also makes every engram stronger. When B is encoded it
+  drives the 38 shared cells, those reignite A's engram, A fires along with B, and the rule binds them. The
+  asymmetry (B→A much stronger than A→B) fits this: it is A's cells firing fast *during B's encoding* that
+  strengthens the synapses onto them.
+- **The overlap measure doesn't show allocation here.** Almost all of the 38 shared cells end up in both engrams in
+  every condition, with or without excitability, which is what chance predicts when 60–95% of each pool joins. Seeing
+  excitability bias which cells are shared would need sparser engrams (more competition: bigger pools, a weaker
+  drive, or stronger inhibition).
+- **Excitability also strengthens recall** of the memory itself: 0.51–0.93 extra spikes per cell, against 0.17–0.39
+  without it.
+
+### Excitability and the three assemblies
+
+The same 0.02 mV excitability in the three-assembly protocol (seeds 1–3) brings the merging back: A↔B 0.56–1.14,
+A↔C 0.65–1.31 mV, the assemblies idle at 17–47 Hz, and a cue to A makes B or C fire 0.33–0.57 extra spikes per cell
+(against ≤ 0.05 without excitability). The mechanism that links memories encoded close in time also binds each
+assembly to the next one when they are encoded one after another, and `istdp` at η = 0.02 can't hold the more
+excitable assemblies down. So `network.boo` doesn't have excitability; the step 6 network is
+`variants/step6-excitability.boo`.
+
+## Open issues
+
+- **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
+  one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
+  denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
+  inhibitory cells (E→I is fixed now). Excitability (step 6) strengthens recall but brings back merging.
+- **Linking and separation pull against each other.** Excitability links memories encoded close in time, but also
+  binds every assembly to the next one encoded. A network that does both needs something that tells "close in time"
+  from "next": for example excitability that decays faster than the time between unrelated memories, or `istdp`
+  strong enough to hold primed cells down only once they are well above the target.
+- **Encoded assemblies still idle a little high** (6–9 Hz against the 5 Hz target and the 4.5 Hz background); the
+  step 4 network's A idled at 14–18 Hz with about one spontaneous ignition per second.
+- **Completion is graded.** A sharper, more attractor-like completion would need denser connections within an
+  assembly. In cortex that comes from cells that are connected already being recruited together. Here it could come
+  from allocation by excitability (step 6), or from larger assemblies.
+- **Weight recordings are large** (about 1 GB per 50 s); `code/run.sh` deletes them after the analysis unless
+  `KEEP_WEIGHTS=1`. Runs were also slow (0.2–0.6× real time) until the `spikes-app` session found that the engine
+  kept every modulator release for 60 s while the gate released `consolidate` at up to 100 Hz. With its fix (commit
+  02fed28) runs take 2–6× real time: about 30 s for the 95 s three-assembly protocol.
+- **The workspace test `the_sample_projects_resolve_as_recorded`** (`crates/spikes-session/tests/input_file.rs`) wants
+  a golden file for every sample project's input files. `engram-assemblies` has none and fails it now; `engram-ei`
+  will need them too (`UPDATE_GOLDEN=1`).
+
+## Files
+
+| File | What |
+| --- | --- |
+| `network.boo` | The current network: learning on E→E (cap 1.8 mV), the `consolidate` gate, `istdp` on I→E |
+| `variants/step1-baseline.boo` | The step 1 network: no learning, no gate |
+| `variants/step4-one-assembly.boo` | The step 2–4 network: cap 2.5 mV, no `istdp` |
+| `variants/step6-excitability.boo` | `network.boo` plus LTP-IE excitability (0.02 mV, 10 s), for the link protocols |
+| `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
+| `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
+| `control.inputs.toml` | The same, learning off throughout |
+| `three-assemblies.inputs.toml` | Encode A, B and C (B and C share 20 cells), then cue each (step 5) |
+| `link-short.inputs.toml`, `link-long.inputs.toml` | Encode A and B (random pools of 200) 2 s or 60 s apart, then cue each (step 6) |
+| `code/pools.json` | The step 6 pools, cues and timing (written by `make_inputs.py`) |
+| `code/make_inputs.py` | Writes the three input files; edit it rather than the files |
+| `code/run.sh` | Runs a protocol from the command line and prints its statistics |
+| `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py` | The analyses |
+
+## How it was measured
+
+`code/run.sh INPUTS RECORD_DIR [SEED]` runs the network with the CLI (`spikes run --record`, 4 shards) and analyses the
+recording with pyarrow. The baseline runs 30 s; the other protocols 50 s.
+
+`code/baseline_stats.py` reports, per population:
+
+- the mean firing rate and its spread across cells, and the share of silent cells
+- the mean CV of each cell's inter-spike intervals (cells with at least 5 spikes)
+- synchrony: Golomb's χ, with each spike train smoothed by a 5 ms exponential kernel on a 1 ms grid. 0 is
+  asynchronous, 1 fully synchronous, and independent cells give about 1/√N. An earlier version used the variance of
+  the population spike count in 5 ms bins divided by its mean; [background.md](background.md#measuring-synchrony)
+  explains the change
+
+The first second is left out.
+
+`code/assembly_stats.py` reconstructs every E→E weight at chosen times from `synapses.arrow` (the starting weights)
+and `weights.arrows` (every change), and averages them by class: within each assembly, into it, out of it, and among
+the other cells. It also reports each group's firing rate and the exc χ in chosen windows.
+
+`code/recall_stats.py` lines up the spikes around every cue kick. For the cued cells, the uncued cells of the
+assembly and the other exc cells, it counts spikes per cell in 0–25, 25–50 and 50–150 ms after the kick and subtracts
+what the cells' own rate in the 100 ms before the kick would give.
