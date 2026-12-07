@@ -6,9 +6,12 @@
 //! Every shard holds the releases in a [`ModulatorField`]; neurons evaluate concentrations lazily, at their own
 //! events, from their own position. Nothing ticks.
 //!
-//! Releases are kept for [`RETENTION_MS`] (or 20 clearance times, if longer). Three-factor learning integrates over
-//! the time since a synapse's last update, so a synapse idle for longer than that loses the contribution of
-//! releases that have been dropped.
+//! A release is kept for as long as it can still matter (see [`ModulatorKind::retention_ms`]): until it has reached
+//! every neuron it can reach and then cleared, to `e^(−20)` of its amplitude -- or, for a modulator that drives
+//! three-factor learning, for at least [`RETENTION_MS`]: that integrates over the time since a synapse's last
+//! update, so a synapse idle for longer than the release is kept loses its contribution. Neurons evaluate a
+//! concentration from every release kept, so keeping releases longer than they matter makes every neuron's events
+//! slower the longer a run goes on (a neuron releasing at 100 Hz kept 6,000 releases for a minute).
 
 use std::sync::Arc;
 
@@ -19,8 +22,13 @@ use tempo_runtime::{Actor, ActorId, Ctx, Field, SimDuration, SimTime, SpatialBro
 
 use crate::messages::{Event, ModulatorMsg, NeuronMsg, SimMsg};
 
-/// How long releases are kept, at least, in ms.
+/// How long releases are kept, at least, in ms, for a modulator that drives three-factor learning (or one whose
+/// spreading has no bound on its travel time; see [`ModulatorKind::retention_ms`]).
 pub const RETENTION_MS: f64 = 60_000.0;
+
+/// How many clearance time constants a release is kept for, after it reaches the last neuron it can reach: by then
+/// it has decayed to `e^(−20)` (about 2·10⁻⁹) of its amplitude.
+const CLEARANCE_SPANS: f64 = 20.0;
 
 /// A modulator's spreading and clearance.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,11 +47,15 @@ pub struct ModulatorKind {
     pub falloff_um: Option<f64>,
     /// Whether any receptor has a direct-potential effect (then releases also wake the neurons they reach).
     pub direct: bool,
+    /// Whether any receptor uses it for three-factor learning (then releases are kept for at least
+    /// [`RETENTION_MS`]).
+    pub three_factor: bool,
 }
 
 impl ModulatorKind {
-    /// From a parsed description.
-    pub fn from_description(d: &ModulatorDescription, direct: bool) -> Self {
+    /// From a parsed description; `direct` and `three_factor` say whether any receptor uses it for a direct
+    /// potential, and for three-factor learning.
+    pub fn from_description(d: &ModulatorDescription, direct: bool, three_factor: bool) -> Self {
         Self {
             name: d.name.clone(),
             clearance_ms: d.clearance_ms,
@@ -52,6 +64,27 @@ impl ModulatorKind {
             latency: SimDuration::from_millis_f64(d.latency_ms),
             falloff_um: d.falloff_um,
             direct,
+            three_factor,
+        }
+    }
+
+    /// How long (ms) after it's released a release is kept: until it has reached every neuron it can reach (its
+    /// latency, and the travel time across its reach) and then cleared ([`CLEARANCE_SPANS`] clearance times). For
+    /// a modulator that drives three-factor learning, at least [`RETENTION_MS`]; and for one that spreads at a
+    /// finite speed with no limit on its reach (so with no bound on its travel time), [`RETENTION_MS`] as well.
+    pub fn retention_ms(&self) -> f64 {
+        let travel_ms = if self.speed_um_per_ms.is_infinite() {
+            0.0
+        } else if self.radius_um.is_finite() {
+            self.radius_um / self.speed_um_per_ms
+        } else {
+            RETENTION_MS
+        };
+        let cleared = self.latency.as_millis_f64() + travel_ms + CLEARANCE_SPANS * self.clearance_ms;
+        if self.three_factor {
+            cleared.max(RETENTION_MS)
+        } else {
+            cleared
         }
     }
 
@@ -142,7 +175,7 @@ impl Field for ModulatorField {
     fn apply(&mut self, at: SimTime, release: ReleaseEvent) {
         let kinds = Arc::clone(&self.kinds);
         self.releases.retain(|r| {
-            let keep_ms = (20.0 * kinds[usize::from(r.kind)].clearance_ms).max(RETENTION_MS);
+            let keep_ms = kinds[usize::from(r.kind)].retention_ms();
             at.saturating_duration_since(r.at).as_millis_f64() < keep_ms
         });
         self.releases.push(release);
@@ -229,5 +262,105 @@ impl Actor<SimMsg, Event> for ModulatorRelease {
             let now = ctx.now();
             release(ctx, &self.kinds, kind, f64::from(amount), self.position, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(v: f64) -> SimTime {
+        SimTime::from_start(SimDuration::from_millis_f64(v))
+    }
+
+    /// A modulator clearing in 30 ms after a 1 ms latency, spreading instantly everywhere (as `engram-ei`'s gate).
+    fn kind(three_factor: bool) -> ModulatorKind {
+        ModulatorKind {
+            name: "m".into(),
+            clearance_ms: 30.0,
+            radius_um: f64::INFINITY,
+            speed_um_per_ms: f64::INFINITY,
+            latency: SimDuration::from_millis_f64(1.0),
+            falloff_um: None,
+            direct: false,
+            three_factor,
+        }
+    }
+
+    /// Releases every 10 ms for `until_ms`, and how many are kept.
+    fn kept_after(kind: ModulatorKind, until_ms: f64) -> usize {
+        let mut field = ModulatorField::new(Arc::new(vec![kind]));
+        let mut t = 0.0;
+        while t <= until_ms {
+            field.apply(
+                ms(t),
+                ReleaseEvent {
+                    kind: 0,
+                    at: ms(t),
+                    center: [0.0; 3],
+                    amount: 1.0,
+                },
+            );
+            t += 10.0;
+        }
+        field.releases().len()
+    }
+
+    #[test]
+    fn keeps_a_release_until_it_has_cleared() {
+        // latency + 20 clearance times: 601 ms
+        assert!((kind(false).retention_ms() - 601.0).abs() < 1e-9);
+        // releasing every 10 ms for 10 s keeps the last 601 ms' worth, not all 1,001
+        assert_eq!(kept_after(kind(false), 10_000.0), 61);
+    }
+
+    #[test]
+    fn keeps_a_three_factor_modulators_releases_for_a_minute() {
+        assert_eq!(kind(true).retention_ms(), RETENTION_MS);
+        assert_eq!(kept_after(kind(true), 10_000.0), 1_001);
+    }
+
+    #[test]
+    fn keeps_a_release_until_it_has_reached_the_far_edge_of_its_reach() {
+        // 1 mm reach at 1 mm/s: a second of travel after the latency
+        let slow = ModulatorKind {
+            radius_um: 1_000.0,
+            speed_um_per_ms: 1.0,
+            ..kind(false)
+        };
+        assert!((slow.retention_ms() - (1.0 + 1_000.0 + 600.0)).abs() < 1e-9);
+        // with no limit on the reach, the travel time has no bound: a minute, as before
+        let unbounded = ModulatorKind {
+            speed_um_per_ms: 1.0,
+            ..kind(false)
+        };
+        assert!(unbounded.retention_ms() >= RETENTION_MS);
+    }
+
+    #[test]
+    fn a_dropped_release_no_longer_mattered() {
+        // the level with and without the dropped releases: the same, to within what the dropped ones had left
+        // (each decayed to below e^(−20) of its amplitude; together a few parts in 10⁹ here)
+        let k = kind(false);
+        let mut field = ModulatorField::new(Arc::new(vec![k.clone()]));
+        let mut all = Vec::new();
+        let mut t = 0.0;
+        while t <= 5_000.0 {
+            let r = ReleaseEvent {
+                kind: 0,
+                at: ms(t),
+                center: [0.0; 3],
+                amount: 1.0,
+            };
+            field.apply(ms(t), r);
+            all.push(r);
+            t += 10.0;
+        }
+        let now = ms(5_000.5);
+        let kept = field.at([0.0; 3]).level(0, now);
+        let mut everything = ModulatorField::new(Arc::new(vec![k]));
+        everything.set_releases(all);
+        let whole = everything.at([0.0; 3]).level(0, now);
+        assert!((kept - whole).abs() <= 1e-8 * whole, "kept {kept}, all {whole}");
     }
 }

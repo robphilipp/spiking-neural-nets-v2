@@ -416,21 +416,24 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             (name.clone(), table(synapse_params(&plain, description)))
         })
         .collect();
-    let direct: Vec<bool> = (0..description.modulators.len())
-        .map(|k| {
-            population_table
-                .items
-                .iter()
-                .flat_map(|(_, receptors, _)| receptors)
-                .any(|r| usize::from(r.modulator) == k && r.direct_mv != 0.0)
-        })
-        .collect();
+    // Each modulator: whether any receptor uses it for a direct potential, and for three-factor learning.
+    let uses = |k: usize, effect: &dyn Fn(&spikes_model::Receptor) -> bool| {
+        population_table
+            .items
+            .iter()
+            .flat_map(|(_, receptors, _)| receptors)
+            .any(|r| usize::from(r.modulator) == k && effect(r))
+    };
     let modulators: Arc<Vec<ModulatorKind>> = Arc::new(
         description
             .modulators
             .iter()
-            .zip(&direct)
-            .map(|(m, &direct)| ModulatorKind::from_description(m, direct))
+            .enumerate()
+            .map(|(k, m)| {
+                let direct = uses(k, &|r| r.direct_mv != 0.0);
+                let three_factor = uses(k, &|r| r.three_factor.is_some());
+                ModulatorKind::from_description(m, direct, three_factor)
+            })
             .collect(),
     );
     if !modulators.is_empty() {
