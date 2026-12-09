@@ -85,30 +85,38 @@ def main():
                 classes[f"{a}<->{b}"] = (pre_in[a] & post_in[b]) | (pre_in[b] & post_in[a])
     classes["rest->rest"] = ~np.isin(pre0, list(in_any)) & ~np.isin(post0, list(in_any))
 
-    # Weight changes.
-    wt = read_stream(f"{run}/weights.arrows")
-    t = np.asarray(wt.column("t_ns"), dtype=np.float64) / 1e9
-    key = np.asarray(wt.column("post"), dtype=np.uint64) * np.uint64(1 << 20) + np.asarray(wt.column("synapse"), dtype=np.uint64)
-    after = np.asarray(wt.column("after"), dtype=np.float64)
-    order = np.lexsort((t, key)); t, key, after = t[order], key[order], after[order]
+    # Weight changes, streamed batch by batch (a long run records hundreds of millions): for each snapshot time T,
+    # the last change at or before T of every E->E synapse, and when it happened.
     decay_s = float(arg_list("--decay-s", ["0"])[0])
+    snap_w = [w0.copy() for _ in times]
+    snap_t = [np.full(len(w0), -1.0) for _ in times]
+    with pa.memory_map(f"{run}/weights.arrows") as src:
+        for batch in ipc.open_stream(src):
+            t = np.asarray(batch.column("t_ns"), dtype=np.float64) / 1e9
+            key = np.asarray(batch.column("post"), dtype=np.uint64) * np.uint64(1 << 20) + np.asarray(batch.column("synapse"), dtype=np.uint64)
+            after = np.asarray(batch.column("after"), dtype=np.float64)
+            pos = np.searchsorted(key0, key)
+            ok = (pos < len(key0)) & (key0[np.minimum(pos, len(key0) - 1)] == key)
+            t, pos, after = t[ok], pos[ok], after[ok]
+            for j, T in enumerate(times):
+                m = t <= T
+                if not m.any():
+                    continue
+                tt, pp, ww = t[m], pos[m], after[m]
+                order = np.lexsort((tt, pp)); tt, pp, ww = tt[order], pp[order], ww[order]
+                last = np.r_[pp[1:] != pp[:-1], True]
+                tt, pp, ww = tt[last], pp[last], ww[last]
+                newer = tt >= snap_t[j][pp]
+                snap_w[j][pp[newer]] = ww[newer]
+                snap_t[j][pp[newer]] = tt[newer]
 
     print(run)
     header = "  t (s) " + "".join(f"{c:>13}" for c in classes)
     print("  mean E->E weight (mV), by class; n = " + ", ".join(f"{c} {int(m.sum())}" for c, m in classes.items()))
     print(header)
-    for T in times:
-        sel = t <= T
-        k, w, tl = key[sel], after[sel], t[sel]
-        if len(k):
-            last = np.r_[k[1:] != k[:-1], True]
-            k, w, tl = k[last], w[last], tl[last]
-        cur = w0.copy()
-        since = np.full(len(w0), T)  # time since the last change (or since 0)
-        pos = np.searchsorted(key0, k)
-        ok = (pos < len(key0)) & (key0[np.minimum(pos, len(key0) - 1)] == k)
-        cur[pos[ok]] = w[ok]
-        since[pos[ok]] = T - tl[ok]
+    for j, T in enumerate(times):
+        cur = snap_w[j]
+        since = np.where(snap_t[j] >= 0, T - snap_t[j], T)  # time since the last change (or since 0)
         if decay_s > 0:
             cur = w0 + (cur - w0) * np.exp(-since / decay_s)
         print(f"  {T:5.1f} " + "".join(f"{cur[m].mean():13.3f}" for m in classes.values()))
