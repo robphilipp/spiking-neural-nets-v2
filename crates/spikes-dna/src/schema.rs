@@ -629,6 +629,12 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Number,
             )
             .default("0"),
+            key(
+                "normalize",
+                "Synaptic normalization: the receiver holds the total weight of these synapses fixed.",
+                Value::Bool,
+            )
+            .default("false"),
         ],
     },
     RecordSchema {

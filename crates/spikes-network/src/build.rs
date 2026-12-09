@@ -314,6 +314,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription) -> Synap
         release: spec.release,
         learning: description.learning[&spec.learning].clone(),
         weight_noise: spec.weight_noise,
+        normalize: spec.normalize,
     }
 }
 

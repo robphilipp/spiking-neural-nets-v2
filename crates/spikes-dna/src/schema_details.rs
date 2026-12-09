@@ -989,6 +989,22 @@ before any decay, and is then clamped to the `limits`.
 **Values:** default 0, no noise.",
     ),
     (
+        "synapseSettings",
+        "normalize",
+        r"**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):
+
+`w ← w − (Σ w − Σ w_eq) / n`
+
+- `n`: the number of those synapses
+- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others
+
+So when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.
+
+**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.
+
+**Values:** `true` or `false`. Default `false`.",
+    ),
+    (
         "synapseType",
         "name",
         r"The type's name, used in `type=` on connections and in `extends` on other synapse types.

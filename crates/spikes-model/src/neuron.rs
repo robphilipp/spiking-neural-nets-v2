@@ -520,8 +520,8 @@ impl Model<'_> {
             .map(|t| t.saturating_add(duration_ms(self.neuron.refractory_ms)))
     }
 
-    /// A spike: counts it, updates intrinsic plasticity, and applies STDP potentiation to every synapse that
-    /// carried a signal since the previous spike.
+    /// A spike: counts it, updates intrinsic plasticity, applies STDP potentiation to every synapse that carried a
+    /// signal since the previous spike, then synaptic normalization.
     fn fire<R: Rng + ?Sized>(
         &self,
         st: &mut NeuronState,
@@ -550,6 +550,72 @@ impl Model<'_> {
             );
             syn.reset_traces();
             self.learn(syn, i as u32, dw, &event.fx, changes);
+        }
+        self.normalize(syns, now, rng, changes);
+    }
+
+    /// Synaptic normalization: shifts the weights of the normalized synapses by equal amounts so that their total
+    /// is back at the total of their equilibrium weights. A weight that reaches a limit stops there and the rest of
+    /// the shift goes to the others (a few rounds at most).
+    fn normalize<R: Rng + ?Sized>(
+        &self,
+        syns: &mut [Synapse],
+        now: SimTime,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) {
+        if !self.synapses.iter().any(|p| p.normalize) {
+            return;
+        }
+        let mut before: Vec<(u32, f32)> = Vec::new();
+        let (mut total, mut target) = (0.0f64, 0.0f64);
+        for (i, syn) in syns.iter_mut().enumerate() {
+            if !self.synapses[usize::from(syn.params)].normalize {
+                continue;
+            }
+            self.catch_up(syn, i as u32, now, rng, changes);
+            total += f64::from(syn.weight);
+            target += f64::from(syn.equilibrium);
+            before.push((i as u32, syn.weight));
+        }
+        let tolerance = 1e-5 * target.abs().max(1e-6);
+        let mut excess = total - target;
+        for _ in 0..8 {
+            if excess.abs() <= tolerance {
+                break;
+            }
+            // The synapses that can still move in the needed direction.
+            let lowering = excess > 0.0;
+            let free = |syn: &Synapse| {
+                let (lower, upper) = self.synapses[usize::from(syn.params)].limit.bounds();
+                let w = f64::from(syn.weight);
+                if lowering { w > lower } else { w < upper }
+            };
+            let n = before.iter().filter(|&&(i, _)| free(&syns[i as usize])).count();
+            if n == 0 {
+                break;
+            }
+            let shift = excess / n as f64;
+            for &(i, _) in &before {
+                let syn = &mut syns[i as usize];
+                if !free(syn) {
+                    continue;
+                }
+                let limit = self.synapses[usize::from(syn.params)].limit;
+                let old = f64::from(syn.weight);
+                syn.weight = limit.apply(old - shift) as f32;
+                excess -= old - f64::from(syn.weight);
+            }
+        }
+        for (i, w) in before {
+            let after = syns[i as usize].weight;
+            if after != w {
+                changes.push(WeightChange {
+                    synapse: i,
+                    before: w,
+                    after,
+                });
+            }
         }
     }
 

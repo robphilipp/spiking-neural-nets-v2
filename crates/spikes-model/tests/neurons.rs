@@ -408,3 +408,84 @@ fn noise_never_takes_away_input_arriving_at_rest() {
     }
     assert!(lowest >= 3.0 - 1e-9, "input was lost to noise: {lowest} mV");
 }
+
+/// Hebbian synapses (potentiation only) with synaptic normalization and limits [0, 2].
+fn normalized_stdp() -> SynapseParams {
+    SynapseParams {
+        learning: LearningRule::HardLimit(ExponentialStdp {
+            inhibition_amplitude: 0.0,
+            inhibition_period_ms: 10.0,
+            excitation_amplitude: 0.2,
+            excitation_period_ms: 10.0,
+        }),
+        limit: spikes_model::WeightLimit::Bounded { lower: 0.0, upper: 2.0 },
+        normalize: true,
+        ..SynapseParams::fixed()
+    }
+}
+
+/// Fires the rig after a signal on synapse 0: synapse 0 is potentiated, then the spike normalizes.
+fn potentiate_and_fire(rig: &mut Rig) {
+    rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    let out = rig.input(2.0, Input::External { mv: 50.0 });
+    assert!(out.spike.is_some());
+}
+
+fn normalized_total(rig: &Rig) -> f64 {
+    rig.synapses
+        .iter()
+        .filter(|s| rig.synapse_params[usize::from(s.params)].normalize)
+        .map(|s| f64::from(s.weight))
+        .sum()
+}
+
+#[test]
+fn normalization_takes_a_potentiated_synapse_s_gain_from_the_others() {
+    let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+    rig.synapse_params = vec![normalized_stdp(), SynapseParams::fixed()];
+    rig.synapses = (0..4).map(|_| Synapse::new(0.5, 0.5, Sign::Excitatory, 0)).collect();
+    rig.synapses.push(Synapse::new(0.5, 0.5, Sign::Excitatory, 1)); // not normalized
+    potentiate_and_fire(&mut rig);
+    // Δw = 0.2·e^(−1/10) on synapse 0, then every normalized synapse gives back a quarter of it.
+    let dw = 0.2 * (-0.1f64).exp();
+    let w: Vec<f64> = rig.synapses.iter().map(|s| f64::from(s.weight)).collect();
+    assert!((w[0] - (0.5 + dw - dw / 4.0)).abs() < 1e-6, "{w:?}");
+    for &x in &w[1..4] {
+        assert!((x - (0.5 - dw / 4.0)).abs() < 1e-6, "{w:?}");
+    }
+    assert_eq!(w[4], 0.5, "a synapse without normalize is left alone");
+    assert!((normalized_total(&rig) - 2.0).abs() < 1e-5);
+    // One change for the potentiation, then one per normalized synapse (synapse 0 twice).
+    assert_eq!(rig.changes.len(), 5);
+}
+
+#[test]
+fn normalization_stops_at_the_limits_and_shares_out_the_rest() {
+    let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+    rig.synapse_params = vec![normalized_stdp()];
+    // Total equilibrium 2.0; synapse 1 is almost at the lower limit, so it can give back only 0.01.
+    rig.synapses = vec![
+        Synapse::new(0.99, 0.5, Sign::Excitatory, 0),
+        Synapse::new(0.01, 0.5, Sign::Excitatory, 0),
+        Synapse::new(0.5, 0.5, Sign::Excitatory, 0),
+        Synapse::new(0.5, 0.5, Sign::Excitatory, 0),
+    ];
+    potentiate_and_fire(&mut rig);
+    let w: Vec<f32> = rig.synapses.iter().map(|s| s.weight).collect();
+    assert_eq!(w[1], 0.0, "stopped at the lower limit: {w:?}");
+    assert!(w.iter().all(|&x| (0.0..=2.0).contains(&x)));
+    assert!((normalized_total(&rig) - 2.0).abs() < 1e-5, "{w:?}");
+    assert!((w[2] - w[3]).abs() < 1e-7, "the others share the rest equally");
+}
+
+#[test]
+fn normalization_does_nothing_while_the_total_is_at_its_equilibrium() {
+    let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+    rig.synapse_params = vec![SynapseParams {
+        normalize: true,
+        ..SynapseParams::fixed()
+    }];
+    rig.synapses = (0..3).map(|i| Synapse::new(0.2 * f64::from(i + 1), 0.2 * f64::from(i + 1), Sign::Excitatory, 0)).collect();
+    assert!(rig.input(1.0, Input::External { mv: 50.0 }).spike.is_some());
+    assert!(rig.changes.is_empty());
+}

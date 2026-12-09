@@ -118,6 +118,9 @@ pub struct SynapseSpec {
     pub release: Option<Release>,
     /// Noise added to the weight at each signal.
     pub weight_noise: f64,
+    /// Synaptic normalization: the receiver holds the total weight of its normalized synapses fixed.
+    #[serde(default)]
+    pub normalize: bool,
 }
 
 impl SynapseSpec {
@@ -137,6 +140,7 @@ impl SynapseSpec {
             limit: WeightLimit::Unbounded,
             release: None,
             weight_noise: 0.0,
+            normalize: false,
         }
     }
 }

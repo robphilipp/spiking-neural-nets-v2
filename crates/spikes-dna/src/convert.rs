@@ -1298,5 +1298,6 @@ fn synapse_spec(
         limit,
         release,
         weight_noise: rec.quantity("weight_noise", Quantity::Dimensionless, Some(0.0), errors),
+        normalize: rec.boolean("normalize", false, errors),
     })
 }

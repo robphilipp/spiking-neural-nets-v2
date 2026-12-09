@@ -156,6 +156,10 @@ pub struct SynapseParams {
     pub learning: LearningRule,
     /// Weight noise magnitude `Ω_w` (Wiener process, per √ms; `wnm`).
     pub weight_noise: f64,
+    /// Synaptic normalization: at each of the receiver's spikes, its normalized incoming synapses are shifted by
+    /// equal amounts so that their total weight is back at the total of their equilibrium weights.
+    #[serde(default)]
+    pub normalize: bool,
 }
 
 impl SynapseParams {
@@ -168,6 +172,7 @@ impl SynapseParams {
             release: None,
             learning: LearningRule::None,
             weight_noise: 0.0,
+            normalize: false,
         }
     }
 }
