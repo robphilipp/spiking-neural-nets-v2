@@ -50,6 +50,10 @@ export interface Views {
     /** The weight histogram's zoom: its scale and offsets. */
     zoom: { k: number; x: number; y: number };
   };
+  layout: {
+    /** The chart layout last applied (see activeView.ts's `applyView`): its key. */
+    applied: string | null;
+  };
 }
 
 const initial: Views = {
@@ -58,6 +62,7 @@ const initial: Views = {
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },
   weights: { zoom: { k: 1, x: 0, y: 0 } },
+  layout: { applied: null },
 };
 
 export const useViews = create<Views>()(() => initial);

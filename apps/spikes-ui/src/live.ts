@@ -16,6 +16,7 @@ import {
   TimeSeriesDataSource,
 } from "stream-charts";
 import { create } from "zustand";
+import { type Aggregate, GroupBinner, type RateGroups } from "./chartView";
 import { RunGate } from "./runGate";
 import { chartSettings, useChartSettings } from "./chartSettings";
 import { useSession } from "./store";
@@ -130,8 +131,31 @@ class SpikeHistory {
  * A session's live view: the whole network (for the population rate, the 3D view and timing) and the raster's
  * neurons (see {@link LiveView.select}).
  */
+/** A rate chart's data (see chartView.ts's `rateGroups`): its groups, and how their spikes are aggregated. */
+export interface RateSpec {
+  /** Names the chart (e.g. its place in the layout): the same key with the same groups keeps its data. */
+  key: string;
+  groups: RateGroups;
+  aggregate: Aggregate;
+  binMs: number;
+}
+
+/** A rate chart's data source and its binner; `signature` says whether a new spec can keep it. */
+interface RateEntry {
+  signature: string;
+  binner: GroupBinner;
+  source: TimeSeriesDataSource;
+}
+
+const rateSignature = ({ groups, aggregate, binMs }: RateSpec) =>
+  `${groups.names.join("\u0000")}|${groups.sizes.join(",")}|${groups.groups.length}|${aggregate}|${binMs}`;
+
 export class LiveView {
+  /** The whole network's mean rate (works at every level of detail, from the frames' spike counts). */
   readonly rate: TimeSeriesDataSource;
+  /** The layout's rate charts' data sources, by key (see `setRates`). */
+  readonly rates = new BehaviorSubject<ReadonlyMap<string, TimeSeriesDataSource>>(new Map());
+  private rateEntries = new Map<string, RateEntry>();
   /** The raster's data source: a new one whenever its neurons change. */
   readonly raster: BehaviorSubject<TimeSeriesDataSource>;
   readonly stats = new BehaviorSubject<LiveStats>(EMPTY_STATS);
@@ -167,6 +191,7 @@ export class LiveView {
       if (s.keepMs !== before.keepMs) {
         this.rate.setDropDataAfter(s.keepMs);
         this.raster.value.setDropDataAfter(s.keepMs);
+        for (const e of this.rateEntries.values()) e.source.setDropDataAfter(s.keepMs);
       }
       if (s.updateMs !== before.updateMs) void this.rasterViewer?.update(this.rasterView()).catch(() => {});
     });
@@ -223,6 +248,40 @@ export class LiveView {
     old.dispose();
   }
 
+  /**
+   * The layout's rate charts: a data source per spec, fed from the whole-network frames (every spike, so groups cost
+   * nothing extra on the wire). A spec with the same key and groups as before keeps its source and data; the rest
+   * start empty, and sources no spec names are dropped. Groups need each spike's neuron: frames of spatial cells
+   * (the coarsest level of detail) add nothing to them.
+   */
+  setRates(specs: RateSpec[]) {
+    if (this.disposed) return;
+    const next = new Map<string, RateEntry>();
+    for (const spec of specs) {
+      const signature = rateSignature(spec);
+      const old = this.rateEntries.get(spec.key);
+      if (old && old.signature === signature) {
+        next.set(spec.key, old);
+        continue;
+      }
+      const binner = new GroupBinner(spec.groups, spec.aggregate, spec.binMs);
+      const names = spec.groups.names;
+      const source = new TimeSeriesDataSource({
+        initialData: names.map((n) => emptySeries<Datum>(n)),
+        generator: () => this.rateFrames.pipe(map((f) => groupData(binner, names, f))),
+        dropDataAfter: chartSettings().keepMs,
+      });
+      next.set(spec.key, { signature, binner, source: this.gate.add(source) });
+    }
+    for (const [key, old] of this.rateEntries) {
+      if (next.get(key) === old) continue;
+      this.gate.remove(old.source);
+      old.source.dispose();
+    }
+    this.rateEntries = next;
+    this.rates.next(new Map([...next].map(([key, e]) => [key, e.source])));
+  }
+
   private rateData(frame: Frame): TimeSeriesChartData {
     const { t0Ms, t1Ms } = frame.header;
     const points = new Map<string, Datum[]>();
@@ -271,8 +330,39 @@ export class LiveView {
     this.raster.value.dispose();
     this.raster.complete();
     this.rate.dispose();
+    for (const e of this.rateEntries.values()) e.source.dispose();
+    this.rateEntries.clear();
+    this.rates.complete();
     this.stats.complete();
   }
+}
+
+/** A frame's spikes for a rate chart's groups: the neuron of every spike (repeated by count, for counted frames). */
+function spikeNeurons(frame: Frame): ArrayLike<number> | null {
+  if (frame.spikes) return frame.spikes.neuron;
+  if (!frame.spikeCounts) return null;
+  const { neuron, count } = frame.spikeCounts;
+  let total = 0;
+  for (const c of count) total += c;
+  const out = new Uint32Array(total);
+  let k = 0;
+  neuron.forEach((n, i) => out.fill(n, k, (k += count[i]!)));
+  return out;
+}
+
+/** A rate chart's points from a frame: a point per group whenever its binner completes a bin. */
+function groupData(binner: GroupBinner, names: string[], frame: Frame): TimeSeriesChartData {
+  const { t0Ms, t1Ms } = frame.header;
+  const points = new Map<string, Datum[]>();
+  for (const { t, values } of binner.add(t0Ms, t1Ms, spikeNeurons(frame) ?? [])) {
+    values.forEach((y, g) => {
+      const name = names[g]!;
+      const list = points.get(name);
+      if (list) list.push({ x: t, y });
+      else points.set(name, [{ x: t, y }]);
+    });
+  }
+  return chartData(names, t1Ms, points);
 }
 
 /** The raster's points: each spike at its time, with its amplitude (the neuron's spike potential, mV) as the value. */

@@ -82,6 +82,8 @@ export interface ProjectState {
   savedFile: Record<string, string>;
   /** Recently opened folders, newest first. */
   recent: string[];
+  /** The chart layouts (`.view.toml`) the project's [[views]] name, as text, by file name (see chartView.ts). */
+  viewTexts: Record<string, string>;
 }
 
 const RECENT_KEY = "spikes.recentProjects";
@@ -93,6 +95,7 @@ export const useProject = create<ProjectState>()(() => ({
   project: newProject("untitled"),
   inputFiles: freshInputs(newProject("untitled")),
   dataFiles: {},
+  viewTexts: {},
   savedDescription: null,
   savedProject: null,
   savedInputs: null,
@@ -133,6 +136,7 @@ export function projectOpened({
   inputFiles,
   dataFiles = {},
   looseFiles = {},
+  viewTexts = {},
   saved,
 }: {
   folder: string;
@@ -142,6 +146,8 @@ export function projectOpened({
   dataFiles?: Record<string, Uint8Array>;
   /** Input files found in the folder that the project doesn't list. */
   looseFiles?: Record<string, InputFile>;
+  /** The chart layouts' texts, by file name. */
+  viewTexts?: Record<string, string>;
   saved: boolean;
 }) {
   const loose = Object.keys(looseFiles);
@@ -154,6 +160,7 @@ export function projectOpened({
     inputPaths: {},
     savedFile: filesJson(all),
     dataFiles,
+    viewTexts,
     savedDescription: description,
     savedProject: saved ? JSON.stringify(project) : null,
     savedInputs: saved ? inputsKey(filesJson(inputFiles)) : null,
@@ -310,7 +317,7 @@ export function forgetRecent(folder: string) {
 
 export function newProjectStarted() {
   const project = newProject("untitled");
-  useProject.setState({ folder: null, project, inputFiles: freshInputs(project), dataFiles: {}, savedDescription: null, savedProject: null, savedInputs: null, loose: [], inputPaths: {}, savedFile: {} });
+  useProject.setState({ folder: null, project, inputFiles: freshInputs(project), dataFiles: {}, viewTexts: {}, savedDescription: null, savedProject: null, savedInputs: null, loose: [], inputPaths: {}, savedFile: {} });
 }
 
 export { DEFAULT_RUN };

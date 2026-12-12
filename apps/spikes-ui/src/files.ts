@@ -31,6 +31,9 @@ export type ReadProject =
       looseFiles: Record<string, InputFile>;
       /** Unlisted input files that couldn't be read, with why. */
       skipped: string[];
+      /** The chart layouts project.toml's [[views]] name, as text, by file name (those that are there; one that isn't
+       *  is reported when it's used). */
+      viewTexts: Record<string, string>;
       saved: boolean;
     }
   /** No project.toml, and several network descriptions: which is the project's? */
@@ -77,8 +80,13 @@ export async function readProject(folder: string, network?: string): Promise<Rea
       const dataPath = await join(folder, ref.file);
       if (!(ref.file in dataFiles) && (await exists(dataPath))) dataFiles[ref.file] = await readFile(dataPath);
     }
+    const viewTexts: Record<string, string> = {};
+    for (const name of new Set((project.views ?? []).map((v) => v.file))) {
+      const viewPath = await join(folder, name);
+      if (await exists(viewPath)) viewTexts[name] = await readTextFile(viewPath);
+    }
     // A project from before input files is unsaved until its background input is written out as one.
-    return { kind: "project", project, description: await readTextFile(path), inputFiles, dataFiles, looseFiles, skipped, saved: migrated === null };
+    return { kind: "project", project, description: await readTextFile(path), inputFiles, dataFiles, looseFiles, skipped, viewTexts, saved: migrated === null };
   }
   const project = newProject(folder.split(/[\\/]/).pop() || "untitled");
   const networks = await networksIn(folder);
@@ -88,10 +96,10 @@ export async function readProject(folder: string, network?: string): Promise<Rea
   }
   const inputFiles = Object.fromEntries(project.inputs.map((f) => [f, emptyInputFile()]));
   const { looseFiles, skipped } = await unlistedInputs(folder, project.inputs);
-  if (network === undefined) return { kind: "project", project, description: "", inputFiles, dataFiles: {}, looseFiles, skipped, saved: false };
+  if (network === undefined) return { kind: "project", project, description: "", inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
   if (!networks.includes(network)) throw new ProjectError(`${network} isn't in ${folder}`);
   project.network = network;
-  return { kind: "project", project, description: await readTextFile(await join(folder, network)), inputFiles, dataFiles: {}, looseFiles, skipped, saved: false };
+  return { kind: "project", project, description: await readTextFile(await join(folder, network)), inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
 }
 
 /** What a project folder's project.toml says about its documentation: the `@doc` Markdown (shown in tooltips) and the

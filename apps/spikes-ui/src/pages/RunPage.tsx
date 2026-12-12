@@ -1,18 +1,16 @@
 import { Lod, type SensorInfo, type Trial } from "@spikes/client";
-import { Hammer, Info, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
+import { CircleHelp, Hammer, Info, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AxisLocation,
   Chart,
   ContinuousAxis,
-  defaultLineStyle,
   OrdinalAxis,
   RasterPlot,
   RasterPlotTooltipContent,
   ScatterPlot,
   ScatterPlotTooltipContent,
-  type SeriesLineStyle,
   Tooltip,
 } from "stream-charts";
 import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBadge, Toggle } from "@/components/kit";
@@ -26,7 +24,6 @@ import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
 import { NeuronMatchField } from "../components/NeuronMatchField";
-import { compileMatch } from "../neuronMatch";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
@@ -42,7 +39,13 @@ import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, use
 import { runNetworkShown, useViews, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
-import { useChartColors } from "../theme";
+import { useChartColors, useThemeMode } from "../theme";
+import { applyView, useActiveView } from "../activeView";
+import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, seriesStyles, styleOf } from "../chartView";
+import { ChartStack, type StackItem } from "../components/ChartStack";
+import { HelpDrawer } from "../components/HelpDrawer";
+import { languageHelpPages } from "../languageHelp";
+import { PALETTE } from "../components/inputs/RateChart";
 
 /** Simulated time without a spike before the page warns, ms. */
 const QUIET_WARNING_MS = 1000;
@@ -56,6 +59,28 @@ const speedLabel = (v: number) => (v >= 0 ? `×${speedOf(v)}` : `×1/${2 ** -v}`
 
 /** How many raster rows at most. */
 const MAX_ROWS = 300;
+
+/** A rate chart the whole network's mean rate is (today's population rate). */
+const wholeRate = (c: Extract<ChartSpec, { type: "rate" }>) => c.groupBy === "all" && !c.neurons && c.aggregate === "mean" && c.binMs === 0;
+
+/** The raster's time windows, s. */
+const WINDOWS = [1000, 5000, 20_000, 60_000, 100_000];
+
+/** A rate chart's y axis label. */
+const RATE_UNIT = { mean: "Hz per neuron", sum: "spikes/s", count: "cells" } as const;
+
+/** A regular expression matching exactly these names. */
+const exactly = (names: string[]) => new RegExp(`^(?:${names.map((n) => n.replace(/[.*+?^$|()[\]{}\\]/g, "\\$&")).join("|")})$`);
+
+/** A colour per population, in the order populations first appear. */
+function populationColors(neurons: Array<{ population: string; name: string }>): string[] {
+  const order = new Map<string, number>();
+  return neurons.map((n) => {
+    const key = n.population || n.name;
+    if (!order.has(key)) order.set(key, order.size);
+    return PALETTE[order.get(key)! % PALETTE.length]!;
+  });
+}
 
 /** The input file selector's "none". */
 const NO_INPUTS = "\u0000none";
@@ -87,6 +112,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
   const { filter, region, picked, show3d, windowMs, lockstep, record } = useViews((s) => s.run);
+  // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
+  const active = useActiveView();
+  useEffect(() => applyView(active), [active]);
+  const { view } = active;
+  const dark = useThemeMode() === "dark";
   /** Neurons selected in the 3D view: the raster's rows, instead of the name filter. */
   const setRegion = viewSetter("run", "region");
   const setPicked = viewSetter("run", "picked");
@@ -100,6 +130,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [error, setError] = useState<string | null>(null);
   /** The last save (see the Recordings page's saved runs). */
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  /** The help drawer, at the Chart layouts page. */
+  const [layoutHelp, setLayoutHelp] = useState(false);
   /** Building (and giving the run its inputs): nothing else may start meanwhile. */
   const [building, setBuilding] = useState(false);
   const nodesSetting = useSettings((s) => s.nodes);
@@ -150,14 +182,22 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     return active;
   }, [sensors]);
 
-  const selection = useMemo(() => {
+  // Each raster chart's rows: its own neurons, or (without) the region picked in the 3D view, else the filter's. An
+  // invalid regular expression matches nothing (the field says why). The raster's stream carries all of them.
+  const rasterCharts = useMemo(
+    () => view.charts.flatMap((chart, index) => (chart.type === "raster" ? [{ chart, index }] : [])),
+    [view],
+  );
+  const rasterRowsOf = useMemo(() => {
     const neurons = network?.neurons ?? [];
-    if (region) return region.slice(0, MAX_ROWS).map((i) => neurons[i]!).filter(Boolean);
-    // (an invalid regular expression matches nothing: the field says why)
-    const compiled = compileMatch(filter);
-    if ("error" in compiled) return [];
-    return neurons.filter((n) => compiled.test(n.name)).slice(0, MAX_ROWS);
-  }, [network, filter, region]);
+    return rasterCharts.map(({ chart }) =>
+      region && !chart.neurons ? region.slice(0, chart.maxRows).map((i) => neurons[i]!).filter(Boolean) : rasterRows(neurons, chart, filter),
+    );
+  }, [network, filter, region, rasterCharts]);
+  const selection = useMemo(() => {
+    const seen = new Set<number>();
+    return rasterRowsOf.flat().filter((n) => !seen.has(n.index) && (seen.add(n.index), true));
+  }, [rasterRowsOf]);
   // A new network (rebuild, or connections changed): forget selections that may not fit it.
   // (Coming back to the page with the same network keeps them.)
   useEffect(() => runNetworkShown(network), [network]);
@@ -190,6 +230,19 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     live?.select(selection).catch((e: Error) => setError(e.message));
   }, [live, selection]);
   const raster = useBehavior(live?.raster);
+  // The layout's rate charts: groups binned from the whole-network stream; a whole-network mean (the default chart)
+  // uses the stream's own rate, which works at every level of detail.
+  const rateSpecs = useMemo(
+    () =>
+      network
+        ? view.charts.flatMap((chart, index) =>
+            chart.type === "rate" && !wholeRate(chart) ? [{ key: `rate-${index}`, groups: rateGroups(network.neurons, chart), aggregate: chart.aggregate, binMs: chart.binMs }] : [],
+          )
+        : [],
+    [network, view],
+  );
+  useEffect(() => live?.setRates(rateSpecs), [live, rateSpecs]);
+  const rateSources = useBehavior(live?.rates);
   const stats = useBehavior(live?.stats);
   /** The timing panel's figures: five times a second, so they can be read. */
   const shown = useBehavior(live?.stats, 200);
@@ -233,17 +286,29 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   if (id === null) {
     return <Notice>Open or write a network on the Network page and apply it first.</Notice>;
   }
-  // The raster's rows: its data source's series (the selection, once the source follows it).
+  // The raster's rows: its data source's series (the selection, once the source follows it); each raster chart shows
+  // its own of them.
   const rows = raster?.seriesList().map((s) => s.name) ?? [];
-  // Row names are readable up to ~40 rows; beyond that they're hidden (filter the rows, or use the tooltip).
-  const showNames = rows.length <= 100;
-  const rowHeight = rows.length <= 40 ? 14 : showNames ? 12 : 3;
-  // Room for the longest row name (≈ 7 px a character at the axis font), so both charts line up.
-  const labelWidth = showNames ? 24 + 7 * Math.max(4, ...rows.map((n) => n.length)) : 48;
-  const rasterHeight = Math.max(200, 60 + rows.length * rowHeight);
-  const lineStyles = new Map<string, SeriesLineStyle>(
-    [...rows, "rate"].map((name) => [name, { ...defaultLineStyle(), color: colors.series, highlightColor: colors.highlight }]),
-  );
+  const streamed = new Set(rows);
+  const chartRows = rasterRowsOf.map((list) => list.map((n) => n.name).filter((name) => streamed.has(name)));
+  // Room for the longest row name (≈ 7 px a character at the axis font), so the charts line up; none when the names
+  // are hidden (over 100 rows: filter the rows, or use the tooltip).
+  const named = chartRows.flatMap((list) => (list.length <= 100 ? list : []));
+  const labelWidth = named.length ? 24 + 7 * Math.max(4, ...named.map((n) => n.length)) : 48;
+  // The series' styles: the layout's rules, else the page's colour.
+  const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
+    wholeRate(chart) ? [ALL_SERIES] : (rateSpecs.find((r) => r.key === `rate-${index}`)?.groups.names ?? []);
+  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : []))];
+  const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
+  const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
+  // The 3D view's colours, when the layout colours it by its styles (unmatched neurons keep theirs) or populations.
+  const network3d = view.charts.find((c) => c.type === "network3d");
+  const neuronColors =
+    network && network3d?.type === "network3d" && network3d.colorBy !== "none"
+      ? network3d.colorBy === "style"
+        ? network.neurons.map((n) => styleOf(view.styles, n.name, dark).color ?? "")
+        : populationColors(network.neurons)
+      : null;
   const pulses = firable(inputs);
   // Realtime sources on in the file: what the run will try to stream.
   const wantsRealtime = (inputs?.sources ?? []).filter((x) => x.enabled && isRealtime(x));
@@ -303,9 +368,200 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         onRegion={setRegion}
         queryState={queryState}
         tooltips={tooltips}
+        colors={neuronColors}
         viewKey="run"
       />
     );
+
+  /** A raster chart: its rows (those streamed), and the chart. */
+  const rasterChart = (chart: Extract<ChartSpec, { type: "raster" }>, index: number, names: string[], first: boolean) => {
+    // Row names are readable up to ~40 rows; beyond that they're hidden (filter the rows, or use the tooltip).
+    const showNames = names.length <= 100;
+    const rowHeight = names.length <= 40 ? 14 : showNames ? 12 : 3;
+    const height = chart.height ?? Math.max(200, 60 + names.length * rowHeight);
+    return (
+      <div data-testid={first ? "raster" : undefined} data-time-domain={timeDomain.join(",")}>
+        {raster && names.length > 0 && (
+          <Chart
+            key={chartKey}
+            chartId={100 + index}
+            width={width}
+            height={height}
+            dataSource={raster}
+            color={colors.color}
+            backgroundColor={colors.backgroundColor}
+            seriesStyles={lineStyles}
+            {...(names.length < rows.length ? { seriesFilter: exactly(names) } : {})}
+            windowingTime={bufferMs}
+            dataUpdatePeriod={updateMs}
+            margin={{ left: labelWidth, right: 20, bottom: 48 }}
+          >
+            <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
+            <OrdinalAxis
+              axisId="y-axis-1"
+              location={AxisLocation.Left}
+              categories={names}
+              label={showNames ? "" : `${names.length} neurons`}
+              font={showNames ? (rowHeight < 14 ? { size: 9 } : undefined) : { color: "transparent" }}
+            />
+            <RasterPlot spikeMargin={rowHeight >= 10 ? 1 : 0} withCadence={cadence} {...ZOOM} />
+            {/* Hovering a spike: its neuron and time, and that neuron's spike count and mean interval (the library's content). */}
+            <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
+              {/* A spike's value is its amplitude: the neuron's spike potential. */}
+              <RasterPlotTooltipContent xFormatter={ms} yFormatter={(v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 3 })} mV`} intervalFormatter={ms} />
+            </Tooltip>
+          </Chart>
+        )}
+      </div>
+    );
+  };
+
+  /** A rate chart: the whole network's mean (the stream's own rate), or the layout's groups. */
+  const rateChart = (chart: Extract<ChartSpec, { type: "rate" }>, index: number, first: boolean) => {
+    const source = wholeRate(chart) ? live?.rate : rateSources?.get(`rate-${index}`);
+    const unit = RATE_UNIT[chart.aggregate];
+    return (
+      <div data-testid={first ? "rate" : undefined} data-time-domain={timeDomain.join(",")}>
+        {source && (
+          <Chart
+            key={chartKey}
+            chartId={200 + index}
+            width={width}
+            height={chart.height ?? 180}
+            dataSource={source}
+            color={colors.color}
+            backgroundColor={colors.backgroundColor}
+            seriesStyles={lineStyles}
+            windowingTime={bufferMs}
+            dataUpdatePeriod={16}
+            margin={{ left: labelWidth, right: 20, bottom: 48 }}
+          >
+            <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
+            <ContinuousAxis
+              axisId="y-axis-1"
+              location={AxisLocation.Left}
+              domain={[chart.y.min, chart.y.max]}
+              label={chart.aggregate === "mean" ? "Hz" : unit}
+              autoScale={chart.y.auto}
+              autoScaleMin={chart.y.min}
+            />
+            <ScatterPlot withCadence={cadence} {...ZOOM} />
+            <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
+              <ScatterPlotTooltipContent
+                xLabel="t (ms)"
+                yLabel={unit}
+                xValueFormatter={ms}
+                xChangeFormatter={(a, b) => ms(b - a)}
+                yValueFormatter={(v) => v.toFixed(2)}
+                yChangeFormatter={(a, b) => `${b - a >= 0 ? "+" : ""}${(b - a).toFixed(2)}`}
+              />
+            </Tooltip>
+          </Chart>
+        )}
+      </div>
+    );
+  };
+
+  /** The layout's charts, in its order (the modulators apart: they're controls). */
+  let rasterIndex = 0;
+  let firstRate = true;
+  const items: StackItem[] = view.charts.map((chart, index): StackItem => {
+    const common = { key: `${index}:${chart.type}`, type: chart.type, legend: chart.legend ?? view.legend, bands: chart.bands };
+    switch (chart.type) {
+      case "raster": {
+        const names = chartRows[rasterIndex] ?? [];
+        const first = rasterIndex++ === 0;
+        return { ...common, title: chart.title, rows: names.length, legend: false, framed: true, content: rasterChart(chart, index, names, first) };
+      }
+      case "rate": {
+        const first = firstRate;
+        firstRate = false;
+        return { ...common, title: chart.title, series: seriesOf(rateNames(index, chart)), framed: true, content: rateChart(chart, index, first) };
+      }
+      case "network3d":
+        return {
+          ...common,
+          legend: false,
+          framed: true,
+          content: network && live && (
+            <>
+            <div className="flex items-center gap-3">
+              <div className="flex-1" data-testid={chart.title ? "view-chart-title" : undefined}>
+                <Heading>{chart.title ?? "Network"}</Heading>
+              </div>
+              <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
+              {show3d && tooltipsToggle("Show tooltips")}
+              {show3d && (
+                <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
+                  <Maximize2 data-icon="inline-start" />
+                  Full window
+                </Button>
+              )}
+            </div>
+            {show3d && !full3d && view3d(width, chart.height ?? 420)}
+            {show3d && full3d && (
+              <>
+                <p className="text-xs text-muted-foreground">The 3D view is filling the window.</p>
+                <FullWindowView
+                  title={
+                    <>
+                      <StateBadge state={state} />
+                      <span className="truncate" data-testid="strip-network">
+                        {session.name}
+                      </span>
+                      <span className="font-normal text-muted-foreground tabular-nums">
+                        {network.neurons.length.toLocaleString()} neurons · {network.synapses.length.toLocaleString()} synapses
+                      </span>
+                    </>
+                  }
+                  items={stripItems}
+                  actions={tooltipsToggle("Tooltips")}
+                  onExit={() => setFull3d(false)}
+                >
+                  {(w, h) => view3d(w, h)}
+                </FullWindowView>
+              </>
+            )}
+            {sensors.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" data-testid="sensor-legend">
+                <span className="text-xs text-muted-foreground">Sensors</span>
+                {sensors.map((x) => (
+                  <Badge key={x.id} variant="outline" className="gap-1.5" title={`${x.encoding} encoding · ${x.samples.toLocaleString()} samples · ${x.inputs.toLocaleString()} inputs`}>
+                    <span className={`size-2 rounded-full ${sensorActive.has(x.id) ? "bg-[#009e73]" : "bg-muted-foreground/40"}`} />
+                    {x.name} · {x.channels.length} channel{x.channels.length === 1 ? "" : "s"}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            </>
+          ),
+        };
+      case "weights":
+        return {
+          ...common,
+          title: chart.title,
+          legend: false,
+          framed: false,
+          content: network && client && <WeightsPanel client={client} session={id} network={network} width={width} labelWidth={labelWidth} colors={colors} windowMs={windowMs} />,
+        };
+      case "modulators":
+        return {
+          ...common,
+          title: chart.title,
+          legend: false,
+          framed: false,
+          content: network && client && !replay && <Modulators client={client} session={id} modulators={network.modulators} onError={setError} />,
+        };
+      case "membrane":
+        // (Phase 3: membrane traces of the chart's neurons.)
+        return { ...common, title: chart.title, legend: false, framed: true, content: null };
+    }
+  });
+  const modulatorsItem = items.find((item) => item.type === "modulators");
+  const stackItems = items.filter((item) => item.type !== "modulators");
+  // The time charts' toolbar (rows, time window, chart settings, layout): just before the first of them.
+  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "membrane");
+  const toolbarAt = firstTimed < 0 ? stackItems.length : firstTimed;
 
   return (
     <div className="flex flex-col gap-3">
@@ -547,7 +803,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         )}
       </Panel>
 
-      {network && client && !replay && <Modulators client={client} session={id} modulators={network.modulators} onError={setError} />}
+
+      {/* The modulators are controls: with the run's, wherever the layout lists them. */}
+      {modulatorsItem && <ChartStack items={[modulatorsItem]} />}
 
       {!replay && asFastAsPossible && wantsRealtime.length > 0 && (
         <Notice tone="warning" data-testid="realtime-asap-note">
@@ -598,56 +856,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
 
       {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
 
-      {network && live && (
-        <Panel>
-          <div className="flex items-center gap-3">
-            <Heading className="flex-1">Network</Heading>
-            <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
-            {show3d && tooltipsToggle("Show tooltips")}
-            {show3d && (
-              <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
-                <Maximize2 data-icon="inline-start" />
-                Full window
-              </Button>
-            )}
-          </div>
-          {show3d && !full3d && view3d(width, 420)}
-          {show3d && full3d && (
-            <>
-              <p className="text-xs text-muted-foreground">The 3D view is filling the window.</p>
-              <FullWindowView
-                title={
-                  <>
-                    <StateBadge state={state} />
-                    <span className="truncate" data-testid="strip-network">
-                      {session.name}
-                    </span>
-                    <span className="font-normal text-muted-foreground tabular-nums">
-                      {network.neurons.length.toLocaleString()} neurons · {network.synapses.length.toLocaleString()} synapses
-                    </span>
-                  </>
-                }
-                items={stripItems}
-                actions={tooltipsToggle("Tooltips")}
-                onExit={() => setFull3d(false)}
-              >
-                {(w, h) => view3d(w, h)}
-              </FullWindowView>
-            </>
-          )}
-          {sensors.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5" data-testid="sensor-legend">
-              <span className="text-xs text-muted-foreground">Sensors</span>
-              {sensors.map((x) => (
-                <Badge key={x.id} variant="outline" className="gap-1.5" title={`${x.encoding} encoding · ${x.samples.toLocaleString()} samples · ${x.inputs.toLocaleString()} inputs`}>
-                  <span className={`size-2 rounded-full ${sensorActive.has(x.id) ? "bg-[#009e73]" : "bg-muted-foreground/40"}`} />
-                  {x.name} · {x.channels.length} channel{x.channels.length === 1 ? "" : "s"}
-                </Badge>
-              ))}
-            </div>
-          )}
-        </Panel>
-      )}
+      <ChartStack items={stackItems.slice(0, toolbarAt)} />
 
       <Panel>
         <Row>
@@ -668,79 +877,37 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             width={120}
             value={windowMs}
             onChange={setWindowMs}
-            options={[1000, 5000, 20_000, 60_000, 100_000].map((ms) => ({ value: ms, label: `${ms / 1000} s` }))}
+            testId="time-window"
+            options={[...new Set([...WINDOWS, windowMs])].sort((a, b) => a - b).map((ms) => ({ value: ms, label: `${ms / 1000} s` }))}
           />
         </Row>
         <ChartControls />
-        <div ref={rasterRef} data-testid="raster" data-time-domain={timeDomain.join(",")}>
-          {raster && rows.length > 0 && (
-            <Chart
-              key={chartKey}
-              chartId={1}
-              width={width}
-              height={rasterHeight}
-              dataSource={raster}
-              color={colors.color}
-              backgroundColor={colors.backgroundColor}
-              seriesStyles={lineStyles}
-              windowingTime={bufferMs}
-              dataUpdatePeriod={updateMs}
-              margin={{ left: labelWidth, right: 20, bottom: 48 }}
-            >
-              <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
-              <OrdinalAxis
-                axisId="y-axis-1"
-                location={AxisLocation.Left}
-                categories={rows}
-                label={showNames ? "" : `${rows.length} neurons`}
-                font={showNames ? (rowHeight < 14 ? { size: 9 } : undefined) : { color: "transparent" }}
-              />
-              <RasterPlot spikeMargin={rowHeight >= 10 ? 1 : 0} withCadence={cadence} {...ZOOM} />
-              {/* Hovering a spike: its neuron and time, and that neuron's spike count and mean interval (the library's content). */}
-              <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
-                {/* A spike's value is its amplitude: the neuron's spike potential. */}
-                <RasterPlotTooltipContent xFormatter={ms} yFormatter={(v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 3 })} mV`} intervalFormatter={ms} />
-              </Tooltip>
-            </Chart>
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <span data-testid="view-layout" title="The chart layout: project.toml's [[views]] names one for a network and input file">
+            Layout: {active.file ?? "default"}
+          </span>
+          <button
+            type="button"
+            className="opacity-70 hover:opacity-100"
+            aria-label="How chart layouts work"
+            title="How chart layouts work"
+            onClick={() => setLayoutHelp(true)}
+            data-testid="view-help"
+          >
+            <CircleHelp className="size-3.5" />
+          </button>
+          {active.error && (
+            <span className="text-destructive" data-testid="view-error">
+              {active.error} (showing the default layout)
+            </span>
           )}
         </div>
-        <Heading className="mt-2">Population rate (Hz per neuron)</Heading>
-        <div data-testid="rate" data-time-domain={timeDomain.join(",")}>
-          {live && (
-            <Chart
-              key={chartKey}
-              chartId={2}
-              width={width}
-              height={180}
-              dataSource={live.rate}
-              color={colors.color}
-              backgroundColor={colors.backgroundColor}
-              seriesStyles={lineStyles}
-              windowingTime={bufferMs}
-              dataUpdatePeriod={16}
-              margin={{ left: labelWidth, right: 20, bottom: 48 }}
-            >
-              <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
-              <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={[-1, 10]} label="Hz" autoScale autoScaleMin={-1} />
-              <ScatterPlot withCadence={cadence} {...ZOOM} />
-              <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
-                <ScatterPlotTooltipContent
-                  xLabel="t (ms)"
-                  yLabel="Hz per neuron"
-                  xValueFormatter={ms}
-                  xChangeFormatter={(a, b) => ms(b - a)}
-                  yValueFormatter={(v) => v.toFixed(2)}
-                  yChangeFormatter={(a, b) => `${b - a >= 0 ? "+" : ""}${(b - a).toFixed(2)}`}
-                />
-              </Tooltip>
-            </Chart>
-          )}
-        </div>
+        {/* The charts' width: this panel's. */}
+        <div ref={rasterRef} />
       </Panel>
 
-      {network && client && (
-        <WeightsPanel client={client} session={id} network={network} width={width} labelWidth={labelWidth} colors={colors} windowMs={windowMs} />
-      )}
+      <ChartStack items={stackItems.slice(toolbarAt)} />
+      {layoutHelp && <HelpDrawer title="The network language" pages={languageHelpPages} initialPath="chart-layouts.md" onClose={() => setLayoutHelp(false)} />}
 
       {network && client && (
         <Inspector

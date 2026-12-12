@@ -105,9 +105,9 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setChoose(null);
     const read = await readProject(dir, network);
     if (read.kind === "choose") return setChoose({ folder: dir, networks: read.networks });
-    const { project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, skipped, saved } = read;
+    const { project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, skipped, viewTexts, saved } = read;
     forget(); // a new engine session is created when the network is applied
-    projectOpened({ folder: dir, project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, saved });
+    projectOpened({ folder: dir, project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, viewTexts, saved });
     for (const name of Object.keys(looseFiles)) inputFileSaved(name, await inFolderPath(dir, name));
     setDescription({ name: p.name, description: text });
     const unlisted = Object.keys(looseFiles);
