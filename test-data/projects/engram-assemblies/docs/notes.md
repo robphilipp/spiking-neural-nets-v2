@@ -31,7 +31,9 @@ Contents: [Summary](#summary) · [Why overlapping assemblies](#why-overlapping-a
   that no neuron is shared by more than 2 of them, and, the largest, endpoint detectors (the ends of the surviving
   strokes pin down the symbol).
 - **No decay:** learning is switched off at the end of training by the neuromodulator gate from
-  `engrams-learning-off-neuromodulator`, and accuracy is flat to 240 s.
+  `engrams-learning-off-neuromodulator`, and accuracy is flat to 240 s. The `engram-ei` project has since shown a
+  way to leave learning on (inhibitory STDP plus synaptic normalization, both now in the engine); it hasn't been
+  tried here. See [Next steps](#next-steps).
 - **Three changes were essential** in tuning: memory neurons resting at −10 mV, so inhibition can push them below
   rest (the engine floors the potential at the resting potential); faster learning; and competition between the
   readout neurons. See [Tuning history](#tuning-history).
@@ -561,6 +563,25 @@ Seeds 1–4, with no other change:
 This project holds almost three times as many symbols, with fewer memory neurons per symbol (4 against 8), in a way
 that is closer to biology. In exchange, accuracy is a little lower, mostly for incomplete symbols.
 
+**`engram-ei`** asks a different question, so it isn't in the table: it stores no symbols and has no readout. It
+models engrams as cell assemblies in a large random network (1,000 excitatory and 250 inhibitory neurons in a
+balanced, asynchronous irregular state), and studies how assemblies form, stay apart and are recalled
+([its notes](../../engram-ei/docs/notes.md)). What it adds to this project's picture:
+
+- **No teacher picks the assembly's internal wiring.** A stimulus drives a group of cells, and STDP alone binds them
+  into an assembly through the random recurrent connections; a 20 ms kick to part of it recalls the rest, in
+  proportion to the cue, and the burst ends by itself ([steps 2–4](../../engram-ei/docs/notes.md#step-2-learning-one-assembly)). In its step 6
+  the stimulus drives a larger pool and the network decides which cells join
+  ([allocation and linking](../../engram-ei/docs/notes.md#step-6-allocation-and-linking)).
+- **Inhibitory plasticity keeps assemblies apart.** Assemblies encoded one after another bind to each other and merge
+  unless the inhibition onto each excitatory cell adapts to hold it near a target rate (`istdp`, added to the engine
+  for it) ([step 5](../../engram-ei/docs/notes.md#step-5-several-assemblies)). This project avoids the problem differently, with fixed strong
+  inhibition and a teacher.
+- **Learning can stay on.** With the gate removed, its assemblies slowly capture their inputs and each other, and
+  weight decay stops that only by erasing them. Synaptic normalization (`normalize=true`, also new in the engine:
+  each neuron holds the total weight of its normalized inputs fixed) makes it stable for at least 10 minutes
+  ([step 7](../../engram-ei/docs/notes.md#step-7-continual-learning)).
+
 ## Next steps
 
 1. **Done: short line detectors** ([the experiment](#experiment-short-line-detectors)), after training on damaged
@@ -580,7 +601,17 @@ that is closer to biology. In exchange, accuracy is a little lower, mostly for i
    more: curve or closed-loop features, or a memory that counts missing evidence against an assembly.
 7. **Let assemblies form without a teacher.** Here the teacher picks each assembly. In the brain, competition decides
    which neurons respond to a new input. Without the teacher, the pool would have to pick its own winners through
-   inhibition and learning, which is a harder but more biological experiment.
+   inhibition and learning, which is a harder but more biological experiment. `engram-ei` has the pieces for it in a
+   random network ([steps 2–6](../../engram-ei/docs/notes.md#step-2-learning-one-assembly)): Hebbian E→E learning with a weight cap, and `istdp`
+   on inhibition onto the memory neurons so that a new assembly can't take over the pool. Here the pool would also
+   need the features to drive a sparse, symbol-specific set of memory neurons before any learning, which a pool of 64
+   with all-to-all feature input may not give.
+8. **Leave learning on after training.** The gate is what keeps accuracy flat now. `engram-ei`'s step 7 suggests
+   what it would take to drop it: `normalize=true` on the plastic connections (feature → memory and memory → memory),
+   so a memory neuron's total input can't grow, and probably `istdp` so that frequently recalled assemblies don't
+   start firing more. Worth trying with the noisy input files, where learning that stayed on would see every noisy
+   presentation. In `engram-ei`, normalization also made the assemblies weaker (it takes from the other inputs as the
+   assembly's own synapses grow), so recall thresholds here might need retuning.
 
 ## How it was measured
 
