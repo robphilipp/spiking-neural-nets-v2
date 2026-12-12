@@ -25,7 +25,7 @@ counterweights that let the network learn groups without blowing up. Inhibition 
 
 | Piece | Job | What goes wrong without it | In the v2 engine |
 | --- | --- | --- | --- |
-| **E→E STDP** (Hebbian learning) | Strengthens connections between cells that fire together. This is the memory. | Nothing is learned. | `stdp_soft` (pair-based). It must give net potentiation for cells that fire together, so A+·τ+ > A−·τ−. |
+| **E→E STDP** (Hebbian learning) | Strengthens connections between cells that fire together. This is the memory. | Nothing is learned. | `stdp_soft` (pair-based). It must give net potentiation for cells that fire together, so $A_+ \tau_+ > A_- \tau_-$. |
 | **Inhibitory population** | Shared brakes: keeps activity low and makes groups compete. | Activity explodes, and two memories can't stay separate. | Neurons with `inhibitory=true`, wired at random. |
 | **Inhibitory plasticity** ([Vogels-style iSTDP](istdp.md)) | Inhibition onto each excitatory cell adjusts itself to hold the cell near a target rate. When an assembly gets stronger, its inhibition grows to match. | New assemblies run away or take over the network, and an encoded assembly binds to the next one. | `istdp`, added to the engine for step 5: see [istdp.md](istdp.md). It ignores the learning gate. |
 | **Weight normalization** | Caps each neuron's total incoming excitatory weight, so when some synapses strengthen others weaken. | Over time every group links to every other and memories merge. | `normalize=true` on synapse settings, added to the engine for step 7 (see notes.md). Weight decay toward a low equilibrium doesn't do the same job: it erases the memories too. |
@@ -101,7 +101,8 @@ about ±7), and the first, bursting version gave 185 (0, 0, 0, …, 600, 0, 0, �
 Its caveats:
 
 - **It grows with population size for the same underlying correlation.** With N cells and an average pairwise
-  spike-count correlation c̄, the ratio is about 1 + (N − 1)·c̄. A value of 2 across 1,000 cells means c̄ ≈ 0.001.
+  spike-count correlation $\bar c$, the ratio is about $1 + (N - 1)\,\bar c$. A value of 2 across 1,000 cells means
+  $\bar c \approx 0.001$.
   Values aren't comparable between populations of different sizes (1,000 E cells, 250 I cells, an assembly of 80).
 - **It depends on the bin width.** 5 ms catches fast bursts; slower co-fluctuations show up more with wider bins.
 - **It counts any shared fluctuation**, not just bursts, including a slow drift of the overall rate.
@@ -109,16 +110,18 @@ Its caveats:
 ### Golomb's χ (used from now on)
 
 Each cell's spike train is smoothed with a causal exponential kernel (time constant 5 ms, on a 1 ms grid), giving an
-activity trace x_i(t). Then
+activity trace $x_i(t)$. Then
 
-    χ² = Var_t( mean_i x_i(t) ) / mean_i Var_t( x_i(t) )
+$$
+\chi^2 = \frac{\operatorname{Var}_t \left( \frac{1}{N} \sum_i x_i(t) \right)}{\frac{1}{N} \sum_i \operatorname{Var}_t \big( x_i(t) \big)},
+$$
 
 the variance of the population's average activity divided by the average variance of a single cell.
 
-- **0 to 1.** 1 means every cell fires together. For independent cells χ² ≈ 1/N, so χ ≈ 1/√N: 0.032 for 1,000
+- **0 to 1.** 1 means every cell fires together. For independent cells $\chi^2 \approx 1/N$, so $\chi \approx 1/\sqrt{N}$: 0.032 for 1,000
   cells, 0.063 for 250. Values near that floor mean asynchronous firing.
-- With pairwise correlation c̄, χ² ≈ c̄ + (1 − c̄)/N, while the variance ratio ≈ 1 + (N − 1)·c̄. Both rise with c̄
-  and, for a given N, one determines the other, so **neither is more sensitive**. The variance ratio only shows small
+- With pairwise correlation $\bar c$, $\chi^2 \approx \bar c + (1 - \bar c)/N$, while the variance ratio is about
+  $1 + (N - 1)\,\bar c$. Both rise with $\bar c$ and, for a given $N$, one determines the other, so **neither is more sensitive**. The variance ratio only shows small
   correlations as bigger numbers.
 
 Why χ is the better choice here:
@@ -129,7 +132,7 @@ Why χ is the better choice here:
 
 What it costs: a smoothing kernel instead of a bin, so the timescale choice moves from the bin width to the kernel's
 time constant (5 ms here, to match the fast bursts). Like any measure of this kind, a small population sits a little
-above or below the 1/√N floor by chance.
+above or below the $1/\sqrt{N}$ floor by chance.
 
 ## References
 

@@ -29,7 +29,7 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   bursts.
 - **Learning left on runs away** (step 2). With `stdp_soft` on every E→E synapse, the whole network ignited within
   about 10 s, and every weight converged to the same value, erasing the assembly. Making the rule depression-heavy
-  didn't help. The soft bounds pull every synapse toward max·A+/(A+ + A−), correlated or not.
+  didn't help. The soft bounds pull every synapse toward $w_\text{max} A_+ / (A_+ + A_-)$, correlated or not.
 - **What works:** `stdp_hard` with a depression window twice the potentiation window (40 ms against 20 ms), and
   learning switched on only while a memory is being encoded (the `consolidate` gate). The assembly's internal
   synapses grow from 0.2 to 2.1–2.3 mV, synapses from the assembly to the rest *weaken* to 0.13 mV, and the rest of
@@ -224,7 +224,7 @@ inputs. Weights (mV per spike): E→E 0.2, E→I 0.5, I→E 6, I→I 6. The back
 | Inhibitory | 5.0 ± 1.7 Hz | 0.89–0.90 | 0.059 (0.063) |
 
 No cell is silent, firing is nearly Poisson-like (a CV of 1 is Poisson), and synchrony is close to what independent
-cells would give (χ ≈ 1/√N; 0 is asynchronous, 1 is fully synchronous). That is the asynchronous irregular state we need before adding learning.
+cells would give ($\chi \approx 1/\sqrt{N}$; 0 is asynchronous, 1 is fully synchronous). That is the asynchronous irregular state we need before adding learning.
 
 ### What it took
 
@@ -274,8 +274,9 @@ the other rows show the weights at 30 s with more depression.
 Two things combine:
 
 - **Soft bounds favour potentiation far more than the amplitudes suggest.** `stdp_soft` scales potentiation by
-  (max − w) and depression by (w − min). At w = 0.2 mV and max = 2.5 mV that is 2.3 against 0.2, so potentiation is
-  more than 10 times stronger. Every synapse that is paired at all is pulled toward roughly max·A+/(A+ + A−), whether
+  $(w_\text{max} - w)$ and depression by $(w - w_\text{min})$. At $w = 0.2$ mV and $w_\text{max} = 2.5$ mV that is 2.3
+  against 0.2, so potentiation is more than 10 times stronger. Every synapse that is paired at all is pulled toward
+  roughly $w_\text{max} A_+ / (A_+ + A_-)$, whether
   its pairings are signal or noise, which is the same finding as in `notes/engrams/notes.md`. Here that equilibrium
   (0.7–1.25 mV) is far above the 0.3 mV the balanced network tolerates.
 - **Recurrence closes the loop.** As background weights rise, rates rise, which means more pairings, which raise the
@@ -290,8 +291,13 @@ Two things combine:
   than depression (0.02 × 20 ms against 0.016 × 20 ms), A's internal synapses reach 1.5 mV and the rest of the network
   stays at 0.22 mV, but A→rest rises to 0.44 mV, which would let recall spill over.
 - **Make the depression window twice as long** (0.012 × 40 ms). For uncorrelated pre and post spikes, the drift is
-  about r_pre·r_post·[A+·τ+/(1 + r_post·τ+) − A−·τ−/(1 + r_post·τ−)] (spikes-app's derivation from the rule). With the
-  longer τ− the depression term shrinks faster as the post rate rises, so the sign depends on how fast the *target*
+  about (spikes-app's derivation from the rule)
+
+  $$
+  \frac{dw}{dt} \approx r_\text{pre}\, r_\text{post} \left[ \frac{A_+ \tau_+}{1 + r_\text{post} \tau_+} - \frac{A_- \tau_-}{1 + r_\text{post} \tau_-} \right].
+  $$
+
+  With the longer $\tau_-$ the depression term shrinks faster as the post rate rises, so the sign depends on how fast the *target*
   fires: net depression below about 12 Hz, net potentiation above. That is a rate threshold, like the BCM rule.
   Synapses onto A cells (firing at 40–90 Hz) grow; synapses onto background cells (4 Hz) weaken.
 
@@ -416,15 +422,17 @@ The weight cap alone can't fix this, so this is the point where the plan called 
 ### The engine's new rule: `istdp`
 
 Described in full, with figures, in [istdp.md](istdp.md). Added to the v2 engine for this step (`crates/spikes-model/src/stdp.rs`, `neuron.rs`; parsing and help in
-`crates/spikes-dna`). On I→E synapses it holds each exc cell near a target rate `r₀`:
+`crates/spikes-dna`). On I→E synapses it holds each exc cell near a target rate $r_0$:
 
-- an inhibitory spike arriving Δ after the receiver last fired changes the weight by `η·(e^(−Δ/τ) − α)`
-- a receiver spike changes it by `η·Σ e^(−d/τ)`, over the inhibitory spikes since its previous spike
+- an inhibitory spike arriving $\Delta$ after the receiver last fired changes the weight by
+  $\eta \left( e^{-\Delta/\tau} - \alpha \right)$
+- a receiver spike changes it by $\eta \sum_k e^{-d_k/\tau}$, over the inhibitory spikes since its previous spike,
+  each $d_k$ before now
 
-with `α = 2·r₀·τ/(1 + r₀·τ)`. So inhibition near a receiver spike, before or after, strengthens, and every inhibitory
-spike also weakens the synapse a little. A receiver firing above `r₀` gets more inhibition, one firing below gets
-less. Vogels et al. use traces over all spikes and `α = 2·r₀·τ`. Here only the receiver's last spike counts (like the
-other rules in the engine), and the `1 + r₀·τ` makes the rule balance at exactly `r₀` for independent Poisson trains
+with $\alpha = \frac{2 r_0 \tau}{1 + r_0 \tau}$. So inhibition near a receiver spike, before or after, strengthens, and every inhibitory
+spike also weakens the synapse a little. A receiver firing above $r_0$ gets more inhibition, one firing below gets
+less. Vogels et al. use traces over all spikes and $\alpha = 2 r_0 \tau$. Here only the receiver's last spike counts (like the
+other rules in the engine), and the $1 + r_0 \tau$ makes the rule balance at exactly $r_0$ for independent Poisson trains
 (checked in a unit test).
 
 **It ignores neuromodulation:** `plasticity_gain` doesn't scale it and three-factor learning doesn't defer it. So it
@@ -516,7 +524,7 @@ its pool has grown above 0.5 mV (from 0.2). **Linking** is measured by the weigh
 can only be reached through learned synapses), and the same the other way.
 
 Excitability is LTP-IE on the exc cells: `intrinsic_plasticity=(amplitude, step=0 mV, decay_time=10 s)`. Each spike
-raises the cell's excitability `b` by `amplitude × e^(−b)`, and `b` fades with a 10 s time constant, so 2 s after A
+raises the cell's excitability $b$ by $a\, e^{-b}$ ($a$ is `amplitude`), and $b$ fades with a 10 s time constant, so 2 s after A
 the cells that encoded it are still primed, and 60 s after they aren't. (In the brain this lasts hours; everything
 here is scaled down.)
 
@@ -760,7 +768,7 @@ recording with pyarrow. The baseline runs 30 s; the other protocols 50 s.
 - the mean firing rate and its spread across cells, and the share of silent cells
 - the mean CV of each cell's inter-spike intervals (cells with at least 5 spikes)
 - synchrony: Golomb's χ, with each spike train smoothed by a 5 ms exponential kernel on a 1 ms grid. 0 is
-  asynchronous, 1 fully synchronous, and independent cells give about 1/√N. An earlier version used the variance of
+  asynchronous, 1 fully synchronous, and independent cells give about $1/\sqrt{N}$. An earlier version used the variance of
   the population spike count in 5 ms bins divided by its mean; [background.md](background.md#measuring-synchrony)
   explains the change
 

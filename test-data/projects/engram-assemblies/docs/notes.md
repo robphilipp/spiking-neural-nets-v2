@@ -45,8 +45,8 @@ work like that. In the hippocampus (CA3) and in cortex a memory is a sparse set 
 population, and each neuron takes part in many memories. The set is held together by strengthened synapses among
 its members, so activating part of it brings back the rest.
 
-The advantage is capacity. With N neurons in groups of k there are only N/k memories. With sparse overlapping sets
-the theoretical capacity grows roughly with (N/k)², because what has to stay distinct is the *combination*, not each
+The advantage is capacity. With $N$ neurons in groups of $k$ there are only $N/k$ memories. With sparse overlapping
+sets the theoretical capacity grows roughly with $(N/k)^2$, because what has to stay distinct is the *combination*, not each
 neuron. The cost is interference: memories that share neurons can pull each other in. That's managed by keeping
 assemblies sparse and the overlaps small, and by inhibition that lets only one assembly be active at a time.
 
