@@ -14,6 +14,7 @@ import type { ChartColors } from "../theme";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { useSession } from "../store";
 import { useBehavior } from "../useBehavior";
+import { useViews, viewChanged } from "../views";
 import {
   connectWeights,
   useWeights,
@@ -48,7 +49,11 @@ function Histogram({
   const h = height - margin.top - margin.bottom;
   const peak = Math.max(1, ...s.counts);
   const svgRef = useRef<SVGSVGElement>(null);
-  const [transform, setTransform] = useState(d3.zoomIdentity);
+  // The zoom, kept in the store (see `useViews`), so the histogram is as it was after leaving the page and coming back.
+  const [transform, setTransform] = useState(() => {
+    const { k, x, y } = useViews.getState().weights.zoom;
+    return d3.zoomIdentity.translate(x, y).scale(k);
+  });
   const zoom = useMemo(
     () =>
       d3
@@ -60,9 +65,10 @@ function Histogram({
             ? (e as WheelEvent).shiftKey || (e as WheelEvent).ctrlKey
             : !(e as MouseEvent).button,
         )
-        .on("zoom", (e: d3.D3ZoomEvent<SVGSVGElement, unknown>) =>
-          setTransform(e.transform),
-        ),
+        .on("zoom", (e: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
+          setTransform(e.transform);
+          viewChanged("weights", { zoom: { k: e.transform.k, x: e.transform.x, y: e.transform.y } });
+        }),
     [],
   );
   useEffect(() => {
@@ -79,9 +85,15 @@ function Histogram({
     svg.call(zoom);
     return () => void svg.on(".zoom", null);
   }, [zoom, w, h]);
+  // The zoom as kept when the panel appears (d3 keeps its own copy on the element); back to none when the charts' zoom
+  // is reset.
+  const resets = useRef(zoomResets);
   useEffect(() => {
-    if (svgRef.current)
-      d3.select(svgRef.current).call(zoom.transform, d3.zoomIdentity);
+    if (!svgRef.current) return;
+    const reset = resets.current !== zoomResets;
+    resets.current = zoomResets;
+    const { k, x, y } = useViews.getState().weights.zoom;
+    d3.select(svgRef.current).call(zoom.transform, reset ? d3.zoomIdentity : d3.zoomIdentity.translate(x, y).scale(k));
   }, [zoom, zoomResets]);
 
   const hi = s.lo + s.width * s.counts.length;

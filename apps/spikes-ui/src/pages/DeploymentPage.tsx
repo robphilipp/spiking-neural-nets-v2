@@ -9,12 +9,12 @@ import { useConnection } from "../connection";
 import { useWidth } from "../hooks/useWidth";
 import { useSession, useSettings } from "../store";
 import { useThemeMode } from "../theme";
+import { deploymentNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 
 /** Colour-blind-safe colours (Okabe–Ito), then evenly spaced hues. */
 const PALETTE = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#999999"];
 const colorOf = (k: number) => PALETTE[k] ?? `hsl(${(k * 137.5) % 360} 60% 50%)`;
 
-type ColorBy = "node" | "shard" | "type";
 
 /** "none", or how many connections, and how many of them cross to or from other nodes. */
 const crossed = (n: number, cross: number, way: "from" | "to") =>
@@ -31,18 +31,18 @@ export function DeploymentPage() {
   const dark = useThemeMode() === "dark";
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [colorBy, setColorBy] = useState<ColorBy>("node");
-  const [selected, setSelected] = useState<number[]>([]);
-  const [group, setGroup] = useState<string | null>(null);
+  // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
+  const { colorBy, selected, group, members: memberList } = useViews((s) => s.deployment);
+  const setColorBy = viewSetter("deployment", "colorBy");
+  const setSelected = viewSetter("deployment", "selected");
+  const setGroup = viewSetter("deployment", "group");
   const [ref, width] = useWidth();
   const running = state === "running" || state === "paused";
 
   useEffect(() => {
     setDeployment(null);
     setError(null);
-    setSelected([]);
-    setGroup(null);
-    setMembers(null);
+    deploymentNetworkShown(network); // (the same network: its selections are kept)
     if (!client || id === null || !network) return;
     let live = true;
     client
@@ -85,7 +85,8 @@ export function DeploymentPage() {
     return base;
   }, [deployment]);
   /** The neurons of the population (or pinned neuron) picked in the placement table: the rest are dimmed. */
-  const [members, setMembers] = useState<Set<number> | null>(null);
+  const members = useMemo(() => (memberList ? new Set(memberList) : null), [memberList]);
+  const setMembers = (m: Set<number> | null) => viewChanged("deployment", { members: m ? [...m] : null });
   const colors = useMemo(() => {
     if (!deployment || (colorBy === "type" && !members)) return null;
     const dim = dark ? "#3a3a3a" : "#d4d4d4";

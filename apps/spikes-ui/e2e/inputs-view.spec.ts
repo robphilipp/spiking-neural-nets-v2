@@ -116,6 +116,9 @@ test("sources, trials and previews; built, run and fired from the Run page; lock
   await expect(page.getByTestId("locked-note")).toBeVisible();
   await expect(page.getByTestId("add-poisson")).toBeDisabled();
   await expect(page.getByTestId("source-name")).toBeDisabled();
+  // (The page kept the source last selected, the signal; the Poisson source's rate is locked too.)
+  await expect(page.getByTestId("source-name")).toHaveValue("wave");
+  await page.getByTestId("source-row-background").getByRole("button", { name: "Select background" }).click();
   await expect(page.getByLabel("Hz per neuron", { exact: true })).toBeDisabled();
   await expect(page.getByTestId("source-state-background")).toHaveText("on");
   await expect(page.getByTestId("inputs-trial")).toContainText(/1 of 3|gap/);

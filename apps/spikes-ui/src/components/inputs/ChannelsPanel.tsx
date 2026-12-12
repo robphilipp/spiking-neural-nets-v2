@@ -1,12 +1,13 @@
 import type { Network } from "@spikes/client";
 import { ListChecks } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { formatChannelSelection, parseChannelSelection } from "../../channelSelect";
 import { type DataSets } from "../../dataFile";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useViews, viewSetter } from "../../views";
 import { ChannelPreview } from "./ChannelPreview";
 
 /**
@@ -35,7 +36,9 @@ export function ChannelsPanel({
   onHover: (channel: number | null) => void;
 }) {
   const count = channels?.length ?? 0;
-  const [text, setText] = useState("");
+  // The selection, kept in the store (see `useViews`), so it outlives the page.
+  const text = useViews((s) => s.inputs.channels);
+  const setText = viewSetter("inputs", "channels");
   const parsed = useMemo(() => parseChannelSelection(text, count), [text, count]);
   const selection = "channels" in parsed ? parsed.channels : [];
   // Names for the lines' legends: the neuron a channel drives (several: the first and a count).

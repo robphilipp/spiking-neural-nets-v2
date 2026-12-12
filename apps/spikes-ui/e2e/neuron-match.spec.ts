@@ -52,3 +52,40 @@ test("inputs pick neurons by prefix or by regular expression", async ({ page, ba
   await page.getByLabel("Target neurons", { exact: true }).fill("^hidden-[34]");
   await expect(page.getByTestId("channel-count")).toHaveText("10 of 10");
 });
+
+test("the Run page's display settings are kept when you switch pages and back", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "ring", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByText("25 neurons")).toBeVisible();
+
+  const filter = page.getByTestId("spikes-filter");
+  await filter.getByRole("radio", { name: "Regex" }).click();
+  await page.getByLabel("Show neurons", { exact: true }).fill("^hidden-[12]");
+  await expect(page.getByTestId("spikes-filter-count")).toHaveText("· 10");
+  // The time window, the 3D view (off) and recording (on).
+  await page.getByLabel("Time window").click();
+  await page.getByRole("option", { name: "5 s", exact: true }).click();
+  await expect(page.getByLabel("Time window")).toHaveText("5 s");
+  await page.getByLabel("3D view", { exact: true }).click();
+  await expect(page.getByTestId("network-3d")).toHaveCount(0);
+  await page.getByTestId("record").click();
+  await expect(page.getByTestId("record")).toBeChecked();
+
+  // To the Inputs and Network pages, and back: the same pattern and mode, and the same rows.
+  await page.getByTestId("nav-inputs").click();
+  await page.getByTestId("nav-network").click();
+  await page.getByTestId("nav-run").click();
+  await expect(page.getByLabel("Show neurons", { exact: true })).toHaveValue("^hidden-[12]");
+  await expect(filter.getByRole("radio", { name: "Regex" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("spikes-filter-count")).toHaveText("· 10");
+  await expect(page.getByLabel("Time window")).toHaveText("5 s");
+  await expect(page.getByTestId("network-3d")).toHaveCount(0);
+  await expect(page.getByTestId("record")).toBeChecked();
+});

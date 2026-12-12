@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useConnection } from "../../connection";
 import type { InputFile, Trial } from "../../inputFile";
-import type { NeuronMatch } from "../../neuronMatch";
 import { useProject, useSession } from "../../store";
 import { type Outcome, useTest } from "../../testStore";
+import { useViews, viewSetter } from "../../views";
 import {
   conditionNames,
   customName,
@@ -80,7 +80,8 @@ export function TestPanel({ file, selected, seed }: { file: InputFile | null; se
   const setSelection = (f: (s: GroupSelection) => GroupSelection) => useTest.setState((t) => ({ selection: f(t.selection) }));
   const setDurationS = (durationS: number) => useTest.setState({ durationS });
   const setBinMs = (binMs: number) => useTest.setState({ binMs });
-  const [draft, setDraft] = useState<NeuronMatch>({ mode: "prefix", pattern: "" });
+  const draft = useViews((s) => s.test.draft);
+  const setDraft = viewSetter("test", "draft");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

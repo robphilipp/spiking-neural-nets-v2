@@ -1,4 +1,4 @@
-import { Lod, type Neuron, type SensorInfo, type Trial } from "@spikes/client";
+import { Lod, type SensorInfo, type Trial } from "@spikes/client";
 import { Hammer, Info, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -26,7 +26,7 @@ import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
 import { NeuronMatchField } from "../components/NeuronMatchField";
-import { compileMatch, type NeuronMatch } from "../neuronMatch";
+import { compileMatch } from "../neuronMatch";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
@@ -39,6 +39,7 @@ import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
 import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings } from "../store";
+import { runNetworkShown, useViews, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors } from "../theme";
@@ -84,15 +85,16 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   useEffect(() => setDurationText(run.durationS === null ? "" : String(run.durationS)), [run.durationS]);
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
-  const [filter, setFilter] = useState<NeuronMatch>({ mode: "prefix", pattern: "" });
+  // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
+  const { filter, region, picked, show3d, windowMs, lockstep, record } = useViews((s) => s.run);
   /** Neurons selected in the 3D view: the raster's rows, instead of the name filter. */
-  const [region, setRegion] = useState<number[] | null>(null);
-  const [picked, setPicked] = useState<Neuron[]>([]);
-  const [show3d, setShow3d] = useState(true);
+  const setRegion = viewSetter("run", "region");
+  const setPicked = viewSetter("run", "picked");
+  const setShow3d = viewSetter("run", "show3d");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
   const tooltips = useSettings((s) => s.tooltips);
-  const [windowMs, setWindowMs] = useState(20_000);
+  const setWindowMs = viewSetter("run", "windowMs");
   const timeDomain = useTimeDomain(windowMs);
   const chartKey = useChartKey(windowMs);
   const [error, setError] = useState<string | null>(null);
@@ -103,9 +105,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const nodesSetting = useSettings((s) => s.nodes);
   /** The node agents the network was last built on (empty: the engine alone). */
   const builtNodes = useSession((s) => s.builtNodes);
-  const [lockstep, setLockstep] = useState(true);
+  const setLockstep = viewSetter("run", "lockstep");
   /** Record the next run (to the engine's recordings folder; see the Recordings page). */
-  const [record, setRecord] = useState(false);
+  const setRecord = viewSetter("run", "record");
   const replay = session.replayEndMs !== null;
   const realtime = useRealtime((s) => s.statuses);
   const [seekMs, setSeekMs] = useState(0);
@@ -157,10 +159,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     return neurons.filter((n) => compiled.test(n.name)).slice(0, MAX_ROWS);
   }, [network, filter, region]);
   // A new network (rebuild, or connections changed): forget selections that may not fit it.
-  useEffect(() => {
-    setRegion(null);
-    setPicked((p) => p.filter((n) => network?.neurons[n.index]?.name === n.name));
-  }, [network]);
+  // (Coming back to the page with the same network keeps them.)
+  useEffect(() => runNetworkShown(network), [network]);
 
   // The session's live view (it lives in a store, so its data outlives this page): one per session and build.
   const build = useSession((s) => s.build);
@@ -662,7 +662,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               </button>
             </Badge>
           )}
-          <NeuronMatchField label="Show neurons" width={260} value={filter} onChange={setFilter} neurons={network?.neurons} testId="spikes-filter" />
+          <NeuronMatchField label="Show neurons" width={260} value={filter} onChange={viewSetter("run", "filter")} neurons={network?.neurons} testId="spikes-filter" />
           <Choice
             label="Time window"
             width={120}

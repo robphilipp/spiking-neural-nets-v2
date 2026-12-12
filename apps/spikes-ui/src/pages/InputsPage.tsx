@@ -40,6 +40,7 @@ import {
 import { useRealtime } from "../realtime";
 import { addInputFileToProject, canAddToProject, renameInputFile, saveInputFile } from "../inputFileActions";
 import { useBehavior } from "../useBehavior";
+import { useViews, viewSetter } from "../views";
 
 const NO_NEURONS: number[] = [];
 
@@ -53,7 +54,9 @@ export function InputsPage() {
   const session = useSession();
   const { network, state } = session;
   const locked = state === "running" || state === "paused";
-  const [index, setIndex] = useState(0);
+  // The selected source, kept in the store (see `useViews`), so it's still selected after leaving the page.
+  const index = useViews((s) => s.inputs.source);
+  const setIndex = viewSetter("inputs", "source");
   const [error, setError] = useState<string | null>(null);
   const canFire = useCanFire(selected, file);
   const loose = useProject((s) => s.loose);
