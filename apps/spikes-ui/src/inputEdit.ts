@@ -1,6 +1,7 @@
 // Editing input files (app plan 05, the Inputs view): pure helpers over the project's files and over one file's
 // sources and trials, so the view stays thin and the rules (unique names, conditions that follow renames) are tested.
 
+import { instancesOf, spanOf } from "./inputPeriods";
 import {
   DEFAULT_GRID,
   DEFAULT_LEVEL,
@@ -230,19 +231,6 @@ export const timesText = (times: number[]): string => times.map(formatTime).join
 // ----- status during a run -----
 
 export type SourceState = "off" | "live" | "manual" | "no trials" | "scheduled" | "on" | "done";
-
-/** The concrete instances of source `s` in an expanded file (a trial source: one per trial it's on in). */
-function instancesOf(s: Source, expanded: InputFile): Source[] {
-  if (s.scope !== "trial") return expanded.sources.filter((x) => x.name === s.name);
-  const prefix = `${s.name} #`;
-  return expanded.sources.filter((x) => x.name.startsWith(prefix) && /^\d+$/.test(x.name.slice(prefix.length)));
-}
-
-/** From and to (ms of the run) of an instance (a pulse source: from its first to its last pulse, both included). */
-function spanOf(s: Source): { from: number; to: number; closed: boolean } {
-  if (s.kind === "pulse") return { from: s.start + Math.min(...s.at), to: s.start + Math.max(...s.at), closed: true };
-  return { from: s.start, to: s.duration === null ? Infinity : s.start + s.duration, closed: false };
-}
 
 /** Where source `s` is at simulated time `simMs`: scheduled, on or done (several instances: on if any is). `expanded`
  *  is the file as the run gets it ({@link expandTrials}). */
