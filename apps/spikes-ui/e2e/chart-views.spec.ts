@@ -57,6 +57,27 @@ hz = 30
 mv = 12
 `;
 
+/** The same two sources, each on for a while (start and duration): the bands' periods. */
+const FULL_INPUTS = `
+[[source]]
+name = "cue A"
+kind = "poisson"
+neurons = { regex = "^exc-[0-7]$" }
+hz = 30
+mv = 12
+start = "1 s"
+duration = "2 s"
+
+[[source]]
+name = "cue B"
+kind = "poisson"
+neurons = { regex = "^exc-([89]|1[0-5])$" }
+hz = 30
+mv = 12
+start = "5 s"
+duration = "1 s"
+`;
+
 const OTHER_INPUTS = `
 [[source]]
 name = "background"
@@ -151,6 +172,7 @@ color = "#d62728"
 type = "membrane"
 title = "Membranes"
 neurons = { names = ["exc-0", "exc-9", "inh-0"] }
+bands = true
 
 [[chart]]
 type = "network3d"
@@ -191,7 +213,7 @@ const FILES: Record<string, string> = {
   "/p/layouts/network.boo": NETWORK,
   "/p/layouts/assemblies.inputs.toml": ASSEMBLIES_INPUTS,
   "/p/layouts/populations.inputs.toml": ASSEMBLIES_INPUTS,
-  "/p/layouts/full.inputs.toml": ASSEMBLIES_INPUTS,
+  "/p/layouts/full.inputs.toml": FULL_INPUTS,
   "/p/layouts/other.inputs.toml": OTHER_INPUTS,
   "/p/layouts/views/assemblies.view.toml": ASSEMBLIES_VIEW,
   "/p/layouts/views/populations.view.toml": POPULATIONS_VIEW,
@@ -208,7 +230,7 @@ async function mockDesktop(page: Page) {
   await page.addInitScript(
     ({ files, folder }) => {
       localStorage.setItem("spikes.recentProjects", JSON.stringify([folder]));
-      localStorage.setItem("spikes.settings", JSON.stringify({ server: location.origin }));
+      localStorage.setItem("spikes.settings", JSON.stringify({ server: location.origin, theme: "light" }));
       const written: Record<string, string> = {};
       const dirs = new Set<string>();
       for (const path of Object.keys(files)) for (let d = path.replace(/\/[^/]*$/, ""); d.length > 1; d = d.replace(/\/[^/]*$/, "")) dirs.add(d);
@@ -328,7 +350,7 @@ test.describe("phase 2: raster and rate charts from the view", () => {
   // Plan item (4) and (5): the view's window_s and [stream] set the page's controls when it applies.
   test("the Time window and the chart controls start at the view's settings", async ({ page }) => {
     await openAndBuild(page, "assemblies");
-    await expect(page.getByLabel("Time window")).toHaveText("20 s");
+    await expect(page.getByTestId("time-window")).toHaveText("20 s");
     await expect.poll(() => streamSettings(page)).toEqual({ buffer: "40", update: "32", keep: "60 s", cadence: false });
   });
 
@@ -342,12 +364,12 @@ test.describe("phase 2: raster and rate charts from the view", () => {
     expect(await chartTitles(page)).toEqual(["Spikes per second", "Inhibitory cells"]);
     await expect(rateOf(page)).toHaveAttribute("data-series", "exc,inh");
     await expect(page.getByTestId("view-layout")).toContainText("populations.view.toml");
-    await expect(page.getByLabel("Time window")).toHaveText("1 s");
+    await expect(page.getByTestId("time-window")).toHaveText("1 s");
     await expect.poll(() => streamSettings(page)).toEqual({ buffer: "100", update: "64", keep: "30 s", cadence: true });
 
     await pickInputs(page, "assemblies");
     await expect.poll(() => chartTypes(page)).toEqual(["raster", "rate"]);
-    await expect(page.getByLabel("Time window")).toHaveText("20 s");
+    await expect(page.getByTestId("time-window")).toHaveText("20 s");
   });
 
   // Plan: "Without a layout, the Run page looks as it does today": the default layout, in the same sections.
@@ -362,7 +384,7 @@ test.describe("phase 2: raster and rate charts from the view", () => {
     await expect(page.getByTestId("view-legend")).toHaveCount(0);
     await expect(sections(page).and(page.locator('[data-chart-type="raster"]'))).toHaveAttribute("data-rows", "20");
     // The page's own settings (not a view's 20 s): the window is one of today's choices.
-    await expect(page.getByLabel("Time window")).not.toHaveText("20 s");
+    await expect(page.getByTestId("time-window")).not.toHaveText("20 s");
 
     // And back from a layout: the default again.
     await pickInputs(page, "assemblies");
@@ -401,14 +423,30 @@ test.describe("phase 3: membrane, weights, 3D and bands", () => {
     await expect.poll(() => chartTypes(page)).toEqual(["membrane", "network3d", "weights", "modulators"]);
     expect((await chartTitles(page)).slice(0, 3)).toEqual(["Membranes", "Tissue", "Weights"]);
     await expect(page.getByTestId("view-layout")).toContainText("full.view.toml");
-    await expect(page.getByLabel("Time window")).toHaveText("5 s");
+    await expect(page.getByTestId("time-window")).toHaveText("5 s");
     // The existing panels are inside their sections.
     await expect(sections(page).nth(2).getByTestId("weight-trend")).toBeAttached();
   });
 
-  // Plan item (7), bands: no DOM hook in the contract to check "shaded on-times". Needed: `data-bands="true"` on a
-  // chart's section when it shades, and one `[data-testid="view-band"]` (with data-from-ms and data-to-ms) per
-  // shaded period inside it. Not tested until the contract has them.
+  // Plan item (7), bands: a chart with `bands = true` shades each enabled source's on-period (FULL_INPUTS: cue A
+  // 1 s to 3 s, cue B 5 s to 6 s); one without has no data-bands="true".
+  test("bands shade the input sources' on-periods, only on charts that ask", async ({ page }) => {
+    await openAndBuild(page, "full");
+    const membrane = sections(page).and(page.locator('[data-chart-type="membrane"]'));
+    await expect(membrane).toHaveAttribute("data-bands", "true");
+    const bands = membrane.getByTestId("view-band");
+    await expect(bands).toHaveCount(2);
+    const periods = await bands.evaluateAll((els) => els.map((e) => [Number(e.getAttribute("data-from-ms")), Number(e.getAttribute("data-to-ms"))]));
+    expect(periods).toEqual([
+      [1000, 3000],
+      [5000, 6000],
+    ]);
+    for (const type of ["weights", "network3d", "modulators"]) {
+      const other = sections(page).and(page.locator(`[data-chart-type="${type}"]`));
+      await expect(other).not.toHaveAttribute("data-bands", "true");
+      await expect(other.getByTestId("view-band")).toHaveCount(0);
+    }
+  });
 });
 
 test.describe("phase 4: Save layout, Revert and new views", () => {
@@ -420,11 +458,11 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
     const layout = page.getByTestId("view-layout");
     await expect(layout).toContainText("assemblies.view.toml");
     await expect(layout).not.toContainText("modified");
-    await page.getByLabel("Time window").click();
+    await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "1 s", exact: true }).click();
     await expect(layout).toContainText("modified");
     // Changing it back is no change.
-    await page.getByLabel("Time window").click();
+    await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "20 s", exact: true }).click();
     await expect(layout).not.toContainText("modified");
   });
@@ -432,13 +470,13 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
   // Plan item 5: Revert puts the page back as the file says.
   test("Revert restores the file's settings", async ({ page }) => {
     await openAndBuild(page, "assemblies");
-    await page.getByLabel("Time window").click();
+    await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "1 s", exact: true }).click();
     await page.getByTestId("buffering").fill("90");
     await page.getByTestId("buffering").blur();
     await expect(page.getByTestId("view-layout")).toContainText("modified");
     await page.getByTestId("view-revert").click();
-    await expect(page.getByLabel("Time window")).toHaveText("20 s");
+    await expect(page.getByTestId("time-window")).toHaveText("20 s");
     await expect(page.getByTestId("buffering")).toHaveValue("40");
     await expect(page.getByTestId("view-layout")).not.toContainText("modified");
     await expect.poll(() => chartTypes(page)).toEqual(["raster", "rate"]);
@@ -447,7 +485,7 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
   // Plan item 6: Save layout writes the matched view file; read back, it is the same layout with the edit.
   test("Save layout writes the view file, which reads back as the same layout", async ({ page }) => {
     await openAndBuild(page, "assemblies");
-    await page.getByLabel("Time window").click();
+    await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "1 s", exact: true }).click();
     await expect(page.getByTestId("view-layout")).toContainText("modified");
     await page.getByTestId("view-save").click();
@@ -466,19 +504,19 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
     expect(await page.evaluate(() => (window as any).__written["/p/layouts/project.toml"] ?? null)).toBeNull();
     // The page now matches the file.
     await expect(page.getByTestId("view-layout")).not.toContainText("modified");
-    await expect(page.getByLabel("Time window")).toHaveText("1 s");
+    await expect(page.getByTestId("time-window")).toHaveText("1 s");
   });
 
   // Plan item 6: "No view yet: it asks for a name, creates views/<name>.view.toml, and adds a [[views]] entry".
   test("with no view, Save layout asks for a name, creates the file and adds the mapping", async ({ page }) => {
     await openAndBuild(page, "other");
-    await page.getByLabel("Time window").click();
+    await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "20 s", exact: true }).click();
     await page.getByTestId("view-save").click();
     const name = page.getByTestId("view-name");
     await expect(name).toBeVisible();
     await name.fill("mine");
-    await name.press("Enter"); // (confirming: see the report: no test id is named for a confirm button)
+    await page.getByTestId("view-name-ok").click();
 
     const view = await written(page, "/p/layouts/views/mine.view.toml");
     expect(view.window_s).toBe(20);
