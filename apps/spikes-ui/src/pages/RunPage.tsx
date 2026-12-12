@@ -41,7 +41,10 @@ import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors, useThemeMode } from "../theme";
 import { applyView, useActiveView } from "../activeView";
-import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, seriesStyles, styleOf } from "../chartView";
+import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
+import { InputBands } from "../components/InputBands";
+import { MembraneChart } from "../components/MembraneChart";
+import { inputBands } from "../inputBands";
 import { ChartStack, type StackItem } from "../components/ChartStack";
 import { HelpDrawer } from "../components/HelpDrawer";
 import { languageHelpPages } from "../languageHelp";
@@ -243,6 +246,21 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   );
   useEffect(() => live?.setRates(rateSpecs), [live, rateSpecs]);
   const rateSources = useBehavior(live?.rates);
+  // The layout's membrane charts: their neurons' traces.
+  const membraneSpecs = useMemo(
+    () => (network ? view.charts.flatMap((chart, index) => (chart.type === "membrane" ? [{ key: `membrane-${index}`, neurons: selectNeurons(network.neurons, chart.neurons) }] : [])) : []),
+    [network, view],
+  );
+  useEffect(() => {
+    live?.setMembranes(membraneSpecs).catch((e: Error) => setError(e.message));
+  }, [live, membraneSpecs]);
+  const membraneSources = useBehavior(live?.membranes);
+  // The inputs' on-times, for the charts that shade them (sampling signal formulas takes a while: once per file).
+  const wantsBands = view.charts.some((c) => c.bands);
+  const bands = useMemo(
+    () => (wantsBands && inputs ? inputBands(inputs, trials.length ? trials : null, run.durationS === null ? 3_600_000 : run.durationS * 1000, seed) : []),
+    [wantsBands, inputs, trials, run.durationS, seed],
+  );
   const stats = useBehavior(live?.stats);
   /** The timing panel's figures: five times a second, so they can be read. */
   const shown = useBehavior(live?.stats, 200);
@@ -298,7 +316,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // The series' styles: the layout's rules, else the page's colour.
   const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
     wholeRate(chart) ? [ALL_SERIES] : (rateSpecs.find((r) => r.key === `rate-${index}`)?.groups.names ?? []);
-  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : []))];
+  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
   const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
   // The 3D view's colours, when the layout colours it by its styles (unmatched neurons keep theirs) or populations.
@@ -380,7 +398,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     const rowHeight = names.length <= 40 ? 14 : showNames ? 12 : 3;
     const height = chart.height ?? Math.max(200, 60 + names.length * rowHeight);
     return (
-      <div data-testid={first ? "raster" : undefined} data-time-domain={timeDomain.join(",")}>
+      <div className="relative" data-testid={first ? "raster" : undefined} data-time-domain={timeDomain.join(",")}>
+        {chart.bands && raster && names.length > 0 && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
         {raster && names.length > 0 && (
           <Chart
             key={chartKey}
@@ -420,14 +439,16 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const rateChart = (chart: Extract<ChartSpec, { type: "rate" }>, index: number, first: boolean) => {
     const source = wholeRate(chart) ? live?.rate : rateSources?.get(`rate-${index}`);
     const unit = RATE_UNIT[chart.aggregate];
+    const height = chart.height ?? 180;
     return (
-      <div data-testid={first ? "rate" : undefined} data-time-domain={timeDomain.join(",")}>
+      <div className="relative" data-testid={first ? "rate" : undefined} data-time-domain={timeDomain.join(",")}>
+        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
         {source && (
           <Chart
             key={chartKey}
             chartId={200 + index}
             width={width}
-            height={chart.height ?? 180}
+            height={height}
             dataSource={source}
             color={colors.color}
             backgroundColor={colors.backgroundColor}
@@ -552,9 +573,35 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           framed: false,
           content: network && client && !replay && <Modulators client={client} session={id} modulators={network.modulators} onError={setError} />,
         };
-      case "membrane":
-        // (Phase 3: membrane traces of the chart's neurons.)
-        return { ...common, title: chart.title, legend: false, framed: true, content: null };
+      case "membrane": {
+        const names = membraneSpecs.find((m) => m.key === `membrane-${index}`)?.neurons.map((n) => n.name) ?? [];
+        const source = membraneSources?.get(`membrane-${index}`);
+        const height = chart.height ?? 200;
+        return {
+          ...common,
+          title: chart.title,
+          series: seriesOf(names),
+          framed: true,
+          content: source && names.length > 0 && (
+            <div className="relative">
+              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: 48, right: 20, top: 0, bottom: 48 }} />}
+              <MembraneChart
+                dataSource={source}
+                names={names}
+                styles={lineStyles}
+                colors={colors}
+                width={width}
+                height={height}
+                timeDomain={timeDomain}
+                chartKey={chartKey}
+                bufferMs={bufferMs}
+                cadence={cadence}
+                chartId={20 + index}
+              />
+            </div>
+          ),
+        };
+      }
     }
   });
   const modulatorsItem = items.find((item) => item.type === "modulators");

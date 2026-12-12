@@ -156,6 +156,12 @@ export class LiveView {
   /** The layout's rate charts' data sources, by key (see `setRates`). */
   readonly rates = new BehaviorSubject<ReadonlyMap<string, TimeSeriesDataSource>>(new Map());
   private rateEntries = new Map<string, RateEntry>();
+  /** The layout's membrane charts' data sources, by key (see `setMembranes`). */
+  readonly membranes = new BehaviorSubject<ReadonlyMap<string, TimeSeriesDataSource>>(new Map());
+  private membraneEntries = new Map<string, { signature: string; source: TimeSeriesDataSource }>();
+  private readonly membraneFrames = new Subject<Frame>();
+  private membraneViewer: Viewer | null = null;
+  private membraneNeurons: number[] = [];
   /** The raster's data source: a new one whenever its neurons change. */
   readonly raster: BehaviorSubject<TimeSeriesDataSource>;
   readonly stats = new BehaviorSubject<LiveStats>(EMPTY_STATS);
@@ -192,6 +198,7 @@ export class LiveView {
         this.rate.setDropDataAfter(s.keepMs);
         this.raster.value.setDropDataAfter(s.keepMs);
         for (const e of this.rateEntries.values()) e.source.setDropDataAfter(s.keepMs);
+        for (const e of this.membraneEntries.values()) e.source.setDropDataAfter(s.keepMs);
       }
       if (s.updateMs !== before.updateMs) void this.rasterViewer?.update(this.rasterView()).catch(() => {});
     });
@@ -282,6 +289,58 @@ export class LiveView {
     this.rates.next(new Map([...next].map(([key, e]) => [key, e.source])));
   }
 
+  /** The membrane charts' viewer: their neurons' membrane potentials, at 16 ms (they're drawn as lines). */
+  private membraneView(): View {
+    return {
+      frameMs: Math.min(16, chartSettings().updateMs),
+      budgetBytesPerS: 4 << 20,
+      spikes: { type: "nothing" },
+      membrane: this.membraneNeurons,
+      weights: { type: "nothing" },
+    };
+  }
+
+  /**
+   * The layout's membrane charts: a data source per spec (its neurons' traces, named by the neurons), from one viewer
+   * of all their neurons. A spec with the same key and neurons as before keeps its source and data.
+   */
+  async setMembranes(specs: Array<{ key: string; neurons: Array<{ index: number; name: string }> }>): Promise<void> {
+    if (this.disposed) return;
+    const union = [...new Set(specs.flatMap((s) => s.neurons.map((n) => n.index)))];
+    if (union.length !== this.membraneNeurons.length || union.some((n, i) => n !== this.membraneNeurons[i])) {
+      this.membraneNeurons = union;
+      if (this.membraneViewer) await this.membraneViewer.update(this.membraneView());
+      else if (union.length)
+        this.membraneViewer = await this.client.attach(this.session, this.membraneView(), (f) =>
+          this.gate.deliver(f.header.t1Ms, () => this.membraneFrames.next(f)),
+        );
+      if (this.disposed) return;
+    }
+    const next = new Map<string, { signature: string; source: TimeSeriesDataSource }>();
+    for (const spec of specs) {
+      const signature = spec.neurons.map((n) => `${n.index}:${n.name}`).join(",");
+      const old = this.membraneEntries.get(spec.key);
+      if (old && old.signature === signature) {
+        next.set(spec.key, old);
+        continue;
+      }
+      const names = new Map(spec.neurons.map((n) => [n.index, n.name]));
+      const source = new TimeSeriesDataSource({
+        initialData: spec.neurons.map((n) => emptySeries<Datum>(n.name)),
+        generator: () => this.membraneFrames.pipe(map((f) => membraneData(f, names))),
+        dropDataAfter: chartSettings().keepMs,
+      });
+      next.set(spec.key, { signature, source: this.gate.add(source) });
+    }
+    for (const [key, old] of this.membraneEntries) {
+      if (next.get(key) === old) continue;
+      this.gate.remove(old.source);
+      old.source.dispose();
+    }
+    this.membraneEntries = next;
+    this.membranes.next(new Map([...next].map(([key, e]) => [key, e.source])));
+  }
+
   private rateData(frame: Frame): TimeSeriesChartData {
     const { t0Ms, t1Ms } = frame.header;
     const points = new Map<string, Datum[]>();
@@ -326,12 +385,15 @@ export class LiveView {
     this.disposed = true;
     this.unfollow();
     this.gate.dispose();
-    await Promise.allSettled([this.wholeViewer, this.rasterViewer].map((v) => v?.detach()));
+    await Promise.allSettled([this.wholeViewer, this.rasterViewer, this.membraneViewer].map((v) => v?.detach()));
     this.raster.value.dispose();
     this.raster.complete();
     this.rate.dispose();
     for (const e of this.rateEntries.values()) e.source.dispose();
     this.rateEntries.clear();
+    for (const e of this.membraneEntries.values()) e.source.dispose();
+    this.membraneEntries.clear();
+    this.membranes.complete();
     this.rates.complete();
     this.stats.complete();
   }

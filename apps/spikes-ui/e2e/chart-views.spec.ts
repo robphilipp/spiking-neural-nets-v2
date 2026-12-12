@@ -74,7 +74,7 @@ kind = "poisson"
 neurons = { regex = "^exc-([89]|1[0-5])$" }
 hz = 30
 mv = 12
-start = "5 s"
+start = "4 s"
 duration = "1 s"
 `;
 
@@ -420,8 +420,7 @@ test.describe("phase 2: raster and rate charts from the view", () => {
   });
 });
 
-// (Until phase 3 lands.)
-test.describe.fixme("phase 3: membrane, weights, 3D and bands", () => {
+test.describe("phase 3: membrane, weights, 3D and bands", () => {
   test.setTimeout(90_000);
 
   // Plan item (3): a membrane chart's series are the named neurons, coloured by the style rules.
@@ -437,11 +436,11 @@ test.describe.fixme("phase 3: membrane, weights, 3D and bands", () => {
   test("weights and 3D sections come in the file's order", async ({ page }) => {
     await openAndBuild(page, "full");
     await expect.poll(() => chartTypes(page)).toEqual(["modulators", "membrane", "network3d", "weights"]);
-    expect((await chartTitles(page)).slice(0, 3)).toEqual(["Membranes", "Tissue", "Weights"]);
+    expect((await chartTitles(page)).slice(1, 4)).toEqual(["Membranes", "Tissue", "Weights"]);
     await expect(page.getByTestId("view-layout")).toContainText("full.view.toml");
     await expect(page.getByTestId("time-window")).toHaveText("5 s");
     // The existing panels are inside their sections.
-    await expect(sections(page).nth(2).getByTestId("weight-trend")).toBeAttached();
+    await expect(sections(page).nth(3).getByTestId("weight-trend")).toBeAttached();
   });
 
   // Plan item (7), bands: a chart with `bands = true` shades each enabled source's on-period (FULL_INPUTS: cue A
@@ -455,7 +454,7 @@ test.describe.fixme("phase 3: membrane, weights, 3D and bands", () => {
     const periods = await bands.evaluateAll((els) => els.map((e) => [Number(e.getAttribute("data-from-ms")), Number(e.getAttribute("data-to-ms"))]));
     expect(periods).toEqual([
       [1000, 3000],
-      [5000, 6000],
+      [4000, 5000],
     ]);
     for (const type of ["weights", "network3d", "modulators"]) {
       const other = sections(page).and(page.locator(`[data-chart-type="${type}"]`));
