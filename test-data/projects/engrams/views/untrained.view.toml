@@ -1,0 +1,70 @@
+# untrained: the same symbols with no teacher, for comparison with learn-and-recall. The engrams barely respond
+# and no rate line tracks its symbol; the association weights stay near where they start.
+name = "Untrained"
+window_s = 5
+legend = true
+
+[stream]
+keep_s = 60
+
+# Series styles: the first rule matching a series' name applies. Each rule colours an engram's rate line (named
+# after its symbol) and its eight neurons in the raster and the 3D view alike.
+[[style]]
+regex = "^(L|engram-L-[0-7])$"
+color = "#1f77b4"
+[[style]]
+regex = "^(T|engram-T-[0-7])$"
+color = "#ff7f0e"
+[[style]]
+regex = "^(X|engram-X-[0-7])$"
+color = "#2ca02c"
+[[style]]
+regex = "^(2|engram-2-[0-7])$"
+color = "#d62728"
+[[style]]
+regex = "^(4|engram-4-[0-7])$"
+color = "#9467bd"
+[[style]]
+regex = "^(7|engram-7-[0-7])$"
+color = "#8c564b"
+[[style]]
+regex = "^(inhibitory|inhibitory-[0-9]+)$"
+color = "#7f7f7f"
+[[style]]
+regex = "^(pixels|pixel-[0-9]+)$"
+color = "#b5b5b5"
+
+# No input bands: a signal source's band follows its first channel only (pixel-0, or engram-L-0 for the teacher),
+# so here they would mark only some of the symbols. The engram rates show each presentation instead.
+
+[[chart]]
+type = "raster"
+title = "Retina (35 pixels), engrams (6 × 8) and inhibition (12)"
+height = 380
+neurons = { regex = "^(pixel|engram|inhibitory)-" }
+max_rows = 100
+order = "index"
+
+[[chart]]
+type = "rate"
+title = "Engram rates (Hz per neuron)"
+group_by = "regex"
+groups = [
+  { name = "L", prefix = "engram-L-" },
+  { name = "T", prefix = "engram-T-" },
+  { name = "X", prefix = "engram-X-" },
+  { name = "2", prefix = "engram-2-" },
+  { name = "4", prefix = "engram-4-" },
+  { name = "7", prefix = "engram-7-" },
+  { name = "inhibitory", prefix = "inhibitory-" },
+]
+aggregate = "mean"
+bin_ms = 50
+y = { min = 0, max = 100, auto = true }
+
+[[chart]]
+type = "weights"
+
+[[chart]]
+type = "network3d"
+color_by = "style"

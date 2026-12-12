@@ -34,3 +34,23 @@ shards = 2
 speed = 1
 duration_s = 200
 
+# Chart layouts (views/): which charts the Run page shows for each input file.
+[[views]]
+network = "network.boo"
+inputs = "learn-and-recall.inputs.toml"
+file = "views/learn-and-recall.view.toml"
+
+[[views]]
+network = "network.boo"
+inputs = "learn-and-recall-noisy.inputs.toml"
+file = "views/learn-and-recall-noise.view.toml"
+
+[[views]]
+network = "network.boo"
+inputs = "learn-and-recall-some-noise.inputs.toml"
+file = "views/learn-and-recall-noise.view.toml"
+
+[[views]]
+network = "network.boo"
+inputs = "untrained.inputs.toml"
+file = "views/untrained.view.toml"

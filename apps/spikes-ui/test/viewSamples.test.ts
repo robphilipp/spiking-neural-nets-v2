@@ -129,3 +129,55 @@ describe("engram-ei assemblies view", () => {
     }
   });
 });
+
+describe("engrams views", () => {
+  // The network (test-data/projects/engrams/network.boo): pixel-0..34 (a 5 × 7 retina), six engrams of 8
+  // (engram-L-0..7, then T, X, 2, 4, 7) and inhibitory-0..11, in that order.
+  const SYMBOLS = ["L", "T", "X", "2", "4", "7"];
+  const neurons = [
+    ...Array.from({ length: 35 }, (_, i) => ({ name: `pixel-${i}`, population: "pixel" })),
+    ...SYMBOLS.flatMap((s) => Array.from({ length: 8 }, (_, i) => ({ name: `engram-${s}-${i}`, population: `engram-${s}` }))),
+    ...Array.from({ length: 12 }, (_, i) => ({ name: `inhibitory-${i}`, population: "inhibitory" })),
+  ].map((n, index) => ({ ...n, index }));
+  const idx = (name: string) => neurons.find((n) => n.name === name)!.index;
+
+  for (const file of ["learn-and-recall", "learn-and-recall-noise", "untrained"]) {
+    describe(file, () => {
+      const view = parseView(readFileSync(join(TEST_DATA, `projects/engrams/views/${file}.view.toml`), "utf8"));
+      const rates = view.charts.filter((c): c is Extract<ChartSpec, { type: "rate" }> => c.type === "rate");
+      const engrams = rateGroups(neurons, rates[0]!);
+
+      it("has a rate line per engram, of its 8 neurons, and one for the 12 inhibitory ones", () => {
+        expect(engrams.names).toEqual([...SYMBOLS, "inhibitory"]);
+        expect(engrams.sizes).toEqual([8, 8, 8, 8, 8, 8, 12]);
+        for (const s of SYMBOLS) for (const i of [0, 7]) {
+          expect(groupsOf(engrams, idx(`engram-${s}-${i}`)).map((g) => engrams.names[g])).toEqual([s]);
+        }
+        expect(groupsOf(engrams, idx("pixel-0"))).toEqual([]);
+      });
+
+      it("colours each engram's line and neurons alike, each engram differently", () => {
+        const colour = (name: string) => styleOf(view.styles, name, false).color;
+        for (const s of SYMBOLS) expect(colour(`engram-${s}-5`)).toBe(colour(s));
+        expect(new Set(SYMBOLS.map(colour)).size).toBe(SYMBOLS.length);
+        expect(colour("inhibitory-11")).toBe(colour("inhibitory"));
+        expect(colour("pixel-34")).toBe(colour("pixels"));
+      });
+
+      it("rasters every neuron, within max_rows", () => {
+        const raster = view.charts.find((c): c is Extract<ChartSpec, { type: "raster" }> => c.type === "raster")!;
+        const re = new RegExp("match" in raster.neurons! ? raster.neurons.match.pattern : "");
+        expect(neurons.filter((n) => re.test(n.name)).length).toBe(95);
+        expect(raster.maxRows).toBeGreaterThanOrEqual(95);
+      });
+
+      if (file === "learn-and-recall-noise") {
+        it("has a pixel rate chart of all 35 pixels", () => {
+          const pixels = rateGroups(neurons, rates[1]!);
+          expect(pixels.names).toEqual(["pixels"]);
+          expect(pixels.sizes).toEqual([35]);
+        });
+      }
+    });
+  }
+});
