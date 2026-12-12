@@ -28,3 +28,19 @@ seed = 1
 shards = 4
 speed = 1
 duration_s = 50
+
+# Chart layouts (views/): which charts the Run page shows for a network and input file.
+[[views]]
+network = "network.boo"
+inputs = "three-assemblies.inputs.toml"
+file = "views/assemblies.view.toml"
+
+[[views]]
+network = "network.boo"
+inputs = "encode-and-recall.inputs.toml"
+file = "views/assembly-a.view.toml"
+
+[[views]]
+network = "network.boo"
+inputs = "control.inputs.toml"
+file = "views/assembly-a.view.toml"
