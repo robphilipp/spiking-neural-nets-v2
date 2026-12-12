@@ -165,6 +165,37 @@ function Mermaid({ code }: { code: string }) {
 }
 
 const COMPONENTS: Components = { a: DocLinkView, img: DocImage, pre: DocPre };
+/** A node of the rendered page's syntax tree (HTML), as far as `labelColumns` needs it. */
+interface HtmlNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HtmlNode[];
+}
+
+/** A label is short enough to keep on one line (the longest first-column cell, in characters). */
+const LABEL_MAX = 40;
+
+const htmlText = (n: HtmlNode): string => (n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(htmlText).join(""));
+const elements = (n: HtmlNode, tag: string): HtmlNode[] =>
+  (n.children ?? []).flatMap((c) => (c.type === "element" && c.tagName === tag ? [c] : elements(c, tag)));
+
+/**
+ * Marks a table whose first column holds only short labels (`E cells`, `Background`, a key's name) with the class
+ * `doc-label-column`, so that column is kept on one line and fits its text (markdownDoc.css). A table whose first
+ * column holds phrases is left to wrap them, between words.
+ */
+const labelColumns = () => (tree: HtmlNode) => {
+  for (const table of elements(tree, "table")) {
+    const firsts = elements(table, "tr").map((row) => (row.children ?? []).find((c) => c.type === "element"));
+    if (firsts.every((cell) => !cell || htmlText(cell).trim().length <= LABEL_MAX)) {
+      const props = (table.properties ??= {});
+      props.className = [...((props.className as string[] | undefined) ?? []), "doc-label-column"];
+    }
+  }
+};
+
 const REMARK = [remarkGfm, remarkMath];
 // (rehype-highlight leaves a mermaid block as it is, for DocPre to draw; KaTeX shows a formula it can't read in red, as written)
-const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeKatex, { throwOnError: false }], [rehypeHighlight, { plainText: ["mermaid"], detect: false }]];
+const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, labelColumns, [rehypeKatex, { throwOnError: false }], [rehypeHighlight, { plainText: ["mermaid"], detect: false }]];

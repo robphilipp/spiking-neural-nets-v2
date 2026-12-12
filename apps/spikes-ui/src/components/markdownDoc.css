@@ -41,8 +41,9 @@
   padding: 0.25em 0;
 }
 
-/* A table's first column names things (keys, files): keep a code name there on one line rather than breaking it
-   mid-word. */
-.doc-md td:first-child code {
-  white-space: nowrap;
-}
+/* Tables. The page breaks long words anywhere (a long path mustn't widen it), but in a table that would also let a
+   column shrink to a letter's width, since the browser sizes columns by the narrowest they could be: cells break
+   only between words, unless a single word can't fit at all. A first column of short labels (`doc-label-column`,
+   marked by MarkdownDoc) stays on one line and fits its text; the table scrolls sideways if it can't fit. */
+.doc-md th, .doc-md td { overflow-wrap: break-word; }
+.doc-md table.doc-label-column tr > :first-child { white-space: nowrap; }

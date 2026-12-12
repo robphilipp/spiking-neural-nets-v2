@@ -19,6 +19,14 @@ const NOTES = [
   "",
   "A broken formula: $\\frac{1}{$ stays readable.",
   "",
+  "| | What |",
+  "| --- | --- |",
+  "| **Background** | " + "a long description that has to wrap onto several lines in a narrow drawer, ".repeat(6) + "|",
+  "",
+  "| Protocol | Result |",
+  "| --- | --- |",
+  "| Cue A, then cue B (half of the cells in one pool and not the other; 20 ms kicks every 500 ms) | " + "it wraps, ".repeat(30) + "|",
+  "",
 ].join("\n");
 const FILES: Record<string, string> = {
   "/p/math/project.toml":
@@ -66,6 +74,30 @@ test("the notes and the description render LaTeX math with KaTeX", async ({ page
   // A formula KaTeX can't read is shown as written, in its error colour, and the rest of the page is still there.
   await expect(body.locator(".katex-error")).toHaveCount(1);
   await expect(body.getByText("stays readable.")).toBeVisible();
+
+  // Tables: a first column of short labels stays on one line and fits its text; a first column of phrases wraps, but
+  // only between words.
+  const [labels, phrases] = [body.locator("table").nth(0), body.locator("table").nth(1)];
+  await expect(labels).toHaveClass(/doc-label-column/);
+  await expect(phrases).not.toHaveClass(/doc-label-column/);
+  const lineHeight = (cell: import("@playwright/test").Locator) => cell.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  const label = labels.locator("td").first();
+  expect((await label.locator("strong").boundingBox())!.height).toBeLessThan((await lineHeight(label)) * 1.5);
+  const words = await phrases.locator("td").first().evaluate((el) => {
+    // Each line's first and last characters: a word split across lines would leave a line ending mid-word.
+    const range = document.createRange();
+    const text = el.firstChild!;
+    const tops = new Map<number, string>();
+    for (let i = 0; i < text.textContent!.length; i++) {
+      range.setStart(text, i);
+      range.setEnd(text, i + 1);
+      const top = Math.round(range.getBoundingClientRect().top);
+      tops.set(top, (tops.get(top) ?? "") + text.textContent![i]);
+    }
+    return [...tops.values()];
+  });
+  expect(words.length).toBeGreaterThan(1);
+  for (const line of words.slice(0, -1)) expect(line).toMatch(/[\s;,)]$/);
   await page.getByTestId("notes-close").click();
 
   // The description drawer too.
