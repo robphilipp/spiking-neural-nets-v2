@@ -130,10 +130,10 @@ describe("hover", () => {
   });
 
   it("knows which record a key belongs to", () => {
-    // `time` means different things in a weight decay and in an alpha learning rule.
+    // `time` means different things in a weight decay and in a learning rule (stdp_alpha's or istdp's timing window).
     const text = "(synapse_types=[(name=s, decay=(time=1 s))], learning_rules=[(name=x, rule=stdp_alpha, time=5 ms)])";
     expect(hover(text, text.indexOf("time") + 1)?.markdown).toContain("Decay time constant");
-    expect(hover(text, text.lastIndexOf("time") + 1)?.markdown).toContain("Alpha time constant");
+    expect(hover(text, text.lastIndexOf("time") + 1)?.markdown).toContain("Time constant of the timing window");
   });
 
   it("ignores values and unknown words", () => {
