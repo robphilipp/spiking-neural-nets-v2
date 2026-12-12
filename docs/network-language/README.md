@@ -1,0 +1,163 @@
+# The network language
+
+A network is described in a `.boo` file: its neurons, where they are, how they connect, how their synapses learn,
+and the neuromodulators they share. These pages explain the language and the model behind it, with the equations the
+engine computes. The reference pages list every key with its units and default.
+
+The editor helps as you type: it completes keys and values, and hovering over a key shows its full help.
+
+What a network file doesn't say: the input the network gets (stimuli and background noise are in an inputs file), how
+long it runs, what is recorded, and the random seed. Those are set on the Inputs and Run pages, or on the command line.
+
+Pages:
+
+1. [The network language](README.md): the syntax, how a network is put together, and connections
+2. [Neurons](neurons.md): the neuron model and its equations
+3. [Synapses and learning](synapses.md): synapses, the learning rules and their equations
+4. [Neuromodulation](neuromodulation.md): modulators, receptors and three-factor learning
+5. Reference, every record and key, generated from the schema:
+   [the network and placement](reference-network.md) ·
+   [neuron settings](reference-neuron-settings.md) ·
+   [synapses, connections and learning](reference-synapses.md)
+
+## A first example
+
+Two populations, excitatory and inhibitory, wired at random, with learning on the excitatory synapses:
+
+```
+// A small balanced network.
+(
+neuron_types=[
+    (name=exc, threshold=10 mV, decay_time=20 ms, refractory_period=2 ms, resting_potential=-10 mV),
+    (name=inh, inhibitory=true, threshold=10 mV, decay_time=10 ms, refractory_period=1 ms, resting_potential=-10 mV),
+],
+synapse_types=[
+    (name=ee, weight=0.2, learning=stdp, limits=(min=0, max=1.8)),
+    (name=ei, weight=0.5),
+    (name=ie, weight=6),
+],
+populations=[
+    (name=exc, type=exc, count=800, random=(box=(corner=[0, 0, 0], size=[500, 500, 500]))),
+    (name=inh, type=inh, count=200, random=(box=(corner=[0, 0, 0], size=[500, 500, 500])), seed=2),
+],
+connections=[
+    (from=exc, to=exc, pattern=random, probability=0.1, type=ee),
+    (from=exc, to=inh, pattern=random, probability=0.1, type=ei),
+    (from=inh, to=exc, pattern=random, probability=0.1, type=ie),
+],
+learning_rules=[
+    (name=stdp, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
+],
+)
+```
+
+## Syntax
+
+A file is one **record**: `(key=value, key=value, …)`. A value is a number (with or without a unit), a word, a
+record, a **list** `[value, value, …]`, or a call such as `uniform(0, 2)`. A trailing comma is allowed. Comments are
+`// to the end of the line` or `/* between these */`. Spaces and line breaks don't matter.
+
+### Numbers and units
+
+A quantity may carry a unit. Without one it is in the base unit (the first one listed below). `u` and `μ` may be
+written for `µ`.
+
+| Quantity | Base unit | Also accepted |
+| --- | --- | --- |
+| potential | mV | V, µV, nV |
+| time | ms | h, min, s, µs, ns |
+| length | µm | m, cm, mm, nm |
+| speed | m/s | cm/s, mm/s, µm/s |
+| frequency | Hz | kHz, mHz |
+| flux (mV·ms) | µWb | Wb, mWb, nWb |
+| angle | rad | deg, ° |
+
+Weights, gains, amplitudes and probabilities are plain numbers.
+
+### Random values
+
+A synapse's `weight` and `equilibrium` can be drawn for each synapse: `uniform(low, high)` or `normal(mean, sd)`.
+Random draws come from the run's seed, so the same seed always builds the same network, on any number of shards or
+machines.
+
+### Points
+
+Positions are in µm: `[x, y, z]`, cylindrical `(r=…, phi=…, z=…)`, or spherical `(r=…, theta=…, phi=…)` with
+$\theta$ measured from the $+z$ axis. Any length unit may be used: `[0, 0, 1 mm]`.
+
+### Naming neurons
+
+Wherever neurons are expected (`from`, `to`, a set's `members`), you may write:
+
+- a population's name, for all its neurons; a population `exc` has neurons `exc-0`, `exc-1`, …
+- a set's name;
+- a neuron's name;
+- a range of names: `input-1{1:7:3}` is `input-11`, `input-14` and `input-17` (start:end:step, end included), and
+  `inhib-{1,3,5}` is `inhib-1`, `inhib-3` and `inhib-5`;
+- or a list of any of these: `[exc, gate]`.
+
+## How a network is put together
+
+The top-level record has these lists, all optional except that there must be at least one neuron:
+
+| Key | What it holds |
+| --- | --- |
+| `neuron_types` | Named sets of neuron settings |
+| `synapse_types` | Named sets of synapse settings |
+| `neurons` | Single neurons, each with a name and a position |
+| `populations` | Groups of neurons of one type, placed together |
+| `sets` | Named groups of neurons, mixing populations and single neurons |
+| `connections` | Which neurons connect to which, and with what synapses |
+| `learning_rules` | STDP rules, for synapses' `learning` |
+| `stickiness` | Functions that protect learned weights from decay |
+| `modulators` | Neuromodulators, for neurons' `receptors` and `releases` |
+| `nodes` | Other machines the network may run on, for `node=` |
+
+### Types, overrides and defaults
+
+Every neuron setting has a default (listed in [the reference](reference-neuron-settings.md#record-neuronsettings)). A **neuron type** gathers
+settings under a name; a neuron or population takes them with `type=` and may override any of them. A type may
+start from another with `extends=`. The same holds for **synapse types** and connections. So a setting's value is the
+first of: the neuron's (or connection's) own, its type's, the types it extends, the default.
+
+An override replaces the whole key: a connection's `limits=(…)` replaces its type's `limits`, so give every field.
+
+### Placing neurons
+
+A neuron in `neurons` has a `position`. A population is placed by one of:
+
+- `positions=[…]`: listed points, in order (or `[(name=…, at=…), …]` to name the neurons too);
+- `random=(box=(corner=…, size=…))` or `random=(ball=(center=…, radius=…))`: `count` neurons uniformly at random,
+  drawn from the population's `seed`;
+- `grid=(origin=…, spacing=[dx, dy, dz], shape=[nx, ny, nz])`: a regular grid;
+- `line=(from=…, to=…)`: `count` neurons evenly along a line, both ends included;
+- `ring=(center=…, radius=…, axis=z, start_angle=0)`: `count` neurons evenly around a circle.
+
+Positions matter: they set conduction delays, limit connections with `within`, and set how far modulators reach.
+
+Neurons are numbered in the order written: the `neurons` list first, then each population.
+
+## Connections
+
+A connection connects `from` neurons to `to` neurons with a **pattern**:
+
+| Pattern | Connects |
+| --- | --- |
+| `all_to_all` (default) | every sender to every receiver |
+| `one_to_one` | the $i$-th sender to the $i$-th receiver; needs as many senders as receivers |
+| `fan_in` | each receiver to `count` different senders, chosen at random |
+| `random` | each sender–receiver pair, with `probability` |
+
+`within=150 µm` keeps only pairs at most that far apart (random patterns then choose among nearby senders only). A
+neuron doesn't connect to itself unless `self=true`. A connection also takes every synapse setting, usually from a
+synapse type (`type=ee`), and needs a `weight` from one or the other.
+
+```
+connections=[
+    (from=input, to=exc, pattern=fan_in, count=10, weight=uniform(0.5, 1.5), delay=1 ms),
+    (from=exc, to=exc, pattern=random, probability=0.05, within=200 µm, type=ee),
+    (from=teacher, to=readout, pattern=one_to_one, weight=8, sign=excitatory),
+],
+```
+
+The synapses belong to the receiving neurons. Two connections between the same pair make two separate synapses.

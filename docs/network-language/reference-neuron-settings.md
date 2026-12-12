@@ -1,0 +1,234 @@
+<!-- Generated from the schema by `cargo test -p spikes-dna` (crates/spikes-dna/tests/reference.rs): edit crates/spikes-dna/src/schema.rs or record_details.rs, not this file. -->
+
+# Reference: neuron settings
+
+*Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
+
+Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
+
+## Record: neuronSettings
+
+*Every [neuronType](reference-network.md#record-neurontype), [neuron](reference-network.md#record-neuron), [population](reference-network.md#record-population) takes these keys. Which keys apply depends on `dynamics`.*
+
+**Purpose:** every setting a neuron can have. Neuron types, single neurons and populations all take these keys, and anything not given has the default shown.
+
+**What it does:** `dynamics` picks the kind of neuron, and with it which other keys apply (a key marked *Only for* is ignored for other dynamics). A neuron fires when its tested potential reaches its threshold:
+
+$$
+u + \eta + b + m\,c \;\ge\; \theta \cdot g_\theta
+$$
+
+- $u$: the membrane potential (mV)
+- $\eta$: relative refractoriness, $\eta(s) = -\eta_0 / s$, where $\eta_0$ is `relative_refractoriness` and $s$ the ms since the refractory period ended
+- $b$: the excitability shift from `intrinsic_plasticity` and `homeostasis` (mV)
+- $m\,c$: direct excitation from modulators: a receptor's `direct_potential` $m$ times the concentration $c$, summed over receptors
+- $\theta$: `threshold` (`tonic_on_threshold` for a bistable integrator)
+- $g_\theta$: the receptors' threshold gain, $\max(0, 1 + \alpha_\theta c)$ multiplied over receptors; 1 without modulators
+
+An integrator's potential leaks toward 0 between inputs, with noise, and never falls below its resting potential; an arriving spike adds its value:
+
+$$
+u(t + \Delta) = \max\!\Big(u_\text{rest},\; \big(u(t) + \sigma \sqrt{\Delta / 1\,\text{ms}}\;\xi\big)\, e^{-\Delta/\tau_m}\Big),
+\qquad
+u \leftarrow \max\!\big(u_\text{rest},\; u + s\, w\, V_\text{spike}\, g\big)
+$$
+
+- $\Delta$: the time since the neuron's previous event
+- $u_\text{rest}$: `resting_potential`; $\tau_m$: `decay_time`; $\sigma$: `membrane_noise`
+- $\xi$: a standard normal random number
+- $s$: $+1$ for an excitatory synapse, $-1$ for an inhibitory one; $w$: the synapse's weight
+- $V_\text{spike}$: the *sender's* `spike_potential`
+- $g$: the receiver's excitatory or inhibitory gain from its receptors, $\max(0, 1 + \alpha c)$; 1 without modulators
+
+After an integrator crosses the threshold, the spike leaves after $\tau_\text{rise}\,(\min(\theta, u_\text{after}) - u_\text{before})/\theta$, where $\tau_\text{rise}$ is `rise_time` and $u_\text{before}$, $u_\text{after}$ are the tested potentials just before and after the input. The potential then resets to $u_\text{rest}$ and inputs are lost for `refractory_period`. Resonators follow [resonance](#record-resonance) instead of the leak.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `dynamics` | `monostable_integrator`, `bistable_integrator`, `monostable_resonator`, `bistable_resonator` | `monostable_integrator` | How the neuron behaves: integrates or resonates, fires once or keeps firing. |
+| `inhibitory` | `true` or `false` | `false` | Its outgoing connections are inhibitory (unless their synapse type says otherwise). |
+| `threshold` | potential (mV) | `10 mV` | Firing threshold. *Only for `monostable_integrator`, `monostable_resonator`, `bistable_resonator`.* |
+| `tonic_on_threshold` | potential (mV) | `15 mV` | The threshold that starts tonic firing. *Only for `bistable_integrator`.* |
+| `tonic_off_threshold` | potential (mV) | `10 mV` | The threshold below which tonic firing stops. *Only for `bistable_integrator`.* |
+| `tonic_rate` | frequency (Hz) | `10 Hz` | The tonic firing rate. *Only for `bistable_integrator`.* |
+| `refractory_period` | time (ms) | `20 ms` | Absolute refractory period after a spike: input is lost and the potential held at rest. |
+| `relative_refractoriness` | flux (µWb) | `0.08 µWb` | Relative refractoriness after the absolute period: a kernel of this area (mV·ms) lowering the potential, decaying with time since the spike. |
+| `resting_potential` | potential (mV) | `0 mV` | Minimum (resting) membrane potential. |
+| `decay_time` | time (ms) | `250 ms` | Membrane potential decay time constant. |
+| `rise_time` | time (ms) | `2 ms` | How long a crossing input takes to make the spike. |
+| `membrane_noise` | potential (mV) | `0.1 mV` | Membrane noise: a Wiener process of this magnitude per √ms. |
+| `spike_potential` | potential (mV) | `1 mV` | Spike amplitude sent along outgoing connections (scaled by each synapse's weight). |
+| `conduction_speed` | speed (m/s) | `10 m/s` | Axon conduction speed: an outgoing connection's delay is its synaptic delay plus distance / speed. |
+| `intrinsic_plasticity` | record: [intrinsicPlasticity](#record-intrinsicplasticity) | – | Intrinsic plasticity: the threshold shifts with each spike. |
+| `homeostasis` | record: [homeostasis](#record-homeostasis) | – | Homeostatic intrinsic plasticity: steer the firing rate toward a target. |
+| `resonance` | record: [resonance](#record-resonance) | – | Resonator settings. *Only for `monostable_resonator`, `bistable_resonator`.* |
+| `receptors` | list of [receptor](#record-receptor) | – | Neuromodulator receptors: how modulators change this neuron. |
+| `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
+
+## Record: intrinsicPlasticity
+
+*Written as `intrinsic_plasticity=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** intrinsic plasticity of excitability (LTP-IE): a neuron that fires becomes easier to fire for a while, independently of its synapses.
+
+**What it does:** the neuron keeps an excitability shift $b$, added to its potential in the threshold test. Each spike raises it, by less as it builds up, and it fades between events:
+
+$$
+b \leftarrow b + a\, e^{-(b + b_0)} \quad \text{at each spike},
+\qquad
+b \leftarrow b\, e^{-\Delta/\tau_b} \quad \text{between events}
+$$
+
+- $b$: the excitability shift (mV), 0 to start with
+- $a$: `amplitude`, the gain per spike (0 turns it off)
+- $b_0$: `step`, which makes every increase $e^{-b_0}$ times smaller
+- $\tau_b$: `decay_time`
+- $\Delta$: the time since the neuron's previous event
+
+The same decay applies to the shift built up by [homeostasis](#record-homeostasis).
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `step` | potential (mV) | `0 mV` | Offset $b_0$ in each spike's increment, $a\, e^{-(b + b_0)}$. |
+| `amplitude` | potential (mV) | `0 mV` | Excitability gained per spike (0: off). |
+| `decay_time` | time (ms) | `10 min` | Decay time constant between spikes. |
+
+## Record: resonance
+
+*Written as `resonance=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** makes a neuron a resonator (resonate-and-fire): its potential rings at a frequency as it decays, so it responds best to inputs at that rhythm.
+
+**What it does:** the potential $u$ and a partner $x$ turn together in a circle as they shrink:
+
+$$
+(x + i u)(t + \Delta) = (x + i u)(t)\; e^{\left(-1/\tau_d \,+\, i\, 2\pi f\right)\Delta}
+$$
+
+- $u$: the membrane potential, compared with the threshold; $x$: its partner in the oscillation
+- $i$: the imaginary unit
+- $f$: `frequency`; $\tau_d$: `damping_time` (0 or less: no damping)
+- $\Delta$: the time since the last event
+
+An input adds to $u$, so inputs about $1/f$ apart add up and others partly cancel. A crossing between inputs, as the ringing swings up, is found exactly. A **bistable** resonator that fires settles onto a limit cycle of radius `limit_cycle`, firing once per cycle at the peak. A pulse that leaves the state $(x, u)$ inside the separatrix, $\sqrt{x^2 + u^2} <$ `separatrix`, stops the firing and the neuron rings down to rest.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `frequency` | frequency (Hz) | *required* | Resonant frequency. |
+| `damping_time` | time (ms) | *required* | Damping time constant of the oscillation. |
+| `limit_cycle` | potential (mV) | – | Bistable resonator: radius of the tonic limit cycle. |
+| `separatrix` | potential (mV) | – | Bistable resonator: separatrix radius; pulses that leave the state inside it stop tonic firing. |
+
+## Record: homeostasis
+
+*Written as `homeostasis=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** homeostatic intrinsic plasticity: steers a neuron's firing rate toward a target by adjusting its excitability.
+
+**What it does:** the neuron estimates its own rate $r$ (each spike adds $1/\tau_w$, which then fades with time constant $\tau_w$) and its excitability shift $b$ drifts by
+
+$$
+\frac{db}{dt} = \kappa\,(r^* - r), \qquad b_\text{min} \le b \le b_\text{max}
+$$
+
+- $b$: the excitability shift (mV), added to the potential in the threshold test
+- $r^*$: `target_rate`; $r$: the rate estimate (Hz)
+- $\kappa$: `strength`, in mV per Hz of error per second
+- $\tau_w$: `window`
+- $b_\text{min}$, $b_\text{max}$: `min_shift`, `max_shift` (unlimited by default)
+
+It is integrated exactly between events. Firing above the target lowers $b$; silence raises it. [Intrinsic plasticity](#record-intrinsicplasticity)'s `decay_time` also pulls $b$ back toward 0.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `target_rate` | frequency (Hz) | *required* | Target firing rate. |
+| `strength` | number | *required* | mV of threshold shift per Hz of error per second. |
+| `window` | time (ms) | `1 s` | Window over which the rate is estimated. |
+| `min_shift` | potential (mV) | – | Lowest threshold shift. |
+| `max_shift` | potential (mV) | – | Highest threshold shift. |
+
+## Record: receptor
+
+*Written as `receptors=[…]` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** lets a neuron respond to a neuromodulator: how strongly it is excited or inhibited, how easily it fires, and how fast its synapses learn.
+
+**What it does:** with $c$ the [modulator](#record-modulator)'s concentration at the neuron, each effect is linear in $c$:
+
+$$
+g_e = \max(0, 1 + \alpha_e c), \quad
+g_i = \max(0, 1 + \alpha_i c), \quad
+g_\theta = \max(0, 1 + \alpha_\theta c), \quad
+g_\eta = \max(0, 1 + \alpha_\eta c)
+$$
+
+- $g_e$, $g_i$: multiply the neuron's excitatory and inhibitory synaptic input; $\alpha_e$, $\alpha_i$: `excitatory_gain`, `inhibitory_gain`
+- $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
+- $g_\eta$: multiplies the STDP changes of its incoming synapses; $\alpha_\eta$: `plasticity_gain`
+- $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
+
+Gains of several receptors multiply; direct potentials add. `plasticity_gain=-1` switches learning off while $c \ge 1$.
+
+**Three-factor learning:** with `eligibility_time` $\tau_e$ and `learning_rate` $\kappa$, STDP changes go into an eligibility trace $e(t)$ on each synapse, fading with $\tau_e$, and the weight changes only while the modulator is present:
+
+$$
+\Delta w = \kappa \int e(t)\, c(t)\, dt \qquad (t \text{ in seconds})
+$$
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `modulator` | name of a modulator | *required* | The modulator. |
+| `excitatory_gain` | number | `0` | Excitatory input $\times\, (1 + \alpha_e c)$. |
+| `inhibitory_gain` | number | `0` | Inhibitory input $\times\, (1 + \alpha_i c)$. |
+| `threshold_gain` | number | `0` | Threshold $\times\, (1 + \alpha_\theta c)$. |
+| `plasticity_gain` | number | `0` | STDP changes $\times\, (1 + \alpha_\eta c)$. |
+| `eligibility_time` | time (ms) | – | Three-factor learning: eligibility trace time constant (with `learning_rate`). |
+| `learning_rate` | number | – | Three-factor learning: weight change per unit eligibility $\times$ concentration $\times$ second. |
+| `direct_potential` | potential (mV) | `0 mV` | $m\,c$ added to the membrane potential, with $m$ this setting. |
+
+## Record: modulatorRelease
+
+*Written as `releases=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** makes a neuron release a neuromodulator each time it spikes.
+
+**What it does:** each spike releases `amount` $A$ of the [modulator](#record-modulator), which spreads out from the neuron and fades as that modulator's settings say. A neuron at distance $d$ then has
+
+$$
+c(t) = A\, e^{-d/\lambda}\; e^{-(t - t_\text{arrival})/\tau_c}
+$$
+
+from that release, where $\lambda$ is the modulator's `falloff`, $\tau_c$ its `clearance_time` and $t_\text{arrival}$ when the release reached the neuron. Releases add up.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `modulator` | name of a modulator | *required* | The modulator. |
+| `amount` | number | `1` | Amount per spike. |
+
+## Record: modulator
+
+*Written as `modulators=[…]` in [network](reference-network.md#record-network).*
+
+**Purpose:** a neuromodulator (dopamine, acetylcholine, …): a chemical that neurons with `releases` send out when they spike and that neurons with `receptors` respond to.
+
+**What it does:** a release by a neuron at distance $d$ reaches another neuron at $t_\text{spike} + t_\text{lat} + d/v$, unless $d$ is beyond the `reach`, and then fades:
+
+$$
+c(t) = A\, e^{-d/\lambda}\; e^{-(t - t_\text{arrival})/\tau_c}
+$$
+
+- $c(t)$: the concentration from that release; a neuron's concentration is the sum over releases
+- $A$: the released `amount`
+- $\lambda$: `falloff` (none by default)
+- $\tau_c$: `clearance_time`
+- $t_\text{lat}$: `latency`; $v$: `speed` (instant by default)
+
+Nothing runs on a clock: each release is computed exactly where and when it's needed, and is kept for 60 s or 20 clearance times, whichever is longer.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | name | *required* | Its name, for receptors' and releases' `modulator`. |
+| `clearance_time` | time (ms) | *required* | Clearance time constant. |
+| `reach` | length (µm) | – | How far a release reaches (default: everywhere). |
+| `speed` | speed (m/s) | – | Spreading speed (default: instantaneous). |
+| `latency` | time (ms) | `1 ms` | Latency from release to spreading (with several shards, at least the lookahead). |
+| `falloff` | length (µm) | – | Falloff length $\lambda$: amplitude $\times\, e^{-d/\lambda}$ at distance $d$. |

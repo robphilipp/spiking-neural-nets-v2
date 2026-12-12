@@ -12,6 +12,7 @@ mod convert;
 pub mod description;
 mod migrate;
 mod neurons;
+pub mod record_details;
 pub mod schema;
 mod schema_details;
 mod syntax;

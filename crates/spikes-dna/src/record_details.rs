@@ -1,0 +1,482 @@
+//! What each record of the description language is for, for the reference pages in `docs/network-language/`
+//! (written by `crates/spikes-dna/tests/reference.rs`): its purpose, what it does, and, where one applies, its
+//! equation with every symbol defined. Markdown with LaTeX math (`$…$`, `$$…$$`), which the app's help drawer and
+//! GitHub render; the editor never shows it (its hover help is [`crate::schema_details`]).
+//!
+//! [`MATH_SUMMARIES`] gives the reference's tables a typeset version of the one-line key summaries that contain a
+//! formula (the schema's own summaries stay plain text, for the editor's completions and hover).
+//!
+//! Every record has an entry, and every summary with a formula a typeset one (the reference's tests check). Keep the
+//! equations true to `spikes-model`.
+
+/// `(record, details)`.
+pub static RECORD_DETAILS: &[(&str, &str)] = &[
+    (
+        "network",
+        r#"**Purpose:** the whole description: one record per file, holding lists of everything in the network.
+
+**What it does:** each key is a list of one kind of thing. Types, learning rules, stickiness functions and modulators are defined once by name and referred to elsewhere. Neurons are numbered in the order written: the `neurons` list first, then each population in turn. Sets are read in order, so a set can only include sets above it. A network needs at least one neuron, in `neurons` or `populations`; every other list is optional.
+
+The network file doesn't hold the network's input, how long it runs, what is recorded or the seed: those are set on the Inputs and Run pages (or on the command line)."#,
+    ),
+    (
+        "node",
+        r#"**Purpose:** names another machine (a node agent) that part of the network may run on, besides the engine itself (`main`).
+
+**What it does:** neurons, populations and sets can then be pinned to it with `node=<name>`. Only the name is given here; which machine each name means is set in Settings, so the same file works on different clusters. On the engine alone, pins to other nodes are dropped."#,
+    ),
+    (
+        "neuronSettings",
+        r#"**Purpose:** every setting a neuron can have. Neuron types, single neurons and populations all take these keys, and anything not given has the default shown.
+
+**What it does:** `dynamics` picks the kind of neuron, and with it which other keys apply (a key marked *Only for* is ignored for other dynamics). A neuron fires when its tested potential reaches its threshold:
+
+$$
+u + \eta + b + m\,c \;\ge\; \theta \cdot g_\theta
+$$
+
+- $u$: the membrane potential (mV)
+- $\eta$: relative refractoriness, $\eta(s) = -\eta_0 / s$, where $\eta_0$ is `relative_refractoriness` and $s$ the ms since the refractory period ended
+- $b$: the excitability shift from `intrinsic_plasticity` and `homeostasis` (mV)
+- $m\,c$: direct excitation from modulators: a receptor's `direct_potential` $m$ times the concentration $c$, summed over receptors
+- $\theta$: `threshold` (`tonic_on_threshold` for a bistable integrator)
+- $g_\theta$: the receptors' threshold gain, $\max(0, 1 + \alpha_\theta c)$ multiplied over receptors; 1 without modulators
+
+An integrator's potential leaks toward 0 between inputs, with noise, and never falls below its resting potential; an arriving spike adds its value:
+
+$$
+u(t + \Delta) = \max\!\Big(u_\text{rest},\; \big(u(t) + \sigma \sqrt{\Delta / 1\,\text{ms}}\;\xi\big)\, e^{-\Delta/\tau_m}\Big),
+\qquad
+u \leftarrow \max\!\big(u_\text{rest},\; u + s\, w\, V_\text{spike}\, g\big)
+$$
+
+- $\Delta$: the time since the neuron's previous event
+- $u_\text{rest}$: `resting_potential`; $\tau_m$: `decay_time`; $\sigma$: `membrane_noise`
+- $\xi$: a standard normal random number
+- $s$: $+1$ for an excitatory synapse, $-1$ for an inhibitory one; $w$: the synapse's weight
+- $V_\text{spike}$: the *sender's* `spike_potential`
+- $g$: the receiver's excitatory or inhibitory gain from its receptors, $\max(0, 1 + \alpha c)$; 1 without modulators
+
+After an integrator crosses the threshold, the spike leaves after $\tau_\text{rise}\,(\min(\theta, u_\text{after}) - u_\text{before})/\theta$, where $\tau_\text{rise}$ is `rise_time` and $u_\text{before}$, $u_\text{after}$ are the tested potentials just before and after the input. The potential then resets to $u_\text{rest}$ and inputs are lost for `refractory_period`. Resonators follow [resonance](#record-resonance) instead of the leak."#,
+    ),
+    (
+        "neuronType",
+        r#"**Purpose:** a named set of neuron settings, so many neurons can share them.
+
+**What it does:** neurons and populations take it with `type=<name>`, and can override any setting. A type can start from another with `extends=<name>`. A setting's value is the first of: the neuron's (or population's) own; its type's; the types that type extends, nearest first; the default. An override replaces the whole key (a neuron's `resonance=(…)` replaces its type's entire `resonance`)."#,
+    ),
+    (
+        "neuron",
+        r#"**Purpose:** a single neuron, with its own name and position. Use it for a few special neurons (a gate, a teacher, a readout); use [population](#record-population) for groups.
+
+**What it does:** the neuron takes its settings from its `type`, overridden by any written here. Its name is how connections and sets refer to it. Its position sets conduction delays, `within` limits and how far modulators reach it."#,
+    ),
+    (
+        "population",
+        r#"**Purpose:** many neurons that share settings, placed in one go.
+
+**What it does:** it makes neurons named `<name>-0`, `<name>-1`, …, `<name>-(n−1)` (unless `positions` names them), and its name stands for all of them in connections and sets. It takes one placement: `positions`, `random`, `grid`, `line` or `ring`. `count` gives $n$ for `random`, `line` and `ring`; a grid's size comes from its shape, and listed positions from their number. Like a single neuron, it takes a `type` and can override any neuron setting."#,
+    ),
+    (
+        "namedPosition",
+        r#"**Purpose:** gives one of a population's neurons its own name, as well as its position.
+
+**What it does:** written as an item of `positions=[(name=…, at=…), …]`, it replaces the usual `<population>-<i>` name, so connections and sets can refer to that neuron directly."#,
+    ),
+    (
+        "randomPlacement",
+        r#"**Purpose:** places a population's neurons at random, uniformly in a box or a ball.
+
+**What it does:** each of the $n$ neurons (`count`) is placed independently with uniform density over the region. The positions come from the population's `seed` and name only, so they don't change when other parts of the file change, and a different `seed` gives a different layout. Give exactly one of `box` or `ball`."#,
+    ),
+    (
+        "box",
+        r#"**Purpose:** a rectangular region, for random placement.
+
+**What it does:** a neuron's position is drawn as
+
+$$
+\mathbf p = \mathbf c + (u_1 s_x,\; u_2 s_y,\; u_3 s_z), \qquad u_1, u_2, u_3 \sim \mathcal U(0, 1)
+$$
+
+- $\mathbf c$: `corner`, the lowest corner
+- $s_x, s_y, s_z$: `size`, the box's sides (none negative)
+- $u_1, u_2, u_3$: independent uniform random numbers between 0 and 1"#,
+    ),
+    (
+        "ball",
+        r#"**Purpose:** a spherical region, for random placement.
+
+**What it does:** neurons are spread uniformly through its volume, the points with
+
+$$
+\lVert \mathbf p - \mathbf c \rVert \le R
+$$
+
+- $\mathbf p$: a neuron's position
+- $\mathbf c$: `center`
+- $R$: `radius` (positive)"#,
+    ),
+    (
+        "grid",
+        r#"**Purpose:** places a population on a regular 3D grid.
+
+**What it does:** it makes $n_x n_y n_z$ neurons, at
+
+$$
+\mathbf p_{ijk} = \mathbf o + (i\, d_x,\; j\, d_y,\; k\, d_z),
+\qquad 0 \le i < n_x,\; 0 \le j < n_y,\; 0 \le k < n_z
+$$
+
+- $\mathbf o$: `origin`, the first neuron's position
+- $d_x, d_y, d_z$: `spacing`
+- $n_x, n_y, n_z$: `shape`, whole numbers of at least 1
+
+They are numbered with $i$ changing fastest, then $j$, then $k$. No `count`: the shape sets it."#,
+    ),
+    (
+        "line",
+        r#"**Purpose:** places a population evenly along a straight line, both ends included.
+
+**What it does:** with $n$ neurons (`count`),
+
+$$
+\mathbf p_i = \mathbf a + \frac{i}{n - 1} (\mathbf b - \mathbf a), \qquad i = 0, 1, \dots, n - 1
+$$
+
+- $\mathbf a$: `from`, the first neuron's position
+- $\mathbf b$: `to`, the last neuron's position
+
+A single neuron goes at $\mathbf a$."#,
+    ),
+    (
+        "ring",
+        r#"**Purpose:** places a population evenly around a circle.
+
+**What it does:** with $n$ neurons (`count`), neuron $i$ sits at angle
+
+$$
+\varphi_i = \varphi_0 + \frac{2\pi i}{n}, \qquad i = 0, 1, \dots, n - 1,
+$$
+
+offset from the center by $(R\cos\varphi_i,\; R\sin\varphi_i)$ in the plane across the axis: $(x, y)$ for `axis=z`, $(y, z)$ for `axis=x`, and $(z, x)$ for `axis=y`.
+
+- $\varphi_0$: `start_angle`
+- $R$: `radius`
+- the center: `center`"#,
+    ),
+    (
+        "set",
+        r#"**Purpose:** a named group of neurons that can mix populations, single neurons, ranges of names and earlier sets.
+
+**What it does:** its name can then be used wherever neurons are expected (a connection's `from` and `to`, another set's `members`). A neuron listed twice is included once. With `node=`, the set's neurons run on that machine, unless they're pinned themselves or by their population; a neuron in several pinned sets goes with the first."#,
+    ),
+    (
+        "intrinsicPlasticity",
+        r#"**Purpose:** intrinsic plasticity of excitability (LTP-IE): a neuron that fires becomes easier to fire for a while, independently of its synapses.
+
+**What it does:** the neuron keeps an excitability shift $b$, added to its potential in the threshold test. Each spike raises it, by less as it builds up, and it fades between events:
+
+$$
+b \leftarrow b + a\, e^{-(b + b_0)} \quad \text{at each spike},
+\qquad
+b \leftarrow b\, e^{-\Delta/\tau_b} \quad \text{between events}
+$$
+
+- $b$: the excitability shift (mV), 0 to start with
+- $a$: `amplitude`, the gain per spike (0 turns it off)
+- $b_0$: `step`, which makes every increase $e^{-b_0}$ times smaller
+- $\tau_b$: `decay_time`
+- $\Delta$: the time since the neuron's previous event
+
+The same decay applies to the shift built up by [homeostasis](#record-homeostasis)."#,
+    ),
+    (
+        "resonance",
+        r#"**Purpose:** makes a neuron a resonator (resonate-and-fire): its potential rings at a frequency as it decays, so it responds best to inputs at that rhythm.
+
+**What it does:** the potential $u$ and a partner $x$ turn together in a circle as they shrink:
+
+$$
+(x + i u)(t + \Delta) = (x + i u)(t)\; e^{\left(-1/\tau_d \,+\, i\, 2\pi f\right)\Delta}
+$$
+
+- $u$: the membrane potential, compared with the threshold; $x$: its partner in the oscillation
+- $i$: the imaginary unit
+- $f$: `frequency`; $\tau_d$: `damping_time` (0 or less: no damping)
+- $\Delta$: the time since the last event
+
+An input adds to $u$, so inputs about $1/f$ apart add up and others partly cancel. A crossing between inputs, as the ringing swings up, is found exactly. A **bistable** resonator that fires settles onto a limit cycle of radius `limit_cycle`, firing once per cycle at the peak. A pulse that leaves the state $(x, u)$ inside the separatrix, $\sqrt{x^2 + u^2} <$ `separatrix`, stops the firing and the neuron rings down to rest."#,
+    ),
+    (
+        "homeostasis",
+        r#"**Purpose:** homeostatic intrinsic plasticity: steers a neuron's firing rate toward a target by adjusting its excitability.
+
+**What it does:** the neuron estimates its own rate $r$ (each spike adds $1/\tau_w$, which then fades with time constant $\tau_w$) and its excitability shift $b$ drifts by
+
+$$
+\frac{db}{dt} = \kappa\,(r^* - r), \qquad b_\text{min} \le b \le b_\text{max}
+$$
+
+- $b$: the excitability shift (mV), added to the potential in the threshold test
+- $r^*$: `target_rate`; $r$: the rate estimate (Hz)
+- $\kappa$: `strength`, in mV per Hz of error per second
+- $\tau_w$: `window`
+- $b_\text{min}$, $b_\text{max}$: `min_shift`, `max_shift` (unlimited by default)
+
+It is integrated exactly between events. Firing above the target lowers $b$; silence raises it. [Intrinsic plasticity](#record-intrinsicplasticity)'s `decay_time` also pulls $b$ back toward 0."#,
+    ),
+    (
+        "receptor",
+        r#"**Purpose:** lets a neuron respond to a neuromodulator: how strongly it is excited or inhibited, how easily it fires, and how fast its synapses learn.
+
+**What it does:** with $c$ the [modulator](#record-modulator)'s concentration at the neuron, each effect is linear in $c$:
+
+$$
+g_e = \max(0, 1 + \alpha_e c), \quad
+g_i = \max(0, 1 + \alpha_i c), \quad
+g_\theta = \max(0, 1 + \alpha_\theta c), \quad
+g_\eta = \max(0, 1 + \alpha_\eta c)
+$$
+
+- $g_e$, $g_i$: multiply the neuron's excitatory and inhibitory synaptic input; $\alpha_e$, $\alpha_i$: `excitatory_gain`, `inhibitory_gain`
+- $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
+- $g_\eta$: multiplies the STDP changes of its incoming synapses; $\alpha_\eta$: `plasticity_gain`
+- $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
+
+Gains of several receptors multiply; direct potentials add. `plasticity_gain=-1` switches learning off while $c \ge 1$.
+
+**Three-factor learning:** with `eligibility_time` $\tau_e$ and `learning_rate` $\kappa$, STDP changes go into an eligibility trace $e(t)$ on each synapse, fading with $\tau_e$, and the weight changes only while the modulator is present:
+
+$$
+\Delta w = \kappa \int e(t)\, c(t)\, dt \qquad (t \text{ in seconds})
+$$"#,
+    ),
+    (
+        "modulatorRelease",
+        r#"**Purpose:** makes a neuron release a neuromodulator each time it spikes.
+
+**What it does:** each spike releases `amount` $A$ of the [modulator](#record-modulator), which spreads out from the neuron and fades as that modulator's settings say. A neuron at distance $d$ then has
+
+$$
+c(t) = A\, e^{-d/\lambda}\; e^{-(t - t_\text{arrival})/\tau_c}
+$$
+
+from that release, where $\lambda$ is the modulator's `falloff`, $\tau_c$ its `clearance_time` and $t_\text{arrival}$ when the release reached the neuron. Releases add up."#,
+    ),
+    (
+        "synapseSettings",
+        r#"**Purpose:** every setting a synapse can have. Synapse types and connections take these keys.
+
+**What it does:** when a spike crosses the synapse, the receiver's potential changes by
+
+$$
+s \cdot w \cdot V_\text{spike} \cdot g
+$$
+
+- $s$: `sign`, $+1$ excitatory or $-1$ inhibitory (by default from the sender's `inhibitory`)
+- $w$: the weight: starts at `weight` (a number, or drawn with `uniform(low, high)` or `normal(mean, sd)`), then changes by learning, decay, noise and normalization within `limits`
+- $V_\text{spike}$: the sender's `spike_potential`
+- $g$: the receiver's excitatory or inhibitory gain from its [receptors](#record-receptor)
+
+It arrives after
+
+$$
+t_\text{arrival} = t_\text{spike} + \text{delay} + d / v
+$$
+
+- delay: this `delay`
+- $d$: the straight-line distance between the two neurons
+- $v$: the sender's `conduction_speed`
+
+Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\text{ms}}\;\xi$ over a gap $\Delta$, with $\xi$ a standard normal number."#,
+    ),
+    (
+        "synapseType",
+        r#"**Purpose:** a named set of synapse settings, so many connections can share them.
+
+**What it does:** connections take it with `type=<name>` and can override any setting; a type can start from another with `extends=<name>`. A setting's value is the first of: the connection's own; its type's; the types that type extends; the default. An override replaces the whole key. Every connection needs a `weight`, from itself or its type."#,
+    ),
+    (
+        "decay",
+        r#"**Purpose:** makes a weight relax back toward its equilibrium when nothing changes it, so learning fades unless it's renewed.
+
+**What it does:** over a gap $\Delta$ the weight becomes
+
+$$
+w \leftarrow w_\text{eq} + (w - w_\text{eq})\, \delta, \qquad \delta = e^{-\Delta/\tau}
+$$
+
+- $w$: the weight; $w_\text{eq}$: the synapse's `equilibrium` (by default its initial weight)
+- $\tau$: `time`, the decay time constant
+- $\Delta$: the time since the synapse was last brought up to date
+- $\delta$: the fraction of the distance to equilibrium that remains (raised by [stickiness](#record-stickiness), if any)"#,
+    ),
+    (
+        "limits",
+        r#"**Purpose:** bounds a synapse's weight.
+
+**What it does:** the weight is kept within
+
+$$
+w_\text{min} \le w \le w_\text{max}
+$$
+
+where $w_\text{min}$ is `min` and $w_\text{max}$ is `max`. With `stdp_hard` and `stdp_alpha`, learning stops at a bound; with `stdp_soft`, potentiation is scaled by $(w_\text{max} - w)$ and depression by $(w - w_\text{min})$, so changes shrink near the bounds. Normalization stops a weight at its bounds too. Without limits, a weight is unbounded."#,
+    ),
+    (
+        "release",
+        r#"**Purpose:** stochastic transmitter release with short-term plasticity: a spike only sometimes gets through, more often after recent spikes (facilitation) and less often once vesicles run out (depletion).
+
+**What it does:** each arriving spike is transmitted with probability
+
+$$
+p = 1 - e^{-C V},
+\qquad
+C = C_0 + \sum_i \alpha_C\, e^{-\Delta_i/\tau_C},
+\qquad
+V = \max\!\Big(0,\; V_0 - \sum_j \beta_V\, e^{-\Delta_j/\tau_V}\Big)
+$$
+
+- $p$: the release probability
+- $C$: facilitation; $C_0$: `facilitation_base`; $\alpha_C$: `facilitation_step`; $\tau_C$: `facilitation_time`; the sum is over every earlier spike that arrived, $\Delta_i$ ago
+- $V$: the available vesicles; $V_0$: `depletion_base`; $\beta_V$: `depletion_step`; $\tau_V$: `depletion_time`; the sum is over every earlier successful release, $\Delta_j$ ago
+
+With the defaults, a rested synapse releases with $p = 1 - e^{-50} \approx 1$. `release=()` turns it on with the defaults."#,
+    ),
+    (
+        "connection",
+        r#"**Purpose:** wires neurons together: from some senders to some receivers, in a pattern, with synapses of a type.
+
+**What it does:** with $N_\text{pre}$ senders (`from`) and $N_\text{post}$ receivers (`to`), it makes about this many synapses:
+
+| `pattern` | Synapses |
+| --- | --- |
+| `all_to_all` | $N_\text{pre} N_\text{post}$ |
+| `one_to_one` | $N$, the $i$-th sender to the $i$-th receiver ($N_\text{pre} = N_\text{post} = N$) |
+| `fan_in` | $N_\text{post} \cdot \min(k, N_\text{pre})$, $k$ different senders per receiver at random, with $k$ the `count` |
+| `random` | $p\, N_\text{pre} N_\text{post}$ on average, each pair with probability $p$ (`probability`) |
+
+less any pairs a neuron would make with itself (unless `self=true`) and any farther apart than `within` (random patterns then choose among nearby senders only). The synapses belong to the receivers and take every [synapse setting](#record-synapsesettings), usually from a `type`. Random choices come from the run's seed."#,
+    ),
+    (
+        "learningRule",
+        r#"**Purpose:** spike-timing-dependent plasticity (STDP): a rule for how synapses that use it (`learning=<name>`) strengthen and weaken with the timing of spikes.
+
+**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired without causing a spike (depression). Only the receiver's most recent spike counts. Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
+
+`stdp_hard` and `stdp_soft`:
+
+$$
+\Delta w_\text{receiver spike} = A_+ \sum_k e^{-d_k/\tau_+},
+\qquad
+\Delta w_\text{input} = -A_-\, e^{-\Delta/\tau_-}
+$$
+
+- $A_+$, $\tau_+$: `potentiation`, `potentiation_time`; $A_-$, $\tau_-$: `depression`, `depression_time`
+- `stdp_hard` stops at the [limits](#record-limits); `stdp_soft` scales potentiation by $(w_\text{max} - w)$ and depression by $(w - w_\text{min})$
+
+`stdp_alpha`, with learning rate $\eta$ (`rate`), time constant $\tau$ (`time`) and baseline $\beta$ (`baseline`):
+
+$$
+\alpha(t) = \max\!\Big(\beta,\; e\,(1 - \beta)\, x\, e^{-x} + \beta\Big),
+\qquad x = \frac{t_0 - t}{\tau}
+$$
+
+- $t_0$: the offset where $\alpha$ crosses zero, solving $e\,(1-\beta)\,y\,e^{-y} + \beta = 0$ for $y = t_0/\tau$
+- a receiver spike adds $\eta \sum_k \alpha(-d_k)$, in total at least $\eta\beta$ per input and never negative; an input adds $\eta\, \alpha(\Delta)\, e^{-\Delta/\tau}$ when that is negative
+
+`istdp` (Vogels et al. 2011), with learning rate $\eta$ (`rate`), time constant $\tau$ (`time`) and target rate $r_0$ (`target_rate`):
+
+$$
+\Delta w_\text{receiver spike} = \eta \sum_k e^{-d_k/\tau},
+\qquad
+\Delta w_\text{input} = \eta \left( e^{-\Delta/\tau} - \alpha \right),
+\qquad
+\alpha = \frac{2 r_0 \tau}{1 + r_0 \tau}
+$$
+
+It holds the receiver near $r_0$: above it inhibition grows, below it shrinks. Unlike the other rules, it ignores neuromodulation."#,
+    ),
+    (
+        "stickiness",
+        r#"**Purpose:** protects learned weights from [decay](#record-decay): a synapse left alone for long stops fading.
+
+**What it does:** over a gap $\Delta$, it raises the fraction $\delta$ of the distance to equilibrium that the weight keeps:
+
+$$
+\delta \leftarrow \delta + (1 - \delta)\, \sigma(\Delta),
+\qquad
+\sigma(\Delta) = 2\left(\frac{1}{1 + e^{-\Delta/\tau_s}} - \frac12\right)
+$$
+
+- $\delta$: the decay's factor, $e^{-\Delta/\tau}$
+- $\sigma(\Delta)$: the stickiness, from 0 (no gap) toward 1 (a long gap)
+- $\tau_s$: `time`
+- $\Delta$: the time since the synapse was last brought up to date
+
+Synapses use it with `stickiness=<name>`; `none` is built in and is the default."#,
+    ),
+    (
+        "modulator",
+        r#"**Purpose:** a neuromodulator (dopamine, acetylcholine, …): a chemical that neurons with `releases` send out when they spike and that neurons with `receptors` respond to.
+
+**What it does:** a release by a neuron at distance $d$ reaches another neuron at $t_\text{spike} + t_\text{lat} + d/v$, unless $d$ is beyond the `reach`, and then fades:
+
+$$
+c(t) = A\, e^{-d/\lambda}\; e^{-(t - t_\text{arrival})/\tau_c}
+$$
+
+- $c(t)$: the concentration from that release; a neuron's concentration is the sum over releases
+- $A$: the released `amount`
+- $\lambda$: `falloff` (none by default)
+- $\tau_c$: `clearance_time`
+- $t_\text{lat}$: `latency`; $v$: `speed` (instant by default)
+
+Nothing runs on a clock: each release is computed exactly where and when it's needed, and is kept for 60 s or 20 clearance times, whichever is longer."#,
+    ),
+];
+
+/// Typeset versions of the one-line key summaries that contain a formula: `(record, key, summary)`.
+pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
+    (
+        "intrinsicPlasticity",
+        "step",
+        r"Offset $b_0$ in each spike's increment, $a\, e^{-(b + b_0)}$.",
+    ),
+    (
+        "receptor",
+        "excitatory_gain",
+        r"Excitatory input $\times\, (1 + \alpha_e c)$.",
+    ),
+    (
+        "receptor",
+        "inhibitory_gain",
+        r"Inhibitory input $\times\, (1 + \alpha_i c)$.",
+    ),
+    (
+        "receptor",
+        "threshold_gain",
+        r"Threshold $\times\, (1 + \alpha_\theta c)$.",
+    ),
+    (
+        "receptor",
+        "plasticity_gain",
+        r"STDP changes $\times\, (1 + \alpha_\eta c)$.",
+    ),
+    (
+        "receptor",
+        "learning_rate",
+        r"Three-factor learning: weight change per unit eligibility $\times$ concentration $\times$ second.",
+    ),
+    (
+        "receptor",
+        "direct_potential",
+        r"$m\,c$ added to the membrane potential, with $m$ this setting.",
+    ),
+    (
+        "modulator",
+        "falloff",
+        r"Falloff length $\lambda$: amplitude $\times\, e^{-d/\lambda}$ at distance $d$.",
+    ),
+];

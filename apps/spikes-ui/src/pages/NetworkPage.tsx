@@ -16,8 +16,7 @@ import { LANGUAGE_ID } from "../language/register";
 import { monaco } from "../monaco";
 import { applied, networkLoaded, parseFailed, setDescription, useSession } from "../store";
 import { useThemeMode } from "../theme";
-// The language reference, bundled from docs/ at the repository root.
-import languageHelp from "../../../../docs/network-language.md?raw";
+import { languageHelpPages } from "../languageHelp";
 
 /** The network description editor: edit, then apply to the engine, which reports parse errors in place. A badge
  *  says whether the network in the editor is applied (the engine has it as written), modified (edited since), or not
@@ -177,7 +176,7 @@ export function NetworkPage({ onRun }: { onRun?: () => void }) {
         />
       </div>
       <NetworkViewPanel />
-      {helpOpen && <HelpDrawer title="The network language" source={languageHelp} onClose={() => setHelpOpen(false)} />}
+      {helpOpen && <HelpDrawer title="The network language" pages={languageHelpPages} onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }
