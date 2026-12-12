@@ -210,7 +210,7 @@ that of the first rule that matches it, though it counts in both groups' rates.
 
 ## Charts: `[[chart]]`
 
-Each `[[chart]]` table is a chart; they are shown in the order written. `type` is required:
+Each `[[chart]]` table is a chart. `type` is required:
 
 | `type` | The chart |
 | --- | --- |
@@ -219,7 +219,14 @@ Each `[[chart]]` table is a chart; they are shown in the order written. `type` i
 | `membrane` | Membrane potentials of chosen neurons over time |
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
-| `modulators` | The neuromodulator concentrations |
+| `modulators` | The neuromodulator concentrations, and the buttons that release them |
+
+Charts appear in the order written, with two exceptions:
+
+- `modulators` are controls as much as a chart, so they're shown with the run controls, above the charts, wherever
+  the layout lists them.
+- The time charts' toolbar (rows, window, chart settings, and the layout note with its **?** button) sits just
+  before the first `raster`, `rate` or `membrane` chart.
 
 Every chart takes these keys too, all optional:
 
@@ -268,6 +275,12 @@ Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left o
 | `"population"` | One per population, named after it (a single neuron outside any population is its own group) |
 | `"regex"` | One per entry of `groups`, in the order listed, named by its `name`. Each entry has a `name` and one of `prefix`, `regex` or `names`. A group that matches no neuron still gets a line |
 | `"capture"` | One per distinct value of `capture`'s first parenthesised group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
+
+A rate chart of the whole network (`group_by = "all"`, no `neurons`, `aggregate = "mean"`, `bin_ms = 0`, as in
+the [default layout](#the-default-layout)) draws the rate the engine sends with every frame, so it works at every
+level of detail. Every other rate chart counts each spike against its neuron's groups, so it needs frames that say
+which neuron fired: for a network large enough that the engine sends only spike counts per spatial cell (its
+coarsest level of detail), those charts get no points.
 
 With `"regex"`, groups may **overlap**: a neuron is in every group it matches, and each of its spikes counts in each
 of those groups' rates. Assemblies that share cells are drawn that way. In every other mode the groups are disjoint.
@@ -340,7 +353,8 @@ type = "weights"
 type = "modulators"
 ```
 
-It sets no time window, filter or stream settings, so the page keeps its own.
+It sets no time window, filter or stream settings, so the page keeps its own. On the page, the modulators come first,
+with the run controls (see [Charts](#charts-chart)).
 
 ## Errors
 
