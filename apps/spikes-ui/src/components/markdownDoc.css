@@ -33,3 +33,10 @@
 .doc-md .hljs-type, .doc-md .hljs-title.class_, .doc-md .hljs-params { color: var(--code-type); }
 .doc-md .hljs-comment { color: var(--code-comment); font-style: italic; }
 .doc-md .hljs-tag, .doc-md .hljs-name, .doc-md .hljs-attr { color: var(--code-tag); }
+
+/* LaTeX math (KaTeX): a displayed equation that is wider than the page scrolls on its own, rather than the page. */
+.doc-md .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25em 0;
+}

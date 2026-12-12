@@ -1,9 +1,12 @@
 import { type ComponentProps, createContext, isValidElement, type ReactNode, useContext, useEffect, useId, useState } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
+import "katex/dist/katex.min.css";
 import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { type DocLink, resolveDocFile, resolveDocLink } from "../notes";
 import { useThemeMode } from "../theme";
 import "./markdownDoc.css";
@@ -20,7 +23,8 @@ interface DocContext {
 const Ctx = createContext<DocContext | null>(null);
 
 /**
- * A page of a project's notes: Markdown (GitHub's flavour, with HTML, highlighted code and Mermaid diagrams), rendered
+ * A page of a project's notes: Markdown (GitHub's flavour, with HTML, highlighted code, Mermaid diagrams and LaTeX math:
+ * `$…$` inline, `$$…$$` displayed, drawn by KaTeX), rendered
  * with react-markdown as the stream-charts examples do. Links to other pages and to headings go to `onLink`; images
  * that are files of the project are read through `loadImage`.
  */
@@ -144,6 +148,6 @@ function Mermaid({ code }: { code: string }) {
 }
 
 const COMPONENTS: Components = { a: DocLinkView, img: DocImage, pre: DocPre };
-const REMARK = [remarkGfm];
-// (rehype-highlight leaves a mermaid block as it is, for DocPre to draw)
-const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeHighlight, { plainText: ["mermaid"], detect: false }]];
+const REMARK = [remarkGfm, remarkMath];
+// (rehype-highlight leaves a mermaid block as it is, for DocPre to draw; KaTeX shows a formula it can't read in red, as written)
+const REHYPE: Options["rehypePlugins"] = [rehypeRaw, rehypeSlug, [rehypeKatex, { throwOnError: false }], [rehypeHighlight, { plainText: ["mermaid"], detect: false }]];
