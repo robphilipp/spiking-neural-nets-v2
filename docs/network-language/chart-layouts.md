@@ -1,0 +1,383 @@
+# Chart layouts
+
+*Part of [the network language](README.md).*
+
+A **chart layout**, or **view**, sets up the Run page's charts for a network and an input file: which charts are
+shown and in what order, which neurons each one shows, how spikes are grouped into rates, the colours and widths of
+the series, legends, the time window and how the charts take in data. It is a TOML file in the project folder whose
+name ends in `.view.toml`, for example `views/assemblies.view.toml`. You can write one by hand, or save the Run page's
+charts as one.
+
+Without a view, the Run page shows its [default layout](#the-default-layout).
+
+## Choosing a view: `[[views]]` in project.toml
+
+`project.toml` says which view goes with which network and input file, in a list of `[[views]]` tables:
+
+```toml
+name = "engram-ei"
+network = "network.boo"
+inputs = ["encode-and-recall.inputs.toml", "three-assemblies.inputs.toml"]
+selected_inputs = "three-assemblies.inputs.toml"
+
+# The three-assemblies run, whatever the network.
+[[views]]
+inputs = "three-assemblies.inputs.toml"
+file = "views/assemblies.view.toml"
+
+# Every network in variants/, with any input file.
+[[views]]
+network = "variants/*.boo"
+file = "views/variant.view.toml"
+
+# Everything else on the main network.
+[[views]]
+network = "network.boo"
+inputs = "*"
+file = "views/default.view.toml"
+```
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `network` | `"*"` | A pattern for the network file, relative to the project folder |
+| `inputs` | `"*"` | A pattern for the selected input file, relative to the project folder |
+| `file` | *required* | The view file, relative to the project folder; it must be inside it (no `..`, no leading `/`, no `\`) |
+
+In a pattern, `*` matches any run of characters (none, or `/` too); every other character matches only itself, and
+the pattern must match the whole name. So `three-*.inputs.toml` matches `three-assemblies.inputs.toml`, and `*`
+matches anything.
+
+The tables are tried **in order**, and the **first** whose `network` and `inputs` both match gives the view. With no
+input file selected, `inputs` is matched against the empty name, which only `*` matches. If no table matches, or
+there are none, the Run page uses its default layout.
+
+In the example: three-assemblies uses `assemblies.view.toml` on every network, a network in `variants/` with another
+input file uses `variant.view.toml`, `network.boo` with any other input file uses `default.view.toml`, and any other
+network gets the default layout.
+
+Errors in `[[views]]` stop the project from loading:
+
+| Error | Cause |
+| --- | --- |
+| `project.toml: views must be a list of [[views]] tables` | `views` is not an array of tables |
+| `project.toml: views[2].network must be a file name or pattern` | a key is empty or not text (`views[2]` is the second table); also for a missing `file` |
+| `project.toml: views[2].file must be inside the project folder` | `file` contains `..` or `\`, or starts with `/` |
+
+## A complete example
+
+The engram-ei project (in `test-data/projects/engram-ei/`, as `views/assemblies.view.toml`) encodes three assemblies
+one after another, then cues each one: A is `exc-0` to `exc-79`, B is `exc-80` to `exc-159`, and C is `exc-140` to
+`exc-219`, so B and C share 20 cells. This view shows the assemblies' cells and some inhibitory cells in a raster,
+each assembly's rate in its own colour, the input's on-times shaded behind both, and the 3D view coloured like the
+rates:
+
+```toml
+name = "Three assemblies"     # shown on the Run page
+window_s = 5                  # a 5 s time window
+legend = true                 # every chart has a legend unless it says otherwise
+filter = { prefix = "exc-" }  # the Run page's "Show neurons" filter to start with
+
+[stream]                      # how the charts take in data
+keep_s = 100                  # the whole 95 s run
+
+# Series styles: the first rule matching a series' name applies. They match neuron names (raster, 3D view) and
+# the rate chart's group names (A, B, C, inh) alike. The shared cells exc-140..159 take B's colour (B comes first).
+[[style]]
+regex = "^(A|exc-([0-9]|[1-7][0-9]))$"
+color = "#257de0"
+[[style]]
+regex = "^(B|exc-(8[0-9]|9[0-9]|1[0-5][0-9]))$"
+color = "#f47230"
+[[style]]
+regex = "^(C|exc-(1[4-9][0-9]|2[01][0-9]))$"
+color = "#00a888"
+[[style]]
+regex = "^inh"                # the "inh" group, and the inh- cells
+color = "#9a8fb5"
+dark_color = "#b8aed6"        # brighter in the dark theme
+[[style]]
+prefix = "exc-"               # every other exc cell
+color = "#8c8c8c"
+
+# The charts, top to bottom.
+[[chart]]
+type = "raster"
+title = "Assemblies A, B, C and some inhibitory cells"
+height = 320
+neurons = { regex = "^(exc-([0-9]|[1-9][0-9]|1[0-9][0-9]|2[01][0-9])|inh-([0-9]|[1-3][0-9]))$" }
+max_rows = 300
+bands = true                  # shade the inputs' on-times: the encoding blocks and the recall cues
+
+[[chart]]
+type = "rate"
+title = "Rate per assembly (Hz per neuron)"
+group_by = "regex"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
+  { name = "inh", prefix = "inh-" },
+]
+aggregate = "mean"
+bin_ms = 100
+y = { min = 0, max = 30, auto = true }
+bands = true
+
+[[chart]]
+type = "membrane"
+neurons = { names = ["exc-0", "exc-80", "inh-0"] }
+legend = false
+
+[[chart]]
+type = "weights"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+```
+
+The cells `exc-140` to `exc-159` are in both B and C, and their spikes count in both groups' rates (see
+[Groups](#groups-group_by)).
+
+## Top-level keys
+
+Every key is optional.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `name` | `"Untitled"` | The layout's name |
+| `window_s` | the page's own | The time window of the raster and the time charts, in s; above 0 |
+| `legend` | `false` | Whether charts show a legend; a chart's own `legend` overrides it |
+| `filter` | the page's own | The Run page's "Show neurons" filter to start with: `{ prefix = "…" }` or `{ regex = "…" }` (not `names`) |
+| `[stream]` | | How the charts take in data (below) |
+| `[[style]]` | none | Series styles (below) |
+| `[[chart]]` | the default layout's | The charts, in order (below). With none, the view has the [default layout](#the-default-layout)'s charts |
+
+No other key is allowed, here or in any table below: an unknown key is an error. (Only `filter` doesn't check its keys:
+it reads `prefix` or `regex`, `regex` first, and ignores the rest.)
+
+## `[stream]`
+
+How the live charts take in and keep data. These are the Run page's chart settings, and a view sets them when it
+applies. Each key is optional; one left out keeps the page's setting.
+
+| Key | Allowed | What it is |
+| --- | --- | --- |
+| `buffer_ms` | $\ge 0$ | How long a chart gathers incoming data before drawing it, in wall-clock ms |
+| `update_ms` | $\ge 16$ | How often the engine sends the charts' data, in wall-clock ms |
+| `keep_s` | $> 0$ | How much simulated time the charts keep, in s |
+| `cadence` | `true`, `false` | Move the time axes on every display frame, so charts scroll smoothly between updates (only at speed ×1) |
+
+## Neuron selectors
+
+Charts, groups and style rules pick neurons (or series) **by name**, with exactly one of:
+
+| Key | Picks |
+| --- | --- |
+| `prefix = "exc-"` | names starting with the text; `""` picks every name |
+| `regex = "^exc-[0-9]$"` | names matching the regular expression, anywhere in the name unless `^` and `$` anchor it; `""` picks every name |
+| `names = ["exc-0", "inh-3"]` | exactly these names |
+
+A regular expression is JavaScript's, with the `u` (Unicode) flag; one that doesn't compile is an error. Write it
+in a TOML basic string with backslashes doubled (`"\\d"`), or in a literal string (`'\d'`).
+
+Where a selector is a value of its own (a chart's `neurons`), it is an inline table: `neurons = { prefix = "exc-" }`.
+In a group or a style rule, its key sits beside the other keys.
+
+## Series styles: `[[style]]`
+
+Each `[[style]]` table is a rule: a [selector](#neuron-selectors), required, and how to draw what it picks. A rule is
+tested against each series' name: a rate chart's group name (`A`, `inh`, `rate`…), or a neuron's name where a chart
+shows neurons. Rules are tried in order, and the **first** that matches gives the series its style; a series no rule
+matches is drawn in the page's usual colour.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `prefix`, `regex` or `names` | *required* | Which series (one of them) |
+| `color` | the page's colour | `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, or a colour name such as `"red"` |
+| `dark_color` | `color` | The colour in the dark theme |
+| `width` | 1 | Line width, px; above 0 |
+
+A rule has one selector. To give a group's rate line and its cells the same colour, match both names with one
+regular expression: `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"` matches the group `A` and the cells `exc-0` to
+`exc-79`.
+
+Since the first matching rule wins, a cell in two overlapping groups takes one colour in the raster and the 3D view,
+that of the first rule that matches it, though it counts in both groups' rates.
+
+## Charts: `[[chart]]`
+
+Each `[[chart]]` table is a chart; they are shown in the order written. `type` is required:
+
+| `type` | The chart |
+| --- | --- |
+| `raster` | A spike raster: a row per neuron, a dot per spike |
+| `rate` | Firing rates over time, one line per group |
+| `membrane` | Membrane potentials of chosen neurons over time |
+| `weights` | The weight histogram and synapse traces |
+| `network3d` | The network in 3D |
+| `modulators` | The neuromodulator concentrations |
+
+Every chart takes these keys too, all optional:
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `title` | the chart's usual title | The chart's title |
+| `height` | the chart's usual height | Height in px; at least 40 |
+| `legend` | the view's `legend` | Whether this chart shows a legend |
+| `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
+
+`weights` and `modulators` take only these.
+
+### `raster`
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `neurons` | the "Show neurons" filter | Which neurons get a row: a [selector](#neuron-selectors). Without it, the rows follow the Run page's filter |
+| `order` | `"index"` | The rows' order: `"index"` (network order), `"name"` (by name, numbers in names compared as numbers, so `n-9` before `n-10`), or `"population"` (by population name, then network order) |
+| `max_rows` | 300 | The most rows shown, a whole number from 1 to 10000; the first ones in `order` are kept |
+
+With `names`, the rows are in the list's order before `order` applies; names not in the network are left out.
+
+### `rate`
+
+A rate chart sorts neurons into groups and draws one line per group: the group's rate in bins of simulated time.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `group_by` | `"all"` | How neurons are grouped: `"all"`, `"none"`, `"regex"`, `"capture"` or `"population"` (below) |
+| `groups` | | With `group_by = "regex"`, required: the groups, `[{ name = "A", regex = "…" }, …]` |
+| `capture` | | With `group_by = "capture"`, required: a regular expression |
+| `neurons` | every neuron | A [selector](#neuron-selectors): only these neurons count, in any grouping. With `group_by = "none"`, required: one line each |
+| `aggregate` | `"mean"` | What each point is: `"mean"`, `"sum"` or `"count"` (below) |
+| `bin_ms` | 0 | The bin length, in simulated ms; 0 gives a point per frame of data from the engine |
+| `y` | `{ min = -1, max = 10, auto = true }` | The y axis: its range from `min` to `max` (`max` above `min`), and with `auto`, scaled to the data |
+
+Each key of `y` is optional and takes the default above when left out.
+
+#### Groups: `group_by`
+
+| `group_by` | The lines |
+| --- | --- |
+| `"all"` | One, for every neuron counted. It is named `rate`, or `selected` when `neurons` is given |
+| `"none"` | One per neuron that `neurons` picks, named after it, in network order (in the list's order for `names`) |
+| `"population"` | One per population, named after it (a single neuron outside any population is its own group) |
+| `"regex"` | One per entry of `groups`, in the order listed, named by its `name`. Each entry has a `name` and one of `prefix`, `regex` or `names`. A group that matches no neuron still gets a line |
+| `"capture"` | One per distinct value of `capture`'s first parenthesised group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
+
+With `"regex"`, groups may **overlap**: a neuron is in every group it matches, and each of its spikes counts in each
+of those groups' rates. Assemblies that share cells are drawn that way. In every other mode the groups are disjoint.
+
+For example, `group_by = "capture"` with `capture = "^(exc|inh)-"` makes a line `exc` and a line `inh`.
+
+#### Aggregates: `aggregate`
+
+Spikes are gathered into bins. A bin starts where the last one ended and closes at the end of the first frame of data
+that makes it at least `bin_ms` long (every frame, with `bin_ms = 0`); its point is drawn at the bin's end. When
+simulated time goes back (a new run), the bin being gathered is dropped and a new one starts.
+
+For a bin of length $T$ (ms) and a group $g$, let
+
+- $N_g$: the number of neurons in $g$ (for overlapping groups, each group's own members)
+- $c_g$: the number of spikes in the bin from neurons in $g$ (a spike from a neuron in several groups counts in each)
+- $a_g$: the number of different neurons in $g$ that spiked in the bin
+
+The point is
+
+$$
+r_g = \begin{cases}
+\dfrac{1000\, c_g}{N_g\, T} & \texttt{"mean"}\text{: the mean rate per neuron, Hz (0 for an empty group)} \\[2ex]
+\dfrac{1000\, c_g}{T} & \texttt{"sum"}\text{: the group's total, spikes/s} \\[2ex]
+a_g & \texttt{"count"}\text{: the cells active in the bin}
+\end{cases}
+$$
+
+The factor 1000 turns per-ms into per-s. `"count"` isn't divided by $T$, so it grows with `bin_ms`.
+
+### `membrane`
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `neurons` | *required* | Whose membrane potentials to draw: a [selector](#neuron-selectors) |
+
+### `network3d`
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `color_by` | `"none"` | How the neurons are coloured: `"none"` (the usual colours), `"style"` (by the [style rules](#series-styles-style), matched against neurons' names), or `"population"` |
+| `shown` | `true` | Whether the 3D view starts shown |
+
+## The default layout
+
+The Run page's layout without a view, and the charts of a view with no `[[chart]]`, is the same as this view:
+
+```toml
+name = "Default"
+legend = false
+
+[[chart]]
+type = "network3d"
+
+[[chart]]
+type = "raster"               # its rows from the "Show neurons" filter, at most 300
+
+[[chart]]
+type = "rate"
+title = "Population rate (Hz per neuron)"
+group_by = "all"              # one line, "rate": the whole network's mean rate per neuron
+aggregate = "mean"
+bin_ms = 0
+y = { min = -1, max = 10, auto = true }
+
+[[chart]]
+type = "weights"
+
+[[chart]]
+type = "modulators"
+```
+
+It sets no time window, filter or stream settings, so the page keeps its own.
+
+## Errors
+
+A view file with an error isn't used. The message starts with the file's name and names the setting, by its place in
+the file: `chart[2]` is the second `[[chart]]` table, `style[1]` the first `[[style]]`, and
+`chart[2].groups[3]` the third entry of that chart's `groups`. A TOML syntax error gives the TOML reader's message,
+with the line and column. The other messages, with `…` standing for the setting:
+
+| Message | Cause |
+| --- | --- |
+| `… isn't a setting here (expected one of …)` | an unknown key, or a key the chart's type doesn't take |
+| `… must be a table` | e.g. `stream = 5`, or a chart's `neurons = "exc-"` |
+| `… must be a list of [[…]] tables` | `style` or `chart` (or a chart's `groups`) isn't a list |
+| `… must be text` | e.g. `name = 3`, a group without a `name`, or `group_by = "capture"` without `capture` |
+| `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
+| `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
+| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, membrane, weights, network3d, modulators (got pie)` |
+| `chart[1].type is missing (one of …)` | a chart without `type` |
+| `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
+| `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |
+| `… needs prefix or regex` | `filter` without either |
+| `… has prefix and regex: give one` | more than one selector key |
+| `….names must be a list of neuron names` | `names` isn't a list of text |
+| `….regex: not a regular expression: …` | a regular expression that doesn't compile (`….capture: …` for `capture`) |
+| `chart[1]: group_by = "regex" needs groups` | `group_by = "regex"` without `groups` |
+| `chart[1]: group_by = "none" needs neurons (one line each)` | `group_by = "none"` without `neurons` |
+| `chart[1].y: max must be above min` | `y.max` at or below `y.min` |
+| `chart[1]: a membrane chart needs neurons` | a membrane chart without `neurons` |
+
+## On the Run page
+
+When a view applies (on opening the project, selecting another input file, or building the network), the Run page
+lays out its charts from it, sets its time window and "Show neurons" filter, and sets the chart settings from
+`[stream]`. A setting the view leaves out keeps the page's value.
+
+After that, changes made on the page are yours: they stay as you leave and come back to the page, and the view file
+is unchanged. The page names the layout it follows, marked "modified" once you change something, and offers
+**Save layout**, which writes the page's charts and settings back into the view file, and **Revert**, which goes back
+to the file. Saving when no view matches asks for a name, creates `views/<name>.view.toml`, and adds a `[[views]]`
+table for the current network and input file. Without a project folder (in the web app), the layout is downloaded
+instead.
+
+A saved file holds the same layout but not your formatting or comments: settings at their defaults are left out, and
+a rate chart always writes `group_by`, `aggregate` and `y`.

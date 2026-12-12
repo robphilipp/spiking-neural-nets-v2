@@ -4,7 +4,7 @@
 const files = import.meta.glob("../../../docs/network-language/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 /** The pages in reading order; any page not named here comes after them. */
-const ORDER = ["README.md", "neurons.md", "synapses.md", "neuromodulation.md", "reference-network.md", "reference-neuron-settings.md", "reference-synapses.md"];
+const ORDER = ["README.md", "neurons.md", "synapses.md", "neuromodulation.md", "chart-layouts.md", "reference-network.md", "reference-neuron-settings.md", "reference-synapses.md"];
 
 const rank = (path: string) => {
   const i = ORDER.indexOf(path);

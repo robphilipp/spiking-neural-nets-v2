@@ -35,6 +35,7 @@ test("the Network page's Language help button opens the language's help pages in
     /Neurons/,
     /Synapses and learning/,
     /Neuromodulation/,
+    /Chart layouts/,
     /Reference: the network and placement/,
     /Reference: neuron settings/,
     /Reference: synapses, connections and learning/,
