@@ -237,7 +237,15 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | Whether this chart shows a legend |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
-`weights` and `modulators` take only these.
+`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate` and `membrane`.
+
+**Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
+labelled with its name; with trials, each trial is a band instead. A `signal` source
+is on where its formula is non-zero, so a formula that switches on and off gives a band for each stretch, such as
+engram-ei's 1 s encoding blocks and 20 ms recall cues. A formula that doesn't compile shades the source's whole span.
+The bands are worked out once for each input file, set of trials and run length. A source with no end is cut off at
+the run's `duration_s`, or after an hour if the run has none. Only the part of a band inside the time window is
+drawn, so a band that starts exactly where the window ends isn't drawn at all.
 
 ### `raster`
 
@@ -316,6 +324,9 @@ The factor 1000 turns per-ms into per-s. `"count"` isn't divided by $T$, so it g
 | Key | Default | What it is |
 | --- | --- | --- |
 | `neurons` | *required* | Whose membrane potentials to draw: a [selector](#neuron-selectors) |
+
+A membrane chart draws a line per neuron, named after it, in the selector's order: network order for `prefix` and
+`regex`, and the list's order for `names`. Its line colours come from the [style rules](#series-styles-style).
 
 ### `network3d`
 
