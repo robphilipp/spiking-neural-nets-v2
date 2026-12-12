@@ -13,7 +13,8 @@ memory is kept in the synapses, not in ongoing activity. Persistent (attractor) 
 The ideas behind the design (why each part is needed, the two kinds of recall, and the synchrony measure) are in
 [background.md](background.md).
 
-Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
+Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
+[The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
 [Step 2: learning one assembly](#step-2-learning-one-assembly) · [Step 3: rate control](#step-3-rate-control) ·
 [Step 4: recall](#step-4-recall) · [Step 5: several assemblies](#step-5-several-assemblies) ·
 [The current network](#the-current-network) · [Step 6: allocation and linking](#step-6-allocation-and-linking) ·
@@ -64,6 +65,120 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
   without giving others up. With learning always on, the links between assemblies stay at 0.06 mV for 10 minutes
   (seeds 1–3), the assemblies idle at 4–6 Hz, and recall stays separate. It weakens recall with the gate, so it is
   a variant (`variants/step7-normalize.boo`).
+
+## The network at a glance
+
+![The network: 1,000 excitatory and 250 inhibitory neurons where they are, the four kinds of connection, the inputs and the learning gate](img/network-overview.png)
+
+`network.boo`, as drawn above (the positions are the real ones, seen from above):
+
+| | What | Learns? |
+| --- | --- | --- |
+| **E cells** | 1,000, random in a 500 µm cube; threshold 10 mV, membrane time constant 20 ms, refractory 2 ms, resting at −10 mV (so inhibition can pull them below 0) | |
+| **I cells** | 250, in the same cube; time constant 10 ms, refractory 1 ms | |
+| **E→E** | each pair connected with probability 0.1, 0.2 mV at first | **yes**, `stdp_hard`, 0–1.8 mV, only while the gate is quiet |
+| **E→I** | p = 0.1, 0.5 mV | no |
+| **I→E** | p = 0.1, −6 mV at first | **yes**, `istdp` toward 5 Hz, 0–30 mV, always |
+| **I→I** | p = 0.1, −6 mV | no |
+| **Background** | every E and I cell gets its own Poisson input, 200 Hz × 2.5 mV | |
+| **Gate** | one neuron; each spike releases `consolidate`, which switches E→E learning off on the E cells | |
+
+An **assembly** is a group of E cells whose synapses onto each other have been strengthened. The protocols use
+fixed groups so they can be measured: A is exc-0 … exc-79, B exc-80 … exc-159, C exc-140 … exc-219 (B and C share
+20 cells). The cells of a group are scattered through the cube: nothing about position makes them an assembly,
+only their learned synapses. With p = 0.1, each A cell gets about 8 synapses from the other 79 A cells, against
+about 100 from E cells in total.
+
+## The phases of a run
+
+Every protocol is built from the same four phases. The input file sets them by what it drives and when the gate fires.
+
+| Phase | Inputs | Gate | What happens in the network |
+| --- | --- | --- | --- |
+| **Background** | Poisson background only | firing: learning off | Asynchronous irregular firing: E about 4.5 Hz, I about 5 Hz, low synchrony. `istdp` slowly holds each E cell near 5 Hz. |
+| **Encoding** | an assembly's cells get 400 Hz × 2.5 mV more, 1 s on, 1 s off, for 20 s | quiet while the stimulus is on, firing in the gaps | The driven cells fire together at 40–65 Hz. Their synapses onto each other grow (above the rule's 12 Hz threshold) by about 0.14 mV per presentation, to about 1.6 mV after ten; their synapses onto the rest, which fires slowly, shrink. `istdp` raises the inhibition onto the driven cells. |
+| **Idle** | background only | firing | The new assembly idles a little above the rest (7–9 Hz against 4.5 Hz), held down by its learned inhibition. Nothing learns but `istdp`. |
+| **Recall** | a 20 ms kick (500 Hz × 4 mV) to part of an assembly, every 500 ms | firing | Each kick fires the kicked cells about twice. If the assembly was learned, their strong synapses fire the rest of it within 25 ms; the burst recruits the I cells and ends. In the control, only the kicked cells fire. |
+
+How each input file strings them together:
+
+| Input file | Phases |
+| --- | --- |
+| `baseline` | Background, 30 s (learning off throughout). |
+| `encode-and-recall` | Encoding A, 0–20 s → idle, 20–25 s → recall, 25–50 s: cues to 10, 20, 40, 60 and 80% of A (exc-0 up to exc-7, -15, -31, -47, -63), 5 s each. |
+| `control` | The same inputs, but the gate fires throughout, so nothing is learned: what a cue does on its own. |
+| `three-assemblies` | Encoding A 0–20 s, B 20–40 s, C 40–60 s → idle, 60–65 s → recall, 65–95 s: half of A, of B, of C, then a quarter of each, 5 s each. Tests whether the assemblies stay separate. |
+| `link-short`, `link-long` | Encoding A (a random pool of 200 cells, driven less hard: 250 Hz) 0–20 s → encoding B (another pool, sharing 38 cells) after a 2 s or a 60 s gap → recall: cells only in A's pool, then only in B's. With `variants/step6-excitability.boo`. |
+| `continual-310`, `continual-610`, `continual-rehearse` | The three assemblies, then background for 3½ or 8½ minutes (with `continual-rehearse`, 5 cue kicks to each assembly every 30 s), then the recall of `three-assemblies`, with the gate never firing: learning stays on in every phase. With `variants/step7-normalize.boo` (or `network.boo`, to see the merging). |
+
+`encode-and-recall` with seed 1, in full:
+
+![encode-and-recall: the stimulus, gate and cue timing, the raster of assembly A, other E cells and I cells, the rates, and the learned weight within A](img/phases.png)
+
+- **Encoding (0–20 s):** the purple blocks are the stimulus. In the raster, A's rows are dark during each block (the
+  cells fire at 40–65 Hz) and back to background between them. The learned weight (bottom) climbs only during the
+  blocks, because the gate (gold) is firing in the gaps.
+- **Idle (20–25 s):** the gate fires from 20 s on, so the weight stays where it is, at 1.62 mV. A fires a little
+  more than the rest (7 Hz against 4.4 Hz).
+- **Recall (25–50 s):** each cue kick is a thin vertical stripe through A's rows, every 500 ms. As the cue grows
+  from 10% to 80%, the stripes cover more of A's rows and the population rate's spikes grow. Nothing changes in the
+  other E cells' rows or the I cells', and the weight stays flat: recall doesn't change the memory.
+
+## Seeing recall in the app
+
+### In the raster
+
+![One cue kick in the raster: the learned network with an 80% and a 40% cue, and the control; below, the rates averaged over the block's ten kicks](img/recall-raster.png)
+
+What working recall looks like (above: one kick each, seed 1, at 45.5 s and 35.5 s):
+
+- **The kicked cells (orange) fire** in the 20 ms of the kick, about twice each. That happens with or without
+  learning: compare the control on the right.
+- **The rest of the assembly (green) fires with them**, within 25 ms of the kick. That is the recall, and it is
+  missing in the control. In the learned network an 80% cue fires 0.62 extra spikes in each uncued A cell (the
+  rate of the uncued cells peaks at about 45 Hz, against 5 Hz in the control); a 40% cue 0.35, a 10% cue almost
+  nothing (`code/recall_stats.py`; the
+  [step 4 table](#step-4-recall) has the earlier network's stronger response).
+- **Nothing else responds:** the other E cells (grey) and the I cells (red) look the same as before the kick.
+- **Then it stops.** After about 25 ms the assembly is back to background. That is burst-and-terminate recall. If
+  A's rows kept firing densely after the kick, the assembly would have latched on (persistent recall, as with a
+  3 mV cap in step 4); if the stripe spread into the other E rows, the network would be on its way to a
+  network-wide burst.
+
+To see it in the app:
+
+1. Open the `engram-ei` project, choose `encode-and-recall.inputs.toml`, and run it at ×1 (50 s).
+2. On the Run page, set **Show neurons** to `exc-`: the raster's rows are then exc-0 … exc-299 (it shows 300 at
+   most), so **assembly A is the top 80 rows**. (The rows below are cells outside every assembly.) To show only A,
+   switch the field to regex and use `^exc-([0-9]|[1-7][0-9])$`.
+3. With the **Time window** at 20 s, encoding shows as dark blocks in the top 80 rows, 1 s on and 1 s off. From
+   25 s, each cue is a vertical stripe every 500 ms: at 10% it covers only the top 8 rows (the cued cells); by 40–80% it runs down
+   through all 80 rows, past the cued ones, and stops at row 80.
+4. To look at single kicks, set the time window to 1 s, or **Freeze charts** and zoom (shift + scroll) into one
+   stripe: it is about 25 ms wide, and in the rows below the cued ones the ticks fall inside it.
+5. For comparison, run `control.inputs.toml` the same way: the stripes stop exactly at the last cued row.
+
+### In the 3D view
+
+![The same kick as the 3D view would show it: the cells that fire in 25 ms before the kick, from an 80% kick in the learned network, and in the control](img/recall-3d.png)
+
+The 3D view (the **3D view** toggle in the Run page's Network panel) draws each neuron where it is: E cells blue, I
+cells pink. Each spike flashes its neuron orange, fading over 200 ms of *wall-clock* time. It is the better view
+for encoding than for recall:
+
+- **Encoding is easy to see.** While the stimulus is on, A's 80 cells fire at 40–65 Hz, against 4.5 Hz for the
+  rest, so 80 scattered cells stay lit for a second and then go dark, every 2 s. That also shows what an assembly
+  is here: scattered cells, not a cluster.
+- **Recall barely shows.** Each kick lights the kicked cells and, with learning, most of the rest of A, about 70
+  cells for an 80% cue (above, middle). But 25 ms of background firing lights over 100 other cells anyway (left),
+  and the control's kick lights almost as many cells (right), because the kicked cells are most of the assembly. The
+  recalled cells, the 16 or so uncued ones, can't be picked out by eye among them.
+- **Slow the run down.** At ×1 a flash lasts 200 ms of simulated time, in which more than half of the E cells fire,
+  so the whole cube flickers. At ×1/16 a flash covers 12.5 ms of simulated time: the background is a sparse twinkle, and
+  each kick is a brief burst of about 100–150 orange cells every 8 s of wall time.
+
+So use the 3D view to watch encoding and the kicks, and the raster to check recall: what tells recall apart from the
+kick alone is *which* cells fire, and the raster's rows show that, while the 3D view's scattered positions don't.
 
 ## Plan
 
@@ -631,6 +746,7 @@ neither decay nor rehearsal is.
 | `code/make_inputs.py` | Writes the three input files; edit it rather than the files |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py` | The analyses |
+| `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` |
 
 ## How it was measured
 
@@ -651,6 +767,10 @@ The first second is left out.
 `code/assembly_stats.py` reconstructs every E→E weight at chosen times from `synapses.arrow` (the starting weights)
 and `weights.arrows` (every change), and averages them by class: within each assembly, into it, out of it, and among
 the other cells. It also reports each group's firing rate and the exc χ in chosen windows.
+
+The figures in [The network at a glance](#the-network-at-a-glance) and the next two sections are drawn by
+`code/diagrams.py` from seed 1 recordings: `KEEP_WEIGHTS=1 code/run.sh encode-and-recall.inputs.toml REC 1`,
+`code/run.sh control.inputs.toml CTL 1`, then `python3 code/diagrams.py REC CTL`.
 
 `code/recall_stats.py` lines up the spikes around every cue kick. For the cued cells, the uncued cells of the
 assembly and the other exc cells, it counts spikes per cell in 0–25, 25–50 and 50–150 ms after the kick and subtracts
