@@ -10,7 +10,8 @@
 # assemblies (crosstalk_stats.py). link-short and link-long run 57 s and 115 s and print the allocation and linking
 # statistics (link_stats.py). continual-310, continual-rehearse and continual-610 (learning always on) run 310 s or
 # 610 s and print the weights by class over time and the cross-talk at the end; DECAY=TAU_S makes the weight
-# snapshots account for E->E decay (NET=variants/step7-decay.boo, DECAY=300). Needs the release build (`cargo build --release`) and Python with pyarrow, numpy and scipy
+# snapshots account for E->E decay (NET=variants/step7-decay.boo, DECAY=300). NET=variants/step7-normalize.boo runs
+# them with synaptic normalization. Needs the release build (`cargo build --release`) and Python with pyarrow, numpy and scipy
 # (set PYTHON to use another interpreter). Weight recordings are large (about 1 GB for 50 s); KEEP_WEIGHTS=1 keeps them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; project="$(dirname "$here")"; repo="$(cd "$project/../../.." && pwd)"

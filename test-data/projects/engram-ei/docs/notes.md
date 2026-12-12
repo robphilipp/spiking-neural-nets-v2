@@ -58,8 +58,12 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
   keeps each assembly's weights at 1.7 mV for 10 minutes, but from about 3 minutes on, the background and the other
   assemblies wire into them: by 610 s the links between assemblies have grown from 0.25 to 0.60–0.70 mV and the idle
   rates from 7 to 15–24 Hz, and still rising. Weight decay stops that but erases the memories (300 s decay: recall
-  halves in 4 minutes), and rehearsal doesn't rescue them. The gate is still needed; the missing piece is probably
-  synaptic normalization.
+  halves in 4 minutes), and rehearsal doesn't rescue them.
+- **Synaptic normalization makes continual learning stable** (step 7). With `normalize=true` on E→E (added to the
+  engine for this), each cell holds the total of its incoming E→E weights fixed, so an assembly can't capture inputs
+  without giving others up. With learning always on, the links between assemblies stay at 0.06 mV for 10 minutes
+  (seeds 1–3), the assemblies idle at 4–6 Hz, and recall stays separate. It weakens recall with the gate, so it is
+  a variant (`variants/step7-normalize.boo`).
 
 ## Plan
 
@@ -71,7 +75,7 @@ Contents: [Summary](#summary) · [Plan](#plan) · [Step 1: the balanced baseline
 | 4 | Recall: cue 10–80% of the assembly; completion against cue size; depletion (`release`) to end each burst | **done** (no depletion) |
 | 5 | Several assemblies: interference, and the within- and between-assembly weights over time | **done**, with the new `istdp` rule and a 1.8 mV cap |
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
-| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | **done**: they merge slowly even with `istdp`; decay erases them |
+| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -518,16 +522,66 @@ the recording only holds learning changes, `assembly_stats.py --decay-s` decays 
 
 ### What it means
 
-With these rules there is no setting in which memories are both kept and kept apart while learning is on: what
-keeps an assembly (it reactivates above the rate threshold) is the same thing that makes it capture its inputs, and
-what stops the capture (decay) is indifferent to which weights matter. The gate is still needed.
+With these rules alone there is no setting in which memories are both kept and kept apart while learning is on:
+what keeps an assembly (it reactivates above the rate threshold) is the same thing that makes it capture its inputs,
+and what stops the capture (decay) is indifferent to which weights matter.
 
-The models that do this (Litwin-Kumar & Doiron 2014, Zenke et al. 2015) have a piece this network lacks: **synaptic
-normalization**, or a fast homeostatic term in the E→E rule, that holds each cell's total excitatory input fixed. An
-assembly cell's inputs from its own assembly, being strong, would then take up its budget, and a background synapse
-could only grow by taking from them, so capture would be self-limiting instead of runaway. That needs an engine
-change (a per-neuron constraint across a neuron's incoming synapses); it is the next thing to add if continual
-learning matters.
+### Synaptic normalization
+
+The models that learn continually (Litwin-Kumar & Doiron 2014, Zenke et al. 2015) have a piece this network
+lacked: **synaptic normalization**, which holds each cell's total excitatory input fixed. It is now in the engine as
+`normalize=true` on synapse settings: each time a cell fires, after STDP, it shifts all its normalized incoming
+weights by the same amount so that their total is back at the total of their initial weights (subtractive, as in
+Litwin-Kumar & Doiron; a weight that reaches a limit stops there and the rest is shared out). It only undoes
+changes, so it does nothing while learning is gated off, and a network without it runs exactly as before (the same
+2,066,343 spikes in `continual-310`). `variants/step7-normalize.boo` is `network.boo` with `normalize=true` on E→E.
+
+An assembly cell gets about 8 synapses from its own assembly and about 92 from elsewhere. When encoding raises the
+8 to about 1.4 mV, the other 92 give up the difference and fall to about 0.08 mV. From then on any input that grows
+has to take from the others, and the assembly's own synapses, being the strongest and the most often active, keep
+winning.
+
+Learning always on, seed 1, 610 s (`continual-610.inputs.toml`):
+
+| t (s) | Within A / B / C | Background → A / B / C | A↔B / A↔C / B↔C | Idle rates A / B / C, rest (Hz) |
+| --- | --- | --- | --- | --- |
+| 60 | 1.41 / 1.29 / 1.33 | 0.094 / 0.091 / 0.089 | 0.054 / 0.050 / 0.56 | 4.1 / 3.8 / 4.0, 4.7 |
+| 300 | 1.52 / 1.37 / 1.40 | 0.080 / 0.082 / 0.080 | 0.065 / 0.063 / 0.57 | 4.7 / 4.3 / 4.5, 5.4 (at 270 s) |
+| 610 | 1.57 / 1.46 / 1.47 | 0.075 / 0.075 / 0.074 | 0.060 / 0.061 / 0.59 | 5.5 / 5.7 / 5.8, 5.8 (at 570 s) |
+
+And the three seeds at 310 s (`continual-310.inputs.toml`), with and without normalization:
+
+| Seed | Normalization | Within the assemblies | Background → assemblies | A↔B / A↔C | Idle rates at 270 s (Hz) | Own recall (half cue) | Largest cross-talk |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | off | 1.66–1.73 | 0.28–0.42, rising | 0.32 / 0.36 | 6.8–10.3 | 0.31–0.39 | 0.19 |
+| 2 | off | 1.72–1.76 | 0.62–0.70, rising | 0.70 / 0.80 | 16.3–18.7 | 0.28–0.54 | 0.32 |
+| 3 | off | 1.73–1.77 | 0.45–0.68, rising | 0.59 / 0.60 | 10.9–16.3 | 0.38–0.56 | 0.31 |
+| 1 | **on** | 1.39–1.53 | 0.079–0.080 | 0.062 / 0.062 | 4.3–4.7 | 0.19–0.34 | 0.04 |
+| 2 | **on** | 1.40–1.55 | 0.077–0.085 | 0.067 / 0.070 | 4.4–5.2 | 0.24–0.40 | 0.06 |
+| 3 | **on** | 1.40–1.58 | 0.067–0.077 | 0.063 / 0.061 | 4.7–5.2 | 0.27–0.41 | 0.04 |
+
+(Cross-talk: extra spikes per cell in another assembly's uncued members after a half cue. B↔C, which share 20
+cells, is 0.57–0.61 mV with normalization and 0.97–1.21 without.)
+
+- **The merging is gone.** With normalization, the inputs into the assemblies and the links between them stay flat
+  or fall for 10 minutes, on all three seeds; without it they grow without levelling off, faster on seeds 2 and 3
+  than on seed 1.
+- **The memories are kept.** The weights within the assemblies even creep up (by about 0.1 mV per 5 minutes,
+  slowing), because their own synapses win the competition for each cell's budget. Recall after 10 minutes is as
+  good as after 5.
+- **The background doesn't unlearn.** Without normalization the weights between background cells fell from 0.20 to
+  0.10 mV; with it they stay at 0.20–0.21 (what depression takes, the next spike gives back).
+- **Something still drifts slowly.** All exc cells, in the assemblies and out of them, fire faster over the 10
+  minutes: from 4–5 Hz to about 5.7 Hz. It happens without normalization too (the background's rate rose from 4.3 to
+  5.4 Hz there), so it isn't the assemblies; `istdp` is set for 5 Hz, and the network is settling toward it.
+- **The price is weaker recall with the gate.** With normalization, the gated three-assembly test
+  (`three-assemblies.inputs.toml`) still keeps the assemblies apart (cross-talk ≤ 0.01), but encoding takes their
+  inputs away and the assemblies end at 1.22–1.31 mV instead of 1.57–1.63, so a half cue recalls 0.12–0.26 extra
+  spikes per cell instead of 0.28–0.32. That is why `network.boo` doesn't have it; for continual learning, use
+  `variants/step7-normalize.boo` with the `continual-*` protocols.
+
+So the network can learn continually: the gate isn't needed once each cell's excitatory input is normalized, and
+neither decay nor rehearsal is.
 
 ## Open issues
 
@@ -535,9 +589,11 @@ learning matters.
   one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
   denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
   inhibitory cells (E→I is fixed now). Excitability (step 6) strengthens recall but brings back merging.
-- **Continual learning needs normalization.** With the gate off, assemblies slowly capture their inputs and each
-  other (step 7); decay stops that only by erasing them. Synaptic normalization (each cell's total excitatory input
-  held fixed) is the likely fix, and isn't in the engine.
+- **Normalization costs recall strength.** With `normalize=true`, continual learning is stable (step 7), but
+  encoding takes the assembly cells' other inputs away, so the assemblies end weaker (1.2–1.6 mV instead of 1.6–1.7)
+  and recall is weaker too. A larger cap or more synapses per assembly might get it back.
+- **A slow rise in rate.** Over 10 minutes all exc cells drift from 4–5 Hz toward 5.7 Hz, with or without
+  normalization: the network settling toward `istdp`'s 5 Hz target, or something slower. Not followed up.
 - **Linking and separation pull against each other.** Excitability links memories encoded close in time, but also
   binds every assembly to the next one encoded. A network that does both needs something that tells "close in time"
   from "next": for example excitability that decays faster than the time between unrelated memories, or `istdp`
@@ -563,6 +619,7 @@ learning matters.
 | `variants/step1-baseline.boo` | The step 1 network: no learning, no gate |
 | `variants/step4-one-assembly.boo` | The step 2–4 network: cap 2.5 mV, no `istdp` |
 | `variants/step6-excitability.boo` | `network.boo` plus LTP-IE excitability (0.02 mV, 10 s), for the link protocols |
+| `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
