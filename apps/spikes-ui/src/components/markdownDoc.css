@@ -40,3 +40,9 @@
   overflow-y: hidden;
   padding: 0.25em 0;
 }
+
+/* A table's first column names things (keys, files): keep a code name there on one line rather than breaking it
+   mid-word. */
+.doc-md td:first-child code {
+  white-space: nowrap;
+}

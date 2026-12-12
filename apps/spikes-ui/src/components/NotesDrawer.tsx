@@ -6,22 +6,9 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { listDocPages, pickFolder, readDocBytes, readDocText } from "../files";
 import { type DocLink, docHeadings, orderPages, pageTitle } from "../notes";
 import { MarkdownDoc } from "./MarkdownDoc";
+import { useDrawerWidth } from "./useDrawerWidth";
 
-const MIN_WIDTH = 360;
-const EDGE = 32;
 const STORAGE_KEY = "spikes.notesWidth";
-
-/** The drawer's width: what the user last dragged it to, else 3/4 of the window; kept inside the window. */
-const clampWidth = (w: number) => Math.max(Math.min(MIN_WIDTH, window.innerWidth - EDGE), Math.min(w, window.innerWidth - EDGE));
-function initialWidth(): number {
-  try {
-    const saved = Number(localStorage.getItem(STORAGE_KEY));
-    if (Number.isFinite(saved) && saved > 0) return clampWidth(saved);
-  } catch {
-    // no storage: the default
-  }
-  return clampWidth(Math.round(window.innerWidth * 0.75));
-}
 
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", svg: "image/svg+xml", webp: "image/webp" };
 
@@ -36,7 +23,7 @@ interface Place {
  * contents is made from the Markdown pages in the entry's folder.
  */
 export function NotesDrawer({ folder, entry, title, onClose }: { folder: string; entry: string; title: string; onClose: () => void }) {
-  const [width, setWidth] = useState(initialWidth);
+  const [width, drag] = useDrawerWidth(STORAGE_KEY);
   const [history, setHistory] = useState<Place[]>([{ path: entry, anchor: null }]);
   const [at, setAt] = useState(0);
   const [text, setText] = useState<string | null>(null);
@@ -137,33 +124,6 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
       cache.clear();
     };
   }, [folder]);
-
-  // Dragging the right edge sets the width.
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setWidth(clampWidth(window.innerWidth - m.clientX));
-    const up = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      setWidth((w) => {
-        try {
-          localStorage.setItem(STORAGE_KEY, String(w));
-        } catch {
-          // not kept
-        }
-        return w;
-      });
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-  };
-  useEffect(() => {
-    const onResize = () => setWidth((w) => clampWidth(w));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
 
   const current = useMemo(() => pages.find((p) => p.path === place.path), [pages, place.path]);
   return (

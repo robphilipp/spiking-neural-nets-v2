@@ -1,8 +1,9 @@
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { SpikesError } from "@spikes/client";
-import { Check } from "lucide-react";
+import { BookOpen, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { HelpDrawer } from "@/components/HelpDrawer";
 import { Notice } from "@/components/kit";
 import { NetworkViewPanel } from "@/components/NetworkViewPanel";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,8 @@ import { LANGUAGE_ID } from "../language/register";
 import { monaco } from "../monaco";
 import { applied, networkLoaded, parseFailed, setDescription, useSession } from "../store";
 import { useThemeMode } from "../theme";
+// The language reference, bundled from docs/ at the repository root.
+import languageHelp from "../../../../docs/network-language.md?raw";
 
 /** The network description editor: edit, then apply to the engine, which reports parse errors in place. A badge
  *  says whether the network in the editor is applied (the engine has it as written), modified (edited since), or not
@@ -27,6 +30,7 @@ export function NetworkPage({ onRun }: { onRun?: () => void }) {
   const exampleId = useId();
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   /** The last apply's toast: a new apply replaces it. */
   const lastToast = useRef<string | number | undefined>(undefined);
 
@@ -142,6 +146,10 @@ export function NetworkPage({ onRun }: { onRun?: () => void }) {
             {status === "applied" ? "Applied" : status === "modified" ? "Modified" : "Not applied"}
           </Badge>
         </div>
+        <Button variant="outline" onClick={() => setHelpOpen(true)} title="How to write a network: the language, the model's equations, every key and its default" data-testid="network-help">
+          <BookOpen data-icon="inline-start" />
+          Language help
+        </Button>
         <Button disabled={!client || busy || running || !description.trim()} onClick={apply} data-testid="apply">
           <Check data-icon="inline-start" />
           Apply
@@ -169,6 +177,7 @@ export function NetworkPage({ onRun }: { onRun?: () => void }) {
         />
       </div>
       <NetworkViewPanel />
+      {helpOpen && <HelpDrawer title="The network language" source={languageHelp} onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }
