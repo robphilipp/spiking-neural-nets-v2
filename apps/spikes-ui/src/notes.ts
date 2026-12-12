@@ -57,12 +57,20 @@ export interface DocHeading {
   id: string;
 }
 
+/** Emphasis markers removed: `*` and `~` anywhere, `_` only at a word's edge (GitHub doesn't read `snake_case` as
+ *  emphasis, so its anchor keeps the underscore). */
+const unemphasized = (s: string) => s.replace(/[*~]/g, "").replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "");
+
+/** A heading's text as rendered: images and links reduced to their text, HTML tags dropped, emphasis markers removed,
+ *  and code spans kept exactly as written (less their backticks). */
 const plain = (s: string) =>
   s
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<[^>]+>/g, "")
-    .replace(/[*_`~]/g, "")
+    .split(/(`+[^`]*`+)/)
+    .map((part, i) => (i % 2 === 1 ? part.replace(/^`+|`+$/g, "") : unemphasized(part)))
+    .join("")
     .trim();
 
 /** The headings of levels 1–`maxLevel` in a page's Markdown (not those inside code), in order, with their anchors. */

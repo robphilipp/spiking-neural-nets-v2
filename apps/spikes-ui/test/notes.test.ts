@@ -37,6 +37,14 @@ describe("headings", () => {
       [2, "Bold code link", "bold-code-link"],
     ]);
   });
+  it("keep underscores in code and inside words, as the rendered page's anchors do", () => {
+    const page = "### `stdp_hard` and `stdp_soft`\n\n### snake_case and _emphasis_ and __strong__\n\n### `a*b` *x*\n";
+    expect(docHeadings(page).map((h) => [h.text, h.id])).toEqual([
+      ["stdp_hard and stdp_soft", "stdp_hard-and-stdp_soft"],
+      ["snake_case and emphasis and strong", "snake_case-and-emphasis-and-strong"],
+      ["a*b x", "ab-x"],
+    ]);
+  });
   it("give a page its title", () => {
     expect(pageTitle(md, "docs/x.md")).toBe("Title");
     expect(pageTitle("no heading", "docs/my-page.md")).toBe("my page");
