@@ -60,7 +60,8 @@ Errors in `[[views]]` stop the project from loading:
 | Error | Cause |
 | --- | --- |
 | `project.toml: views must be a list of [[views]] tables` | `views` is not an array of tables |
-| `project.toml: views[2].network must be a file name or pattern` | a key is empty or not text (`views[2]` is the second table); also for a missing `file` |
+| `project.toml: views[2].network must be a file name or pattern` | `network` or `inputs` is empty or not text (`views[2]` is the second table) |
+| `project.toml: views[2].file must be a file name` | `file` is missing, empty or not text |
 | `project.toml: views[2].file must be inside the project folder` | `file` contains `..` or `\`, or starts with `/` |
 
 ## A complete example
@@ -146,15 +147,14 @@ Every key is optional.
 | Key | Default | What it is |
 | --- | --- | --- |
 | `name` | `"Untitled"` | The layout's name |
-| `window_s` | the page's own | The time window of the raster and the time charts, in s; above 0 |
+| `window_s` | the page's own | The time window of the raster and the time charts, in s; above 0. A value the window selector doesn't offer is added to its choices |
 | `legend` | `false` | Whether charts show a legend; a chart's own `legend` overrides it |
 | `filter` | the page's own | The Run page's "Show neurons" filter to start with: `{ prefix = "…" }` or `{ regex = "…" }` (not `names`) |
 | `[stream]` | | How the charts take in data (below) |
 | `[[style]]` | none | Series styles (below) |
 | `[[chart]]` | the default layout's | The charts, in order (below). With none, the view has the [default layout](#the-default-layout)'s charts |
 
-No other key is allowed, here or in any table below: an unknown key is an error. (Only `filter` doesn't check its keys:
-it reads `prefix` or `regex`, `regex` first, and ignores the rest.)
+No other key is allowed, here or in any table below: an unknown key is an error.
 
 ## `[stream]`
 
@@ -178,7 +178,10 @@ Charts, groups and style rules pick neurons (or series) **by name**, with exactl
 | `regex = "^exc-[0-9]$"` | names matching the regular expression, anywhere in the name unless `^` and `$` anchor it; `""` picks every name |
 | `names = ["exc-0", "inh-3"]` | exactly these names |
 
-A regular expression is JavaScript's, with the `u` (Unicode) flag; one that doesn't compile is an error. Write it
+A regular expression is JavaScript's, with the `u` (Unicode) flag. It is an error if it doesn't compile, or if it
+could take exponential time on some names: nested repetition such as `(a+)+` is refused, since every regular
+expression is tested against every neuron's name, again on every redraw. This holds for every regular expression in
+a view: selectors, groups, `filter` and `capture`. Write it
 in a TOML basic string with backslashes doubled (`"\\d"`), or in a literal string (`'\d'`).
 
 Where a selector is a value of its own (a chart's `neurons`), it is an inline table: `neurons = { prefix = "exc-" }`.
@@ -194,7 +197,7 @@ matches is drawn in the page's usual colour.
 | Key | Default | What it is |
 | --- | --- | --- |
 | `prefix`, `regex` or `names` | *required* | Which series (one of them) |
-| `color` | the page's colour | `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, or a colour name such as `"red"` |
+| `color` | the page's colour | `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` (hex digits), or a single word of letters such as `"red"`; a word isn't checked against the CSS colour names, and one the browser doesn't know isn't drawn as intended |
 | `dark_color` | `color` | The colour in the dark theme |
 | `width` | 1 | Line width, px; above 0 |
 
@@ -246,14 +249,15 @@ A rate chart sorts neurons into groups and draws one line per group: the group's
 | Key | Default | What it is |
 | --- | --- | --- |
 | `group_by` | `"all"` | How neurons are grouped: `"all"`, `"none"`, `"regex"`, `"capture"` or `"population"` (below) |
-| `groups` | | With `group_by = "regex"`, required: the groups, `[{ name = "A", regex = "…" }, …]` |
-| `capture` | | With `group_by = "capture"`, required: a regular expression |
+| `groups` | | With `group_by = "regex"`, required, and allowed only then: the groups, `[{ name = "A", regex = "…" }, …]` |
+| `capture` | | With `group_by = "capture"`, required (not empty), and allowed only then: a regular expression |
 | `neurons` | every neuron | A [selector](#neuron-selectors): only these neurons count, in any grouping. With `group_by = "none"`, required: one line each |
 | `aggregate` | `"mean"` | What each point is: `"mean"`, `"sum"` or `"count"` (below) |
 | `bin_ms` | 0 | The bin length, in simulated ms; 0 gives a point per frame of data from the engine |
 | `y` | `{ min = -1, max = 10, auto = true }` | The y axis: its range from `min` to `max` (`max` above `min`), and with `auto`, scaled to the data |
 
-Each key of `y` is optional and takes the default above when left out.
+Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left out, `max` is the larger of 10 and
+`min` + 10, so `y = { min = 20 }` gives 20 to 30.
 
 #### Groups: `group_by`
 
@@ -340,17 +344,20 @@ It sets no time window, filter or stream settings, so the page keeps its own.
 
 ## Errors
 
-A view file with an error isn't used. The message starts with the file's name and names the setting, by its place in
-the file: `chart[2]` is the second `[[chart]]` table, `style[1]` the first `[[style]]`, and
-`chart[2].groups[3]` the third entry of that chart's `groups`. A TOML syntax error gives the TOML reader's message,
-with the line and column. The other messages, with `…` standing for the setting:
+A view file with an error isn't used: the Run page shows its default layout, and the layout note shows the error.
+The same happens when the view file that `[[views]]` names is missing.
+
+Every message starts with the file's name. Only a TOML syntax error gives a line: the TOML reader's message, with the
+line and column. Every other error names the setting by its key path instead: `chart[2]` is the second
+`[[chart]]` table, `style[1]` the first `[[style]]`, and `chart[2].groups[3]` the third entry of that chart's
+`groups`. The messages, with `…` standing for the setting:
 
 | Message | Cause |
 | --- | --- |
 | `… isn't a setting here (expected one of …)` | an unknown key, or a key the chart's type doesn't take |
 | `… must be a table` | e.g. `stream = 5`, or a chart's `neurons = "exc-"` |
-| `… must be a list of [[…]] tables` | `style` or `chart` (or a chart's `groups`) isn't a list |
-| `… must be text` | e.g. `name = 3`, a group without a `name`, or `group_by = "capture"` without `capture` |
+| `… must be a list (of [[…]] tables, or an inline [{ … }, …])` | `style` or `chart` (or a chart's `groups`) isn't a list |
+| `… must be text` | e.g. `name = 3`, or a group without a `name` |
 | `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
 | `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, membrane, weights, network3d, modulators (got pie)` |
@@ -358,11 +365,15 @@ with the line and column. The other messages, with `…` standing for the settin
 | `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
 | `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |
 | `… needs prefix or regex` | `filter` without either |
-| `… has prefix and regex: give one` | more than one selector key |
+| `… has prefix and regex: give one` | more than one selector key (also in `filter`) |
 | `….names must be a list of neuron names` | `names` isn't a list of text |
 | `….regex: not a regular expression: …` | a regular expression that doesn't compile (`….capture: …` for `capture`) |
+| `….regex: this regular expression could take exponential time on some names (nested repetition, like (a+)+); simplify it` | an unsafe regular expression (`….capture: …` for `capture`) |
 | `chart[1]: group_by = "regex" needs groups` | `group_by = "regex"` without `groups` |
 | `chart[1]: group_by = "none" needs neurons (one line each)` | `group_by = "none"` without `neurons` |
+| `chart[1]: group_by = "capture" needs capture, a regular expression (e.g. "^(exc\|inh)-")` | `group_by = "capture"` without `capture`, or with `capture = ""` |
+| `chart[1].groups is only for group_by = "regex" (group_by is "…")` | `groups` with another `group_by` |
+| `chart[1].capture is only for group_by = "capture" (group_by is "…")` | `capture` with another `group_by` |
 | `chart[1].y: max must be above min` | `y.max` at or below `y.min` |
 | `chart[1]: a membrane chart needs neurons` | a membrane chart without `neurons` |
 
@@ -370,7 +381,9 @@ with the line and column. The other messages, with `…` standing for the settin
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
 lays out its charts from it, sets its time window and "Show neurons" filter, and sets the chart settings from
-`[stream]`. A setting the view leaves out keeps the page's value.
+`[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps the page's current
+value. If the view file is missing or doesn't parse, the page uses the default layout and the layout note shows the
+error.
 
 After that, changes made on the page are yours: they stay as you leave and come back to the page, and the view file
 is unchanged. The page names the layout it follows, marked "modified" once you change something, and offers
