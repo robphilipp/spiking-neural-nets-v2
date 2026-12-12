@@ -6,6 +6,11 @@
 //   selected_inputs = "touch.inputs.toml"                    # the one runs use (optional: none)
 //   docs = "docs/notes.md"                                   # the project's notes, Markdown (optional)
 //
+//   [[views]]            # chart layouts (see chartView.ts): the first whose network and inputs match (* matches any
+//   network = "*"        # run of characters) sets up the Run page's charts
+//   inputs = "three-assemblies.inputs.toml"
+//   file = "views/assemblies.view.toml"
+//
 //   [run]
 //   seed = 1
 //   shards = 2
@@ -41,6 +46,27 @@ export interface Project {
   inputs: string[];
   /** The input file runs use, if any (one of `inputs`). */
   selectedInputs: string | null;
+  /** Chart layouts for (network, input file) pairs, in order: the first match applies (see `viewFor`). Absent: none. */
+  views?: ViewMapping[];
+}
+
+/** A chart layout for the (network, input file) pairs its patterns match (`*`: any run of characters). */
+export interface ViewMapping {
+  network: string;
+  inputs: string;
+  /** The layout's file (a `.view.toml`), relative to the project folder. */
+  file: string;
+}
+
+/** A file-name pattern, `*` matching any run of characters (and nothing else special). */
+export function globMatches(pattern: string, name: string): boolean {
+  const escape = (part: string) => part.replace(/[.+?^$|()[\]{}\\]/g, (c) => "\\" + c);
+  return new RegExp("^" + pattern.split("*").map(escape).join(".*") + "$").test(name);
+}
+
+/** The layout file for this network and input file: the first of the project's views that matches; null if none. */
+export function viewFor(project: Pick<Project, "views">, network: string, inputs: string | null): string | null {
+  return project.views?.find((v) => globMatches(v.network, network) && globMatches(v.inputs, inputs ?? ""))?.file ?? null;
 }
 
 export const DEFAULT_RUN: RunSettings = { seed: 1, shards: 2, speed: 1, durationS: null };
@@ -102,6 +128,18 @@ export function parseProject(text: string): ParsedProject {
   if (selectedInputs !== null && !inputs.includes(selectedInputs)) {
     throw new ProjectError(`project.toml: selected_inputs '${selectedInputs}' isn't one of inputs`);
   }
+  let views: ViewMapping[] = [];
+  if (toml.views !== undefined) {
+    if (!Array.isArray(toml.views)) throw new ProjectError("project.toml: views must be a list of [[views]] tables");
+    views = toml.views.map((v: Record<string, unknown>, i: number) => {
+      const field = (key: string, fallback?: string): string => {
+        const value = v[key] ?? fallback;
+        if (typeof value !== "string" || !value) throw new ProjectError(`project.toml: views[${i + 1}].${key} must be ${key === "file" ? "a file name" : "a file name or pattern"}`);
+        return value;
+      };
+      return { network: field("network", "*"), inputs: field("inputs", "*"), file: inFolder(field("file"), `views[${i + 1}].file`) };
+    });
+  }
   let migrated: InputFile | null = null;
   const background = toml.background as Record<string, unknown> | undefined;
   if (background) {
@@ -141,6 +179,7 @@ export function parseProject(text: string): ParsedProject {
       },
       inputs,
       selectedInputs,
+      ...(views.length ? { views } : {}),
     },
     migrated,
   };
@@ -155,5 +194,6 @@ export function serializeProject(p: Project): string {
   if (p.inputs.length) toml.inputs = p.inputs;
   if (p.selectedInputs !== null) toml.selected_inputs = p.selectedInputs;
   toml.run = run;
+  if (p.views?.length) toml.views = p.views.map((v) => ({ network: v.network, inputs: v.inputs, file: v.file }));
   return docComment(p.doc) + stringify(toml) + "\n";
 }

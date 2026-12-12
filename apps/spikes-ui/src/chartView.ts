@@ -1,0 +1,591 @@
+// A chart layout ("view"): which charts the Run page shows for a (network, input file) pair, in order, what each
+// shows and how. A `.view.toml` file in the project folder, named by project.toml's `[[views]]` (see project.ts):
+//
+//   name = "Three assemblies"
+//   window_s = 5                 # the raster's and charts' time window
+//   legend = true                # every chart's default
+//   filter = { prefix = "exc-" } # the Run page's "Show neurons" to start with (optional)
+//
+//   [stream]                     # buffering, update rate and retention (each optional)
+//   buffer_ms = 50
+//   update_ms = 50
+//   keep_s = 100
+//   cadence = false
+//
+//   [[style]]                    # series styles, in order: the first rule matching a series' name applies
+//   regex = "^inh-"              # or prefix = "inh-", or names = ["A", "B"]
+//   color = "#d62728"
+//   dark_color = "#ff6b6b"       # in the dark theme (optional)
+//   width = 1.5                  # line width (optional)
+//
+//   [[chart]]                    # the charts, in layout order
+//   type = "raster"              # raster | rate | membrane | weights | network3d | modulators
+//   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
+//   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
+//
+//   [[chart]]
+//   type = "rate"
+//   group_by = "regex"           # all | none | regex | capture | population
+//   groups = [{ name = "A", regex = "^exc-[0-7]?[0-9]$" }, { name = "inh", prefix = "inh-" }]
+//                                # (groups may overlap: a neuron counts in every group it matches)
+//   aggregate = "mean"           # mean (Hz per neuron) | sum (spikes/s) | count (cells active per bin)
+//   bin_ms = 50                  # 0: one point per frame
+//   y = { min = -1, max = 20, auto = true }
+
+import type { Neuron } from "@spikes/client";
+import { parse, stringify } from "smol-toml";
+import { defaultLineStyle, isSafeRegex, type SeriesLineStyle } from "stream-charts";
+import { compileMatch, type NeuronMatch } from "./neuronMatch";
+
+/** Neurons picked by name: a match (starts with, or a regular expression), or a list of names. */
+export type NeuronSelector = { match: NeuronMatch } | { names: string[] };
+
+export interface StyleRule {
+  select: NeuronSelector;
+  color?: string;
+  darkColor?: string;
+  width?: number;
+}
+
+export interface GroupSpec {
+  name: string;
+  select: NeuronSelector;
+}
+
+export type GroupBy = "all" | "none" | "regex" | "capture" | "population";
+export type Aggregate = "mean" | "sum" | "count";
+export type RasterOrder = "index" | "name" | "population";
+
+interface Common {
+  title?: string;
+  /** Height, px. */
+  height?: number;
+  /** Overrides the view's `legend`. */
+  legend?: boolean;
+  /** Shade the input sources' on-times (or the trials) behind the time axis. */
+  bands?: boolean;
+}
+
+export type ChartSpec =
+  | (Common & { type: "raster"; neurons: NeuronSelector | null; maxRows: number; order: RasterOrder })
+  | (Common & {
+      type: "rate";
+      groupBy: GroupBy;
+      /** group_by = "regex": the groups. */
+      groups: GroupSpec[];
+      /** group_by = "capture": a regular expression; each distinct first capture (or whole match) is a group. */
+      capture?: string;
+      /** group_by = "none": the neurons, one line each. Any group_by: only these neurons count. */
+      neurons?: NeuronSelector;
+      aggregate: Aggregate;
+      binMs: number;
+      y: { min: number; max: number; auto: boolean };
+    })
+  | (Common & { type: "membrane"; neurons: NeuronSelector })
+  | (Common & { type: "weights" })
+  | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean })
+  | (Common & { type: "modulators" });
+
+export type ChartType = ChartSpec["type"];
+
+export interface StreamSettings {
+  bufferMs?: number;
+  updateMs?: number;
+  keepMs?: number;
+  cadence?: boolean;
+}
+
+export interface ChartView {
+  name: string;
+  /** The time window, ms (absent: the page's own). */
+  windowMs?: number;
+  /** Charts show legends unless they say otherwise. */
+  legend: boolean;
+  /** The Run page's "Show neurons" filter to start with. */
+  filter?: NeuronMatch;
+  stream: StreamSettings;
+  styles: StyleRule[];
+  charts: ChartSpec[];
+}
+
+export const MAX_ROWS = 300;
+const Y_DEFAULT = { min: -1, max: 10, auto: true };
+
+/** Today's Run page as a view: the raster (its rows from the filter), the whole network's rate, the 3D view, the
+ *  weights and the modulators. */
+export const DEFAULT_VIEW: ChartView = {
+  name: "Default",
+  legend: false,
+  stream: {},
+  styles: [],
+  charts: [
+    { type: "network3d", colorBy: "none", shown: true },
+    { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
+    { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
+    { type: "weights" },
+    { type: "modulators" },
+  ],
+};
+
+export class ViewError extends Error {}
+
+// ----- reading -----
+
+type Table = Record<string, unknown>;
+
+/** Reads a view file (`what` names it in errors). */
+export function parseView(text: string, what = "view"): ChartView {
+  let toml: Table;
+  try {
+    toml = parse(text) as Table;
+  } catch (e) {
+    throw new ViewError(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const r = new Reader(what);
+  r.keys(toml, "", ["name", "window_s", "legend", "filter", "stream", "style", "chart"]);
+  const stream = r.table(toml.stream, "stream");
+  r.keys(stream, "stream", ["buffer_ms", "update_ms", "keep_s", "cadence"]);
+  const styles = r.list(toml.style, "style").map((s, i) => {
+    const at = `style[${i + 1}]`;
+    const t = r.table(s, at);
+    r.keys(t, at, ["prefix", "regex", "names", "color", "dark_color", "width"]);
+    return {
+      select: r.selector(t, at, true)!,
+      ...opt("color", r.color(t.color, `${at}.color`)),
+      ...opt("darkColor", r.color(t.dark_color, `${at}.dark_color`)),
+      ...opt("width", r.number(t.width, `${at}.width`, (n) => n > 0)),
+    };
+  });
+  const charts = r.list(toml.chart, "chart").map((c, i) => r.chart(r.table(c, `chart[${i + 1}]`), `chart[${i + 1}]`));
+  let filter: NeuronMatch | undefined;
+  if (toml.filter !== undefined) {
+    const t = r.table(toml.filter, "filter");
+    r.keys(t, "filter", ["prefix", "regex"]);
+    filter = r.match(t, "filter");
+  }
+  const windowS = r.number(toml.window_s, "window_s", (n) => n > 0);
+  const keepS = r.number(stream.keep_s, "stream.keep_s", (n) => n > 0);
+  return {
+    name: toml.name === undefined ? "Untitled" : r.string(toml.name, "name"),
+    ...opt("windowMs", windowS === undefined ? undefined : windowS * 1000),
+    legend: r.boolean(toml.legend, "legend") ?? false,
+    ...opt("filter", filter),
+    stream: {
+      ...opt("bufferMs", r.number(stream.buffer_ms, "stream.buffer_ms", (n) => n >= 0)),
+      ...opt("updateMs", r.number(stream.update_ms, "stream.update_ms", (n) => n >= 16)),
+      ...opt("keepMs", keepS === undefined ? undefined : keepS * 1000),
+      ...opt("cadence", r.boolean(stream.cadence, "stream.cadence")),
+    },
+    styles,
+    charts: charts.length ? charts : DEFAULT_VIEW.charts,
+  };
+}
+
+/** `{ [key]: value }`, or nothing when the value is absent (so optional fields stay absent). */
+const opt = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } => (value === undefined ? {} : ({ [key]: value } as { [P in K]: V }));
+
+const CHART_TYPES: ChartType[] = ["raster", "rate", "membrane", "weights", "network3d", "modulators"];
+const COMMON = ["type", "title", "height", "legend", "bands"];
+
+class Reader {
+  constructor(private readonly what: string) {}
+
+  fail(message: string): never {
+    throw new ViewError(`${this.what}: ${message}`);
+  }
+
+  keys(t: Table, at: string, allowed: string[]) {
+    for (const key of Object.keys(t)) if (!allowed.includes(key)) this.fail(`${at ? `${at}.` : ""}${key} isn't a setting here (expected one of ${allowed.join(", ")})`);
+  }
+
+  table(value: unknown, at: string): Table {
+    if (value === undefined) return {};
+    if (typeof value !== "object" || value === null || Array.isArray(value)) this.fail(`${at} must be a table`);
+    return value as Table;
+  }
+
+  list(value: unknown, at: string): unknown[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) this.fail(`${at} must be a list (of [[${at}]] tables, or an inline [{ … }, …])`);
+    return value;
+  }
+
+  string(value: unknown, at: string): string {
+    if (typeof value !== "string") this.fail(`${at} must be text`);
+    return value;
+  }
+
+  number(value: unknown, at: string, check: (n: number) => boolean): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" || !Number.isFinite(value) || !check(value)) this.fail(`${at} isn't valid (${String(value)})`);
+    return value;
+  }
+
+  boolean(value: unknown, at: string): boolean | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "boolean") this.fail(`${at} must be true or false`);
+    return value;
+  }
+
+  choice<T extends string>(value: unknown, at: string, choices: readonly T[], fallback: T): T {
+    if (value === undefined) return fallback;
+    if (typeof value !== "string" || !choices.includes(value as T)) this.fail(`${at} must be one of ${choices.join(", ")} (got ${String(value)})`);
+    return value as T;
+  }
+
+  color(value: unknown, at: string): string | undefined {
+    if (value === undefined) return undefined;
+    const s = this.string(value, at);
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) && !/^[a-z]+$/i.test(s)) this.fail(`${at} must be a colour like "#1f77b4" or "red" (got ${s})`);
+    return s;
+  }
+
+  /** A regular expression that compiles (with the `u` flag, as neuron matches do) and is safe from catastrophic
+   *  backtracking (it's tested against every name, on every redraw). */
+  regex(pattern: string, at: string): string {
+    const compiled = compileMatch({ mode: "regex", pattern });
+    if ("error" in compiled) this.fail(`${at}: ${compiled.error}`);
+    if (!isSafeRegex(pattern)) this.fail(`${at}: this regular expression could take exponential time on some names (nested repetition, like (a+)+); simplify it`);
+    return pattern;
+  }
+
+  /** A `prefix` or a `regex` (checked), not both. */
+  match(t: Table, at: string): NeuronMatch {
+    if (t.regex !== undefined && t.prefix !== undefined) this.fail(`${at} has prefix and regex: give one`);
+    if (t.regex !== undefined) return { mode: "regex", pattern: this.regex(this.string(t.regex, `${at}.regex`), `${at}.regex`) };
+    if (t.prefix !== undefined) return { mode: "prefix", pattern: this.string(t.prefix, `${at}.prefix`) };
+    this.fail(`${at} needs prefix or regex`);
+  }
+
+  /** `prefix`, `regex` or `names` in `t`. */
+  selector(t: Table, at: string, required: boolean): NeuronSelector | undefined {
+    const given = ["prefix", "regex", "names"].filter((k) => t[k] !== undefined);
+    if (given.length > 1) this.fail(`${at} has ${given.join(" and ")}: give one`);
+    if (given.length === 0) return required ? this.fail(`${at} needs prefix, regex or names`) : undefined;
+    if (t.names !== undefined) {
+      if (!Array.isArray(t.names) || !t.names.every((n) => typeof n === "string")) this.fail(`${at}.names must be a list of neuron names`);
+      return { names: t.names as string[] };
+    }
+    return { match: this.match(t, at) };
+  }
+
+  /** A selector given as an inline table (e.g. `neurons = { prefix = "exc-" }`). */
+  selectorTable(value: unknown, at: string): NeuronSelector | undefined {
+    if (value === undefined) return undefined;
+    const t = this.table(value, at);
+    this.keys(t, at, ["prefix", "regex", "names"]);
+    return this.selector(t, at, true);
+  }
+
+  chart(t: Table, at: string): ChartSpec {
+    const type = this.choice(t.type, `${at}.type`, CHART_TYPES, "raster" as ChartType);
+    if (t.type === undefined) this.fail(`${at}.type is missing (one of ${CHART_TYPES.join(", ")})`);
+    const common: Common = {
+      ...opt("title", t.title === undefined ? undefined : this.string(t.title, `${at}.title`)),
+      ...opt("height", this.number(t.height, `${at}.height`, (n) => n >= 40)),
+      ...opt("legend", this.boolean(t.legend, `${at}.legend`)),
+      ...opt("bands", this.boolean(t.bands, `${at}.bands`)),
+    };
+    switch (type) {
+      case "raster":
+        this.keys(t, at, [...COMMON, "neurons", "max_rows", "order"]);
+        return {
+          ...common,
+          type,
+          neurons: this.selectorTable(t.neurons, `${at}.neurons`) ?? null,
+          maxRows: this.number(t.max_rows, `${at}.max_rows`, (n) => Number.isInteger(n) && n >= 1 && n <= 10_000) ?? MAX_ROWS,
+          order: this.choice(t.order, `${at}.order`, ["index", "name", "population"] as const, "index"),
+        };
+      case "rate": {
+        this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "aggregate", "bin_ms", "y"]);
+        const groupBy = this.choice(t.group_by, `${at}.group_by`, ["all", "none", "regex", "capture", "population"] as const, "all");
+        const groups = this.list(t.groups, `${at}.groups`).map((g, i) => {
+          const gat = `${at}.groups[${i + 1}]`;
+          const gt = this.table(g, gat);
+          this.keys(gt, gat, ["name", "prefix", "regex", "names"]);
+          return { name: this.string(gt.name, `${gat}.name`), select: this.selector(gt, gat, true)! };
+        });
+        if (groupBy === "regex" && groups.length === 0) this.fail(`${at}: group_by = "regex" needs groups`);
+        if (groupBy !== "regex" && t.groups !== undefined) this.fail(`${at}.groups is only for group_by = "regex" (group_by is "${groupBy}")`);
+        if (groupBy !== "capture" && t.capture !== undefined) this.fail(`${at}.capture is only for group_by = "capture" (group_by is "${groupBy}")`);
+        let capture: string | undefined;
+        if (groupBy === "capture") {
+          if (t.capture === undefined || t.capture === "") this.fail(`${at}: group_by = "capture" needs capture, a regular expression (e.g. "^(exc|inh)-")`);
+          capture = this.regex(this.string(t.capture, `${at}.capture`), `${at}.capture`);
+        }
+        const neurons = this.selectorTable(t.neurons, `${at}.neurons`);
+        if (groupBy === "none" && !neurons) this.fail(`${at}: group_by = "none" needs neurons (one line each)`);
+        const y = this.table(t.y, `${at}.y`);
+        this.keys(y, `${at}.y`, ["min", "max", "auto"]);
+        const yMin = this.number(y.min, `${at}.y.min`, () => true) ?? Y_DEFAULT.min;
+        // (Only a min given: max stays above it.)
+        const yMax = this.number(y.max, `${at}.y.max`, () => true) ?? Math.max(Y_DEFAULT.max, yMin + 10);
+        if (yMax <= yMin) this.fail(`${at}.y: max must be above min`);
+        return {
+          ...common,
+          type,
+          groupBy,
+          groups,
+          ...opt("capture", capture),
+          ...opt("neurons", neurons),
+          aggregate: this.choice(t.aggregate, `${at}.aggregate`, ["mean", "sum", "count"] as const, "mean"),
+          binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0) ?? 0,
+          y: { min: yMin, max: yMax, auto: this.boolean(y.auto, `${at}.y.auto`) ?? Y_DEFAULT.auto },
+        };
+      }
+      case "membrane": {
+        this.keys(t, at, [...COMMON, "neurons"]);
+        const neurons = this.selectorTable(t.neurons, `${at}.neurons`);
+        if (!neurons) this.fail(`${at}: a membrane chart needs neurons`);
+        return { ...common, type, neurons };
+      }
+      case "network3d":
+        this.keys(t, at, [...COMMON, "color_by", "shown"]);
+        return { ...common, type, colorBy: this.choice(t.color_by, `${at}.color_by`, ["none", "style", "population"] as const, "none"), shown: this.boolean(t.shown, `${at}.shown`) ?? true };
+      case "weights":
+      case "modulators":
+        this.keys(t, at, COMMON);
+        return { ...common, type };
+    }
+  }
+}
+
+// ----- writing -----
+
+const selectorToml = (s: NeuronSelector): Table => ("names" in s ? { names: s.names } : s.match.mode === "regex" ? { regex: s.match.pattern } : { prefix: s.match.pattern });
+
+function chartToml(c: ChartSpec): Table {
+  const t: Table = { type: c.type };
+  if (c.title !== undefined) t.title = c.title;
+  if (c.height !== undefined) t.height = c.height;
+  if (c.legend !== undefined) t.legend = c.legend;
+  if (c.bands !== undefined) t.bands = c.bands;
+  switch (c.type) {
+    case "raster":
+      if (c.neurons) t.neurons = selectorToml(c.neurons);
+      if (c.maxRows !== MAX_ROWS) t.max_rows = c.maxRows;
+      if (c.order !== "index") t.order = c.order;
+      break;
+    case "rate":
+      t.group_by = c.groupBy;
+      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+      if (c.capture !== undefined) t.capture = c.capture;
+      if (c.neurons) t.neurons = selectorToml(c.neurons);
+      t.aggregate = c.aggregate;
+      if (c.binMs) t.bin_ms = c.binMs;
+      t.y = { min: c.y.min, max: c.y.max, auto: c.y.auto };
+      break;
+    case "membrane":
+      t.neurons = selectorToml(c.neurons);
+      break;
+    case "network3d":
+      if (c.colorBy !== "none") t.color_by = c.colorBy;
+      if (!c.shown) t.shown = false;
+      break;
+  }
+  return t;
+}
+
+/** Writes a view file. */
+export function serializeView(v: ChartView): string {
+  const toml: Table = { name: v.name };
+  if (v.windowMs !== undefined) toml.window_s = v.windowMs / 1000;
+  toml.legend = v.legend;
+  if (v.filter) toml.filter = v.filter.mode === "regex" ? { regex: v.filter.pattern } : { prefix: v.filter.pattern };
+  const stream: Table = {};
+  if (v.stream.bufferMs !== undefined) stream.buffer_ms = v.stream.bufferMs;
+  if (v.stream.updateMs !== undefined) stream.update_ms = v.stream.updateMs;
+  if (v.stream.keepMs !== undefined) stream.keep_s = v.stream.keepMs / 1000;
+  if (v.stream.cadence !== undefined) stream.cadence = v.stream.cadence;
+  if (Object.keys(stream).length) toml.stream = stream;
+  if (v.styles.length)
+    toml.style = v.styles.map((s) => ({
+      ...selectorToml(s.select),
+      ...opt("color", s.color),
+      ...opt("dark_color", s.darkColor),
+      ...opt("width", s.width),
+    }));
+  toml.chart = v.charts.map(chartToml);
+  return stringify(toml) + "\n";
+}
+
+// ----- resolving against a network -----
+
+/** Tests a neuron (or series) name against a selector. */
+export function selectorTest(s: NeuronSelector): (name: string) => boolean {
+  if ("names" in s) {
+    const names = new Set(s.names);
+    return (name) => names.has(name);
+  }
+  const compiled = compileMatch(s.match);
+  return "error" in compiled ? () => false : compiled.test;
+}
+
+/** The neurons a selector picks, in network order (for `names`, in the list's order). */
+export function selectNeurons<N extends Pick<Neuron, "name">>(neurons: N[], s: NeuronSelector): N[] {
+  if ("names" in s) {
+    const byName = new Map(neurons.map((n) => [n.name, n]));
+    return s.names.map((name) => byName.get(name)).filter((n): n is N => n !== undefined);
+  }
+  return neurons.filter((n) => selectorTest(s)(n.name));
+}
+
+/** A raster's rows: its neurons (or, with none given, the ones `filter` picks), ordered and capped. */
+export function rasterRows<N extends Pick<Neuron, "name" | "index" | "population">>(
+  neurons: N[],
+  chart: Extract<ChartSpec, { type: "raster" }>,
+  filter: NeuronMatch,
+): N[] {
+  let rows = chart.neurons ? selectNeurons(neurons, chart.neurons) : selectNeurons(neurons, { match: filter });
+  if (chart.order === "name") rows = [...rows].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  else if (chart.order === "population") rows = [...rows].sort((a, b) => a.population.localeCompare(b.population) || a.index - b.index);
+  return rows.slice(0, chart.maxRows);
+}
+
+/** A rate chart's groups: each series' name, each group's size, and the groups of every neuron (regex groups may
+ *  overlap, so a neuron can be in several): neuron n's are `groups[start[n]]` to `groups[start[n + 1] - 1]`. */
+export interface RateGroups {
+  names: string[];
+  sizes: number[];
+  start: Uint32Array;
+  groups: Int32Array;
+}
+
+/** The groups neuron `n` is in. */
+export function groupsOf(g: RateGroups, n: number): number[] {
+  if (n < 0 || n + 1 >= g.start.length) return [];
+  return Array.from(g.groups.subarray(g.start[n]!, g.start[n + 1]!));
+}
+
+/** The series of the whole-network rate (today's chart's). */
+export const ALL_SERIES = "rate";
+
+export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Extract<ChartSpec, { type: "rate" }>): RateGroups {
+  const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
+  const of: number[][] = Array.from({ length: size }, () => []);
+  const names: string[] = [];
+  const index = new Map<string, number>();
+  const groupNamed = (name: string) => {
+    let g = index.get(name);
+    if (g === undefined) {
+      g = names.length;
+      names.push(name);
+      index.set(name, g);
+    }
+    return g;
+  };
+  const counted = chart.neurons ? selectorTest(chart.neurons) : () => true;
+  const pool = chart.groupBy === "none" && chart.neurons ? selectNeurons(neurons, chart.neurons) : neurons.filter((n) => counted(n.name));
+  switch (chart.groupBy) {
+    case "all": {
+      const g = groupNamed(chart.neurons ? "selected" : ALL_SERIES);
+      for (const n of pool) of[n.index]!.push(g);
+      break;
+    }
+    case "none":
+      for (const n of pool) of[n.index]!.push(groupNamed(n.name));
+      break;
+    case "population":
+      for (const n of pool) of[n.index]!.push(groupNamed(n.population || n.name));
+      break;
+    case "regex": {
+      // Groups listed (even if empty), in order; a neuron counts in every group it matches (assemblies overlap).
+      const tests = chart.groups.map((g) => ({ g: groupNamed(g.name), test: selectorTest(g.select) }));
+      for (const n of pool) for (const t of tests) if (t.test(n.name)) of[n.index]!.push(t.g);
+      break;
+    }
+    case "capture": {
+      const re = new RegExp(chart.capture ?? "", "u");
+      for (const n of pool) {
+        const m = re.exec(n.name);
+        if (m) of[n.index]!.push(groupNamed(m[1] ?? m[0]));
+      }
+      break;
+    }
+  }
+  const start = new Uint32Array(size + 1);
+  for (let n = 0; n < size; n++) start[n + 1] = start[n]! + of[n]!.length;
+  const groups = new Int32Array(start[size]!);
+  const sizes = names.map(() => 0);
+  of.forEach((list, n) =>
+    list.forEach((g, i) => {
+      groups[start[n]! + i] = g;
+      sizes[g]!++;
+    }),
+  );
+  return { names, sizes, start, groups };
+}
+
+/**
+ * Bins spikes into a rate chart's groups. Frames go in (their span, and the neuron of each spike); a point per group
+ * comes out whenever a bin's worth of simulated time has gathered (`binMs` 0: every frame): the mean rate per neuron
+ * (Hz), the total (spikes/s), or the number of the group's cells that spiked in the bin.
+ */
+export class GroupBinner {
+  private counts: number[];
+  private readonly seen: Uint8Array;
+  private touched: number[] = [];
+  private start: number | null = null;
+
+  constructor(
+    private readonly groups: RateGroups,
+    private readonly aggregate: Aggregate,
+    private readonly binMs: number,
+  ) {
+    this.counts = groups.names.map(() => 0);
+    this.seen = new Uint8Array(aggregate === "count" ? groups.start.length - 1 : 0);
+  }
+
+  /** A frame from `t0Ms` to `t1Ms` with spikes from `neurons`: the bins it completes, as (time, a value per group). */
+  add(t0Ms: number, t1Ms: number, neurons: ArrayLike<number>): Array<{ t: number; values: number[] }> {
+    if (this.start === null || t0Ms < this.start) this.reset(t0Ms);
+    const { start, groups } = this.groups;
+    const last = start.length - 1;
+    for (let i = 0; i < neurons.length; i++) {
+      const n = neurons[i]!;
+      if (n < 0 || n >= last || start[n] === start[n + 1]) continue;
+      if (this.aggregate === "count") {
+        if (this.seen[n]) continue;
+        this.seen[n] = 1;
+        this.touched.push(n);
+      }
+      for (let k = start[n]!; k < start[n + 1]!; k++) this.counts[groups[k]!]!++;
+    }
+    const span = t1Ms - this.start!;
+    if (span <= 0 || span < this.binMs) return [];
+    const values = this.counts.map((c, g) =>
+      this.aggregate === "count" ? c : this.aggregate === "sum" ? (c * 1000) / span : this.groups.sizes[g]! > 0 ? ((c / this.groups.sizes[g]!) * 1000) / span : 0,
+    );
+    this.reset(t1Ms);
+    return [{ t: t1Ms, values }];
+  }
+
+  private reset(start: number) {
+    this.start = start;
+    this.counts = this.counts.map(() => 0);
+    for (const n of this.touched) this.seen[n] = 0;
+    this.touched = [];
+  }
+}
+
+// ----- styles -----
+
+/** The style of a series: the first rule matching its name. */
+export function styleOf(rules: StyleRule[], name: string, dark: boolean): { color?: string; width?: number } {
+  const rule = rules.find((r) => selectorTest(r.select)(name));
+  if (!rule) return {};
+  return { ...opt("color", (dark && rule.darkColor) || rule.color), ...opt("width", rule.width) };
+}
+
+/** stream-charts' styles for these series: each rule's colour and width, or the `fallback` colours. */
+export function seriesStyles(names: string[], rules: StyleRule[], dark: boolean, fallback: { color: string; highlight: string }): Map<string, SeriesLineStyle> {
+  const tests = rules.map((r) => ({ r, test: selectorTest(r.select) }));
+  return new Map(
+    names.map((name) => {
+      const rule = tests.find((t) => t.test(name))?.r;
+      const color = (rule && ((dark && rule.darkColor) || rule.color)) || fallback.color;
+      const width = rule?.width ?? 1;
+      return [name, { ...defaultLineStyle(), color, lineWidth: width, highlightColor: rule?.color ? color : fallback.highlight, highlightWidth: width + 2 }];
+    }),
+  );
+}
