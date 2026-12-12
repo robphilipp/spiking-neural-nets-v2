@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ProjectDocButtons } from "./components/ProjectDocButtons";
 import { SessionPicker } from "./components/SessionPicker";
 import { useConnection, useEngineError } from "./connection";
 import { useRealtimeHost } from "./realtime";
@@ -93,6 +94,7 @@ export function App() {
           <header className="sticky top-0 z-10 flex h-12 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur">
             <SidebarTrigger />
             <SessionPicker />
+            {page === "run" && <ProjectDocButtons />}
             <div className="flex-1" />
             <StateBadge state={status} data-testid="connection" />
           </header>
