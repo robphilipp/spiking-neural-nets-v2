@@ -934,20 +934,29 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           />
         </Row>
         <ChartControls />
-        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          <span data-testid="view-layout" title="The chart layout: project.toml's [[views]] names one for a network and input file">
-            Layout: {active.file ?? "default"}
-            {layoutModified ? " · modified" : ""}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+          <span
+            className="flex items-center gap-2"
+            data-testid="view-layout"
+            title="The chart layout: project.toml's [[views]] names one for a network and input file"
+          >
+            <span className="text-muted-foreground">Layout</span>
+            <span className="font-medium">{active.file ?? "default"}</span>
+            {layoutModified && (
+              <Badge variant="secondary">
+                <span className="sr-only"> · </span>modified
+              </Badge>
+            )}
           </span>
           <button
             type="button"
-            className="opacity-70 hover:opacity-100"
+            className="text-muted-foreground hover:text-foreground"
             aria-label="How chart layouts work"
             title="How chart layouts work"
             onClick={() => setLayoutHelp(true)}
             data-testid="view-help"
           >
-            <CircleHelp className="size-3.5" />
+            <CircleHelp className="size-4" />
           </button>
           {active.error && (
             <span className="text-destructive" data-testid="view-error">
@@ -955,14 +964,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             </span>
           )}
           {layoutModified && (
-            <Button variant="ghost" size="xs" onClick={revertView} title="Put the window, filter, 3D view and chart settings back as the layout has them" data-testid="view-revert">
+            <Button variant="outline" size="sm" onClick={revertView} title="Put the window, filter, 3D view and chart settings back as the layout has them" data-testid="view-revert">
               Revert
             </Button>
           )}
           {layoutName === null ? (
             <Button
-              variant="ghost"
-              size="xs"
+              variant="outline"
+              size="sm"
               disabled={!folder}
               title={
                 !folder
@@ -995,13 +1004,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 onKeyDown={(e) => e.key === "Escape" && setLayoutName(null)}
                 placeholder="Layout name"
                 aria-label="The new layout's name"
-                className="h-6 w-40 text-xs"
+                className="h-8 w-48"
                 data-testid="view-name"
               />
-              <Button type="submit" variant="outline" size="xs" disabled={!layoutName.trim()} data-testid="view-name-ok">
+              <Button type="submit" variant="outline" size="sm" disabled={!layoutName.trim()} data-testid="view-name-ok">
                 Save
               </Button>
-              <Button type="button" variant="ghost" size="xs" onClick={() => setLayoutName(null)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setLayoutName(null)}>
                 Cancel
               </Button>
             </form>
