@@ -405,17 +405,47 @@ line and column. Every other error names the setting by its key path instead: `c
 ## On the Run page
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
-lays out its charts from it, sets its time window and "Show neurons" filter, and sets the chart settings from
-`[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps the page's current
-value. If the view file is missing or doesn't parse, the page uses the default layout and the layout note shows the
-error.
+lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view, and sets the
+chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
+layout note shows the error.
 
-After that, changes made on the page are yours: they stay as you leave and come back to the page, and the view file
-is unchanged. The page names the layout it follows, marked "modified" once you change something, and offers
-**Save layout**, which writes the page's charts and settings back into the view file, and **Revert**, which goes back
-to the file. Saving when no view matches asks for a name, creates `views/<name>.view.toml`, and adds a `[[views]]`
-table for the current network and input file. Without a project folder (in the web app), the layout is downloaded
-instead.
+### Modified, and Revert
 
-A saved file holds the same layout but not your formatting or comments: settings at their defaults are left out, and
-a rate chart always writes `group_by`, `aggregate` and `y`.
+The layout note above the time charts reads **Layout: assemblies.view.toml**, and **Layout: assemblies.view.toml ·
+modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
+these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, and each `[stream]`
+setting. Changing a setting back clears "modified". The charts and styles aren't edited on the page: they're edited
+in the file.
+
+While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
+you leave the page and come back; the view file is unchanged until you save.
+
+### Save layout
+
+**Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
+`filter` when the layout or the page has one, and the 3D view's `shown`. The charts, styles and other keys are the
+file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
+controls).
+
+> **Saving rewrites the file.** It writes the same layout, not the same text: comments and formatting in a
+> hand-edited file are lost, settings at their defaults are left out, and a rate chart always writes `group_by`,
+> `aggregate` and `y`. Keep a copy, or use version control, if your comments matter.
+
+If the file is broken (it doesn't parse), Save layout overwrites it with the default layout plus the page's settings.
+
+With no view for this network and input file, Save layout asks for a name (**Save** or Enter to go on; **Cancel** or
+Escape to stop). It creates `views/<name>.view.toml`, with the name made safe for a file name, and adds a `[[views]]`
+table to the end of `project.toml`:
+
+```text
+[[views]]
+network = "<the project's network>"
+inputs = "<the selected input file, or * with none>"
+file = "views/<name>.view.toml"
+```
+
+`project.toml` is written as it was last saved plus that table, so other unsaved changes to the project stay unsaved.
+
+Save layout is turned off without a project folder (in the web app, or for a project not yet saved); its tooltip says
+why.
