@@ -19,12 +19,23 @@ interface Place {
 /**
  * Help pages bundled with the app (Markdown, rendered as the notes are), in a drawer that opens on the right like the
  * project's notes and as wide (dragging either sets both), closed by its Close button or Escape. It shows one page at a
- * time, starting with the first; links between the pages and to headings work, and Back and Forward retrace them. Its
+ * time, starting with `initialPath` (the first page if it's absent or not one of them); links between the pages and to headings work, and Back and Forward retrace them. Its
  * Contents dropdown lists the pages, with the headings of the one being shown.
  */
-export function HelpDrawer({ title, pages, onClose }: { title: string; pages: Array<{ path: string; source: string }>; onClose: () => void }) {
+export function HelpDrawer({
+  title,
+  pages,
+  initialPath,
+  onClose,
+}: {
+  title: string;
+  pages: Array<{ path: string; source: string }>;
+  /** The page to show first (read on mount only). */
+  initialPath?: string;
+  onClose: () => void;
+}) {
   const [width, drag] = useDrawerWidth(STORAGE_KEY);
-  const [history, setHistory] = useState<Place[]>([{ path: pages[0]?.path ?? "", anchor: null }]);
+  const [history, setHistory] = useState<Place[]>(() => [{ path: pages.find((p) => p.path === initialPath)?.path ?? pages[0]?.path ?? "", anchor: null }]);
   const [at, setAt] = useState(0);
   const body = useRef<HTMLDivElement>(null);
   const place = history[at]!;

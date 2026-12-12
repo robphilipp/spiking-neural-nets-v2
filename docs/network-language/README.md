@@ -15,7 +15,8 @@ Pages:
 2. [Neurons](neurons.md): the neuron model and its equations
 3. [Synapses and learning](synapses.md): synapses, the learning rules and their equations
 4. [Neuromodulation](neuromodulation.md): modulators, receptors and three-factor learning
-5. Reference, every record and key, generated from the schema:
+5. [Chart layouts](chart-layouts.md): view files, which set up the Run page's charts for a network and input file
+6. Reference, every record and key, generated from the schema:
    [the network and placement](reference-network.md) ·
    [neuron settings](reference-neuron-settings.md) ·
    [synapses, connections and learning](reference-synapses.md)
