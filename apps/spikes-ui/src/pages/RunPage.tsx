@@ -214,9 +214,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   };
   const speed = asFastAsPossible ? null : speedOf(speedLog);
 
-  if (id === null) {
-    return <Notice>Open or write a network on the Network page and apply it first.</Notice>;
-  }
   const running = state === "running" || state === "paused";
   // No spikes for a (simulated) second: a toast, once per silent stretch, gone when spikes return, the run stops or
   // the page is left. Measured in simulated time, so a slow run waits proportionally longer in wall time.
@@ -231,6 +228,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     });
     return () => void toast.dismiss(QUIET_TOAST);
   }, [silent]);
+
+  // (Every hook is above this: the page renders without a session first when one is picked from the Run page.)
+  if (id === null) {
+    return <Notice>Open or write a network on the Network page and apply it first.</Notice>;
+  }
   // The raster's rows: its data source's series (the selection, once the source follows it).
   const rows = raster?.seriesList().map((s) => s.name) ?? [];
   // Row names are readable up to ~40 rows; beyond that they're hidden (filter the rows, or use the tooltip).
