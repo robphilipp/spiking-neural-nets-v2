@@ -1,11 +1,13 @@
 import "katex/dist/katex.min.css";
 import ReactMarkdown, { type Options } from "react-markdown";
 import rehypeKatex from "rehype-katex";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 const REMARK = [remarkGfm, remarkMath];
-const REHYPE: Options["rehypePlugins"] = [[rehypeKatex, { throwOnError: false }]];
+// Headings get GitHub's anchors, for the description drawer's contents.
+const REHYPE: Options["rehypePlugins"] = [rehypeSlug, [rehypeKatex, { throwOnError: false }]];
 
 /** Markdown, rendered (links open outside the app; images aren't loaded), with LaTeX math (`$…$`, `$$…$$`). */
 export function Markdown({ children }: { children: string }) {

@@ -62,7 +62,7 @@ test("the Notes button opens the project's notes in a resizable right-hand drawe
   await page.mouse.up();
   expect(Math.abs((await drawer.boundingBox())!.width - 600)).toBeLessThan(4);
 
-  // The table of contents lists the pages in the docs folder (by their titles), with the current page's headings.
+  // The Contents dropdown lists the pages in the docs folder (by their titles), with the current page's headings.
   await page.getByTestId("notes-contents").click();
   const toc = page.getByTestId("notes-toc");
   await expect(toc).toContainText("Demo notes");
@@ -77,11 +77,16 @@ test("the Notes button opens the project's notes in a resizable right-hand drawe
   await page.getByTestId("notes-back").click();
   await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Extra page" })).toBeVisible();
   await page.getByTestId("notes-forward").click();
-  await page.getByTestId("notes-contents").click();
   await page.getByTestId("doc-page").getByRole("link", { name: "the extra page" }).click();
   await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Details" })).toBeInViewport();
   await page.getByTestId("notes-back").click();
   await page.getByTestId("doc-page").getByRole("link", { name: "jump" }).click();
+  await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Later" })).toBeInViewport();
+  // Picking a heading of the current page from the contents goes there, and closes the dropdown.
+  await page.getByTestId("notes-body").evaluate((e) => e.scrollTo({ top: 0 }));
+  await page.getByTestId("notes-contents").click();
+  await page.getByTestId("notes-toc").getByRole("menuitem", { name: "Later" }).click();
+  await expect(page.getByTestId("notes-toc")).toHaveCount(0);
   await expect(page.getByTestId("doc-page").getByRole("heading", { name: "Later" })).toBeInViewport();
   await expect(page.getByRole("link", { name: "the web" })).toHaveAttribute("href", "https://example.com");
   await expect(page.getByText("a file")).not.toHaveAttribute("href", /./); // not a page: no link

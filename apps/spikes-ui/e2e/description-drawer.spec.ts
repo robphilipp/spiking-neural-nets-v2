@@ -50,6 +50,11 @@ test("a recent project's Description button opens its description in a right-han
   await expect(page.getByTestId("description-title")).toContainText("described");
   await expect(page.getByTestId("description-body").getByRole("heading", { name: "A described project" })).toBeVisible();
   await expect(page.getByTestId("description-body").locator("strong")).toHaveText("two");
+  // Its Contents dropdown lists its headings, and picking one closes it.
+  await page.getByTestId("description-contents").click();
+  await page.getByTestId("description-toc").getByRole("menuitem", { name: "A described project" }).click();
+  await expect(page.getByTestId("description-toc")).toHaveCount(0);
+  await expect(drawer).toBeVisible();
 
   // Closed by its Close button, by Escape, and by clicking outside it (unlike the notes).
   await page.getByTestId("description-close").click();

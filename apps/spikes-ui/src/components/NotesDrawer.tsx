@@ -1,10 +1,10 @@
-import { ArrowLeft, ArrowRight, ListTree, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { listDocPages, pickFolder, readDocBytes, readDocText } from "../files";
 import { type DocLink, docHeadings, orderPages, pageTitle } from "../notes";
+import { type ContentsEntry, ContentsMenu } from "./ContentsMenu";
 import { MarkdownDoc } from "./MarkdownDoc";
 import { useDrawerWidth } from "./useDrawerWidth";
 
@@ -28,7 +28,6 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
   const [at, setAt] = useState(0);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tocOpen, setTocOpen] = useState(false);
   /** Bumped to read everything again (after the folder's access was granted). */
   const [retry, setRetry] = useState(0);
   const [forbidden, setForbidden] = useState(false);
@@ -126,6 +125,11 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
   }, [folder]);
 
   const current = useMemo(() => pages.find((p) => p.path === place.path), [pages, place.path]);
+  // The contents: every page, and the headings of the one being shown.
+  const contents: ContentsEntry[] = pages.flatMap((p, i) => [
+    { key: p.path, label: p.title, level: 1, number: `${i + 1}.`, aside: p.path, current: p.path === place.path, testId: `notes-toc-page-${p.path}`, onSelect: () => go({ path: p.path, anchor: null }) },
+    ...(p.path === place.path ? p.headings.map((h) => ({ key: `${p.path}#${h.id}`, label: h.text, level: h.level, current: h.id === place.anchor, onSelect: () => go({ path: p.path, anchor: h.id }) })) : []),
+  ]);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" showCloseButton={false} className="gap-0 p-0" style={{ width, maxWidth: "none" }} data-testid="notes-drawer" aria-describedby={undefined} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()}>
@@ -138,10 +142,7 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
           <Button variant="ghost" size="icon-sm" disabled={at >= history.length - 1} onClick={() => setAt(at + 1)} aria-label="Forward" data-testid="notes-forward">
             <ArrowRight />
           </Button>
-          <Button variant={tocOpen ? "secondary" : "ghost"} size="sm" onClick={() => setTocOpen(!tocOpen)} aria-expanded={tocOpen} data-testid="notes-contents">
-            <ListTree data-icon="inline-start" />
-            Contents
-          </Button>
+          <ContentsMenu entries={contents} testId="notes" />
           <span className="min-w-0 flex-1 truncate px-2 text-sm font-medium" data-testid="notes-title">
             {title}
             {current && <span className="font-normal text-muted-foreground"> · {current.title}</span>}
@@ -151,38 +152,6 @@ export function NotesDrawer({ folder, entry, title, onClose }: { folder: string;
             Close
           </Button>
         </div>
-        {tocOpen && (
-          <nav className="max-h-[45%] overflow-y-auto border-b px-3 py-2" aria-label="Table of contents" data-testid="notes-toc">
-            <ol className="flex flex-col gap-0.5">
-              {pages.map((p, i) => (
-                <li key={p.path}>
-                  <button
-                    type="button"
-                    onClick={() => go({ path: p.path, anchor: null })}
-                    aria-current={p.path === place.path ? "page" : undefined}
-                    className={cn("flex w-full items-baseline gap-2 rounded px-2 py-1 text-left text-sm hover:bg-muted", p.path === place.path && "font-semibold")}
-                    data-testid={`notes-toc-page-${p.path}`}
-                  >
-                    <span className="w-5 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}.</span>
-                    <span className="truncate">{p.title}</span>
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{p.path}</span>
-                  </button>
-                  {p.path === place.path && p.headings.length > 0 && (
-                    <ul className="mb-1 ml-9 flex flex-col">
-                      {p.headings.map((h) => (
-                        <li key={h.id} style={{ paddingLeft: (h.level - 2) * 12 }}>
-                          <button type="button" onClick={() => go({ path: p.path, anchor: h.id })} className="w-full truncate rounded px-2 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-                            {h.text}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </nav>
-        )}
         <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-6 py-4" data-testid="notes-body">
           {error && (
             <div className="flex flex-col items-start gap-2 text-sm" data-testid="notes-error">

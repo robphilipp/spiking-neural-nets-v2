@@ -1,4 +1,4 @@
-import { type ComponentProps, createContext, isValidElement, type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { type ComponentProps, createContext, isValidElement, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import "katex/dist/katex.min.css";
 import rehypeHighlight from "rehype-highlight";
@@ -29,12 +29,29 @@ const Ctx = createContext<DocContext | null>(null);
  * that are files of the project are read through `loadImage`.
  */
 export function MarkdownDoc({ source, page, onLink, loadImage }: { source: string; page: string; onLink: (link: DocLink) => void; loadImage: (path: string) => Promise<string | null> }) {
+  // Rendering a page (parsing it, typesetting its math, highlighting its code) is the slow part, so it's done once per
+  // page: the handlers are read through a ref, so a new `onLink` (the drawers make one on every navigation) doesn't
+  // render the page again.
+  const handlers = useRef({ onLink, loadImage });
+  useLayoutEffect(() => {
+    handlers.current = { onLink, loadImage };
+  });
+  const ctx = useMemo<DocContext>(
+    () => ({ page, onLink: (link) => handlers.current.onLink(link), loadImage: (path) => handlers.current.loadImage(path) }),
+    [page],
+  );
+  const rendered = useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>
+        {source}
+      </ReactMarkdown>
+    ),
+    [source],
+  );
   return (
-    <Ctx.Provider value={{ page, onLink, loadImage }}>
+    <Ctx.Provider value={ctx}>
       <div className="doc-md" data-testid="doc-page">
-        <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>
-          {source}
-        </ReactMarkdown>
+        {rendered}
       </div>
     </Ctx.Provider>
   );
