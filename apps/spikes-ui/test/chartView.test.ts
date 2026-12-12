@@ -11,6 +11,7 @@ import {
   serializeView,
   seriesStyles,
   styleOf,
+  withPageSettings,
 } from "../src/chartView";
 import { globMatches, parseProject, serializeProject, viewFor } from "../src/project";
 
@@ -257,5 +258,22 @@ file = "views/default.view.toml"
     expect(globMatches("a.b(c)*", "a.b(c)d")).toBe(true);
     expect(globMatches("a.b", "axb")).toBe(false);
     expect(globMatches("*", "")).toBe(true);
+  });
+});
+
+describe("the page's settings, as a view", () => {
+  const page = { windowMs: 1000, filter: { mode: "regex" as const, pattern: "^exc" }, show3d: false, stream: { bufferMs: 90, updateMs: 32, keepMs: 30_000, cadence: true } };
+
+  it("go into the view: window, stream, filter and the 3D view, its charts and styles kept", () => {
+    const v = withPageSettings(parseView(ASSEMBLIES), page);
+    expect(v).toMatchObject({ windowMs: 1000, filter: page.filter, stream: page.stream });
+    expect(v.charts.find((c) => c.type === "network3d")).toMatchObject({ shown: false });
+    expect(v.styles).toEqual(parseView(ASSEMBLIES).styles);
+    expect(parseView(serializeView(v))).toEqual(v);
+  });
+
+  it("leave the filter out when neither the view nor the page has one", () => {
+    expect(withPageSettings(DEFAULT_VIEW, { ...page, filter: { mode: "prefix", pattern: "" } }).filter).toBeUndefined();
+    expect(withPageSettings({ ...DEFAULT_VIEW, filter: { mode: "prefix", pattern: "a" } }, { ...page, filter: { mode: "prefix", pattern: "" } }).filter).toEqual({ mode: "prefix", pattern: "" });
   });
 });

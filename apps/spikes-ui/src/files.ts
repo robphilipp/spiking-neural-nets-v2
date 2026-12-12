@@ -192,6 +192,11 @@ export async function writeTextAt(path: string, text: string): Promise<void> {
 
 export const pathExists = (path: string): Promise<boolean> => exists(path);
 
+/** Makes a folder (and its parents), if it isn't there. */
+export async function makeFolder(path: string): Promise<void> {
+  if (!(await exists(path))) await mkdir(path, { recursive: true });
+}
+
 export async function renameFileOnDisk(from: string, to: string): Promise<void> {
   await rename(from, to);
 }

@@ -464,8 +464,7 @@ test.describe("phase 3: membrane, weights, 3D and bands", () => {
   });
 });
 
-// (Until phase 4 lands.)
-test.describe.fixme("phase 4: Save layout, Revert and new views", () => {
+test.describe("phase 4: Save layout, Revert and new views", () => {
   test.setTimeout(90_000);
 
   // Plan item 5: "A 'Layout: assemblies.view.toml · modified' note": changing a setting marks the page as modified.
@@ -536,7 +535,8 @@ test.describe.fixme("phase 4: Save layout, Revert and new views", () => {
 
     const view = await written(page, "/p/layouts/views/mine.view.toml");
     expect(view.window_s).toBe(20);
-    expect((view.chart as any[]).map((c) => c.type)).toEqual(DEFAULT_TYPES);
+    // The file keeps the layout's order (DEFAULT_VIEW's); the page shows the modulators with the run controls.
+    expect((view.chart as any[]).map((c) => c.type)).toEqual(["network3d", "raster", "rate", "weights", "modulators"]);
 
     const project = await written(page, "/p/layouts/project.toml");
     const mappings = project.views as Array<{ network: string; inputs: string; file: string }>;

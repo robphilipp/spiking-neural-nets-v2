@@ -589,3 +589,29 @@ export function seriesStyles(names: string[], rules: StyleRule[], dark: boolean,
     }),
   );
 }
+
+// ----- the page's settings, as a view -----
+
+/** What the Run page's own controls set, that a view also says: the window, filter, 3D view and stream settings. */
+export interface PageSettings {
+  windowMs: number;
+  filter: NeuronMatch;
+  show3d: boolean;
+  stream: Required<StreamSettings>;
+}
+
+/**
+ * `view` with the page's settings in it (what Save layout writes): the window and stream settings always; the filter
+ * when the view had one or the page has one; the 3D chart's `shown`. Its charts and styles are the view's.
+ */
+export function withPageSettings(view: ChartView, page: PageSettings): ChartView {
+  const { filter: _filter, ...rest } = view;
+  const keepFilter = view.filter !== undefined || page.filter.pattern !== "";
+  return {
+    ...rest,
+    windowMs: page.windowMs,
+    ...(keepFilter ? { filter: page.filter } : {}),
+    stream: { ...page.stream },
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d } : c)),
+  };
+}

@@ -1,5 +1,6 @@
 import type { Network, Neuron } from "@spikes/client";
 import { create } from "zustand";
+import type { PageSettings } from "./chartView";
 import type { NeuronMatch } from "./neuronMatch";
 
 /**
@@ -53,6 +54,9 @@ export interface Views {
   layout: {
     /** The chart layout last applied (see activeView.ts's `applyView`): its key. */
     applied: string | null;
+    /** The page's settings just after it applied (or was saved): what Revert goes back to, and what "modified" is
+     *  measured from. */
+    snapshot: PageSettings | null;
   };
 }
 
@@ -62,7 +66,7 @@ const initial: Views = {
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },
   weights: { zoom: { k: 1, x: 0, y: 0 } },
-  layout: { applied: null },
+  layout: { applied: null, snapshot: null },
 };
 
 export const useViews = create<Views>()(() => initial);

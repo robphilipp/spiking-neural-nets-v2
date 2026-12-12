@@ -16,6 +16,7 @@ import {
 import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBadge, Toggle } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { DocTip } from "../components/DocTip";
 import { ClusterPanel } from "../components/ClusterPanel";
@@ -40,7 +41,7 @@ import { runNetworkShown, useViews, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors, useThemeMode } from "../theme";
-import { applyView, useActiveView } from "../activeView";
+import { applyView, revertView, saveView, useActiveView, useLayoutModified } from "../activeView";
 import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
@@ -119,6 +120,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
   const { view } = active;
+  const layoutModified = useLayoutModified();
+  const folder = useProject((s) => s.folder);
   const dark = useThemeMode() === "dark";
   /** Neurons selected in the 3D view: the raster's rows, instead of the name filter. */
   const setRegion = viewSetter("run", "region");
@@ -135,6 +138,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [savedNote, setSavedNote] = useState<string | null>(null);
   /** The help drawer, at the Chart layouts page. */
   const [layoutHelp, setLayoutHelp] = useState(false);
+  /** Save layout with no view file yet: the new layout's name, being typed (null: not asking). */
+  const [layoutName, setLayoutName] = useState<string | null>(null);
   /** Building (and giving the run its inputs): nothing else may start meanwhile. */
   const [building, setBuilding] = useState(false);
   const nodesSetting = useSettings((s) => s.nodes);
@@ -932,6 +937,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span data-testid="view-layout" title="The chart layout: project.toml's [[views]] names one for a network and input file">
             Layout: {active.file ?? "default"}
+            {layoutModified ? " · modified" : ""}
           </span>
           <button
             type="button"
@@ -947,6 +953,58 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             <span className="text-destructive" data-testid="view-error">
               {active.error} (showing the default layout)
             </span>
+          )}
+          {layoutModified && (
+            <Button variant="ghost" size="xs" onClick={revertView} title="Put the window, filter, 3D view and chart settings back as the layout has them" data-testid="view-revert">
+              Revert
+            </Button>
+          )}
+          {layoutName === null ? (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={!folder}
+              title={
+                !folder
+                  ? "Save the project to a folder first: a layout is a file in the project folder"
+                  : active.file
+                    ? `Write the window, filter, 3D view and chart settings to ${active.file}`
+                    : "Save these charts and settings as a layout for this network and input file"
+              }
+              onClick={() => (active.file ? void act(() => saveView(active))() : setLayoutName(""))}
+              data-testid="view-save"
+            >
+              <Save data-icon="inline-start" />
+              Save layout
+            </Button>
+          ) : (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!layoutName.trim()) return;
+                const name = layoutName;
+                setLayoutName(null);
+                void act(() => saveView(active, name))();
+              }}
+            >
+              <Input
+                autoFocus
+                value={layoutName}
+                onChange={(e) => setLayoutName(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setLayoutName(null)}
+                placeholder="Layout name"
+                aria-label="The new layout's name"
+                className="h-6 w-40 text-xs"
+                data-testid="view-name"
+              />
+              <Button type="submit" variant="outline" size="xs" disabled={!layoutName.trim()} data-testid="view-name-ok">
+                Save
+              </Button>
+              <Button type="button" variant="ghost" size="xs" onClick={() => setLayoutName(null)}>
+                Cancel
+              </Button>
+            </form>
           )}
         </div>
         {/* The charts' width: this panel's. */}
