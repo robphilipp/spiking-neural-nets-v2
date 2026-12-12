@@ -11,7 +11,7 @@ Recall is modelled as **burst-and-terminate**: a cue triggers a short burst in t
 memory is kept in the synapses, not in ongoing activity. Persistent (attractor) recall is a possible follow-on.
 
 The ideas behind the design (why each part is needed, the two kinds of recall, and the synchrony measure) are in
-[background.md](background.md).
+[background.md](background.md). The inhibitory plasticity rule, `istdp`, has its own page: [istdp.md](istdp.md).
 
 Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
 [The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
@@ -44,7 +44,7 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   rule's 12 Hz threshold, so when the next one is encoded the two look co-active and bind. With three assemblies
   encoded one after another, the weights between them reached 1.85–1.92 mV, as strong as within them. A lower weight
   cap alone (1.8 mV) helped for two assemblies, but the binding still compounded with three.
-- **Inhibitory plasticity fixes it.** A Vogels-style rule, `istdp`, was added to the engine for this. It strengthens
+- **Inhibitory plasticity fixes it.** A [Vogels-style rule](istdp.md), `istdp`, was added to the engine for this. It strengthens
   the inhibition onto any exc cell firing above 5 Hz and weakens it below, all the time (the gate doesn't switch it
   off). With it and the 1.8 mV cap, three assemblies stay separate on all three seeds: weights between A and the
   others 0.26–0.43 mV, a cue to one assembly makes the others fire at most 0.06 extra spikes per cell, and encoded
@@ -190,7 +190,7 @@ kick alone is *which* cells fire, and the raster's rows show that, while the 3D 
 | 4 | Recall: cue 10–80% of the assembly; completion against cue size; depletion (`release`) to end each burst | **done** (no depletion) |
 | 5 | Several assemblies: interference, and the within- and between-assembly weights over time | **done**, with the new `istdp` rule and a 1.8 mV cap |
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
-| 7 | Continual learning (no gate). If assemblies merge or drift, add a Vogels-style inhibitory STDP rule to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
+| 7 | Continual learning (no gate). If assemblies merge or drift, add a [Vogels-style inhibitory STDP rule](istdp.md) to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -410,12 +410,12 @@ Extra spikes per uncued cell after a cue to half of an assembly:
 Each new assembly binds a little to every earlier one, and the binding compounds: once the earlier ones idle higher,
 the next encoding pulls them in more. In seed 2 the three are well on the way to merging. Most of the binding happens
 while C is encoded: C shares cells with B, so encoding C ignites B, and B pulls in A through what they already share.
-The weight cap alone can't fix this, so this is the point where the plan called for inhibitory plasticity (Vogels et
-al. 2011).
+The weight cap alone can't fix this, so this is the point where the plan called for inhibitory plasticity
+([Vogels et al. 2011](istdp.md)).
 
 ### The engine's new rule: `istdp`
 
-Added to the v2 engine for this step (`crates/spikes-model/src/stdp.rs`, `neuron.rs`; parsing and help in
+Described in full, with figures, in [istdp.md](istdp.md). Added to the v2 engine for this step (`crates/spikes-model/src/stdp.rs`, `neuron.rs`; parsing and help in
 `crates/spikes-dna`). On I→E synapses it holds each exc cell near a target rate `r₀`:
 
 - an inhibitory spike arriving Δ after the receiver last fired changes the weight by `η·(e^(−Δ/τ) − α)`
@@ -746,7 +746,9 @@ neither decay nor rehearsal is.
 | `code/make_inputs.py` | Writes the three input files; edit it rather than the files |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py` | The analyses |
-| `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` |
+| `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
+| `docs/background.md` | The ideas behind the design |
+| `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
 
 ## How it was measured
 

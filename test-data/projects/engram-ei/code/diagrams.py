@@ -2,15 +2,18 @@
 
     code/run.sh encode-and-recall.inputs.toml REC KEEP_WEIGHTS=1 ...   # (with KEEP_WEIGHTS=1 for the weight trace)
     code/run.sh control.inputs.toml CTL
-    python3 diagrams.py REC CTL [OUT_DIR]          # writes ../docs/img/*.png
+    python3 diagrams.py REC CTL [--three TA TA0] [--out OUT_DIR]     # writes ../docs/img/*.png
 
 REC is a recording of encode-and-recall.inputs.toml with weights (seed 1 in the notes) and CTL one of
-control.inputs.toml (the same, but learning never on). The figures:
+control.inputs.toml (the same, but learning never on). TA and TA0 (optional) are recordings of
+three-assemblies.inputs.toml, TA with weights, TA0 of the same network without istdp (I->E fixed at 6 mV). The figures:
 
 - network-overview.png: the network, with its neurons where they are (from REC), the inputs, and the gate
 - phases.png: encode-and-recall's phases, with its real raster, the gate and the assembly's learned weight
 - recall-raster.png: what recall looks like in a raster: one cue kick, learned network against the control
 - recall-3d.png: the same kick as the app's 3D view shows it: the neurons that fire in 25 ms
+- istdp-rule.png: the istdp rule: its timing window and its drift against the receiver's rate (no recording needed)
+- istdp-in-action.png (with --three): the rates of three assemblies with and without istdp, and the inhibition onto them
 """
 import os, sys, textwrap
 import matplotlib; matplotlib.use("Agg")
@@ -21,8 +24,14 @@ import pyarrow.ipc as ipc
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Rectangle
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REC, CTL = sys.argv[1], sys.argv[2]
-IMG = sys.argv[3] if len(sys.argv) > 3 else os.path.join(HERE, "..", "docs", "img")
+ARGS = sys.argv[1:]
+THREE = None
+if "--three" in ARGS:
+    i = ARGS.index("--three"); THREE = (ARGS[i + 1], ARGS[i + 2]); del ARGS[i:i + 3]
+IMG = os.path.join(HERE, "..", "docs", "img")
+if "--out" in ARGS:
+    i = ARGS.index("--out"); IMG = ARGS[i + 1]; del ARGS[i:i + 2]
+REC, CTL = ARGS[0], ARGS[1]
 
 # The engram projects' colours (blue background, green engram, red inhibition, purple stimulus, gold gate).
 PIX = "#4C78A8"; ENGON = "#2E8B3D"; ENGLT = "#A9CFA5"; INH = "#E45756"; INHLT = "#F4C1BE"; TEACH = "#B279A2"
@@ -329,9 +338,156 @@ def recall_3d(run, ctl):
     save(fig, "recall-3d.png")
 
 
+# ---------- 5. the istdp rule ----------
+ETA, TAU_MS, R0 = 0.02, 20.0, 5.0       # network.boo's istdp: rate 0.02, time 20 ms, target 5 Hz
+
+
+def alpha(r0=R0, tau_ms=TAU_MS):
+    x = r0 * tau_ms / 1000
+    return 2 * x / (1 + x)
+
+
+def istdp_rule():
+    fig, axs = plt.subplots(1, 2, figsize=(14, 5.2), gridspec_kw={"wspace": 0.28})
+    a = alpha()
+    ax = axs[0]
+    dt = np.linspace(-100, 100, 801)
+    ax.plot(dt, np.exp(-np.abs(dt) / TAU_MS), color=INH, lw=2.2, label="near a receiver spike: + e^(−|Δt|/τ)")
+    ax.axhline(-a, color=PIX, lw=2, ls="--", label=f"every inhibitory spike: − α = −{a:.3f}")
+    ax.axhline(0, color="#999999", lw=0.8)
+    ax.axvline(0, color="#999999", lw=0.8)
+    ax.fill_between(dt, 0, np.exp(-np.abs(dt) / TAU_MS), color=INH, alpha=0.08)
+    ax.set_xlabel("Δt = inhibitory spike − receiver spike (ms)"); ax.set_ylabel("weight change, in units of η")
+    ax.set_title("The timing window: inhibition near a receiver spike, before or after, strengthens", fontsize=10, fontweight="bold", color=INK)
+    ax.text(-95, 0.62, "inhibitory spike first:\nadded when the receiver fires", fontsize=8, color=INK)
+    ax.text(35, 0.62, "receiver first:\nadded when the\ninhibitory spike arrives", fontsize=8, color=INK)
+    ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(0, 0.42), frameon=False)
+    ax.set_ylim(-0.35, 1.1)
+    ax = axs[1]
+    r = np.linspace(0, 75, 751)
+    x = r * TAU_MS / 1000
+    drift = 2 * x / (1 + x) - a
+    ax.plot(r, drift, color=INH, lw=2.2)
+    ax.axhline(0, color="#999999", lw=0.8)
+    ax.fill_between(r, 0, drift, where=drift > 0, color=INH, alpha=0.1)
+    ax.fill_between(r, 0, drift, where=drift < 0, color=PIX, alpha=0.12)
+    ax.plot([R0], [0], "o", color=INK, ms=6)
+    ax.annotate("target 5 Hz: no change", (R0, 0), (17, 0.06), fontsize=8.5, color=INK, arrowprops=dict(arrowstyle="-", color="#777777"))
+    for lo, hi, lab, y in ((4.4, 4.6, "background\n4.5 Hz", 0.42), (13, 15, "an encoded assembly idling\nwithout istdp: 13–15 Hz", 0.6), (60, 75, "being encoded:\n60–75 Hz", 0.62)):
+        ax.axvspan(lo, hi, color=ENGON, alpha=0.15)
+        ax.text((lo + hi) / 2 + (1.5 if hi < 10 else 0), y, lab, fontsize=8, color=ENGON, ha="left" if hi < 10 else "center")
+    ax.text(40, 0.18, "above the target: inhibition grows", fontsize=9, color=INH, fontweight="bold", ha="center")
+    ax.text(8, -0.2, "below the target: inhibition shrinks", fontsize=8.5, color=PIX, fontweight="bold")
+    ax.set_xlabel("receiver's firing rate (Hz)"); ax.set_ylabel("mean change per inhibitory spike, in units of η")
+    ax.set_title("The drift: 2x/(1 + x) − α, with x = rate × τ, is zero at the target", fontsize=10, fontweight="bold", color=INK)
+    ax.set_xlim(0, 75); ax.set_ylim(-0.3, 0.9)
+    for ax in axs:
+        ax.tick_params(labelsize=8)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    fig.suptitle(f"istdp in network.boo: η = {ETA}, τ = {TAU_MS:.0f} ms, target r₀ = {R0:.0f} Hz, so α = 2r₀τ/(1 + r₀τ) = {a:.3f}",
+                 fontsize=11, fontweight="bold", color=INK, y=1.0)
+    save(fig, "istdp-rule.png")
+
+
+# ---------- 6. istdp at work: three assemblies ----------
+GROUPS = [("A", range(0, 80), "#257de0"), ("B", range(80, 160), "#f47230"), ("C", range(140, 220), "#00a888"), ("rest", range(220, 1000), "#888888")]
+TA_END = 95
+
+
+def group_rates(run):
+    edges = np.arange(0, TA_END + 0.5, 1.0)
+    out = {}
+    for g, cells, _ in GROUPS:
+        m = np.isin(run.who, np.array([run.exc[i] for i in cells], dtype=np.uint64))
+        out[g] = np.histogram(run.t[m], edges)[0] / len(cells)
+    return edges[:-1] + 0.5, out
+
+
+def inhibition_onto(path, run):
+    """The mean I->E weight onto each group, at the end of every second."""
+    syn = read(f"{path}/synapses.arrow", False).to_pydict()
+    inh_ids = set(run.inh.values())
+    group_of = {}
+    for k, (g, cells, _) in enumerate(GROUPS):
+        for i in cells:
+            group_of.setdefault(run.exc[i], []).append(k)
+    sel = [(int(po) * (1 << 20) + int(s), int(po), w) for po, s, pr, w in zip(syn["post"], syn["synapse"], syn["pre"], syn["weight"])
+           if int(pr) in inh_ids and int(po) in group_of]
+    sel.sort()
+    keys = np.array([k for k, _, _ in sel], dtype=np.uint64)
+    w0 = np.array([w for _, _, w in sel])
+    member = np.zeros((len(GROUPS), len(sel)), dtype=bool)
+    for j, (_, po, _) in enumerate(sel):
+        member[group_of[po], j] = True
+    parts = []
+    with pa.memory_map(f"{path}/weights.arrows") as src:
+        for b in ipc.open_stream(src):
+            k = np.asarray(b.column("post"), dtype=np.uint64) * np.uint64(1 << 20) + np.asarray(b.column("synapse"), dtype=np.uint64)
+            pos = np.searchsorted(keys, k)
+            ok = (pos < len(keys)) & (keys[np.minimum(pos, len(keys) - 1)] == k)
+            if not ok.any():
+                continue
+            t = np.asarray(b.column("t_ns"), dtype=np.float64)[ok] / 1e9
+            pos, w = pos[ok], np.asarray(b.column("after"), dtype=np.float64)[ok]
+            combo = pos.astype(np.int64) * 1000 + np.floor(t).astype(np.int64)
+            o = np.lexsort((t, combo)); combo, t, w = combo[o], t[o], w[o]
+            last = np.r_[combo[1:] != combo[:-1], True]
+            parts.append((combo[last], t[last], w[last]))
+    combo = np.concatenate([p[0] for p in parts]); t = np.concatenate([p[1] for p in parts]); w = np.concatenate([p[2] for p in parts])
+    o = np.lexsort((t, combo)); combo, w = combo[o], w[o]
+    last = np.r_[combo[1:] != combo[:-1], True]
+    combo, w = combo[last], w[last]
+    idx, sec = combo // 1000, combo % 1000
+    cur = w0.copy(); out = {g: [] for g, _, _ in GROUPS}
+    order = np.argsort(sec, kind="stable"); idx, sec, w = idx[order], sec[order], w[order]
+    j = 0
+    for s_ in range(TA_END):
+        while j < len(sec) and sec[j] <= s_:
+            cur[idx[j]] = w[j]; j += 1
+        for k, (g, _, _) in enumerate(GROUPS):
+            out[g].append(cur[member[k]].mean())
+    return np.arange(TA_END) + 1.0, {g: np.array(v) for g, v in out.items()}
+
+
+def istdp_in_action(ta_path, ta0_path):
+    ta, ta0 = Run(ta_path), Run(ta0_path)
+    fig, axs = plt.subplots(3, 1, figsize=(14, 9.4), sharex=True, gridspec_kw={"height_ratios": [2, 2, 2], "hspace": 0.12})
+    for ax, run, title in ((axs[0], ta0, "without istdp (I→E fixed at −6 mV): an encoded assembly fires along with the next one, so they bind"),
+                           (axs[1], ta, "with istdp: the inhibition onto an encoded assembly holds it near 5 Hz while the next is encoded")):
+        t, rates = group_rates(run)
+        for g, _, c in GROUPS:
+            ax.plot(t, rates[g], color=c, lw=1.4, label=g if g != "rest" else "other exc")
+        ax.axhline(12, color="#999999", lw=0.8, ls=":"); ax.text(94.5, 12.6, "E→E rule's threshold, ~12 Hz", ha="right", fontsize=7.5, color="#666666")
+        ax.set_yscale("log"); ax.set_ylim(1.5, 120); ax.set_ylabel("rate (Hz)", fontsize=9)
+        ax.set_title(title, fontsize=10, fontweight="bold", color=INK, loc="left", pad=20 if run is ta0 else 6)
+    axs[1].legend(fontsize=8, ncol=4, loc="upper right", frameon=False)
+    t, inh = inhibition_onto(ta_path, ta)
+    ax = axs[2]
+    for g, _, c in GROUPS:
+        ax.plot(t, inh[g], color=c, lw=1.8)
+    ax.set_ylabel("mean I→E weight\nonto the group (mV)", fontsize=9); ax.set_xlabel("time (s)")
+    ax.set_title("with istdp: the learned inhibition onto each group (6 mV at first)", fontsize=10, fontweight="bold", color=INK, loc="left")
+    for ax in axs:
+        for k, (g, c) in enumerate((("A", "#257de0"), ("B", "#f47230"), ("C", "#00a888"))):
+            ax.axvspan(20 * k, 20 * k + 20, color=c, alpha=0.06)
+        ax.axvspan(65, 95, color=CUE, alpha=0.05)
+        ax.tick_params(labelsize=8)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    for x, lab in ((10, "encoding A"), (30, "encoding B"), (50, "encoding C"), (62.5, "idle"), (80, "recall cues")):
+        axs[0].text(x, 1.02, lab, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#555555", transform=axs[0].get_xaxis_transform())
+    axs[2].set_xlim(0, TA_END)
+    fig.suptitle("istdp at work: three-assemblies.inputs.toml, seed 1 (1 s bins)", fontsize=11, fontweight="bold", color=INK, y=0.955)
+    save(fig, "istdp-in-action.png")
+
+
 if __name__ == "__main__":
     run, ctl = Run(REC), Run(CTL)
     overview(run)
     phases(run, REC)
     recall_raster(run, ctl)
     recall_3d(run, ctl)
+    istdp_rule()
+    if THREE:
+        istdp_in_action(*THREE)
