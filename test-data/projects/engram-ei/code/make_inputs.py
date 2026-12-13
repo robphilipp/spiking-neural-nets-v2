@@ -271,6 +271,8 @@ WM_SLOT_MS = 8000                # long enough for facilitation to fade after th
 WM_CUE_MS = int(os.environ.get("WM_CUE_MS", 300))
 WM_DELAYS_MS = [500, 1000, 2000, 4000]
 WM_REFRESH_MS = int(os.environ.get("WM_REFRESH_MS", 0))   # refresh pulses through the delay, every this many ms (0: none)
+WM_CLEAR_MS = int(os.environ.get("WM_CLEAR_MS", 0))   # an inhibitory pulse this long, 1 s before each slot ends (0: none)
+WM_CLEAR = {"max_hz": int(os.environ.get("WM_CLEAR_HZ", 400)), "mv": float(os.environ.get("WM_CLEAR_MV", 2.5))}
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
 
@@ -345,6 +347,20 @@ duration = "{end_ms / 1000:.0f} s"
 formula = "{" + ".join(window(t, t + r["ms"]) for t in reads)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {r["max_hz"]}, mv = {r["mv"]} }}
+''')
+    if WM_CLEAR_MS:
+        clears = [t0 + WM_SLOT_MS - 1000 for _, t0, _ in trials]
+        out.append(f'''
+# Clear: every inh cell gets {WM_CLEAR["max_hz"]} Hz x {WM_CLEAR["mv"]} mV for {WM_CLEAR_MS} ms, 1 s before each trial ends, so a held
+# assembly is switched off before the next cue.
+[[source]]
+name = "clear"
+kind = "signal"
+neurons = {{ prefix = "inh-" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + WM_CLEAR_MS) for t in clears)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {WM_CLEAR["max_hz"]}, mv = {WM_CLEAR["mv"]} }}
 ''')
     enc_end = len(WM) * WM_ENCODE_MS
     out.append(gate(f"t < {enc_end} ? 1 - pulse(t, 2000, 1000) : 1", end_ms // 1000,
@@ -455,7 +471,8 @@ def main():
     ]) + '\ndescription = "Working memory: cue an assembly, then read it out after a delay."\n' + background() + body)
     with open(os.path.join(HERE, "wm.json"), "w") as f:
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in WM.items()}, "cue_ms": WM_CUE_MS,
-                   "readout_ms": WM_READOUT["ms"], "end_ms": end_ms,
+                   "readout_ms": WM_READOUT["ms"], "end_ms": end_ms, "slot_ms": WM_SLOT_MS,
+                   "clear_ms": WM_CLEAR_MS,
                    "trials": [{"cued": n, "cue": t0, "readout": tr} for n, t0, tr in trials]}, f, indent=1)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)

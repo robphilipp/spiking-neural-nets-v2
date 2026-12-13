@@ -5,7 +5,8 @@
 Reads the trials from code/wm.json (written by make_inputs.py). For each trial, per assembly and for the other exc
 cells: the rate in the last 200 ms of the delay (Hz; persistent holding shows here), and the response to the
 readout pulse, spikes per cell from its start to 50 ms after its end. The response is also given for the same assemblies in the
-no-cue trials, so "cued minus uncued" is what the trace adds.
+no-cue trials, so "cued minus uncued" is what the trace adds. "after Hz" is each group's rate in the last 500 ms of
+the slot, after the clear pulse (if any): a held assembly that wasn't switched off still fires there.
 """
 import json
 import os
@@ -42,15 +43,17 @@ def main():
     names = list(groups)
     print(run)
     print(f"  {'cued':>5} {'delay':>6}   " + "".join(f"{'delay Hz ' + g:>12}" for g in names) + "   " +
-          "".join(f"{'readout ' + g:>12}" for g in names))
+          "".join(f"{'readout ' + g:>12}" for g in names) + "   " + "".join(f"{'after Hz ' + g:>12}" for g in names))
     for tr in wm["trials"]:
         cue_end = (tr["cue"] + wm["cue_ms"]) / 1000
         r = tr["readout"] / 1000
         delay = r - cue_end
         hz = [count(g, r - 0.2, r) / 0.2 for g in names]
         resp = [count(g, r, r + wm["readout_ms"] / 1000 + 0.05) for g in names]
+        end = (tr["cue"] + wm.get("slot_ms", 8000)) / 1000
+        after = [count(g, end - 0.5, end) / 0.5 for g in names]
         print(f"  {tr['cued'] or '-':>5} {delay:>5.1f}s   " + "".join(f"{x:>12.1f}" for x in hz) + "   " +
-              "".join(f"{x:>12.2f}" for x in resp))
+              "".join(f"{x:>12.2f}" for x in resp) + "   " + "".join(f"{x:>12.1f}" for x in after))
 
 
 if __name__ == "__main__":
