@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { FOLDER, openAndBuild, rateOf, written } from "./viewFixtures";
+import { ASSEMBLIES_VIEW, FOLDER, openAndBuild, rateOf, written } from "./viewFixtures";
 
 // The layout editor (docs/plans/app/06-layout-editor.md): a drawer beside the Run page that edits a draft of the
 // chart layout, which the page draws from as it changes; a Text tab; starting points; Save and Discard. The project
@@ -67,21 +67,71 @@ test("Start from: by population gives a rate line per population", async ({ page
   await expect(rateOf(page)).toHaveAttribute("data-series", "exc,inh");
 });
 
-test("the Text tab applies valid text, shows errors, and Save writes the text as typed", async ({ page }) => {
+/** Replaces the Text tab's whole text: select all, then paste (typed newlines would be auto-indented). */
+async function setText(page: Page, text: string) {
+  const box = editor(page).getByTestId("layout-text");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+  await box.locator(".view-lines").click();
+  await expect(box.locator(".monaco-editor.focused")).toHaveCount(1);
+  await page.keyboard.press("Escape"); // (any suggestions the click opened)
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+V");
+  // Pasted: a short text has as many lines (the old text could contain the new text's lines); the gutter
+  // renders only the lines in view, so a long one is checked by its last line (in view: the cursor's there).
+  const lines = text.split("\n").length;
+  if (lines <= 20) await expect(box.locator(".line-numbers")).toHaveCount(lines);
+  await expect(box.locator(".view-lines")).toContainText(text.trimEnd().split("\n").at(-1)!);
+}
+
+test("the Text tab applies valid text, marks errors at their key, and Save writes the text as typed", async ({ page }) => {
   await openAndBuild(page, "assemblies");
   await openEditor(page);
   await editor(page).getByTestId("layout-tab-text").click();
-  const text = editor(page).getByTestId("layout-text");
-  const original = await text.inputValue();
-  await text.fill(original.replace(/window_s = [0-9.]+/, "window_s = 2"));
+  const monacoBox = editor(page).getByTestId("layout-text").locator(".monaco-editor");
+  await expect(monacoBox).toContainText("Three assemblies");
+
+  const mine = `${ASSEMBLIES_VIEW.trim().replace("window_s = 20", "window_s = 2")}\n# kept as typed\n`;
+  await setText(page, mine);
   await expect(page.getByTestId("time-window")).toHaveText("2 s");
-  await text.fill(`${original}\n[[chart]]\ntype = "pie"\n`);
-  await expect(editor(page).getByTestId("layout-text-error")).toContainText("must be one of");
-  const mine = `${original.replace(/window_s = [0-9.]+/, "window_s = 2")}\n# kept as typed\n`;
-  await text.fill(mine);
+
+  // An error: shown below, and marked (squiggled) at the line of the key it names.
+  await setText(page, mine.replace("max_rows = 300", "max_rows = -3"));
+  await expect(editor(page).getByTestId("layout-text-error")).toContainText("max_rows");
+  await expect(monacoBox.locator(".squiggly-error")).toHaveCount(1);
+  await expect(page.getByTestId("time-window")).toHaveText("2 s"); // the last valid text stays applied
+
+  await setText(page, mine);
+  await expect(editor(page).getByTestId("layout-text-error")).toHaveCount(0);
   await editor(page).getByTestId("layout-save").click();
   await expect.poll(() => page.evaluate((p) => (window as any).__written[p] ?? null, `${FOLDER}/views/assemblies.view.toml`)).toBe(mine);
   await expect(page.getByTestId("view-layout")).not.toContainText("modified");
+});
+
+test("the Text tab suggests what fits where the cursor is, and explains a key on hover", async ({ page }) => {
+  await openAndBuild(page, "assemblies");
+  await openEditor(page);
+  await editor(page).getByTestId("layout-tab-text").click();
+  const monacoBox = editor(page).getByTestId("layout-text").locator(".monaco-editor");
+  await expect(monacoBox).toContainText("Three assemblies");
+  // Typing the opening quote suggests the values (as `"`, `[`, `{`, `=` and space do).
+  await setText(page, "[[chart]]\ntype = ");
+  await page.keyboard.type('"');
+  const suggest = page.locator(".suggest-widget");
+  await expect(suggest).toContainText("network3d");
+  // Escape closes the suggestions, not the drawer.
+  await page.keyboard.press("Escape");
+  await expect(suggest).toBeHidden();
+  await expect(editor(page)).toBeVisible();
+  // The network's populations, in a selector.
+  await setText(page, "[[style]]\nprefix = ");
+  await page.keyboard.type('"');
+  await expect(suggest).toContainText("inh-");
+  await page.keyboard.press("Escape");
+  // Hover help.
+  await setText(page, "window_s = 5\n");
+  await monacoBox.locator(".view-line").first().getByText("window_s").hover();
+  await expect(page.locator(".monaco-hover:not(.hidden)")).toContainText("time window");
 });
 
 test("Save from the form writes the charts and groups", async ({ page }) => {
@@ -108,4 +158,24 @@ test("with no layout yet, Save from the editor asks for a name and creates it", 
   const saved = await written(page, `${FOLDER}/views/mine.view.toml`);
   expect((saved.chart as any[]).find((c) => c.type === "rate").group_by).toBe("regex");
   await expect(page.getByTestId("view-layout")).toContainText("mine.view.toml");
+});
+
+test("a layout file that doesn't load: Fix opens its own text with the error marked; fixing and saving it loads it", async ({ page }) => {
+  const broken = '# my rate chart\n[[chart]]\ntype = "pie"\n';
+  await openAndBuild(page, "full", { [`${FOLDER}/views/full.view.toml`]: broken });
+  await expect(page.getByTestId("view-error")).toContainText("chart[1].type must be one of");
+  await page.getByTestId("view-error-fix").click();
+  // The Text tab, on the file's own text (its comment too), with the error below and squiggled at `type`.
+  const box = editor(page).getByTestId("layout-text");
+  await expect(box.locator(".view-lines")).toContainText("# my rate chart");
+  await expect(editor(page).getByTestId("layout-text-error")).toContainText("must be one of");
+  await expect(box.locator(".squiggly-error")).toHaveCount(1);
+  const fixed = broken.replace('"pie"', '"rate"');
+  await setText(page, fixed);
+  await expect(editor(page).getByTestId("layout-text-error")).toHaveCount(0);
+  await expect(rateOf(page)).toBeVisible();
+  await editor(page).getByTestId("layout-save").click();
+  await expect.poll(() => page.evaluate((p) => (window as any).__written[p] ?? null, `${FOLDER}/views/full.view.toml`)).toBe(fixed);
+  await expect(page.getByTestId("view-error")).toHaveCount(0);
+  await expect(editor(page)).toBeVisible();
 });

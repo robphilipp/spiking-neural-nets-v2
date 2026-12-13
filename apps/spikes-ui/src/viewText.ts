@@ -1,0 +1,243 @@
+// Help for editing a view file (`*.view.toml`) as text, for the layout editor's Text tab: what each key means, what
+// may be typed where the cursor is (keys of the table it's in, a key's allowed values, the network's names in a
+// selector), and where in the text an error's key path is (parseView names keys, not lines). Pure functions over
+// the text; the Monaco hook-up is language/viewLanguage.ts.
+
+import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, GROUP_BY_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
+
+/** Which table a key belongs to: its meaning there. */
+type Docs = Record<string, string>;
+
+const SELECTOR: Docs = {
+  prefix: "Names starting with this text (`\"\"` picks every name).",
+  regex: "Names matching this regular expression, anywhere in the name unless `^` and `$` anchor it.",
+  names: "Exactly these names, as a list.",
+};
+
+const COMMON: Docs = {
+  type: `The chart: ${CHART_TYPES.map((t) => `\`${t}\``).join(", ")}. Required.`,
+  title: "The chart's title (default: its usual one).",
+  height: "Height in px, at least 40 (default: its usual one).",
+  legend: "Whether this chart shows a legend (default: the layout's `legend`).",
+  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `membrane`).",
+};
+
+/** Each table's keys and what they mean. Chart keys depend on the chart's type. */
+export const KEYS: Record<string, Docs> = {
+  "": {
+    name: "The layout's name.",
+    window_s: "The time window of the time charts, in s (default: the page's own).",
+    legend: "Whether charts show a legend; a chart's own `legend` overrides it. Default false.",
+    filter: "The Run page's \"Show neurons\" filter to start with: `{ prefix = \"…\" }` or `{ regex = \"…\" }`.",
+  },
+  stream: {
+    buffer_ms: "How long a chart gathers data before drawing it, in wall-clock ms.",
+    update_ms: "How often the engine sends the charts' data, in wall-clock ms; at least 16.",
+    keep_s: "How much simulated time the charts keep, in s.",
+    cadence: "Move the time axes every display frame, so charts scroll smoothly between updates.",
+  },
+  style: {
+    ...SELECTOR,
+    color: "The colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a word such as `red`.",
+    dark_color: "The colour in the dark theme (default: `color`).",
+    width: "Line width in px (rate and membrane lines).",
+  },
+  "chart.raster": {
+    ...COMMON,
+    neurons: "Which neurons are rows: a selector (default: the page's \"Show neurons\" filter).",
+    max_rows: "At most this many rows (default 300).",
+    order: `Row order: ${RASTER_ORDER_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`index\`, network order).`,
+  },
+  "chart.rate": {
+    ...COMMON,
+    group_by: `How neurons are grouped into lines: ${GROUP_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`all\`).`,
+    groups: "With `group_by = \"regex\"`: the groups, each `{ name = \"A\", prefix | regex | names = … }`. Groups may overlap.",
+    capture: "With `group_by = \"capture\"`: a regular expression; each distinct value of its first `(…)` is a line.",
+    neurons: "Only these neurons count (with `group_by = \"none\"`: one line each).",
+    aggregate: `Each point: ${AGGREGATE_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`, Hz per neuron).`,
+    bin_ms: "The bin length in simulated ms; 0 gives a point per frame.",
+    y: "The y axis: `{ min = …, max = …, auto = true }`.",
+  },
+  "chart.membrane": { ...COMMON, neurons: "Whose membrane potentials to draw, a line each. Required." },
+  "chart.weights": { ...COMMON },
+  "chart.modulators": { ...COMMON },
+  "chart.network3d": {
+    ...COMMON,
+    color_by: `How neurons are coloured: ${COLOR_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`none\`).`,
+    shown: "Whether the 3D view starts shown (default true).",
+  },
+  "chart.groups": { name: "The group's name: its line's name, in the legend and for colour rules.", ...SELECTOR },
+  selector: SELECTOR,
+  "chart.y": { min: "The axis's lower end (default −1).", max: "Its upper end (default the larger of 10 and min + 10).", auto: "Scale the axis to the data (default true)." },
+};
+
+/** The tables a view file has, for `[…]` and `[[…]]` headers. */
+const HEADERS = ["[stream]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.y]"];
+
+/** Allowed values of a key, by key. */
+const VALUES: Record<string, readonly string[]> = {
+  type: CHART_TYPES,
+  group_by: GROUP_BY_CHOICES,
+  aggregate: AGGREGATE_CHOICES,
+  order: RASTER_ORDER_CHOICES,
+  color_by: COLOR_BY_CHOICES,
+};
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto"]);
+const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
+
+export interface Completion {
+  label: string;
+  /** What's inserted. */
+  insert: string;
+  kind: "key" | "value" | "name" | "table";
+  /** Its meaning, as markdown. */
+  doc?: string;
+}
+
+/** The table the line is in: the last header above it ("" for the top), and for a chart, its type. */
+export function tableAt(lines: string[], line: number): { table: string; chartType: string | null } {
+  let table = "";
+  let at = -1;
+  for (let i = line; i >= 0; i--) {
+    const m = /^\s*\[\[?\s*([a-z_.]+)\s*\]\]?/.exec(lines[i] ?? "");
+    if (m) {
+      table = m[1]!;
+      at = i;
+      break;
+    }
+  }
+  if (!table.startsWith("chart")) return { table, chartType: null };
+  // The chart's type: from its [[chart]] header down to the next [[chart]].
+  let start = at;
+  while (start >= 0 && !/^\s*\[\[\s*chart\s*\]\]/.test(lines[start] ?? "")) start--;
+  for (let i = start + 1; i < lines.length && !/^\s*\[\[\s*chart\s*\]\]/.test(lines[i] ?? ""); i++) {
+    const m = /^\s*type\s*=\s*"([a-z0-9]+)"/.exec(lines[i] ?? "");
+    if (m) return { table, chartType: m[1]! };
+  }
+  return { table, chartType: null };
+}
+
+/** The keys' docs for a table (a chart's depend on its type; with no type yet, every chart key). */
+function docsFor(table: string, chartType: string | null): Docs {
+  if (table === "chart") {
+    if (chartType && KEYS[`chart.${chartType}`]) return KEYS[`chart.${chartType}`]!;
+    return Object.assign({}, ...CHART_TYPES.map((t) => KEYS[`chart.${t}`]));
+  }
+  if (table === "chart.neurons") return KEYS.selector!;
+  return KEYS[table] ?? {};
+}
+
+/** The inline table the cursor is in (`neurons = { |`), by its key; `"group"` for a `{` in a groups list. */
+function inlineTable(lines: string[], line: number, before: string): string | null {
+  const open = before.lastIndexOf("{");
+  if (open < 0 || before.lastIndexOf("}") > open) return null;
+  const key = /([a-z_]+)\s*=\s*$/.exec(before.slice(0, open));
+  if (key) return key[1]!;
+  // `{` on its own: a group in a `groups = [` list above.
+  for (let i = line; i >= 0; i--) {
+    if (/groups\s*=\s*\[/.test(lines[i] ?? "")) return "group";
+    if (/\]\s*$/.test(lines[i] ?? "") && i < line) return null;
+  }
+  return null;
+}
+
+/**
+ * What may be typed at a position (0-based line, column), and the word being typed: a table's keys, a key's
+ * allowed values, or, inside a selector's string, the network's names and populations.
+ */
+export function completionsAt(text: string, line: number, column: number, names: { neurons: string[]; populations: string[] } = { neurons: [], populations: [] }): Completion[] {
+  const lines = text.split("\n");
+  const before = (lines[line] ?? "").slice(0, column);
+  if (/^\s*\[/.test(before)) return HEADERS.map((h) => ({ label: h, insert: h.replace(/^\s*\[+/, ""), kind: "table" }));
+  if (before.includes("#")) return [];
+
+  // Typing a value: after a key's `=`, and not past it (a `,` ends it, except inside a list).
+  const value = /([a-z_]+)\s*=\s*(\[?\s*(?:"[^"]*",\s*)*)?"?([^"]*)$/.exec(before);
+  const tail = before.slice(before.lastIndexOf("=") + 1);
+  if (value && before.lastIndexOf("=") > before.lastIndexOf("{") && (!tail.includes(",") || tail.trim().startsWith("["))) {
+    const key = value[1]!;
+    const quoted = /"[^"]*$/.test(before);
+    if (VALUES[key]) return VALUES[key]!.map((v) => ({ label: v, insert: quoted ? v : `"${v}"`, kind: "value" }));
+    if (BOOLEANS.has(key)) return quoted ? [] : ["true", "false"].map((v) => ({ label: v, insert: v, kind: "value" }));
+    if (SELECTOR_KEYS.has(key) && quoted) {
+      if (key === "prefix") return [...names.populations.map((p) => ({ label: `${p}-`, insert: `${p}-`, kind: "name" as const, doc: `Population ${p}` }))];
+      if (key === "names") return names.neurons.slice(0, 500).map((n) => ({ label: n, insert: n, kind: "name" }));
+      return names.populations.map((p) => ({ label: `^${p}-`, insert: `^${p}-`, kind: "name" as const, doc: `Population ${p}` }));
+    }
+    return [];
+  }
+
+  const inline = inlineTable(lines, line, before);
+  const docs =
+    inline === "group" ? KEYS["chart.groups"]! : inline === "y" ? KEYS["chart.y"]! : inline !== null ? KEYS.selector! : (() => {
+      const { table, chartType } = tableAt(lines, line);
+      return docsFor(table, chartType);
+    })();
+  return Object.entries(docs).map(([key, doc]) => ({ label: key, insert: inline !== null ? `${key} = ` : `${key} = `, kind: "key", doc }));
+}
+
+/** What a key means where it is (for hover help), or null. */
+export function keyDoc(text: string, line: number, key: string): string | null {
+  const lines = text.split("\n");
+  const before = (lines[line] ?? "").slice(0, (lines[line] ?? "").indexOf(key));
+  const inline = inlineTable(lines, line, before);
+  if (inline === "group") return KEYS["chart.groups"]![key] ?? null;
+  if (inline === "y") return KEYS["chart.y"]![key] ?? null;
+  if (inline !== null) return KEYS.selector![key] ?? null;
+  const { table, chartType } = tableAt(lines, line);
+  return docsFor(table, chartType)[key] ?? KEYS[""]![key] ?? null;
+}
+
+/**
+ * The line (0-based) an error's key path points at: `chart[3].groups[2].regex` → the third `[[chart]]`, its second
+ * group (a `[[chart.groups]]` table or a `{ … }` in its `groups` list), and the `regex` key there. As close as the
+ * text allows: the table's header when the key isn't written. A TOML syntax error's own line wins.
+ */
+export function lineOfError(text: string, path: string | null, message: string): number {
+  const syntax = /line (\d+)/i.exec(message);
+  if (syntax) return Math.max(0, Number(syntax[1]) - 1);
+  if (!path) return 0;
+  const lines = text.split("\n");
+  let from = 0;
+  let to = lines.length;
+  let at = 0;
+  for (const part of path.split(".")) {
+    const m = /^([a-z_]+)(?:\[(\d+)\])?$/.exec(part);
+    if (!m) break;
+    const [, key, index] = m as unknown as [string, string, string | undefined];
+    if (index !== undefined) {
+      // Paths count from 1: chart[1] is the first chart.
+      const n = Number(index) - 1;
+      // `[[key]]` tables (or `[[parent.key]]`), else the n-th `{` after `key = [`.
+      const header = new RegExp(`^\\s*\\[\\[\\s*(?:[a-z_]+\\.)?${key}\\s*\\]\\]`);
+      const tables = range(from, to).filter((i) => header.test(lines[i]!));
+      if (tables.length > n) {
+        at = tables[n]!;
+        from = at + 1;
+        to = range(from, to).find((i) => /^\s*\[/.test(lines[i]!) && !new RegExp(`^\\s*\\[\\[?\\s*${key}\\.`).test(lines[i]!)) ?? to;
+        continue;
+      }
+      const list = range(from, to).find((i) => new RegExp(`^\\s*${key}\\s*=\\s*\\[`).test(lines[i]!));
+      if (list === undefined) return at;
+      const items = range(list, to).filter((i) => lines[i]!.slice(i === list ? lines[i]!.indexOf("[") : 0).includes("{"));
+      at = items[n] ?? list;
+      from = at;
+      to = at + 1;
+      continue;
+    }
+    const header = new RegExp(`^\\s*\\[\\s*(?:[a-z_]+\\.)?${key}\\s*\\]`);
+    const table = range(from, to).find((i) => header.test(lines[i]!));
+    if (table !== undefined) {
+      at = table;
+      from = at + 1;
+      to = range(from, to).find((i) => /^\s*\[/.test(lines[i]!)) ?? to;
+      continue;
+    }
+    const own = range(from, to).find((i) => new RegExp(`(^|[{,\\s])${key}\\s*=`).test(lines[i]!) && !/^\s*\[/.test(lines[i]!));
+    if (own !== undefined) at = own;
+    break;
+  }
+  return at;
+}
+
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);

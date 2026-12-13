@@ -1,6 +1,6 @@
 # 06 A layout editor: building chart layouts with guidance
 
-Status: **E1–E3 done**, plus E4 in part (2026-12-13; commits `7c3e2e1` and `4bb5096`). Planned 2026-12-12.
+Status: **E1–E5 done** (2026-12-13: E1–E3 in `7c3e2e1` and `4bb5096`; then E4 and E5). Planned 2026-12-12.
 Recommendation B + C + D was chosen. Builds on chart layouts (views): the format is in
 [the Chart layouts page](../../network-language/chart-layouts.md), the code in `apps/spikes-ui/src/chartView.ts`.
 
@@ -23,8 +23,16 @@ Recommendation B + C + D was chosen. Builds on chart layouts (views): the format
   - Warnings are marked on their charts (`layoutHelpers.ts`).
 - **Starting points:** **Start from** offers the default, by population, and one per family set: for engrams, *By
   engram* gives a line and colour per symbol (`layoutTemplates.ts`).
-- **The Text tab:** the draft as TOML, applied as soon as it's valid, with the error shown until then. Save writes
-  the text as typed, comments and all, until the form changes something.
+- **The Text tab** (E4): the draft as TOML in Monaco (`language/viewLanguage.ts`, over the pure `viewText.ts`):
+  - It's applied as soon as it's valid. Save writes the text as typed, comments and all, until the form changes
+    something.
+  - Suggestions fit where the cursor is: the table's keys (a chart's by its type), a key's choices, table headers,
+    and the network's populations and names inside a selector's quotes.
+  - Hovering a key gives its help.
+  - The error is shown below and marked at its key: `lineOfError` maps `viewErrorPath`'s key path to a line.
+  - Escape there closes the editor's popups, not the drawer.
+- **A broken file:** **Fix in the editor** beside the Run page's layout error opens the Text tab on the file's own
+  text, with the error marked. A valid edit becomes the draft, and Save writes it.
 - **Run page side** (`activeView.ts`, `RunPage.tsx`, `ChartStack.tsx`, by the spikes-app session):
   - the draft store
   - `useActiveView` returns the draft while there is one
@@ -35,11 +43,10 @@ Recommendation B + C + D was chosen. Builds on chart layouts (views): the format
 
 ## Still to do
 
-- **E4, the rest:** Monaco for the Text tab, with completions of keys, values and the network's names, hover help
-  from the Chart layouts page, and errors underlined at their key. `viewErrorPath` in `chartView.ts` already splits
-  an error's key path from its message.
-- **Errors at their fields** in the form, through `viewErrorPath`.
-- **E5:** an "Editing on the Run page" section on the Chart layouts page.
+- **E5** is done: the Chart layouts page's [Editing the layout](../../network-language/chart-layouts.md#editing-the-layout)
+  section.
+- **Errors at their fields in the form:** the form can't hold an invalid layout, so a file's errors are fixed in the
+  Text tab, marked at their key (above).
 - **Templates from the input file:** groups from the sources' targets. This is open question 4, still open.
 - **A `[[views]]` mapping wider than the current pair**, chosen in the editor. This is open question 3, still
   open.

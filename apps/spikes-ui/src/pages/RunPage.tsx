@@ -979,6 +979,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               {active.error} (showing the default layout)
             </span>
           )}
+          {active.error && active.file && (
+            <Button variant="outline" size="sm" onClick={() => openLayoutEditor()} title="Open the layout's text in the editor, with the error marked" data-testid="view-error-fix">
+              Fix in the editor
+            </Button>
+          )}
           {layoutModified && (
             <Button
               variant="outline"
@@ -1064,6 +1069,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           onDiscard={discardLayoutDraft}
           onClose={closeLayoutEditor}
           focusChart={editor.focus ?? undefined}
+          fileError={active.error}
           modified={layoutModified}
           saveDisabled={folder ? undefined : "Save the project to a folder first: a layout is a file in the project folder"}
         />

@@ -370,7 +370,8 @@ with the run controls (see [Charts](#charts-chart)).
 ## Errors
 
 A view file with an error isn't used: the Run page shows its default layout, and the layout note shows the error.
-The same happens when the view file that `[[views]]` names is missing.
+The same happens when the view file that `[[views]]` names is missing. **Fix in the editor**, beside the error, opens
+the file's text in the [layout editor](#editing-the-layout), with the error marked at its key.
 
 Every message starts with the file's name. Only a TOML syntax error gives a line: the TOML reader's message, with the
 line and column. Every other error names the setting by its key path instead: `chart[2]` is the second
@@ -415,8 +416,8 @@ layout note shows the error.
 The layout note above the time charts reads **Layout: assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
 these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, and each `[stream]`
-setting. Changing a setting back clears "modified". The charts and styles aren't edited on the page: they're edited
-in the file.
+setting. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
+until they're saved or discarded.
 
 While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
 you leave the page and come back; the view file is unchanged until you save.
@@ -430,9 +431,11 @@ controls).
 
 > **Saving rewrites the file.** It writes the same layout, not the same text: comments and formatting in a
 > hand-edited file are lost, settings at their defaults are left out, and a rate chart always writes `group_by`,
-> `aggregate` and `y`. Keep a copy, or use version control, if your comments matter.
+> `aggregate` and `y`. Keep a copy, or use version control, if your comments matter. Saving after an edit in the
+> layout editor's [Text tab](#the-text-tab) is the exception: it writes the text as you typed it.
 
 If the file is broken (it doesn't parse), Save layout overwrites it with the default layout plus the page's settings.
+To keep your work, use **Fix in the editor** instead.
 
 With no view for this network and input file, Save layout asks for a name (**Save** or Enter to go on; **Cancel** or
 Escape to stop). It creates `views/<name>.view.toml`, with the name made safe for a file name, and adds a `[[views]]`
@@ -449,3 +452,53 @@ file = "views/<name>.view.toml"
 
 Save layout is turned off without a project folder (in the web app, or for a project not yet saved); its tooltip says
 why.
+
+### Editing the layout
+
+**Edit layout**, beside Save layout, opens the layout editor: a panel on the right of the Run page. The pencil in a
+chart's header opens it at that chart. Drag its left edge to widen it; it starts at half the window at most, so the
+charts stay in view. Everything you change applies to the page at once, as a draft: the page shows the draft, the
+layout note says **modified**, **Save layout** (in the panel or on the page) writes it, and **Discard changes** (or
+**Revert**) drops it. Closing the panel keeps the draft.
+
+On the left, the panel lists **General** (the name, window, legend, "Show neurons" filter and `[stream]`),
+**Colours** (the [series styles](#series-styles-style), first match wins), and the charts, top to bottom. Each chart
+can be moved up or down or removed, and **Add a chart** adds one of each type. The **?** beside a section's title
+opens this page at that section.
+
+The forms help you pick neurons:
+
+- Each [selector](#neuron-selectors) shows what it picks in the built network, for example
+  `8 neurons: exc-0, exc-1, exc-2, exc-3, …`, or says it picks none. **Pick** fills it in from the network's
+  populations, or from its numbered name families (`engram-L-0` to `engram-L-7` gives `^engram-L-[0-7]$`).
+- A rate chart's groups show their sizes, and say which overlap (`A and exc share 8 neurons, which count in both
+  lines.`). Each group's colour colours its line and its neurons alike, through a colour rule the editor keeps first
+  in Colours. **One per population** and **one per family** add groups, skipping names already taken, in colours
+  the layout doesn't use yet; **Colour by palette** recolours them all.
+- A warning sign marks a chart or Colours when something won't show as you'd expect: a selector or group that picks
+  no neuron, a raster that picks more neurons than its `max_rows`, a membrane chart with more than 20 traces, a rate
+  chart on a very large network (which may get only per-region counts), or a colour rule that matches no neuron and
+  no rate line. Hovering the notes at the panel's foot lists them all.
+
+**Start from** replaces the draft with a starting point: the [default layout](#the-default-layout), **By
+population** (a rate line and colour per population, when there are two or more), or **By** a name family's parent,
+such as **By engram** for `engram-L-…`, `engram-T-…` and so on (a rate line and colour per family).
+
+With no view for this network and input file yet, Save in the panel asks for the new layout's name in the panel's
+foot, then creates it as [Save layout](#save-layout) does.
+
+#### The Text tab
+
+The **Text** tab shows the draft as the view file's TOML, in an editor with:
+
+- **suggestions** of what fits where the cursor is: the keys of the table it's in (a chart's keys for its type), a
+  key's choices (`type`, `group_by`, `aggregate`, `order`, `color_by`, `true`/`false`), the tables after `[`, and,
+  inside a selector's quotes, the network's populations and neuron names. They appear as you type a quote, `[`, `{`,
+  `=` or a space; Ctrl+Space asks for them anywhere.
+- **help** for each key when you hover over it.
+- **errors** marked at the key they name, and shown below the text. Until the text is valid, the page keeps the last
+  valid draft.
+
+Saving after an edit in the Text tab writes the text as you typed it, comments and all. An edit in a form after that
+writes the layout afresh, as Save layout does. Escape in the text closes its suggestions or help, not the panel.
+

@@ -1,12 +1,17 @@
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, Save, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import Editor, { type OnMount } from "@monaco-editor/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { type ChartSpec, type ChartView, MAX_ROWS, parseView, serializeView, ViewError } from "../../chartView";
+import { type ChartSpec, type ChartView, MAX_ROWS, parseView, serializeView, ViewError, viewErrorPath } from "../../chartView";
+import { setViewNames, VIEW_LANGUAGE_ID } from "../../language/viewLanguage";
+import { monaco } from "../../monaco";
+import { useProject } from "../../store";
+import { useThemeMode } from "../../theme";
+import { lineOfError } from "../../viewText";
 import { languageHelpPages } from "../../languageHelp";
 import { layoutWarnings, type Neurons } from "../../layoutHelpers";
 import { templates } from "../../layoutTemplates";
@@ -14,6 +19,7 @@ import type { InputFile } from "../../inputFile";
 import { HelpDrawer } from "../HelpDrawer";
 import { useDrawerWidth } from "../useDrawerWidth";
 import { CHART_HELP, CHART_TITLES, ChartForm } from "./ChartForm";
+import { populationsOf } from "./SelectorField";
 import { GeneralForm, StylesForm } from "./ViewForms";
 
 const STORAGE_KEY = "spikes.layoutEditorWidth";
@@ -66,6 +72,7 @@ export function LayoutEditor({
   modified = true,
   saveDisabled,
   focusChart,
+  fileError,
 }: {
   /** The draft. */
   view: ChartView;
@@ -87,12 +94,18 @@ export function LayoutEditor({
   saveDisabled?: string;
   /** Open at this chart (its index in the layout). */
   focusChart?: number;
+  /** Why the layout file doesn't load, if it doesn't: the editor then opens its Text tab on the file's own text. */
+  fileError?: string | null;
 }) {
   const neurons = network;
   // Half the window at most, so the Run page beside it, the preview, stays in view.
   const [width, drag] = useDrawerWidth(STORAGE_KEY, (w) => Math.min(760, w / 2));
   const [section, setSection] = useState<Section>(focusChart !== undefined ? { kind: "chart", index: focusChart } : { kind: "general" });
-  const [tab, setTab] = useState<"form" | "text">("form");
+  // A file that doesn't load is fixed in its text (the form can't show it); once a valid edit is the draft, the
+  // Text tab shows the draft as usual.
+  const fileText = useProject((s) => (file ? s.viewTexts[file] : undefined));
+  const broken = fileError && !modified && fileText !== undefined ? { text: fileText, error: fileError } : null;
+  const [tab, setTab] = useState<"form" | "text">(broken ? "text" : "form");
   const [help, setHelp] = useState<string | null>(null);
   // A new layout's name, while Save asks for it (null: not asking).
   const [naming, setNaming] = useState<string | null>(null);
@@ -131,6 +144,10 @@ export function LayoutEditor({
         aria-describedby={undefined}
         onPointerDownOutside={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
+        // Escape in the Text tab's editor is the editor's (closing its suggestions or hover), not the drawer's.
+        onEscapeKeyDown={(e) => {
+          if (document.activeElement?.closest(".monaco-editor")) e.preventDefault();
+        }}
       >
         <SheetTitle className="sr-only">Edit the chart layout</SheetTitle>
         <SheetDescription className="sr-only">The Run page shows the draft as you edit it.</SheetDescription>
@@ -252,7 +269,7 @@ export function LayoutEditor({
             </div>
           </div>
         ) : (
-          <TextTab view={view} onChange={onChange} />
+          <TextTab view={view} onChange={onChange} network={network} broken={broken} />
         )}
 
         <div className="flex items-center gap-2 border-t px-3 py-2">
@@ -333,30 +350,86 @@ function SectionButton({ current, onClick, testId, children }: { current: boolea
  * The draft as the view file's TOML. Typing applies the text as soon as it reads as a valid layout; until then the
  * error shows and the page keeps the last valid draft. Changes made in the form show here when you come back.
  */
-function TextTab({ view, onChange }: { view: ChartView; onChange: (v: ChartView, text?: string) => void }) {
-  const [text, setText] = useState(() => serializeView(view));
-  const [error, setError] = useState<string | null>(null);
+function TextTab({
+  view,
+  onChange,
+  network,
+  broken,
+}: {
+  view: ChartView;
+  onChange: (v: ChartView, text?: string) => void;
+  network: Neurons | null;
+  /** The file's own text and why it doesn't load, when it doesn't. */
+  broken: { text: string; error: string } | null;
+}) {
+  const [text] = useState(() => broken?.text ?? serializeView(view));
+  const [error, setError] = useState<string | null>(() => broken?.error ?? null);
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const dark = useThemeMode() === "dark";
+
+  // The network's names, for completions in selectors.
+  useEffect(() => {
+    setViewNames({ neurons: network?.map((n) => n.name) ?? [], populations: populationsOf(network ?? []).map((p) => p.name) });
+  }, [network]);
+
+  // The error as a marker at the key it names (parseView names keys, not lines).
+  const mark = (value: string, err: string | null) => {
+    const model = editorRef.current?.getModel();
+    if (!model) return;
+    if (!err) return monaco.editor.setModelMarkers(model, "layout", []);
+    const { path, message } = viewErrorPath(err, "the layout");
+    const line = lineOfError(value, path, message) + 1;
+    monaco.editor.setModelMarkers(model, "layout", [
+      {
+        severity: monaco.MarkerSeverity.Error,
+        message: path ? `${path}: ${message}` : message,
+        startLineNumber: line,
+        startColumn: model.getLineFirstNonWhitespaceColumn(line) || 1,
+        endLineNumber: line,
+        endColumn: model.getLineMaxColumn(line),
+      },
+    ]);
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-4">
       <p className="text-xs text-muted-foreground">
         The layout as its file reads. Edits apply as soon as the text is a valid layout, and Save writes this text as it is, comments and all, until
-        you change something in the form (which writes the layout afresh).
+        you change something in the form (which writes the layout afresh). Ctrl+Space suggests what fits where the cursor is; hovering a key
+        explains it.
       </p>
-      <Textarea
-        className="min-h-0 flex-1 resize-none font-mono text-xs"
-        spellCheck={false}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          try {
-            onChange(parseView(e.target.value, "the layout"), e.target.value);
-            setError(null);
-          } catch (err) {
-            setError(err instanceof ViewError ? err.message : String(err));
-          }
-        }}
-        data-testid="layout-text"
-      />
+      <div className="min-h-0 flex-1 overflow-hidden rounded-md border" data-testid="layout-text">
+        <Editor
+          language={VIEW_LANGUAGE_ID}
+          theme={dark ? "vs-dark" : "vs"}
+          defaultValue={text}
+          onMount={(editor) => {
+            editorRef.current = editor;
+            if (error) mark(text, error);
+          }}
+          onChange={(value = "") => {
+            try {
+              onChange(parseView(value, "the layout"), value);
+              setError(null);
+              mark(value, null);
+            } catch (err) {
+              const message = err instanceof ViewError ? err.message : String(err);
+              setError(message);
+              mark(value, message);
+            }
+          }}
+          options={{
+            minimap: { enabled: false },
+            fontSize: 12,
+            wordWrap: "on",
+            scrollBeyondLastLine: false,
+            lineNumbers: "on",
+            folding: true,
+            fixedOverflowWidgets: true,
+            quickSuggestions: { other: true, strings: true, comments: false },
+          }}
+        />
+      </div>
       {error && (
         <p className="text-xs text-destructive" data-testid="layout-text-error">
           {error}
