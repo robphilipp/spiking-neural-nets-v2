@@ -433,7 +433,8 @@ layout note shows the error.
 Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
 hovering a line highlights its entry. Under the 3D view, a key explains its colours (one entry per colour rule, or per
 population, then "no colour rule" for the grey neurons, and the excitatory and inhibitory marks); hovering an entry
-picks out its neurons and fades the rest.
+picks out its neurons and fades the rest. The full-window 3D view has the same Colour choice, in its figures' strip,
+and the same key; it and the panel share one setting.
 
 ### Modified, and Revert
 

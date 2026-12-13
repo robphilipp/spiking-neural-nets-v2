@@ -61,3 +61,23 @@ test("without colour rules, Layout can't be chosen", async ({ page }) => {
   await colorBy(page).click();
   await expect(page.getByRole("option", { name: "Layout", exact: true })).toBeDisabled();
 });
+
+test("the full-window 3D view has the same Colour choice and key", async ({ page }) => {
+  await openAndBuild(page, "full");
+  await page.getByTestId("full-window").click();
+  const full = page.getByTestId("full-window-view");
+  await expect(full).toBeVisible();
+  const choice = full.getByTestId("color-by-full");
+  await expect(choice).toHaveText("Layout");
+  await expect(full.getByTestId("color-key-full")).toContainText("excitatory");
+  // Changing it there changes the page's choice (one setting, both views).
+  await choice.click();
+  await page.getByRole("option", { name: "Population", exact: true }).click();
+  await expect(choice).toHaveText("Population");
+  await expect(full.getByTestId("color-key-full").getByTestId("view-legend-item")).toHaveText(["exc", "inh", "excitatory", "inhibitory"]);
+  await choice.click();
+  await page.getByRole("option", { name: "Type", exact: true }).click();
+  await expect(full.getByTestId("color-key-full")).toHaveCount(0);
+  await page.getByTestId("exit-full-window").click();
+  await expect(colorBy(page)).toHaveText("Type");
+});

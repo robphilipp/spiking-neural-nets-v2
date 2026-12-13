@@ -81,6 +81,9 @@ const speedLabel = (v: number) => (v >= 0 ? `×${speedOf(v)}` : `×1/${2 ** -v}`
 /** How many raster rows at most. */
 const MAX_ROWS = 300;
 
+/** Room the 3D view's colour key takes under the full-window view. */
+const KEY_HEIGHT = 28;
+
 /** Room a legend on a chart's right takes (its host's width and the gap: see ChartStack). */
 const RIGHT_LEGEND = 176 + 12;
 type LegendShown = ReturnType<typeof legendOf>;
@@ -473,6 +476,31 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       title="Show the name, position and state of the neuron under the pointer"
     />
   );
+  /** The 3D view's Colour choice (in its panel's header, and in the full-window view's strip). */
+  const colorChoice = (testId: string) => (
+    <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
+      <span className="text-muted-foreground">Colour</span>
+      <Select value={colorMode} onValueChange={(v) => setColorBy(v as ColorBy)}>
+        <SelectTrigger size="sm" className="w-32" aria-label="Colour the neurons by" data-testid={testId}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {COLOR_BY_CHOICES.map((c) => (
+            <SelectItem key={c} value={c} disabled={c === "style" && view.styles.length === 0} title={COLOR_TIPS[c]}>
+              {COLOR_LABELS[c]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+  /** The key to the 3D view's colours (when they aren't by type): hovering an entry picks out its neurons. */
+  const colorKeyLegend = (testId: string) =>
+    colorMode !== "none" && (
+      <div data-testid={testId}>
+        <ViewLegend items={colorKey.groups} hovered={keyHover} onHover={setKeyHover} />
+      </div>
+    );
   /** The 3D view at a size: in the Network panel, or filling the window (one or the other, never both at once; they
    *  share the camera, through `viewKey`). */
   const view3d = (w: number, h: number) =>
@@ -632,23 +660,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 <Heading>{chart.title ?? "Network"}</Heading>
               </div>
               <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
-              {show3d && (
-                <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
-                  <span className="text-muted-foreground">Colour</span>
-                  <Select value={colorMode} onValueChange={(v) => setColorBy(v as ColorBy)}>
-                    <SelectTrigger size="sm" className="w-32" aria-label="Colour the neurons by" data-testid="color-by">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COLOR_BY_CHOICES.map((c) => (
-                        <SelectItem key={c} value={c} disabled={c === "style" && view.styles.length === 0} title={COLOR_TIPS[c]}>
-                          {COLOR_LABELS[c]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
+              {show3d && colorChoice("color-by")}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -675,18 +687,25 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                     </>
                   }
                   items={stripItems}
-                  actions={tooltipsToggle("Tooltips")}
+                  actions={
+                    <>
+                      {colorChoice("color-by-full")}
+                      {tooltipsToggle("Tooltips")}
+                    </>
+                  }
                   onExit={() => setFull3d(false)}
                 >
-                  {(w, h) => view3d(w, h)}
+                  {(w, h) => (
+                    <>
+                      {/* (Room for the key under the view, when there is one.) */}
+                      {view3d(w, colorMode !== "none" ? h - KEY_HEIGHT : h)}
+                      {colorKeyLegend("color-key-full")}
+                    </>
+                  )}
                 </FullWindowView>
               </>
             )}
-            {show3d && colorMode !== "none" && (
-              <div data-testid="color-key">
-                <ViewLegend items={colorKey.groups} hovered={keyHover} onHover={setKeyHover} />
-              </div>
-            )}
+            {show3d && !full3d && colorKeyLegend("color-key")}
             {sensors.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5" data-testid="sensor-legend">
                 <span className="text-xs text-muted-foreground">Sensors</span>
