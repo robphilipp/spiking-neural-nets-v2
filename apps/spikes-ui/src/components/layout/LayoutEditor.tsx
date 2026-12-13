@@ -289,8 +289,12 @@ export function LayoutEditor({
               </Button>
               <Button
                 size="sm"
-                disabled={!!saveDisabled}
-                title={saveDisabled ?? (file ? `Write the layout to ${file}` : "Save as a new layout: name it, and choose the input files it applies to")}
+                // Nothing to write when the page matches the file (a new layout can always be saved).
+                disabled={!!saveDisabled || (!!file && !modified)}
+                title={
+                  saveDisabled ??
+                  (!file ? "Save as a new layout: name it, and choose the input files it applies to" : modified ? `Write the layout to ${file}` : `No changes to save: the page matches ${file}`)
+                }
                 onClick={() => (file ? onSave() : setNaming(true))}
                 data-testid="layout-save"
               >

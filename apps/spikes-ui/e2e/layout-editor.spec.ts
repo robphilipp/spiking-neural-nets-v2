@@ -257,3 +257,16 @@ test("a chart's legend layout and position: chosen in the form, saved as a legen
   expect((saved.chart as any[]).find((c) => c.type === "rate").legend).toEqual({ layout: "column", position: "right" });
   expect(saved.legend).toBe(true);
 });
+
+test("the editor's Save is off while the page matches the layout file, and on once something changes", async ({ page }) => {
+  await openAndBuild(page, "assemblies");
+  await openEditor(page);
+  const save = editor(page).getByTestId("layout-save");
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveAttribute("title", "No changes to save: the page matches views/assemblies.view.toml");
+  await rateSection(page);
+  await editor(page).getByTestId("layout-add-populations").click();
+  await expect(save).toBeEnabled();
+  await editor(page).getByTestId("layout-discard").click();
+  await expect(save).toBeDisabled();
+});
