@@ -42,6 +42,7 @@ Arrow/Parquet files are the durable one.
 | [03-ui.md](03-ui.md) | Screens, what is ported from v1, state, visualization techniques, the TS client |
 | [04-phases.md](04-phases.md) | Milestones with deliverables and acceptance criteria |
 | [05-inputs.md](05-inputs.md) | Input files in projects, simulated and realtime sources, the Inputs view (proposed) |
+| [06-layout-editor.md](06-layout-editor.md) | The chart layout editor: a drawer with guidance, starting points and a text tab (E1–E3 done) |
 
 ## Key decisions (proposed)
 
