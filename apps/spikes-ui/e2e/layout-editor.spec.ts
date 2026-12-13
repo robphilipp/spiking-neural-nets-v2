@@ -230,7 +230,7 @@ test("in every section, the controls side by side line up, whatever text a field
   const sections = editor(page).getByTestId(/^layout-section-/);
   for (let i = 0; i < (await sections.count()); i++) {
     await sections.nth(i).click();
-    expect(await spreads(), await sections.nth(i).textContent()).toEqual([]);
+    expect(await spreads(), (await sections.nth(i).textContent()) ?? "").toEqual([]);
   }
   // With a pattern's error under a group's selector, and a limit under Height.
   await rateSection(page);

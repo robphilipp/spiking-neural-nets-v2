@@ -17,6 +17,6 @@ test("a network of populations and connection rules builds and runs", async ({ p
   const synapses = Number(/· ([\d,]+) synapses/.exec((await header.innerText()) ?? "")![1]!.replace(/,/g, ""));
   expect(synapses).toBeGreaterThan(190_000); // 3200 × 50 + 800 × 40, plus the inhibitory ones nearby
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\/s/, { timeout: 5000 });
+  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\s*\/\s*s/, { timeout: 5000 });
   await page.getByTestId("stop").click();
 });

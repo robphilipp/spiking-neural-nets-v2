@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { DocTip } from "./DocTip";
 import { cn } from "@/lib/utils";
 
 /** A section of a page. */
@@ -189,11 +190,22 @@ export function Toggle({
 }
 
 /** A small labelled figure. */
-export function Stat({ label, value, warn, testId }: { label: string; value: ReactNode; warn?: boolean; testId?: string }) {
+export function Stat({ label, value, warn, info, testId }: { label: string; value: ReactNode; warn?: boolean; info?: string; testId?: string }) {
+  // Right-aligned, the value in a monospace font with its spaces kept: a figure padded to a fixed width (statFormat.ts)
+  // keeps its place as it changes. `info`: markdown shown on hovering (or focusing) the ⓘ beside the label.
   return (
-    <div className="min-w-0" data-testid={testId}>
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn("text-sm tabular-nums", warn && "text-warning")}>{value}</div>
+    <div className="grid min-w-0 justify-items-end" data-testid={testId}>
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+        {label}
+        {info && (
+          <DocTip doc={info} testId={testId && `${testId}-info`}>
+            <button type="button" className="hover:text-foreground" aria-label={`About ${label.toLowerCase()}`}>
+              <Info className="size-3.5" />
+            </button>
+          </DocTip>
+        )}
+      </div>
+      <div className={cn("font-mono text-xs whitespace-pre", warn && "text-warning")}>{value}</div>
     </div>
   );
 }

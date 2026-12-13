@@ -47,9 +47,12 @@ test("100k neurons at real time: the charts keep up", async ({ page, baseURL }) 
     console.log(`page ${fps.toFixed(1)} fps; ${timing.replace(/\n/g, " ")}`);
 
     expect(fps).toBeGreaterThan(50);
-    const framesPerS = Number(/Frames\s+(\d+)\/s/.exec(timing)?.[1]);
+    const framesPerS = Number(/Frames\s+([\d,]+)\s*\/\s*s/.exec(timing)?.[1]?.replace(/,/g, ""));
     expect(framesPerS).toBeGreaterThan(50);
-    const lagMs = Number(/Behind the clock\s+([\d.]+) ms/.exec(timing)?.[1]);
+    // "> 999,999 ms" (further behind than the figure shows) fails.
+    const lag = /Behind the clock\s+(>\s*)?([\d,]+)\s*ms/.exec(timing);
+    expect(lag?.[1], "behind the clock beyond 999,999 ms").toBeUndefined();
+    const lagMs = Number(lag?.[2]?.replace(/,/g, ""));
     expect(lagMs).toBeLessThan(50);
   } finally {
     await client.stop(id);

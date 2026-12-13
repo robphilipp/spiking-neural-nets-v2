@@ -28,7 +28,7 @@ test("open an example, build, stimulate and run it, and watch it live", async ({
   await page.getByTestId("start").click();
   await expect(page.getByTestId("state")).toHaveText("running");
   await expect(page.getByTestId("raster").locator("canvas")).toBeVisible();
-  await expect(page.getByTestId("timing")).toContainText(/Frames\s*[1-9]\d\/s/, { timeout: 5000 });
+  await expect(page.getByTestId("timing")).toContainText(/Frames\s*[1-9]\d\s*\/\s*s/, { timeout: 5000 });
   await page.screenshot({ path: "test-results/run-page.png", fullPage: true });
 
   await page.getByTestId("pause").click();
@@ -131,7 +131,7 @@ test("a quiet network explains itself; background input on its inputs brings it 
   await addBackground(page, { neurons: "input-", hz: 20, mv: 6 });
   await page.getByTestId("build").click();
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\/s/, { timeout: 5000 });
+  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\s*\/\s*s/, { timeout: 5000 });
   await expect(page.getByText("No spikes in the last second")).toBeHidden();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/line-sensor.png", fullPage: true });

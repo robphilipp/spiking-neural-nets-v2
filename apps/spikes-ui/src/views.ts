@@ -2,6 +2,9 @@ import type { Network, Neuron } from "@spikes/client";
 import { create } from "zustand";
 import type { PageSettings } from "./chartView";
 import type { NeuronMatch } from "./neuronMatch";
+import { recall, rememberIn } from "./store";
+
+const PANEL_KEY = "spikes.runPanelCollapsed";
 
 /**
  * The pages' display settings: what each page shows and how, kept in the store, so leaving a page and coming back
@@ -27,6 +30,8 @@ export interface Views {
     lockstep: boolean;
     /** Record the next run. */
     record: boolean;
+    /** The run panel shows only its run controls (Start … Save): at first, and until expanded. Remembered in this browser. */
+    panelCollapsed: boolean;
   };
   inputs: {
     /** The selected source, in the selected input file. */
@@ -61,7 +66,7 @@ export interface Views {
 }
 
 const initial: Views = {
-  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, windowMs: 20_000, lockstep: true, record: false },
+  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, windowMs: 20_000, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
   inputs: { source: 0, channels: "" },
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },
@@ -70,6 +75,7 @@ const initial: Views = {
 };
 
 export const useViews = create<Views>()(() => initial);
+rememberIn(useViews, PANEL_KEY, (s) => s.run.panelCollapsed);
 
 /** Changes some of one page's display settings. */
 export function viewChanged<P extends keyof Views>(page: P, change: Partial<Views[P]> | ((v: Views[P]) => Partial<Views[P]>)) {

@@ -21,7 +21,26 @@ export interface StackItem {
   bands?: boolean;
   /** In a panel of its own (false: the content brings its own, e.g. the weights panel). */
   framed: boolean;
+  /** The content draws its own header row: its title (with data-testid="view-chart-title" when the layout gives one)
+   *  and a ChartEditButton. The stack then draws neither (e.g. the 3D view, whose header has its own controls). */
+  ownHeader?: boolean;
   content: ReactNode;
+}
+
+/** The pencil that opens the layout editor at a chart: in its header, beside its title, never over the chart. */
+export function ChartEditButton({ type, onClick }: { type: ChartType; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="shrink-0 rounded-md p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100"
+      title="Edit this chart in the layout"
+      aria-label={`Edit the ${type} chart in the layout`}
+      onClick={onClick}
+      data-testid="view-chart-edit"
+    >
+      <Pencil className="size-3.5" />
+    </button>
+  );
 }
 
 /**
@@ -33,22 +52,10 @@ export function ChartStack({ items, onEdit }: { items: StackItem[]; onEdit?: (in
   return (
     <>
       {items.map((item) => {
-        // The edit button is in the chart's header, beside its title, never over the chart itself.
-        const edit = onEdit && item.framed && (
-          <button
-            type="button"
-            className="shrink-0 rounded-md p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100"
-            title="Edit this chart in the layout"
-            aria-label={`Edit the ${item.type} chart in the layout`}
-            onClick={() => onEdit(item.index)}
-            data-testid="view-chart-edit"
-          >
-            <Pencil className="size-3.5" />
-          </button>
-        );
+        const edit = onEdit && item.framed && !item.ownHeader && <ChartEditButton type={item.type} onClick={() => onEdit(item.index)} />;
         const body = (
           <>
-            {(item.title || edit) && (
+            {!item.ownHeader && (item.title || edit) && (
               <div className="flex items-center gap-2">
                 {item.title ? (
                   <div className="flex-1" data-testid="view-chart-title">

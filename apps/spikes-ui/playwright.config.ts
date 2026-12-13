@@ -41,6 +41,9 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     viewport: { width: 1400, height: 900 },
+    // The Run page's run panel starts collapsed (only Start … Save); the tests use what's below that, so they start
+    // with it open. run-panel.spec.ts checks the real default.
+    storageState: { cookies: [], origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: "spikes.runPanelCollapsed", value: "false" }] }] },
     permissions: ["microphone", "camera"],
     // WebGL on the GPU (ANGLE over Metal on macOS), as in a real window; headless Chromium otherwise draws it in
     // software, which says nothing about the 3D view's real cost.

@@ -60,20 +60,27 @@ export function FullWindowView({
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex flex-col bg-background" data-testid="full-window-view">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1.5 text-xs" data-testid="full-window-stats">
-        <div className="flex min-w-0 items-center gap-2 text-sm font-medium">{title}</div>
-        {items.map((item) => (
-          <div key={item.label} className="flex items-baseline gap-1.5 whitespace-nowrap" data-testid={item.testId}>
-            <span className="text-muted-foreground">{item.label}</span>
-            <span className={cn("tabular-nums", item.warn && "text-warning")}>{item.value}</span>
+      <div className="grid gap-1 border-b px-4 py-1.5 text-xs" data-testid="full-window-stats">
+        {/* The title (state, network, size) and the actions; below them, the figures. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-medium">{title}</div>
+          <div className="ml-auto flex items-center gap-3">
+            {actions}
+            <Button variant="outline" size="sm" onClick={onExit} title="Back to the page (Escape)" data-testid="exit-full-window">
+              <Minimize2 data-icon="inline-start" />
+              Exit full window
+            </Button>
           </div>
-        ))}
-        <div className="ml-auto flex items-center gap-3">
-          {actions}
-          <Button variant="outline" size="sm" onClick={onExit} title="Back to the page (Escape)" data-testid="exit-full-window">
-            <Minimize2 data-icon="inline-start" />
-            Exit full window
-          </Button>
+        </div>
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-1">
+          {items.map((item) => (
+            // As the timing panel's: the label above, the figure below, both right-aligned; the figure monospace with
+            // its spaces kept, so a fixed-width figure (statFormat.ts) keeps its place.
+            <div key={item.label} className="grid justify-items-end whitespace-nowrap" data-testid={item.testId}>
+              <span className="text-muted-foreground">{item.label}</span>
+              <span className={cn("font-mono whitespace-pre", item.warn && "text-warning")}>{item.value}</span>
+            </div>
+          ))}
         </div>
       </div>
       <div ref={area} className="min-h-0 flex-1 px-4 pt-2">

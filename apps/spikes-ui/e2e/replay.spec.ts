@@ -41,7 +41,7 @@ test("record a run, replay it in the same views, seek, export and download", asy
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("neuron-state")).toHaveCount(0); // no live neuron state in a replay
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\/s/, { timeout: 5000 });
+  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\s*\/\s*s/, { timeout: 5000 });
   await expect(page.getByTestId("inspector").locator("canvas")).toHaveCount(2); // membrane and weights
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/replay.png", fullPage: true });

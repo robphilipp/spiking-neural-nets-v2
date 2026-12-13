@@ -1,5 +1,5 @@
 import { Lod, type SensorInfo, type Trial } from "@spikes/client";
-import { CircleHelp, Hammer, Info, Pencil, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleHelp, Hammer, Info, Pencil, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -13,6 +13,8 @@ import {
   ScatterPlotTooltipContent,
   Tooltip,
 } from "stream-charts";
+import { cn } from "@/lib/utils";
+import { countText, fixedText, framesText, lagText, simTimeText, spikesText } from "../statFormat";
 import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBadge, Toggle } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,7 +39,7 @@ import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
 import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings } from "../store";
-import { runNetworkShown, useViews, viewSetter } from "../views";
+import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors, useThemeMode } from "../theme";
@@ -58,7 +60,7 @@ import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seri
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
 import { inputBands } from "../inputBands";
-import { ChartStack, type StackItem } from "../components/ChartStack";
+import { ChartEditButton, ChartStack, type StackItem } from "../components/ChartStack";
 import { HelpDrawer } from "../components/HelpDrawer";
 import { languageHelpPages } from "../languageHelp";
 import { PALETTE } from "../components/inputs/RateChart";
@@ -127,7 +129,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, windowMs, lockstep, record } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, windowMs, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -359,7 +361,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const speedText = !shown || shown.speed === 0 ? "—" : Number.isFinite(shown.speed) ? `×${shown.speed.toPrecision(3)}` : "max";
   const lagMs = shown?.lagMs ?? 0;
   const detailText = shown ? (["exact", "counts", "cells"][shown.lod] ?? "?") : "—";
-  const dropped = shown ? shown.droppedFrames + shown.droppedEvents : 0;
   /** The input file the run uses: the one the network was built with, else (a session opened as it was) the one selected. */
   const runInputs: string | null = (() => {
     if (builtInputs === null) return inputsName;
@@ -371,14 +372,16 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   })();
   const stripItems: StripItem[] = [
     { label: "Input", value: runInputs === null ? "none" : runInputs.replace(/\.inputs\.toml$/, ""), warn: needsRebuild, testId: "strip-input" },
-    { label: "Simulated", value: `${(simMs / 1000).toFixed(1)} s`, testId: "strip-sim-time" },
+    // The figures as the timing panel has them: fixed widths (statFormat.ts), so the strip doesn't move.
+    { label: "Simulated", value: simTimeText(simMs), testId: "strip-sim-time" },
     ...(trials.length > 0 ? [{ label: "Trial", value: trialAt(trials, simMs) }] : []),
-    { label: "Speed", value: speedText },
-    { label: "Behind", value: `${lagMs.toFixed(1)} ms`, warn: lagMs > 20 },
-    { label: "Frames", value: `${shown?.framesPerS ?? 0}/s` },
-    { label: "Spikes", value: `${(shown?.spikesPerS ?? 0).toLocaleString()}/s` },
-    { label: "Detail", value: detailText, warn: !!shown && shown.lod !== Lod.Exact },
-    { label: "Dropped", value: `${shown?.droppedFrames ?? 0} frames · ${shown?.droppedEvents ?? 0} events`, warn: dropped > 0 },
+    { label: "Speed", value: fixedText(speedText, 8) },
+    { label: "Behind", value: lagText(lagMs), warn: lagMs > 20 },
+    { label: "Frames", value: framesText(shown?.framesPerS ?? 0) },
+    { label: "Spikes", value: spikesText(shown?.spikesPerS ?? 0) },
+    { label: "Detail", value: fixedText(detailText, 6), warn: !!shown && shown.lod !== Lod.Exact },
+    { label: "Dropped frames", value: countText(shown?.droppedFrames ?? 0), warn: (shown?.droppedFrames ?? 0) > 0 },
+    { label: "Dropped events", value: countText(shown?.droppedEvents ?? 0), warn: (shown?.droppedEvents ?? 0) > 0 },
   ];
   const tooltipsToggle = (label: string) => (
     <Toggle
@@ -526,6 +529,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           ...common,
           legend: false,
           framed: true,
+          // Its header has the 3D view's own controls, and the pencil after them.
+          ownHeader: true,
           content: network && live && (
             <>
             <div className="flex items-center gap-3">
@@ -540,6 +545,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   Full window
                 </Button>
               )}
+              <ChartEditButton type="network3d" onClick={() => openLayoutEditor(index)} />
             </div>
             {show3d && !full3d && view3d(width, chart.height ?? 420)}
             {show3d && full3d && (
@@ -668,7 +674,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         </Row>
       </Panel>
 
-      <Panel>
+      <Panel data-testid="run-panel">
         <Row>
           {state === "paused" ? (
             <Button onClick={act(() => client!.resume(id))} title="Continue the paused run where it left off (same run: its duration and recording carry on)">
@@ -759,6 +765,34 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               Save
             </Button>
           )}
+          <div className="flex-1" />
+          {panelCollapsed && (active.error || layoutModified) && (
+            // The layout row is hidden: its state isn't.
+            <button
+              type="button"
+              className={cn("pb-2 text-xs", active.error ? "text-destructive" : "text-muted-foreground hover:text-foreground")}
+              onClick={() => viewChanged("run", { panelCollapsed: false })}
+              title="Show the run settings and the layout"
+              data-testid="run-panel-layout-note"
+            >
+              {active.error ? "layout error" : "layout modified"}
+            </button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={panelCollapsed ? "Show the run settings, inputs and layout" : "Hide the run settings, inputs and layout"}
+            title={panelCollapsed ? "Show the run settings, inputs and layout" : "Show only the run controls"}
+            aria-expanded={!panelCollapsed}
+            onClick={() => viewChanged("run", { panelCollapsed: !panelCollapsed })}
+            data-testid="run-panel-toggle"
+          >
+            {panelCollapsed ? <ChevronDown /> : <ChevronUp />}
+          </Button>
+        </Row>
+        {!panelCollapsed && (
+          <>
+        <Row>
           <Field
             label="Run for (s)"
             width={110}
@@ -870,87 +904,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             Inputs are given to the run when the network is built: {running ? "stop and rebuild" : "press Rebuild"} to apply the change.
           </p>
         )}
-      </Panel>
-
-
-      {/* The modulators are controls: with the run's, wherever the layout lists them. */}
-      {modulatorsItem && <ChartStack items={[modulatorsItem]} onEdit={openLayoutEditor} />}
-
-      {!replay && asFastAsPossible && wantsRealtime.length > 0 && (
-        <Notice tone="warning" data-testid="realtime-asap-note">
-          The run is as fast as possible, and realtime input (
-          {wantsRealtime.map((x) => x.name).join(", ")}) can't be had faster than it happens, so those sources won't start. Pick a speed to stream them; the
-          simulated sources run either way.
-        </Notice>
-      )}
-      {!replay && realtime.length > 0 && (
-        <Panel data-testid="realtime-status">
-          <div className="flex flex-col gap-1 text-sm">
-            {realtime.map((x) => (
-              <div key={x.name} className="flex flex-wrap items-baseline gap-x-2" data-testid={`rt-run-${x.name}`}>
-                <span className="font-medium">{x.name}</span>
-                <span className="text-xs text-muted-foreground">{x.kind}</span>
-                <Badge variant={x.state === "error" || x.state === "refused" ? "destructive" : "secondary"} className="font-normal" data-testid={`rt-run-state-${x.name}`}>
-                  {x.state}
-                </Badge>
-                <span className="text-xs text-muted-foreground tabular-nums">{liveDetail(x)}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      )}
-      {error && (
-        <Notice tone="error" onClose={() => setError(null)}>
-          {error}
-        </Notice>
-      )}
-      {savedNote && (
-        <Notice tone="success" onClose={() => setSavedNote(null)} data-testid="saved-note">
-          {savedNote}
-        </Notice>
-      )}
-
-      <Panel>
-        <div className="flex flex-wrap gap-x-8 gap-y-2" data-testid="timing">
-          <Stat label="Simulated time" value={`${(simMs / 1000).toFixed(1)} s`} />
-          {trials.length > 0 && <Stat label="Trial" value={trialAt(trials, simMs)} testId="trial" />}
-          <Stat label="Speed" value={speedText} />
-          <Stat label="Behind the clock" value={`${lagMs.toFixed(1)} ms`} warn={lagMs > 20} />
-          <Stat label="Frames" value={`${shown?.framesPerS ?? 0}/s`} />
-          <Stat label="Spikes" value={`${(shown?.spikesPerS ?? 0).toLocaleString()}/s`} />
-          <Stat label="Detail" value={detailText} warn={!!shown && shown.lod !== Lod.Exact} />
-          <Stat label="Dropped" value={`${shown?.droppedFrames ?? 0} frames · ${shown?.droppedEvents ?? 0} events`} warn={dropped > 0} />
-        </div>
-      </Panel>
-
-      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
-
-      <ChartStack items={stackItems.slice(0, toolbarAt)} onEdit={openLayoutEditor} />
-
-      <Panel>
-        <Row>
-          <Heading className="flex-1 self-center">
-            Spikes {selection.length < (network?.neurons.length ?? 0) ? `(${selection.length} of ${network?.neurons.length})` : ""}
-          </Heading>
-          {region && (
-            <Badge variant="secondary" className="mb-1.5 gap-1 pr-0.5" data-testid="region">
-              Region: {region.length.toLocaleString()} neurons{region.length > MAX_ROWS ? ` (first ${MAX_ROWS} shown)` : ""}
-              <button type="button" aria-label="Clear the region" className="opacity-60 hover:opacity-100" onClick={() => setRegion(null)}>
-                <X className="size-3" />
-              </button>
-            </Badge>
-          )}
-          <NeuronMatchField label="Show neurons" width={260} value={filter} onChange={viewSetter("run", "filter")} neurons={network?.neurons} testId="spikes-filter" />
-          <Choice
-            label="Time window"
-            width={120}
-            value={windowMs}
-            onChange={setWindowMs}
-            testId="time-window"
-            options={[...new Set([...WINDOWS, windowMs])].sort((a, b) => a - b).map((ms) => ({ value: ms, label: `${ms / 1000} s` }))}
-          />
-        </Row>
-        <ChartControls />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
           <span
             className="flex items-center gap-2"
@@ -1035,6 +988,91 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             />
           )}
         </div>
+          </>
+        )}
+      </Panel>
+
+
+      {/* The modulators are controls: with the run's, wherever the layout lists them. */}
+      {modulatorsItem && <ChartStack items={[modulatorsItem]} onEdit={openLayoutEditor} />}
+
+      {!replay && asFastAsPossible && wantsRealtime.length > 0 && (
+        <Notice tone="warning" data-testid="realtime-asap-note">
+          The run is as fast as possible, and realtime input (
+          {wantsRealtime.map((x) => x.name).join(", ")}) can't be had faster than it happens, so those sources won't start. Pick a speed to stream them; the
+          simulated sources run either way.
+        </Notice>
+      )}
+      {!replay && realtime.length > 0 && (
+        <Panel data-testid="realtime-status">
+          <div className="flex flex-col gap-1 text-sm">
+            {realtime.map((x) => (
+              <div key={x.name} className="flex flex-wrap items-baseline gap-x-2" data-testid={`rt-run-${x.name}`}>
+                <span className="font-medium">{x.name}</span>
+                <span className="text-xs text-muted-foreground">{x.kind}</span>
+                <Badge variant={x.state === "error" || x.state === "refused" ? "destructive" : "secondary"} className="font-normal" data-testid={`rt-run-state-${x.name}`}>
+                  {x.state}
+                </Badge>
+                <span className="text-xs text-muted-foreground tabular-nums">{liveDetail(x)}</span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+      {error && (
+        <Notice tone="error" onClose={() => setError(null)}>
+          {error}
+        </Notice>
+      )}
+      {savedNote && (
+        <Notice tone="success" onClose={() => setSavedNote(null)} data-testid="saved-note">
+          {savedNote}
+        </Notice>
+      )}
+
+      <Panel>
+        <div className="flex flex-wrap gap-x-8 gap-y-2" data-testid="timing">
+          {/* Fixed-width figures, right-aligned (statFormat.ts): as they change, nothing on the panel moves. */}
+          <Stat label="Simulated time" value={simTimeText(simMs)} />
+          {trials.length > 0 && <Stat label="Trial" value={trialAt(trials, simMs)} testId="trial" />}
+          <Stat label="Speed" value={fixedText(speedText, 8)} />
+          <Stat label="Behind the clock" value={lagText(lagMs)} warn={lagMs > 20} />
+          <Stat label="Frames" value={framesText(shown?.framesPerS ?? 0)} />
+          <Stat label="Spikes" value={spikesText(shown?.spikesPerS ?? 0)} />
+          <Stat label="Detail" value={fixedText(detailText, 6)} warn={!!shown && shown.lod !== Lod.Exact} info={DETAIL_INFO} testId="stat-detail" />
+          <Stat label="Dropped frames" value={countText(shown?.droppedFrames ?? 0)} warn={(shown?.droppedFrames ?? 0) > 0} info={DROPPED_FRAMES_INFO} testId="stat-dropped-frames" />
+          <Stat label="Dropped events" value={countText(shown?.droppedEvents ?? 0)} warn={(shown?.droppedEvents ?? 0) > 0} info={DROPPED_EVENTS_INFO} testId="stat-dropped-events" />
+        </div>
+      </Panel>
+
+      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
+
+      <ChartStack items={stackItems.slice(0, toolbarAt)} onEdit={openLayoutEditor} />
+
+      <Panel>
+        <Row>
+          <Heading className="flex-1 self-center">
+            Spikes {selection.length < (network?.neurons.length ?? 0) ? `(${selection.length} of ${network?.neurons.length})` : ""}
+          </Heading>
+          {region && (
+            <Badge variant="secondary" className="mb-1.5 gap-1 pr-0.5" data-testid="region">
+              Region: {region.length.toLocaleString()} neurons{region.length > MAX_ROWS ? ` (first ${MAX_ROWS} shown)` : ""}
+              <button type="button" aria-label="Clear the region" className="opacity-60 hover:opacity-100" onClick={() => setRegion(null)}>
+                <X className="size-3" />
+              </button>
+            </Badge>
+          )}
+          <NeuronMatchField label="Show neurons" width={260} value={filter} onChange={viewSetter("run", "filter")} neurons={network?.neurons} testId="spikes-filter" />
+          <Choice
+            label="Time window"
+            width={120}
+            value={windowMs}
+            onChange={setWindowMs}
+            testId="time-window"
+            options={[...new Set([...WINDOWS, windowMs])].sort((a, b) => a - b).map((ms) => ({ value: ms, label: `${ms / 1000} s` }))}
+          />
+        </Row>
+        <ChartControls />
         {/* The charts' width: this panel's. */}
         <div ref={rasterRef} />
       </Panel>
@@ -1075,3 +1113,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     </div>
   );
 }
+
+// What the timing panel's less obvious figures mean, shown on hovering their ⓘ.
+const DETAIL_INFO = `**How much detail the charts get about spikes.** The engine sends each view at most so many bytes a second. When a frame's spikes don't fit:
+
+- **exact**: every spike, with its time. The usual.
+- **counts**: how many times each neuron fired in the frame. Spike times within the frame are lost.
+- **cells**: how many spikes each region of space had in the frame. Which neuron fired is lost too.
+
+Anything but exact shows in amber. Running at a slower speed brings back exact detail.`;
+
+const DROPPED_FRAMES_INFO = `**Frames this page didn't take in time**, since the view opened. The engine keeps a short queue of frames for each view; when the page reads too slowly and the queue is full, the next frame is dropped, and the charts have a gap there.
+
+Usually the page is busy drawing: fewer charts, a longer update rate, or a slower speed helps. The simulation itself isn't affected.`;
+
+const DROPPED_EVENTS_INFO = `**Spikes and other events lost before they reached this view**, since it opened: the engine's stream to the view fell behind the simulation, and the oldest events were let go. The charts miss them; the simulation itself isn't affected.
+
+A slower speed, or a smaller network, helps.`;

@@ -80,7 +80,7 @@ test("background input changed after building asks for a rebuild; the dopamine b
   await expect(page.getByTestId("build")).toHaveText(/^Build$/);
   await expect(page.getByTestId("rebuild-hint")).toHaveCount(0);
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\/s/, { timeout: 5000 });
+  await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\s*\/\s*s/, { timeout: 5000 });
   await page.screenshot({ path: "test-results/run-controls.png" });
   await page.getByTestId("stop").click();
 });

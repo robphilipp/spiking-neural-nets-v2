@@ -61,7 +61,7 @@ test("on a cluster, the Deployment page lists every node, where each population 
   await page.getByLabel("Run for (s)").fill("0.5");
   await page.getByLabel("Run for (s)").blur();
   await page.getByTestId("start").click();
-  await expect(page.getByTestId("timing")).toContainText(/Simulated time0\.5/, { timeout: 20_000 });
+  await expect(page.getByTestId("timing")).toContainText(/Simulated time\s*0\.5/, { timeout: 20_000 });
   await expect(page.getByTestId("state")).toHaveText("ready");
 
   await page.getByTestId("nav-deployment").click();
