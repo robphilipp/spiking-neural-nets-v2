@@ -735,6 +735,24 @@ delay the cued assembly fires at the background rate, so the trace is silent. Wi
 assemblies fire at 10–18 Hz through the delay whatever was cued: not specific. A cap of 4 mV with `potentiation`
 0.05 and a smaller `depletion_step` ran away into network-wide bursting.
 
+Attempts to make the trace last longer (`make_inputs.py` takes `WM_CUE_MS`, `WM_READOUT_MS`, `WM_READOUT_HZ` and
+`WM_REFRESH_MS` from the environment), none of which did:
+
+| Change | Result |
+| --- | --- |
+| a 1 s cue instead of 300 ms | no better: 0.89 against about 0.6 at 0.5 s, gone by 1 s |
+| `facilitation_time` 1.5 s | every response higher, the cued assembly less distinct; from 1 s like no cue |
+| refresh pulses (the readout, every 400 ms through the delay) | nothing held: the pulses don't reignite the cued assembly, so they don't renew its trace |
+| a stronger readout (450, 600 Hz) | every response higher; the cued assembly 10–25% ahead, inconsistently |
+| a longer, weaker readout (150 ms at 100 or 150 Hz) | a small lead, sometimes reversed |
+
+Why: background firing (about 4 Hz) keeps every E→E synapse partly facilitated, so a cue only about doubles its
+assembly's release probability (about 0.3 to 0.6). That nudges the assembly's response to a readout, but doesn't tip
+it into a burst that the unfacilitated assembly can't make. Longer facilitation tips both. With this network and
+`release`, the silent trace lasts about a second. Ways on: stronger assemblies (cap 3.5 mV, usual depletion) closer
+to the tipping point; 8a, persistent holding, likely more robust here; or a facilitation model in the engine that
+background firing barely touches (Tsodyks–Markram's utilization), to be agreed first.
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 

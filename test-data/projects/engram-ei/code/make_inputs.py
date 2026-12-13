@@ -270,6 +270,7 @@ WM_TRIALS_FROM_MS = len(WM) * WM_ENCODE_MS + 5000
 WM_SLOT_MS = 8000                # long enough for facilitation to fade after the readout before the next cue
 WM_CUE_MS = int(os.environ.get("WM_CUE_MS", 300))
 WM_DELAYS_MS = [500, 1000, 2000, 4000]
+WM_REFRESH_MS = int(os.environ.get("WM_REFRESH_MS", 0))   # refresh pulses through the delay, every this many ms (0: none)
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
 
@@ -291,6 +292,7 @@ def wm_trials():
 def wm_hold():
     trials = wm_trials()
     end_ms = WM_TRIALS_FROM_MS + len(trials) * WM_SLOT_MS
+    r = WM_READOUT
     out = []
     for j, (name, cells) in enumerate(WM.items()):
         t0, t1 = j * WM_ENCODE_MS, (j + 1) * WM_ENCODE_MS
@@ -318,8 +320,21 @@ formula = "{" + ".join(window(t, t + WM_CUE_MS) for t in starts)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
 ''')
-    r = WM_READOUT
     reads = [tr for _, _, tr in trials]
+    if WM_REFRESH_MS:
+        pulses = [t for n, t0, tr in trials if n for t in range(t0 + WM_CUE_MS + WM_REFRESH_MS, tr - WM_REFRESH_MS // 2, WM_REFRESH_MS)]
+        out.append(f'''
+# Refresh: the readout pulse every {WM_REFRESH_MS} ms through each delay after a cue, so a facilitated assembly reignites
+# and stays facilitated.
+[[source]]
+name = "readout-refresh"
+kind = "signal"
+neurons = {{ prefix = "exc-" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + r["ms"]) for t in pulses)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {r["max_hz"]}, mv = {r["mv"]} }}
+''')
     out.append(f'''
 # Readout: every exc cell gets {r["max_hz"]} Hz x {r["mv"]} mV for {r["ms"]} ms, at {", ".join(f"{t / 1000:g}" for t in reads)} s.
 [[source]]
