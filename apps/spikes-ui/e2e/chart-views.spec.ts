@@ -156,6 +156,16 @@ test.describe("phase 3: membrane, weights, 3D and bands", () => {
     await expect(sections(page).nth(3).getByTestId("weight-trend")).toBeAttached();
   });
 
+  // A band takes the colour of the first colour rule matching its source's name; others stay grey.
+  test("bands take the colour rules' colours, by their sources' names", async ({ page }) => {
+    const coloured = `${FULL_VIEW}\n[[style]]\nregex = "^cue A"\ncolor = "#123456"\n`;
+    await openAndBuild(page, "full", { [`${FOLDER}/views/full.view.toml`]: coloured });
+    const bands = sections(page).and(page.locator('[data-chart-type="membrane"]')).getByTestId("view-band");
+    await expect(bands).toHaveCount(2);
+    await expect(bands.nth(0)).toHaveAttribute("fill", "#123456"); // cue A
+    await expect(bands.nth(1)).toHaveAttribute("fill", "var(--muted-foreground)"); // cue B: no rule
+  });
+
   // Plan item (7), bands: a chart with `bands = true` shades each enabled source's on-period (FULL_INPUTS: cue A
   // 1 s to 3 s, cue B 5 s to 6 s); one without has no data-bands="true".
   test("bands shade the input sources' on-periods, only on charts that ask", async ({ page }) => {

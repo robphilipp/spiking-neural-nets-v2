@@ -372,9 +372,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const emphasis = useMemo(() => colorKey.groups.find((g) => g.name === keyHover)?.members ?? null, [colorKey, keyHover]);
   // The inputs' on-times, for the charts that shade them (sampling signal formulas takes a while: once per file).
   const wantsBands = view.charts.some((c) => c.bands);
-  const bands = useMemo(
+  const rawBands = useMemo(
     () => (wantsBands && inputs ? inputBands(inputs, trials.length ? trials : null, run.durationS === null ? 3_600_000 : run.durationS * 1000, seed) : []),
     [wantsBands, inputs, trials, run.durationS, seed],
+  );
+  // A band takes the colour of the first colour rule matching its source's name (e.g. `prefix = "cue-"`), else grey.
+  const bands = useMemo(
+    () => rawBands.map((b) => ({ ...b, ...(b.color ? {} : { color: styleOf(view.styles, b.label, dark).color }) })),
+    [rawBands, view.styles, dark],
   );
   const stats = useBehavior(live?.stats);
   /** The timing panel's figures: five times a second, so they can be read. */
