@@ -1,3 +1,4 @@
+import { Pencil } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChartType } from "../chartView";
 import { Heading, Panel } from "./kit";
@@ -6,6 +7,8 @@ import { ViewLegend } from "./ViewLegend";
 /** One chart of a layout, ready to show: its content, and what its section says about it. */
 export interface StackItem {
   key: string;
+  /** Its place in the layout. */
+  index: number;
   type: ChartType;
   title?: string;
   /** The series it draws, in order, with their colours (rate and membrane charts): for its legend and its section's
@@ -26,15 +29,35 @@ export interface StackItem {
  * shows (data-chart-type, data-series, data-series-colors, data-rows, data-bands), with its title and, when on, its
  * legend.
  */
-export function ChartStack({ items }: { items: StackItem[] }) {
+export function ChartStack({ items, onEdit }: { items: StackItem[]; onEdit?: (index: number) => void }) {
   return (
     <>
       {items.map((item) => {
+        // The edit button is in the chart's header, beside its title, never over the chart itself.
+        const edit = onEdit && item.framed && (
+          <button
+            type="button"
+            className="shrink-0 rounded-md p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100"
+            title="Edit this chart in the layout"
+            aria-label={`Edit the ${item.type} chart in the layout`}
+            onClick={() => onEdit(item.index)}
+            data-testid="view-chart-edit"
+          >
+            <Pencil className="size-3.5" />
+          </button>
+        );
         const body = (
           <>
-            {item.title && (
-              <div data-testid="view-chart-title">
-                <Heading>{item.title}</Heading>
+            {(item.title || edit) && (
+              <div className="flex items-center gap-2">
+                {item.title ? (
+                  <div className="flex-1" data-testid="view-chart-title">
+                    <Heading>{item.title}</Heading>
+                  </div>
+                ) : (
+                  <div className="flex-1" />
+                )}
+                {edit}
               </div>
             )}
             {item.content}

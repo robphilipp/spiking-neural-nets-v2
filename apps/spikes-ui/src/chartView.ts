@@ -109,7 +109,15 @@ export interface ChartView {
 }
 
 export const MAX_ROWS = 300;
-const Y_DEFAULT = { min: -1, max: 10, auto: true };
+/** A rate chart's y axis when the file doesn't say. */
+export const Y_DEFAULT = { min: -1, max: 10, auto: true };
+
+/** Each setting's choices, in the order editors offer them (the first is the default). */
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "membrane", "weights", "network3d", "modulators"];
+export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
+export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
+export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
+export const COLOR_BY_CHOICES: ReadonlyArray<"none" | "style" | "population"> = ["none", "style", "population"];
 
 /** Today's Run page as a view: the raster (its rows from the filter), the whole network's rate, the 3D view, the
  *  weights and the modulators. */
@@ -184,7 +192,6 @@ export function parseView(text: string, what = "view"): ChartView {
 /** `{ [key]: value }`, or nothing when the value is absent (so optional fields stay absent). */
 const opt = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } => (value === undefined ? {} : ({ [key]: value } as { [P in K]: V }));
 
-const CHART_TYPES: ChartType[] = ["raster", "rate", "membrane", "weights", "network3d", "modulators"];
 const COMMON = ["type", "title", "height", "legend", "bands"];
 
 class Reader {
@@ -294,11 +301,11 @@ class Reader {
           type,
           neurons: this.selectorTable(t.neurons, `${at}.neurons`) ?? null,
           maxRows: this.number(t.max_rows, `${at}.max_rows`, (n) => Number.isInteger(n) && n >= 1 && n <= 10_000) ?? MAX_ROWS,
-          order: this.choice(t.order, `${at}.order`, ["index", "name", "population"] as const, "index"),
+          order: this.choice(t.order, `${at}.order`, RASTER_ORDER_CHOICES, "index"),
         };
       case "rate": {
         this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "aggregate", "bin_ms", "y"]);
-        const groupBy = this.choice(t.group_by, `${at}.group_by`, ["all", "none", "regex", "capture", "population"] as const, "all");
+        const groupBy = this.choice(t.group_by, `${at}.group_by`, GROUP_BY_CHOICES, "all");
         const groups = this.list(t.groups, `${at}.groups`).map((g, i) => {
           const gat = `${at}.groups[${i + 1}]`;
           const gt = this.table(g, gat);
@@ -328,7 +335,7 @@ class Reader {
           groups,
           ...opt("capture", capture),
           ...opt("neurons", neurons),
-          aggregate: this.choice(t.aggregate, `${at}.aggregate`, ["mean", "sum", "count"] as const, "mean"),
+          aggregate: this.choice(t.aggregate, `${at}.aggregate`, AGGREGATE_CHOICES, "mean"),
           binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0) ?? 0,
           y: { min: yMin, max: yMax, auto: this.boolean(y.auto, `${at}.y.auto`) ?? Y_DEFAULT.auto },
         };
@@ -341,7 +348,7 @@ class Reader {
       }
       case "network3d":
         this.keys(t, at, [...COMMON, "color_by", "shown"]);
-        return { ...common, type, colorBy: this.choice(t.color_by, `${at}.color_by`, ["none", "style", "population"] as const, "none"), shown: this.boolean(t.shown, `${at}.shown`) ?? true };
+        return { ...common, type, colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"), shown: this.boolean(t.shown, `${at}.shown`) ?? true };
       case "weights":
       case "modulators":
         this.keys(t, at, COMMON);
@@ -614,4 +621,42 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     stream: { ...page.stream },
     charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d } : c)),
   };
+}
+
+// ----- for editors -----
+
+/** A new chart of a type, with that type's defaults (as a file giving only `type` reads). A membrane chart needs
+ *  neurons: it starts with none listed. */
+export function newChart(type: ChartType): ChartSpec {
+  switch (type) {
+    case "raster":
+      return { type, neurons: null, maxRows: MAX_ROWS, order: "index" };
+    case "rate":
+      return { type, groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: { ...Y_DEFAULT } };
+    case "membrane":
+      return { type, neurons: { names: [] } };
+    case "network3d":
+      return { type, colorBy: "none", shown: true };
+    case "weights":
+    case "modulators":
+      return { type };
+  }
+}
+
+/**
+ * Where a view error is: parseView's messages are `<file>: <path> …` (e.g. `a.view.toml: chart[2].groups[1].regex:
+ * not a regular expression`), so an editor can put the message by its field. `path` is null when the message names
+ * none (a TOML syntax error, say).
+ */
+export function viewErrorPath(message: string, file?: string): { path: string | null; message: string } {
+  const rest = file && message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message.replace(/^[^:\s]+\.view\.toml: |^view: /, "");
+  const m = /^((?:[a-z_]+(?:\[\d+\])?)(?:\.[a-z_]+(?:\[\d+\])?)*)(?::\s*|\s+)(.*)$/s.exec(rest);
+  if (!m || !/[[.]|^(name|window_s|legend|filter|stream|style|chart)$/.test(m[1]!)) return { path: null, message: rest };
+  return { path: m[1]!, message: m[2]! };
+}
+
+/** A selector in a few words: "starts with exc-", "/^inh/", "exc-0, exc-1" or "12 names". */
+export function describeSelector(s: NeuronSelector): string {
+  if ("names" in s) return s.names.length === 0 ? "no names" : s.names.length <= 3 ? s.names.join(", ") : `${s.names.length} names`;
+  return s.match.mode === "regex" ? `/${s.match.pattern}/` : s.match.pattern ? `starts with ${s.match.pattern}` : "every neuron";
 }

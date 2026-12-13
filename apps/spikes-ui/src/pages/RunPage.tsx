@@ -1,5 +1,5 @@
 import { Lod, type SensorInfo, type Trial } from "@spikes/client";
-import { CircleHelp, Hammer, Info, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
+import { CircleHelp, Hammer, Info, Pencil, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -41,7 +41,18 @@ import { runNetworkShown, useViews, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { useChartColors, useThemeMode } from "../theme";
-import { applyView, revertView, saveView, useActiveView, useLayoutModified } from "../activeView";
+import {
+  applyView,
+  closeLayoutEditor,
+  discardLayoutDraft,
+  openLayoutEditor,
+  saveView,
+  setLayoutDraft,
+  useActiveView,
+  useLayoutDraft,
+  useLayoutModified,
+} from "../activeView";
+import { LayoutEditor } from "../components/layout/LayoutEditor";
 import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
@@ -120,7 +131,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
   const { view } = active;
-  const layoutModified = useLayoutModified();
+  const layoutModified = useLayoutModified(active);
+  const editor = useLayoutDraft();
+  // A draft made from another layout (the input file changed, say) is dropped.
+  useEffect(() => {
+    if (editor.draft && editor.of !== active.key) useLayoutDraft.setState({ draft: null, text: null, of: null });
+  }, [editor.draft, editor.of, active.key]);
   const folder = useProject((s) => s.folder);
   const dark = useThemeMode() === "dark";
   /** Neurons selected in the 3D view: the raster's rows, instead of the name filter. */
@@ -492,7 +508,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   let rasterIndex = 0;
   let firstRate = true;
   const items: StackItem[] = view.charts.map((chart, index): StackItem => {
-    const common = { key: `${index}:${chart.type}`, type: chart.type, legend: chart.legend ?? view.legend, bands: chart.bands };
+    const common = { key: `${index}:${chart.type}`, index, type: chart.type, legend: chart.legend ?? view.legend, bands: chart.bands };
     switch (chart.type) {
       case "raster": {
         const names = chartRows[rasterIndex] ?? [];
@@ -857,7 +873,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
 
 
       {/* The modulators are controls: with the run's, wherever the layout lists them. */}
-      {modulatorsItem && <ChartStack items={[modulatorsItem]} />}
+      {modulatorsItem && <ChartStack items={[modulatorsItem]} onEdit={openLayoutEditor} />}
 
       {!replay && asFastAsPossible && wantsRealtime.length > 0 && (
         <Notice tone="warning" data-testid="realtime-asap-note">
@@ -908,7 +924,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
 
       {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
 
-      <ChartStack items={stackItems.slice(0, toolbarAt)} />
+      <ChartStack items={stackItems.slice(0, toolbarAt)} onEdit={openLayoutEditor} />
 
       <Panel>
         <Row>
@@ -964,10 +980,26 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             </span>
           )}
           {layoutModified && (
-            <Button variant="outline" size="sm" onClick={revertView} title="Put the window, filter, 3D view and chart settings back as the layout has them" data-testid="view-revert">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={discardLayoutDraft}
+              title="Put the layout back as its file has it: the charts, and the window, filter, 3D view and chart settings"
+              data-testid="view-revert"
+            >
               Revert
             </Button>
           )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openLayoutEditor()}
+            title="Choose the charts, what they show and how: the page shows the changes as you make them"
+            data-testid="view-edit"
+          >
+            <Pencil data-icon="inline-start" />
+            Edit layout
+          </Button>
           {layoutName === null ? (
             <Button
               variant="outline"
@@ -1020,7 +1052,22 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         <div ref={rasterRef} />
       </Panel>
 
-      <ChartStack items={stackItems.slice(toolbarAt)} />
+      <ChartStack items={stackItems.slice(toolbarAt)} onEdit={openLayoutEditor} />
+      {editor.open && (
+        <LayoutEditor
+          view={active.view}
+          file={active.file}
+          network={network ? network.neurons : null}
+          inputFile={inputs}
+          onChange={(v, text) => setLayoutDraft(active, v, text)}
+          onSave={(name) => void act(() => saveView(active, name))()}
+          onDiscard={discardLayoutDraft}
+          onClose={closeLayoutEditor}
+          focusChart={editor.focus ?? undefined}
+          modified={layoutModified}
+          saveDisabled={folder ? undefined : "Save the project to a folder first: a layout is a file in the project folder"}
+        />
+      )}
       {layoutHelp && <HelpDrawer title="The network language" pages={languageHelpPages} initialPath="chart-layouts.md" onClose={() => setLayoutHelp(false)} />}
 
       {network && client && (

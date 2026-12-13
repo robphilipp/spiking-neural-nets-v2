@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { create } from "zustand";
 import { type ChartView, DEFAULT_VIEW, type PageSettings, parseView, serializeView, ViewError, withPageSettings } from "./chartView";
 import { useChartSettings } from "./chartSettings";
 import { inFolderPath, makeFolder, writeProjectFile, writeTextAt } from "./files";
@@ -15,6 +16,81 @@ export interface ActiveView {
   error: string | null;
   /** Changes whenever what the page should apply changes: another file, or the file's text. */
   key: string;
+  /** The layout as its file has it (`view` is the editor's draft while there is one). */
+  base: ChartView;
+  /** Whether `view` is the editor's unsaved draft. */
+  drafted: boolean;
+}
+
+// ----- the layout editor's draft -----
+
+/** The layout editor: open or not, and its unsaved draft of the active layout (which the page shows meanwhile). */
+export interface LayoutDraft {
+  open: boolean;
+  /** The chart to show first, by its place in the layout. */
+  focus: number | null;
+  draft: ChartView | null;
+  /** The Text tab's text as typed: Save writes it as it is (comments and all) while it's set. */
+  text: string | null;
+  /** The layout the draft was made from (its `key`): a draft of another layout is dropped. */
+  of: string | null;
+}
+
+export const useLayoutDraft = create<LayoutDraft>()(() => ({ open: false, focus: null, draft: null, text: null, of: null }));
+
+/** Opens the layout editor (at chart `focus`). */
+export function openLayoutEditor(focus?: number) {
+  useLayoutDraft.setState({ open: true, focus: focus ?? null });
+}
+
+/** Closes the editor; its draft stays (the page keeps showing it, and "modified") until saved or discarded. */
+export function closeLayoutEditor() {
+  useLayoutDraft.setState({ open: false, focus: null });
+}
+
+/**
+ * The editor's new draft of `active`'s layout (`text`: the Text tab's text, as typed). The page shows it at once; its
+ * window, filter, 3D view and [stream] settings, where they changed, go into the page's settings (they're the page's,
+ * as when a layout applies).
+ */
+export function setLayoutDraft(active: Pick<ActiveView, "key" | "base">, view: ChartView, text?: string) {
+  const { draft, of } = useLayoutDraft.getState();
+  const before = draft && of === active.key ? draft : active.base;
+  pushSettings(before, view);
+  useLayoutDraft.setState({ draft: view, text: text ?? null, of: active.key });
+}
+
+/** Drops the draft, and puts the page's settings back as the layout set them. */
+export function discardLayoutDraft() {
+  useLayoutDraft.setState({ draft: null, text: null, of: null });
+  revertView();
+}
+
+/** The settings that changed from `before` to `after` into the page's stores. */
+function pushSettings(before: ChartView, after: ChartView) {
+  const settings = useChartSettings.getState();
+  const s0 = before.stream;
+  const s1 = after.stream;
+  if (s1.bufferMs !== undefined && s1.bufferMs !== s0.bufferMs) settings.setBufferMs(s1.bufferMs);
+  if (s1.updateMs !== undefined && s1.updateMs !== s0.updateMs) settings.setUpdateMs(s1.updateMs);
+  if (s1.keepMs !== undefined && s1.keepMs !== s0.keepMs) settings.setKeepMs(s1.keepMs);
+  if (s1.cadence !== undefined && s1.cadence !== s0.cadence) settings.setCadence(s1.cadence);
+  const shown = (v: ChartView) => {
+    const c = v.charts.find((x) => x.type === "network3d");
+    return c?.type === "network3d" ? c.shown : undefined;
+  };
+  const sameFilter = before.filter?.mode === after.filter?.mode && before.filter?.pattern === after.filter?.pattern;
+  viewChanged("run", {
+    ...(after.windowMs !== undefined && after.windowMs !== before.windowMs ? { windowMs: after.windowMs } : {}),
+    ...(after.filter && !sameFilter ? { filter: after.filter } : {}),
+    ...(shown(after) !== undefined && shown(after) !== shown(before) ? { show3d: shown(after)! } : {}),
+  });
+}
+
+/** A layout's charts, styles, name and legend: what the editor changes beyond the page's settings. */
+function structure(v: ChartView): string {
+  const { windowMs: _w, filter: _f, stream: _s, ...rest } = v;
+  return serializeView({ ...rest, stream: {}, charts: v.charts.map((c) => (c.type === "network3d" ? { ...c, shown: true } : c)) });
 }
 
 export function useActiveView(): ActiveView {
@@ -24,7 +100,7 @@ export function useActiveView(): ActiveView {
   const texts = useProject((s) => s.viewTexts);
   const file = viewFor({ views }, network, inputs);
   const text = file === null ? undefined : texts[file];
-  return useMemo(() => {
+  const base = useMemo((): Omit<ActiveView, "base" | "drafted"> => {
     if (file === null) return { file, view: DEFAULT_VIEW, error: null, key: "default" };
     if (text === undefined) return { file, view: DEFAULT_VIEW, error: `${file} isn't in the project folder`, key: `missing:${file}` };
     try {
@@ -33,6 +109,8 @@ export function useActiveView(): ActiveView {
       return { file, view: DEFAULT_VIEW, error: e instanceof ViewError ? e.message : String(e), key: `bad:${file}\u0000${text}` };
     }
   }, [file, text]);
+  const draft = useLayoutDraft((s) => (s.of === base.key ? s.draft : null));
+  return useMemo(() => ({ ...base, base: base.view, view: draft ?? base.view, drafted: draft !== null }), [base, draft]);
 }
 
 /**
@@ -76,10 +154,16 @@ const same = (a: PageSettings, b: PageSettings) =>
   a.stream.cadence === b.stream.cadence;
 
 /** Whether the page's settings differ from the layout's (as applied, or last saved). */
-export function useLayoutModified(): boolean {
+export function useLayoutModified(active?: Pick<ActiveView, "base" | "view" | "drafted">): boolean {
   const snapshot = useViews((s) => s.layout.snapshot);
+  const text = useLayoutDraft((s) => s.text);
+  const drafted = useMemo(
+    () => !!active?.drafted && (text !== null || structure(active.view) !== structure(active.base)),
+    [active?.drafted, active?.view, active?.base, text],
+  );
   const run = useViews((s) => s.run);
   const chart = useChartSettings();
+  if (drafted) return true;
   if (!snapshot) return false;
   const now: PageSettings = {
     windowMs: run.windowMs,
@@ -119,8 +203,10 @@ export async function saveView(active: ActiveView, name?: string): Promise<strin
   if (state.folder === null) throw new Error("Save the project to a folder first: a layout is a file in the project folder");
   const folder = state.folder;
   const file = active.file ?? newViewFile(name ?? "layout");
+  // The draft (or the layout) with the page's settings; or, from the editor's Text tab, its text as typed.
+  const typed = active.drafted ? useLayoutDraft.getState().text : null;
   const base = active.file === null && name ? { ...active.view, name: name.trim() } : active.view;
-  const text = serializeView(withPageSettings(base, pageSettings()));
+  const text = typed ?? serializeView(withPageSettings(base, pageSettings()));
   if (active.file === null) await makeFolder(await inFolderPath(folder, file.replace(/\/[^/]*$/, "")));
   await writeTextAt(await inFolderPath(folder, file), text);
   if (active.file === null) {
@@ -136,7 +222,8 @@ export async function saveView(active: ActiveView, name?: string): Promise<strin
   } else {
     useProject.setState((s) => ({ viewTexts: { ...s.viewTexts, [file]: text } }));
   }
-  // The page is the file now (the layout's key changes, so it applies again: the same settings).
+  // The page is the file now (the layout's key changes, so it applies again: the same settings); no draft.
+  useLayoutDraft.setState({ draft: null, text: null, of: null });
   viewChanged("layout", { snapshot: pageSettings() });
   return file;
 }

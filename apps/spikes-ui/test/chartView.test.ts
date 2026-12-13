@@ -12,6 +12,10 @@ import {
   seriesStyles,
   styleOf,
   withPageSettings,
+  CHART_TYPES,
+  describeSelector,
+  newChart,
+  viewErrorPath,
 } from "../src/chartView";
 import { globMatches, parseProject, serializeProject, viewFor } from "../src/project";
 
@@ -275,5 +279,38 @@ describe("the page's settings, as a view", () => {
   it("leave the filter out when neither the view nor the page has one", () => {
     expect(withPageSettings(DEFAULT_VIEW, { ...page, filter: { mode: "prefix", pattern: "" } }).filter).toBeUndefined();
     expect(withPageSettings({ ...DEFAULT_VIEW, filter: { mode: "prefix", pattern: "a" } }, { ...page, filter: { mode: "prefix", pattern: "" } }).filter).toEqual({ mode: "prefix", pattern: "" });
+  });
+});
+
+describe("for editors", () => {
+  it("new charts have the defaults a file with only their type gets", () => {
+    for (const type of CHART_TYPES) {
+      if (type === "membrane") continue; // (a file must name its neurons)
+      expect(newChart(type)).toEqual(parseView(`[[chart]]\ntype = "${type}"`).charts[0]);
+    }
+    expect(newChart("membrane")).toEqual({ type: "membrane", neurons: { names: [] } });
+  });
+
+  it("errors are put by their fields", () => {
+    const error = (text: string) => {
+      try {
+        parseView(text, "a.view.toml");
+      } catch (e) {
+        return viewErrorPath((e as Error).message, "a.view.toml");
+      }
+      throw new Error("no error");
+    };
+    expect(error('[[chart]]\ntype = "rate"\ngroup_by = "regex"\ngroups = [{ name = "A", regex = "a[" }]')).toMatchObject({ path: "chart[1].groups[1].regex" });
+    expect(error('[[chart]]\ntype = "pie"')).toEqual({ path: "chart[1].type", message: "must be one of raster, rate, membrane, weights, network3d, modulators (got pie)" });
+    expect(error("window_s = -1")).toEqual({ path: "window_s", message: "isn't valid (-1)" });
+    expect(error('[[style]]\ncolor = "red"')).toEqual({ path: "style[1]", message: "needs prefix, regex or names" });
+    expect(error("name = ").path).toBeNull();
+  });
+
+  it("selectors are described in a few words", () => {
+    expect(describeSelector({ match: { mode: "prefix", pattern: "exc-" } })).toBe("starts with exc-");
+    expect(describeSelector({ match: { mode: "regex", pattern: "^inh" } })).toBe("/^inh/");
+    expect(describeSelector({ names: ["a", "b"] })).toBe("a, b");
+    expect(describeSelector({ names: ["a", "b", "c", "d"] })).toBe("4 names");
   });
 });
