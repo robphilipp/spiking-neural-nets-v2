@@ -53,6 +53,7 @@ import {
   useLayoutModified,
 } from "../activeView";
 import { LayoutEditor } from "../components/layout/LayoutEditor";
+import { NewLayoutForm } from "../components/layout/NewLayoutForm";
 import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
@@ -1015,7 +1016,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   ? "Save the project to a folder first: a layout is a file in the project folder"
                   : active.file
                     ? `Write the window, filter, 3D view and chart settings to ${active.file}`
-                    : "Save these charts and settings as a layout for this network and input file"
+                    : "Save these charts and settings as a new layout: name it, and choose the input files it applies to"
               }
               onClick={() => (active.file ? void act(() => saveView(active))() : setLayoutName(""))}
               data-testid="view-save"
@@ -1024,33 +1025,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               Save layout
             </Button>
           ) : (
-            <form
-              className="flex items-center gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!layoutName.trim()) return;
-                const name = layoutName;
+            <NewLayoutForm
+              id="view"
+              onSave={(name, pattern) => {
                 setLayoutName(null);
-                void act(() => saveView(active, name))();
+                void act(() => saveView(active, name, pattern))();
               }}
-            >
-              <Input
-                autoFocus
-                value={layoutName}
-                onChange={(e) => setLayoutName(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && setLayoutName(null)}
-                placeholder="Layout name"
-                aria-label="The new layout's name"
-                className="h-8 w-48"
-                data-testid="view-name"
-              />
-              <Button type="submit" variant="outline" size="sm" disabled={!layoutName.trim()} data-testid="view-name-ok">
-                Save
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setLayoutName(null)}>
-                Cancel
-              </Button>
-            </form>
+              onCancel={() => setLayoutName(null)}
+            />
           )}
         </div>
         {/* The charts' width: this panel's. */}
@@ -1065,7 +1047,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           network={network ? network.neurons : null}
           inputFile={inputs}
           onChange={(v, text) => setLayoutDraft(active, v, text)}
-          onSave={(name) => void act(() => saveView(active, name))()}
+          onSave={(name, pattern) => void act(() => saveView(active, name, pattern))()}
           onDiscard={discardLayoutDraft}
           onClose={closeLayoutEditor}
           focusChart={editor.focus ?? undefined}

@@ -19,6 +19,7 @@ import type { InputFile } from "../../inputFile";
 import { HelpDrawer } from "../HelpDrawer";
 import { useDrawerWidth } from "../useDrawerWidth";
 import { CHART_HELP, CHART_TITLES, ChartForm } from "./ChartForm";
+import { NewLayoutForm } from "./NewLayoutForm";
 import { populationsOf } from "./SelectorField";
 import { GeneralForm, StylesForm } from "./ViewForms";
 
@@ -84,8 +85,8 @@ export function LayoutEditor({
   inputFile?: InputFile | null;
   /** A new draft; `text`: the Text tab's text as typed, which Save then writes as it is (keeping comments). */
   onChange: (v: ChartView, text?: string) => void;
-  /** Save the draft; `name`: a new layout's name, asked for here when there is no file yet. */
-  onSave: (name?: string) => void;
+  /** Save the draft; `name` and `inputs`: a new layout's name and input file pattern, asked for here when there is no file yet. */
+  onSave: (name?: string, inputs?: string) => void;
   onDiscard: () => void;
   onClose: () => void;
   /** Whether the draft differs from the file. */
@@ -107,8 +108,8 @@ export function LayoutEditor({
   const broken = fileError && !modified && fileText !== undefined ? { text: fileText, error: fileError } : null;
   const [tab, setTab] = useState<"form" | "text">(broken ? "text" : "form");
   const [help, setHelp] = useState<string | null>(null);
-  // A new layout's name, while Save asks for it (null: not asking).
-  const [naming, setNaming] = useState<string | null>(null);
+  // Whether Save is asking for a new layout's name and scope.
+  const [naming, setNaming] = useState(false);
   useEffect(() => {
     if (focusChart !== undefined) setSection({ kind: "chart", index: focusChart });
   }, [focusChart]);
@@ -144,9 +145,10 @@ export function LayoutEditor({
         aria-describedby={undefined}
         onPointerDownOutside={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
-        // Escape in the Text tab's editor is the editor's (closing its suggestions or hover), not the drawer's.
+        // Escape in the Text tab's editor is the editor's (closing its suggestions or hover), and in the new
+        // layout's form the form's (Cancel), not the drawer's.
         onEscapeKeyDown={(e) => {
-          if (document.activeElement?.closest(".monaco-editor")) e.preventDefault();
+          if (document.activeElement?.closest(".monaco-editor, [data-new-layout]")) e.preventDefault();
         }}
       >
         <SheetTitle className="sr-only">Edit the chart layout</SheetTitle>
@@ -274,13 +276,13 @@ export function LayoutEditor({
 
         <div className="flex items-center gap-2 border-t px-3 py-2">
           <span
-            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+            className={cn("min-w-0 flex-1 truncate text-xs text-muted-foreground", naming && "hidden")}
             title={warnings.map((w) => (w.chart === null ? w.message : `${view.charts[w.chart]?.title || CHART_TITLES[view.charts[w.chart]!.type]}: ${w.message}`)).join("\n") || undefined}
             data-testid="layout-notes"
           >
             {warnings.length > 0 ? `${warnings.length} ${warnings.length === 1 ? "note" : "notes"} (⚠ marks where); hover for all` : "The Run page shows the draft as you edit."}
           </span>
-          {naming === null ? (
+          {!naming ? (
             <>
               <Button variant="ghost" size="sm" disabled={!modified} onClick={onDiscard} data-testid="layout-discard">
                 Discard changes
@@ -288,8 +290,8 @@ export function LayoutEditor({
               <Button
                 size="sm"
                 disabled={!!saveDisabled}
-                title={saveDisabled ?? (file ? `Write the layout to ${file}` : "Save as a new layout for this network and input file")}
-                onClick={() => (file ? onSave() : setNaming(""))}
+                title={saveDisabled ?? (file ? `Write the layout to ${file}` : "Save as a new layout: name it, and choose the input files it applies to")}
+                onClick={() => (file ? onSave() : setNaming(true))}
                 data-testid="layout-save"
               >
                 <Save data-icon="inline-start" />
@@ -297,32 +299,15 @@ export function LayoutEditor({
               </Button>
             </>
           ) : (
-            <form
-              className="flex items-center gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!naming.trim()) return;
-                onSave(naming.trim());
-                setNaming(null);
+            <NewLayoutForm
+              id="layout-new"
+              className="min-w-0 flex-1"
+              onSave={(name, inputs) => {
+                onSave(name, inputs);
+                setNaming(false);
               }}
-            >
-              <Input
-                autoFocus
-                className="h-8 w-48"
-                placeholder="Layout name"
-                aria-label="The new layout's name"
-                value={naming}
-                onChange={(e) => setNaming(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(null))}
-                data-testid="layout-name-input"
-              />
-              <Button type="submit" size="sm" disabled={!naming.trim()} data-testid="layout-name-ok">
-                Save
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setNaming(null)}>
-                Cancel
-              </Button>
-            </form>
+              onCancel={() => setNaming(false)}
+            />
           )}
         </div>
         <div

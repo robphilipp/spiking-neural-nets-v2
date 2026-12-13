@@ -438,13 +438,22 @@ If the file is broken (it doesn't parse), Save layout overwrites it with the def
 To keep your work, use **Fix in the editor** instead.
 
 With no view for this network and input file, Save layout asks for a name (**Save** or Enter to go on; **Cancel** or
-Escape to stop). It creates `views/<name>.view.toml`, with the name made safe for a file name, and adds a `[[views]]`
-table to the end of `project.toml`:
+Escape to stop), and what the layout applies to:
+
+- **for** the selected input file (the default);
+- **for input files like it**: a pattern, where `*` stands for any text. It starts from the name the input file
+  shares with others, for example `learn-and-recall-*` for `learn-and-recall-noisy.inputs.toml` beside
+  `learn-and-recall-some-noise.inputs.toml`. A pattern must match the selected input file, so the new layout shows;
+- **for any input file** (`*`), including ones added later.
+
+Below, the form says which input files the choice applies to, and which keep the layout an earlier `[[views]]` table
+gives them (the first match wins, and the new table comes last). Save creates `views/<name>.view.toml`, with the name
+made safe for a file name, and adds a `[[views]]` table to the end of `project.toml`:
 
 ```text
 [[views]]
 network = "<the project's network>"
-inputs = "<the selected input file, or * with none>"
+inputs = "<the input file, its pattern, or *>"
 file = "views/<name>.view.toml"
 ```
 
@@ -484,8 +493,8 @@ The forms help you pick neurons:
 population** (a rate line and colour per population, when there are two or more), or **By** a name family's parent,
 such as **By engram** for `engram-L-…`, `engram-T-…` and so on (a rate line and colour per family).
 
-With no view for this network and input file yet, Save in the panel asks for the new layout's name in the panel's
-foot, then creates it as [Save layout](#save-layout) does.
+With no view for this network and input file yet, Save in the panel asks for the new layout's name, and what it
+applies to, in the panel's foot, then creates it as [Save layout](#save-layout) does.
 
 #### The Text tab
 

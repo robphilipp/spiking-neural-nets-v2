@@ -153,8 +153,8 @@ test("with no layout yet, Save from the editor asks for a name and creates it", 
   await page.getByTestId("layout-start-populations").click();
   // The editor asks for the name itself (the page's own prompt would be under the drawer).
   await editor(page).getByTestId("layout-save").click();
-  await editor(page).getByTestId("layout-name-input").fill("mine");
-  await editor(page).getByTestId("layout-name-ok").click();
+  await editor(page).getByTestId("layout-new-name").fill("mine");
+  await editor(page).getByTestId("layout-new-name-ok").click();
   const saved = await written(page, `${FOLDER}/views/mine.view.toml`);
   expect((saved.chart as any[]).find((c) => c.type === "rate").group_by).toBe("regex");
   await expect(page.getByTestId("view-layout")).toContainText("mine.view.toml");
@@ -178,4 +178,30 @@ test("a layout file that doesn't load: Fix opens its own text with the error mar
   await expect.poll(() => page.evaluate((p) => (window as any).__written[p] ?? null, `${FOLDER}/views/full.view.toml`)).toBe(fixed);
   await expect(page.getByTestId("view-error")).toHaveCount(0);
   await expect(editor(page)).toBeVisible();
+});
+
+test("a new layout's scope: this input file, a pattern, or any; the form says which files that is", async ({ page }) => {
+  // "other" has no layout; assemblies, populations and full have theirs.
+  await openAndBuild(page, "other");
+  await page.getByTestId("view-save").click();
+  await page.getByTestId("view-name").fill("everything");
+  const note = page.getByTestId("view-scope-note");
+  await expect(note).toHaveText("Applies to 1 input file: other.inputs.toml.");
+
+  // A pattern: one that misses the selected input file can't be saved.
+  await page.getByTestId("view-scope").click();
+  await page.getByRole("option", { name: /like it/ }).click();
+  await page.getByTestId("view-scope-pattern").fill("full*");
+  await expect(note).toContainText("doesn't match other.inputs.toml");
+  await expect(page.getByTestId("view-name-ok")).toBeDisabled();
+
+  // Any input file: the others keep their layouts, and the form says so.
+  await page.getByTestId("view-scope").click();
+  await page.getByRole("option", { name: "for any input file" }).click();
+  await expect(note).toContainText("Applies to 1 input file: other.inputs.toml, and any added later.");
+  await expect(note).toContainText("assemblies.inputs.toml, populations.inputs.toml, full.inputs.toml keep their layout");
+  await page.getByTestId("view-name-ok").click();
+  const project = await written(page, `${FOLDER}/project.toml`);
+  expect((project.views as any[]).at(-1)).toEqual({ network: "network.boo", inputs: "*", file: "views/everything.view.toml" });
+  await expect(page.getByTestId("view-layout")).toContainText("everything.view.toml");
 });

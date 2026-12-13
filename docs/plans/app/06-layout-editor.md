@@ -31,6 +31,10 @@ Recommendation B + C + D was chosen. Builds on chart layouts (views): the format
   - Hovering a key gives its help.
   - The error is shown below and marked at its key: `lineOfError` maps `viewErrorPath`'s key path to a line.
   - Escape there closes the editor's popups, not the drawer.
+- **A new layout's scope** (open question 3, done): the name prompt, on the page and in the drawer
+  (`NewLayoutForm.tsx`, over the pure `viewScope.ts`), offers this input file, input files like it (an editable
+  glob, suggested from the name it shares with others), or any. It says which input files that covers and which keep
+  an earlier entry's layout, and refuses a pattern that misses the selected input file. `saveView` takes the pattern.
 - **A broken file:** **Fix in the editor** beside the Run page's layout error opens the Text tab on the file's own
   text, with the error marked. A valid edit becomes the draft, and Save writes it.
 - **Run page side** (`activeView.ts`, `RunPage.tsx`, `ChartStack.tsx`, by the spikes-app session):
@@ -47,9 +51,9 @@ Recommendation B + C + D was chosen. Builds on chart layouts (views): the format
   section.
 - **Errors at their fields in the form:** the form can't hold an invalid layout, so a file's errors are fixed in the
   Text tab, marked at their key (above).
-- **Templates from the input file:** groups from the sources' targets. This is open question 4, still open.
-- **A `[[views]]` mapping wider than the current pair**, chosen in the editor. This is open question 3, still
-  open.
+- **Templates from the input file:** groups from the sources' targets. Open question 4: deferred (2026-12-13).
+  Sources often drive a whole layer and pick neurons by formula (engrams' `symbols` and `teacher`), where the name
+  family templates already do better.
 
 ## The problem
 
@@ -196,8 +200,8 @@ E1 and E2 give most of the value. E3 makes new layouts fast. E4 is for people wh
 
 ## Open questions
 
-Answered: 1, a drawer, for the live preview. 2, the text tab came with the form, as a plain text box for now;
-saving its text keeps comments. 3 and 4 are still open.
+Answered: 1, a drawer, for the live preview. 2, the text tab came with the form; saving its text keeps comments.
+3, yes: the name prompt chooses the input files. 4, deferred.
 
 1. **Drawer or page?** The drawer keeps the Run page visible for preview. A separate Layouts page would have more
    room but no live preview.
