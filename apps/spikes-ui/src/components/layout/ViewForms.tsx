@@ -5,6 +5,7 @@ import { NumberField, Toggle } from "@/components/kit";
 import type { ChartView, StyleRule } from "../../chartView";
 import { darkVariant, type Neurons, paletteColor } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
+import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
 import { SelectorField } from "./SelectorField";
 
 /**
@@ -28,18 +29,18 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
       </p>
       {view.styles.map((r, i) => (
         <div key={i} className="grid gap-2 rounded-md border p-3" data-testid="layout-style">
-          <div className="flex items-end gap-2">
+          <Row className="gap-2">
             <label className="grid gap-1">
-              <span className="text-xs text-muted-foreground">Colour</span>
+              <LabelText>Colour</LabelText>
               <input
                 type="color"
-                className="h-9 w-12 cursor-pointer rounded-md border bg-transparent p-1"
+                className="h-8 w-12 cursor-pointer rounded-md border bg-transparent p-1"
                 value={/^#[0-9a-f]{6}$/i.test(r.color ?? "") ? r.color : "#888888"}
                 onChange={(e) => setRule(i, { color: e.target.value })}
               />
             </label>
             <label className="grid gap-1" title="The colour in the dark theme (empty: the same colour)">
-              <span className="text-xs text-muted-foreground">Dark theme</span>
+              <LabelText>Dark theme</LabelText>
               <div className="flex gap-1">
                 <Input className="w-24 font-mono text-xs" placeholder="same" value={r.darkColor ?? ""} onChange={(e) => setRule(i, { darkColor: e.target.value || undefined })} />
                 {r.color && !r.darkColor && (
@@ -49,8 +50,8 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
                 )}
               </div>
             </label>
-            <NumberField label="Line width" width={90} min={0} value={r.width ?? 0} onChange={(w) => setRule(i, { width: w > 0 ? w : undefined })} help="0: usual" />
-            <div className="mb-1 ml-auto flex">
+            <OptionalNumberField label="Line width" width={90} positive placeholder="usual" value={r.width} onChange={(width) => setRule(i, { width })} title="Line width in px (rate and membrane lines); empty: the chart's usual" />
+            <Unlabelled className="ml-auto">
               <Button variant="ghost" size="icon-sm" disabled={i === 0} aria-label="Move up" onClick={() => move(i, -1)}>
                 <ArrowUp />
               </Button>
@@ -60,8 +61,8 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
               <Button variant="ghost" size="icon-sm" aria-label="Remove the rule" onClick={() => setRules(view.styles.filter((_, j) => j !== i))}>
                 <Trash2 />
               </Button>
-            </div>
-          </div>
+            </Unlabelled>
+          </Row>
           <SelectorField label="Series" value={r.select} onChange={(select) => setRule(i, { select })} neurons={neurons} testId={`layout-style-${i}`} />
         </div>
       ))}
@@ -82,19 +83,26 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
 /** The layout's own settings: name, time window, legends, the starting filter, and how the charts take in data. */
 export function GeneralForm({ view, onChange, neurons }: { view: ChartView; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
   const stream = (patch: Partial<ChartView["stream"]>) => onChange({ ...view, stream: { ...view.stream, ...patch } });
-  const opt = (v: number) => (v > 0 ? v : undefined);
   return (
     <div className="grid gap-4" data-testid="layout-general">
-      <div className="flex flex-wrap items-end gap-3">
+      <Row>
         <label className="grid gap-1">
-          <span className="text-xs text-muted-foreground">Name</span>
+          <LabelText>Name</LabelText>
           <Input className="w-64" value={view.name} onChange={(e) => onChange({ ...view, name: e.target.value })} data-testid="layout-name" />
         </label>
-        <NumberField label="Time window (s)" width={130} min={0} value={(view.windowMs ?? 0) / 1000} onChange={(s) => onChange({ ...view, windowMs: s > 0 ? s * 1000 : undefined })} help="0: the page's own" />
-        <div className="pb-2">
+        <OptionalNumberField
+          label="Time window (s)"
+          width={130}
+          positive
+          placeholder="the page's"
+          value={view.windowMs === undefined ? undefined : view.windowMs / 1000}
+          onChange={(s) => onChange({ ...view, windowMs: s === undefined ? undefined : s * 1000 })}
+          title="The time charts' window; empty: not set, so the Run page keeps the window it has"
+        />
+        <Unlabelled>
           <Toggle label="Legends" checked={view.legend} onChange={(legend) => onChange({ ...view, legend })} title="Whether charts show a legend; a chart can say otherwise" />
-        </div>
-      </div>
+        </Unlabelled>
+      </Row>
       <div className="grid gap-1">
         <Toggle label="Set the page's Show neurons filter" checked={!!view.filter} onChange={(on) => onChange({ ...view, filter: on ? { mode: "prefix", pattern: "" } : undefined })} />
         {view.filter && <NeuronMatchField label="Show neurons" value={view.filter} onChange={(filter) => onChange({ ...view, filter })} neurons={neurons ?? undefined} width={320} />}
@@ -102,15 +110,22 @@ export function GeneralForm({ view, onChange, neurons }: { view: ChartView; onCh
       </div>
       <div className="grid gap-2">
         <h3 className="text-sm font-medium">How the charts take in data</h3>
-        <p className="text-xs text-muted-foreground">0 or empty: keep the page's own setting.</p>
-        <div className="flex flex-wrap items-end gap-3">
-          <NumberField label="Buffering (ms)" width={120} min={0} value={view.stream.bufferMs ?? 0} onChange={(v) => stream({ bufferMs: opt(v) })} />
-          <NumberField label="Update rate (ms)" width={130} min={0} value={view.stream.updateMs ?? 0} onChange={(v) => stream({ updateMs: v >= 16 ? v : undefined })} help="at least 16" />
-          <NumberField label="Keep (s)" width={100} min={0} value={(view.stream.keepMs ?? 0) / 1000} onChange={(v) => stream({ keepMs: v > 0 ? v * 1000 : undefined })} />
-          <div className="pb-2">
+        <p className="text-xs text-muted-foreground">An empty setting isn't set: the Run page keeps the value it has.</p>
+        <Row>
+          <OptionalNumberField label="Buffering (ms)" width={120} min={0} placeholder="the page's" value={view.stream.bufferMs} onChange={(bufferMs) => stream({ bufferMs })} />
+          <OptionalNumberField label="Update rate (ms)" width={130} min={16} placeholder="the page's" value={view.stream.updateMs} onChange={(updateMs) => stream({ updateMs })} />
+          <OptionalNumberField
+            label="Keep (s)"
+            width={100}
+            positive
+            placeholder="the page's"
+            value={view.stream.keepMs === undefined ? undefined : view.stream.keepMs / 1000}
+            onChange={(s) => stream({ keepMs: s === undefined ? undefined : s * 1000 })}
+          />
+          <Unlabelled>
             <Toggle label="Cadence" checked={!!view.stream.cadence} onChange={(cadence) => stream({ cadence })} title="Move the time axes every display frame, so charts scroll smoothly" />
-          </div>
-        </div>
+          </Unlabelled>
+        </Row>
       </div>
     </div>
   );

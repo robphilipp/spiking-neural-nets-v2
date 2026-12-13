@@ -8,6 +8,7 @@ import { MAX_ROWS, styleOf } from "../../chartView";
 import { checkGroups, escapeRegex, familySets, freshColors, groupStyleRule, type LayoutWarning, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
 import { familyGroups } from "../../layoutTemplates";
 import { populationsOf, SelectorField } from "./SelectorField";
+import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
 
 export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   raster: "Raster",
@@ -62,9 +63,9 @@ export function ChartForm({
           {w.message}
         </p>
       ))}
-      <div className="flex flex-wrap gap-3">
+      <Row>
         <Field label="Title" width={260} placeholder="the chart's usual title" value={chart.title ?? ""} onChange={(e) => set({ title: e.target.value || undefined })} data-testid="layout-title" />
-        <NumberField label="Height (px)" width={110} integer min={0} value={chart.height ?? 0} onChange={(h) => set({ height: h >= 40 ? h : undefined })} help="0: the usual; at least 40" />
+        <OptionalNumberField label="Height (px)" width={110} integer min={40} placeholder="usual" value={chart.height} onChange={(height) => set({ height })} />
         {chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && (
           <Choice
             label="Legend"
@@ -79,11 +80,11 @@ export function ChartForm({
           />
         )}
         {TIME_CHARTS.has(chart.type) && (
-          <div className="self-end pb-2">
+          <Unlabelled>
             <Toggle label="Input bands" checked={!!chart.bands} onChange={(on) => set({ bands: on || undefined })} title="Shade when each input source is on, behind the time axis" />
-          </div>
+          </Unlabelled>
         )}
-      </div>
+      </Row>
 
       {chart.type === "raster" && (
         <>
@@ -93,7 +94,7 @@ export function ChartForm({
             onChange={(on) => set({ neurons: on ? { match: { mode: "prefix", pattern: "" } } : null })}
           />
           {chart.neurons && <SelectorField label="Rows" value={chart.neurons} onChange={(neurons) => set({ neurons })} neurons={neurons} testId="layout-raster-neurons" />}
-          <div className="flex flex-wrap gap-3">
+          <Row>
             <NumberField label="At most (rows)" width={130} integer min={1} value={chart.maxRows} onChange={(maxRows) => set({ maxRows })} help={`default ${MAX_ROWS}`} />
             <Choice<RasterOrder>
               label="Order"
@@ -106,7 +107,7 @@ export function ChartForm({
               ]}
               onChange={(order) => set({ order })}
             />
-          </div>
+          </Row>
         </>
       )}
 
@@ -115,7 +116,7 @@ export function ChartForm({
       {chart.type === "membrane" && <SelectorField label="Neurons (a line each)" value={chart.neurons} onChange={(n) => set({ neurons: n })} neurons={neurons} testId="layout-membrane-neurons" />}
 
       {chart.type === "network3d" && (
-        <div className="flex flex-wrap items-end gap-3">
+        <Row>
           <Choice
             label="Colour neurons"
             width={200}
@@ -127,10 +128,10 @@ export function ChartForm({
             ]}
             onChange={(colorBy) => set({ colorBy })}
           />
-          <div className="pb-2">
+          <Unlabelled>
             <Toggle label="Shown at first" checked={chart.shown} onChange={(shown) => set({ shown })} />
-          </div>
-        </div>
+          </Unlabelled>
+        </Row>
       )}
     </div>
   );
@@ -150,7 +151,7 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
   const groupBy = GROUP_BY.find((g) => g.value === chart.groupBy)!;
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
+      <Row>
         <Choice<GroupBy>
           label="Lines"
           width={220}
@@ -165,8 +166,10 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
             })
           }
         />
-        <p className="pb-2 text-xs text-muted-foreground">{groupBy.help}</p>
-      </div>
+        <Unlabelled className="min-w-0 flex-1">
+          <p className="text-xs text-muted-foreground">{groupBy.help}</p>
+        </Unlabelled>
+      </Row>
       {chart.groupBy === "regex" && <GroupsField view={view} index={index} onChange={onChange} neurons={neurons} />}
       {chart.groupBy === "capture" && (
         <Field label="Name pattern: each distinct value of its first (…) is a line" className="font-mono" value={chart.capture ?? ""} onChange={(e) => setChart({ capture: e.target.value })} />
@@ -185,7 +188,7 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           Count only some neurons…
         </Button>
       )}
-      <div className="flex flex-wrap gap-3">
+      <Row>
         <Choice
           label="Each point"
           width={210}
@@ -197,13 +200,13 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           ]}
           onChange={(aggregate) => setChart({ aggregate })}
         />
-        <NumberField label="Bin (ms)" width={100} min={0} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help="0: every frame" />
+        <NumberField label="Bin (ms)" width={100} min={0} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help="0: a point per frame" />
         <NumberField label="y from" width={90} value={chart.y.min} onChange={(min) => setChart({ y: { ...chart.y, min } })} />
         <NumberField label="y to" width={90} value={chart.y.max} onChange={(max) => setChart({ y: { ...chart.y, max } })} />
-        <div className="self-end pb-2">
+        <Unlabelled>
           <Toggle label="Scale to the data" checked={chart.y.auto} onChange={(auto) => setChart({ y: { ...chart.y, auto } })} />
-        </div>
-      </div>
+        </Unlabelled>
+      </Row>
     </>
   );
 }
@@ -238,36 +241,39 @@ function GroupsField({ view, index, onChange, neurons }: { view: ChartView; inde
     <div className="grid gap-3" data-testid="layout-groups">
       {groups.map((g, i) => (
         <div key={i} className="grid gap-2 rounded-md border p-3" data-testid="layout-group">
-          <div className="flex items-end gap-2">
+          <Row className="gap-2">
             <label className="grid gap-1">
-              <span className="text-xs text-muted-foreground">Name</span>
+              <LabelText>Name</LabelText>
               <Input className="w-32" value={g.name} onChange={(e) => setGroup(i, { ...g, name: e.target.value })} data-testid="layout-group-name" />
             </label>
             <label className="grid gap-1" title="The colour of its line, and of its neurons in the raster and the 3D view">
-              <span className="text-xs text-muted-foreground">Colour</span>
+              <LabelText>Colour</LabelText>
               <input
                 type="color"
-                className="h-9 w-12 cursor-pointer rounded-md border bg-transparent p-1"
+                className="h-8 w-12 cursor-pointer rounded-md border bg-transparent p-1"
                 value={toHex(styleOf(view.styles, g.name, false).color) ?? "#888888"}
                 onChange={(e) => onChange(colourGroup(view, g, e.target.value))}
                 data-testid="layout-group-colour"
               />
             </label>
             {check && (
-              <span className="pb-2 text-xs text-muted-foreground tabular-nums" data-testid="layout-group-size">
-                {check.sizes[i]?.toLocaleString()} neurons
-              </span>
+              <Unlabelled>
+                <span className="text-xs text-muted-foreground tabular-nums" data-testid="layout-group-size">
+                  {check.sizes[i]?.toLocaleString()} neurons
+                </span>
+              </Unlabelled>
             )}
+            <Unlabelled className="ml-auto">
             <Button
               variant="ghost"
               size="icon-sm"
-              className="mb-1 ml-auto"
               aria-label={`Remove group ${g.name}`}
               onClick={() => onChange({ ...withGroups(groups.filter((_, j) => j !== i)), styles: view.styles.filter((r) => !isGroupRule(r, g.name)) })}
             >
               <Trash2 />
             </Button>
-          </div>
+            </Unlabelled>
+          </Row>
           <SelectorField label="Neurons" value={g.select} onChange={(select: NeuronSelector) => setGroup(i, { ...g, select })} neurons={neurons} testId={`layout-group-${i}`} />
         </div>
       ))}

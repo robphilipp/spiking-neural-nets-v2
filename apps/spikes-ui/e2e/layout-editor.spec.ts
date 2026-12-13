@@ -205,3 +205,39 @@ test("a new layout's scope: this input file, a pattern, or any; the form says wh
   expect((project.views as any[]).at(-1)).toEqual({ network: "network.boo", inputs: "*", file: "views/everything.view.toml" });
   await expect(page.getByTestId("view-layout")).toContainText("everything.view.toml");
 });
+
+test("in every section, the controls side by side line up, whatever text a field has below it", async ({ page }) => {
+  await openAndBuild(page, "assemblies");
+  await openEditor(page);
+  // The rows' inputs, selects, colours and unlabelled cells: their vertical centres, per visual line, within 1 px.
+  const spreads = () =>
+    editor(page).evaluate((root) =>
+      [...root.querySelectorAll(".items-start")].flatMap((row) => {
+        const centres = [...row.querySelectorAll('input:not([type="checkbox"]), [data-slot="select-trigger"], .h-8')]
+          .filter((el) => el.closest(".items-start") === row && (el as HTMLElement).offsetParent !== null && !(el.tagName === "INPUT" && el.closest(".h-8")))
+          .map((el) => el.getBoundingClientRect())
+          .map((b) => b.top + b.height / 2)
+          .sort((a, b) => a - b);
+        const lines: number[][] = [];
+        for (const c of centres) {
+          const line = lines.find((l) => Math.abs(l[0]! - c) < 12);
+          if (line) line.push(c);
+          else lines.push([c]);
+        }
+        return lines.map((l) => l.at(-1)! - l[0]!).filter((d) => d > 1);
+      }),
+    );
+  const sections = editor(page).getByTestId(/^layout-section-/);
+  for (let i = 0; i < (await sections.count()); i++) {
+    await sections.nth(i).click();
+    expect(await spreads(), await sections.nth(i).textContent()).toEqual([]);
+  }
+  // With a pattern's error under a group's selector, and a limit under Height.
+  await rateSection(page);
+  await editor(page).getByTestId("layout-group-0-match").locator("input").fill("(");
+  await editor(page).getByLabel("Height (px)").fill("5");
+  await expect(editor(page).getByText("a whole number, at least 40")).toBeVisible();
+  expect(await spreads()).toEqual([]);
+  // The error shows once (in the field, not again in the summary).
+  await expect(editor(page).getByText(/not a regular expression/)).toHaveCount(1);
+});

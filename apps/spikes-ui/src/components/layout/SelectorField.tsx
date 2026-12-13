@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import type { NeuronSelector } from "../../chartView";
 import { describeSummary, familySelector, type Neurons, nameFamilies, populationSelector, summarize } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
+import { LabelText, Unlabelled } from "./formRow";
 
 /** The network's populations, with their sizes, in network order. */
 export function populationsOf(neurons: Neurons): { name: string; count: number }[] {
@@ -40,11 +41,12 @@ export function SelectorField({
   const byNames = "names" in value;
   return (
     <div className="grid gap-1" data-testid={testId}>
-      <div className="flex items-end gap-2">
+      {/* Aligned at the top, so the buttons stay on the input's line when an error shows below it. */}
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           {byNames ? (
             <label className="grid gap-1">
-              <span className="text-xs text-muted-foreground">{label}: these names, separated by commas</span>
+              <LabelText>{label}: these names, separated by commas</LabelText>
               <Textarea
                 rows={2}
                 spellCheck={false}
@@ -58,6 +60,7 @@ export function SelectorField({
             <NeuronMatchField label={label} value={value.match} onChange={(match) => onChange({ match })} neurons={neurons ?? undefined} testId={testId && `${testId}-match`} />
           )}
         </div>
+        <Unlabelled className="shrink-0">
         <Button
           variant="ghost"
           size="sm"
@@ -94,8 +97,10 @@ export function SelectorField({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        </Unlabelled>
       </div>
-      {summary && (
+      {/* (A pattern's error shows in the match field itself.) */}
+      {summary && !(summary.error && !byNames) && (
         <p
           className={cn("text-xs", summary.error || summary.count === 0 ? "text-destructive" : "text-muted-foreground")}
           data-testid={testId && `${testId}-summary`}
