@@ -26,16 +26,19 @@ export function HelpDrawer({
   title,
   pages,
   initialPath,
+  initialAnchor,
   onClose,
 }: {
   title: string;
   pages: Array<{ path: string; source: string }>;
   /** The page to show first (read on mount only). */
   initialPath?: string;
+  /** A heading on that page to scroll to first (its id, as the page's anchors give it). */
+  initialAnchor?: string;
   onClose: () => void;
 }) {
   const [width, drag] = useDrawerWidth(STORAGE_KEY);
-  const [history, setHistory] = useState<Place[]>(() => [{ path: pages.find((p) => p.path === initialPath)?.path ?? pages[0]?.path ?? "", anchor: null }]);
+  const [history, setHistory] = useState<Place[]>(() => [{ path: pages.find((p) => p.path === initialPath)?.path ?? pages[0]?.path ?? "", anchor: initialAnchor ?? null }]);
   const [at, setAt] = useState(0);
   const body = useRef<HTMLDivElement>(null);
   const place = history[at]!;
