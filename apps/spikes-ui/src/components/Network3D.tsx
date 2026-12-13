@@ -308,6 +308,8 @@ interface Props {
   /** Inhibitory neurons drawn as rings (excitatory ones stay discs): for when the colours say something else, e.g.
    *  the layout's groups. */
   inhibitoryRings?: boolean;
+  /** Neurons to pick out (e.g. a hovered legend entry's): the others fade into the background. */
+  emphasis?: ReadonlySet<number> | null;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -335,7 +337,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -582,13 +584,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     // The scene is rebuilt for a new network or theme; size changes are handled below.
   }, [network, mode, inhibitoryRings]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Neuron colours: given ones, or excitatory and inhibitory.
+  // Neuron colours: given ones, or excitatory and inhibitory; with an emphasis (a legend entry hovered), the others
+  // fade most of the way into the background.
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
     const excitatory = new THREE.Color(EXCITATORY);
     const inhibitory = new THREE.Color(INHIBITORY);
+    const background = new THREE.Color(cssColor("--card"));
     const given = new Map<string, THREE.Color>();
+    const faded = new Map<THREE.Color, THREE.Color>();
     network.neurons.forEach((neuron, i) => {
       const css = colors?.[i];
       let c = neuron.inhibitory ? inhibitory : excitatory;
@@ -596,12 +601,17 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         c = given.get(css) ?? new THREE.Color(css);
         given.set(css, c);
       }
+      if (emphasis && !emphasis.has(i)) {
+        let f = faded.get(c);
+        if (!f) faded.set(c, (f = c.clone().lerp(background, 0.85)));
+        c = f;
+      }
       s.base[i] = c;
       if (!s.lit.has(i)) s.neurons.setColor(i, c, 0);
     });
     s.neurons.commit();
     s.invalidate();
-  }, [colors, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [colors, emphasis, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const s = scene.current;

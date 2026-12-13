@@ -10,7 +10,9 @@ import {
   type TimeSeriesDataSource,
 } from "stream-charts";
 import { ZOOM } from "../chartSettings";
+import type { LegendLayout, LegendPosition } from "../chartView";
 import type { ChartColors } from "../theme";
+import { ChartLegend } from "./ChartLegend";
 
 const ms = (v: number) => `${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ms`;
 
@@ -36,6 +38,11 @@ export interface MembraneChartProps {
   /** stream-charts' id for this chart, unique among the charts on screen (the Inspector's membrane chart is 3); with
    *  several membrane charts in a layout, give each its own. */
   chartId?: number;
+  /** Where to draw its legend (stream-charts': hovering an entry highlights its trace); absent or null: none. */
+  legendHost?: HTMLElement | null;
+  /** Its legend's layout and place (see ChartLegend); a corner draws it over the plot, without a host. */
+  legendLayout?: LegendLayout;
+  legendPosition?: LegendPosition;
 }
 
 /** Membrane potential (mV) traces, one series per name. No legend: that is a separate component. */
@@ -67,6 +74,13 @@ export function MembraneChart(p: MembraneChartProps) {
           yChangeFormatter={(a, b) => `${b - a >= 0 ? "+" : ""}${(b - a).toFixed(2)} mV`}
         />
       </Tooltip>
+      <ChartLegend
+        host={p.legendHost ?? null}
+        colors={p.colors}
+        layout={p.legendLayout}
+        position={p.legendPosition}
+        seriesNames={p.names}
+      />
     </Chart>
   );
 }

@@ -3,7 +3,7 @@
 //
 //   name = "Three assemblies"
 //   window_s = 5                 # the raster's and charts' time window
-//   legend = true                # every chart's default
+//   legend = true                # every chart's default; or a table: legend = { layout = "row", position = "below" }
 //   filter = { prefix = "exc-" } # the Run page's "Show neurons" to start with (optional)
 //
 //   [stream]                     # buffering, update rate and retention (each optional)
@@ -62,6 +62,9 @@ interface Common {
   height?: number;
   /** Overrides the view's `legend`. */
   legend?: boolean;
+  /** Override the view's legend layout and position (when this chart's legend shows). */
+  legendLayout?: LegendLayout;
+  legendPosition?: LegendPosition;
   /** Shade the input sources' on-times (or the trials) behind the time axis. */
   bands?: boolean;
 }
@@ -88,6 +91,13 @@ export type ChartSpec =
 
 export type ChartType = ChartSpec["type"];
 
+/** A legend's entries: in a row (wrapping), or a column. */
+export type LegendLayout = "row" | "column";
+/** Where a legend goes: below, above or right of its chart, or over the plot in a corner. */
+export type LegendPosition = "below" | "above" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export const LEGEND_LAYOUT_CHOICES: readonly LegendLayout[] = ["row", "column"];
+export const LEGEND_POSITION_CHOICES: readonly LegendPosition[] = ["below", "above", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
+
 export interface StreamSettings {
   bufferMs?: number;
   updateMs?: number;
@@ -101,6 +111,9 @@ export interface ChartView {
   windowMs?: number;
   /** Charts show legends unless they say otherwise. */
   legend: boolean;
+  /** How legends are laid out, and where, unless a chart says otherwise (absent: row, below). */
+  legendLayout?: LegendLayout;
+  legendPosition?: LegendPosition;
   /** The Run page's "Show neurons" filter to start with. */
   filter?: NeuronMatch;
   stream: StreamSettings;
@@ -153,6 +166,7 @@ export function parseView(text: string, what = "view"): ChartView {
   }
   const r = new Reader(what);
   r.keys(toml, "", ["name", "window_s", "legend", "filter", "stream", "style", "chart"]);
+  const legend = r.legend(toml.legend, "legend");
   const stream = r.table(toml.stream, "stream");
   r.keys(stream, "stream", ["buffer_ms", "update_ms", "keep_s", "cadence"]);
   const styles = r.list(toml.style, "style").map((s, i) => {
@@ -178,7 +192,9 @@ export function parseView(text: string, what = "view"): ChartView {
   return {
     name: toml.name === undefined ? "Untitled" : r.string(toml.name, "name"),
     ...opt("windowMs", windowS === undefined ? undefined : windowS * 1000),
-    legend: r.boolean(toml.legend, "legend") ?? false,
+    legend: legend.show ?? false,
+    ...opt("legendLayout", legend.layout),
+    ...opt("legendPosition", legend.position),
     ...opt("filter", filter),
     stream: {
       ...opt("bufferMs", r.number(stream.buffer_ms, "stream.buffer_ms", (n) => n >= 0)),
@@ -286,13 +302,31 @@ class Reader {
     return this.selector(t, at, true);
   }
 
+  /** `legend`: true or false, or a table { show, layout, position } (a table without `show` means shown). */
+  legend(value: unknown, at: string): { show?: boolean; layout?: LegendLayout; position?: LegendPosition } {
+    if (value === undefined || typeof value === "boolean") return { ...opt("show", value) };
+    if (typeof value !== "object" || value === null || Array.isArray(value)) this.fail(`${at} must be true, false or a table { layout, position }`);
+    const t = value as Table;
+    this.keys(t, at, ["show", "layout", "position"]);
+    return {
+      show: this.boolean(t.show, `${at}.show`) ?? true,
+      ...opt("layout", t.layout === undefined ? undefined : this.choice(t.layout, `${at}.layout`, LEGEND_LAYOUT_CHOICES, "row")),
+      ...opt("position", t.position === undefined ? undefined : this.choice(t.position, `${at}.position`, LEGEND_POSITION_CHOICES, "below")),
+    };
+  }
+
+  chartLegend(value: unknown, at: string): Pick<Common, "legend" | "legendLayout" | "legendPosition"> {
+    const l = this.legend(value, at);
+    return { ...opt("legend", l.show), ...opt("legendLayout", l.layout), ...opt("legendPosition", l.position) };
+  }
+
   chart(t: Table, at: string): ChartSpec {
     const type = this.choice(t.type, `${at}.type`, CHART_TYPES, "raster" as ChartType);
     if (t.type === undefined) this.fail(`${at}.type is missing (one of ${CHART_TYPES.join(", ")})`);
     const common: Common = {
       ...opt("title", t.title === undefined ? undefined : this.string(t.title, `${at}.title`)),
       ...opt("height", this.number(t.height, `${at}.height`, (n) => n >= 40)),
-      ...opt("legend", this.boolean(t.legend, `${at}.legend`)),
+      ...this.chartLegend(t.legend, `${at}.legend`),
       ...opt("bands", this.boolean(t.bands, `${at}.bands`)),
     };
     switch (type) {
@@ -367,7 +401,8 @@ function chartToml(c: ChartSpec): Table {
   const t: Table = { type: c.type };
   if (c.title !== undefined) t.title = c.title;
   if (c.height !== undefined) t.height = c.height;
-  if (c.legend !== undefined) t.legend = c.legend;
+  const legend = legendToml(c.legend, c.legendLayout, c.legendPosition);
+  if (legend !== undefined) t.legend = legend;
   if (c.bands !== undefined) t.bands = c.bands;
   switch (c.type) {
     case "raster":
@@ -395,11 +430,26 @@ function chartToml(c: ChartSpec): Table {
   return t;
 }
 
+/** A legend as TOML: true or false, or (with a layout or position) a table, `show` only when false. */
+function legendToml(show: boolean | undefined, layout?: LegendLayout, position?: LegendPosition): boolean | Table | undefined {
+  if (layout === undefined && position === undefined) return show;
+  return { ...(show === false ? { show: false } : {}), ...opt("layout", layout), ...opt("position", position) };
+}
+
+/** A chart's legend, as shown: whether, how and where (its own settings, else the view's, else row and below). */
+export function legendOf(view: Pick<ChartView, "legend" | "legendLayout" | "legendPosition">, chart: Common): { show: boolean; layout: LegendLayout; position: LegendPosition } {
+  return {
+    show: chart.legend ?? view.legend,
+    layout: chart.legendLayout ?? view.legendLayout ?? "row",
+    position: chart.legendPosition ?? view.legendPosition ?? "below",
+  };
+}
+
 /** Writes a view file. */
 export function serializeView(v: ChartView): string {
   const toml: Table = { name: v.name };
   if (v.windowMs !== undefined) toml.window_s = v.windowMs / 1000;
-  toml.legend = v.legend;
+  toml.legend = legendToml(v.legend, v.legendLayout, v.legendPosition)!;
   if (v.filter) toml.filter = v.filter.mode === "regex" ? { regex: v.filter.pattern } : { prefix: v.filter.pattern };
   const stream: Table = {};
   if (v.stream.bufferMs !== undefined) stream.buffer_ms = v.stream.bufferMs;

@@ -6,9 +6,16 @@
 export function ViewLegend({
   items,
   onToggle,
+  onHover,
+  hovered = null,
 }: {
-  items: { name: string; color: string; width?: number }[];
+  /** `ring`: the swatch is a ring (e.g. inhibitory neurons in the 3D view). */
+  items: { name: string; color: string; width?: number; ring?: boolean }[];
   onToggle?: (name: string) => void;
+  /** The entry under the pointer (null: none), e.g. to pick out what it stands for. */
+  onHover?: (name: string | null) => void;
+  /** The hovered entry: it's emphasised and the others fade, as in stream-charts' legends. */
+  hovered?: string | null;
 }) {
   if (items.length === 0) return null;
   return (
@@ -16,26 +23,38 @@ export function ViewLegend({
       {items.map((item) => {
         const content = (
           <>
-            <span
-              aria-hidden="true"
-              className="inline-block w-4 shrink-0"
-              style={{ height: item.width ?? 2, backgroundColor: item.color }}
-            />
+            {item.ring ? (
+              <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-full border-2" style={{ borderColor: item.color }} />
+            ) : (
+              <span aria-hidden="true" className="inline-block w-4 shrink-0" style={{ height: item.width ?? 2, backgroundColor: item.color }} />
+            )}
             {item.name}
           </>
         );
+        const hover = {
+          onMouseEnter: onHover && (() => onHover(item.name)),
+          onMouseLeave: onHover && (() => onHover(null)),
+          style: hovered === null ? undefined : { opacity: hovered === item.name ? 1 : 0.35 },
+          "data-hovered": hovered === item.name ? "true" : undefined,
+        };
         return onToggle ? (
           <button
             key={item.name}
             type="button"
             data-testid="view-legend-item"
-            className="inline-flex items-center gap-1.5 hover:text-foreground"
+            className={`inline-flex items-center gap-1.5 hover:text-foreground${hovered === item.name ? " font-medium text-foreground" : ""}`}
             onClick={() => onToggle(item.name)}
+            {...hover}
           >
             {content}
           </button>
         ) : (
-          <span key={item.name} data-testid="view-legend-item" className="inline-flex items-center gap-1.5">
+          <span
+            key={item.name}
+            data-testid="view-legend-item"
+            className={`inline-flex items-center gap-1.5${onHover ? " cursor-default" : ""}${hovered === item.name ? " font-medium text-foreground" : ""}`}
+            {...hover}
+          >
             {content}
           </span>
         );

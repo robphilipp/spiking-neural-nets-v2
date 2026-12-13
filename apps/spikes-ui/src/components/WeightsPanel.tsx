@@ -1,6 +1,6 @@
 import type { Network, ProtocolClient } from "@spikes/client";
 import * as d3 from "d3";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AxisLocation,
   Chart,
@@ -15,6 +15,7 @@ import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "
 import { useSession } from "../store";
 import { useBehavior } from "../useBehavior";
 import { useViews, viewChanged } from "../views";
+import { ChartLegend } from "./ChartLegend";
 import {
   connectWeights,
   useWeights,
@@ -188,8 +189,12 @@ export function WeightsPanel(props: {
   labelWidth: number;
   colors: ChartColors;
   windowMs: number;
+  /** The heading (a layout's chart title), instead of "Synapse weights". */
+  title?: string;
+  /** At the header's right end, e.g. the layout's edit button. */
+  action?: ReactNode;
 }) {
-  const { client, session, network, width, labelWidth, colors, windowMs } =
+  const { client, session, network, width, labelWidth, colors, windowMs, title, action } =
     props;
   const timeDomain = useTimeDomain(windowMs);
   const chartKey = useChartKey(windowMs);
@@ -210,6 +215,8 @@ export function WeightsPanel(props: {
   const summary = useBehavior(view?.summary);
   const { bufferMs, updateMs, zoomResets } = useChartSettings();
   const { cadence } = useCadence();
+  /** Where the trend chart draws its legend. */
+  const [legendHost, setLegendHost] = useState<HTMLElement | null>(null);
 
   if (!network.synapseCount) return null;
   const listed = network.synapses.length === network.synapseCount;
@@ -219,8 +226,10 @@ export function WeightsPanel(props: {
       {
         ...defaultLineStyle(),
         color: SERIES_COLORS[i]!,
-        highlightColor: colors.highlight,
+        // Hovered (in the plot or the legend): the same colour, bolder, as the rate charts' lines.
+        highlightColor: SERIES_COLORS[i]!,
         lineWidth: i < 2 ? 2 : 1,
+        highlightWidth: (i < 2 ? 2 : 1) + 2,
       },
     ]),
   );
@@ -230,7 +239,9 @@ export function WeightsPanel(props: {
   return (
     <Panel data-testid="weights">
       <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-        <Heading>Synapse weights</Heading>
+        <div data-testid={title ? "view-chart-title" : undefined}>
+          <Heading>{title ?? "Synapse weights"}</Heading>
+        </div>
         {summary && (
           <>
             <Stat
@@ -259,6 +270,7 @@ export function WeightsPanel(props: {
             />
           </>
         )}
+        {action && <div className="ml-auto self-center">{action}</div>}
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!listed && (
@@ -275,17 +287,8 @@ export function WeightsPanel(props: {
       )}
       <div className="flex flex-wrap gap-4">
         <div data-testid="weight-trend" data-time-domain={timeDomain.join(",")}>
-          <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
-            {WEIGHT_SERIES.map((name, i) => (
-              <span key={name} className="flex items-center gap-1">
-                <span
-                  className="inline-block h-0.5 w-4"
-                  style={{ background: SERIES_COLORS[i] }}
-                />
-                {name}
-              </span>
-            ))}
-          </div>
+          {/* The trend's legend (drawn here by the chart: hovering an entry highlights its line, and back). */}
+          <div ref={setLegendHost} className="mb-1 min-h-4" data-testid="weight-legend" />
           {view && (
             <Chart
               key={chartKey}
@@ -314,6 +317,7 @@ export function WeightsPanel(props: {
                 autoScale
               />
               <ScatterPlot withCadence={cadence} {...ZOOM} />
+              <ChartLegend host={legendHost} colors={colors} seriesNames={WEIGHT_SERIES} />
             </Chart>
           )}
         </div>

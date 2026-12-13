@@ -28,6 +28,7 @@ import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
 import { ViewLegend } from "../components/ViewLegend";
+import { ChartLegend } from "../components/ChartLegend";
 import { NeuronMatchField } from "../components/NeuronMatchField";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
@@ -58,7 +59,7 @@ import {
 } from "../activeView";
 import { LayoutEditor } from "../components/layout/LayoutEditor";
 import { NewLayoutForm } from "../components/layout/NewLayoutForm";
-import { ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
+import { ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
 import { inputBands } from "../inputBands";
@@ -80,6 +81,10 @@ const speedLabel = (v: number) => (v >= 0 ? `×${speedOf(v)}` : `×1/${2 ** -v}`
 /** How many raster rows at most. */
 const MAX_ROWS = 300;
 
+/** Room a legend on a chart's right takes (its host's width and the gap: see ChartStack). */
+const RIGHT_LEGEND = 176 + 12;
+type LegendShown = ReturnType<typeof legendOf>;
+
 /** A rate chart the whole network's mean rate is (today's population rate). */
 const wholeRate = (c: Extract<ChartSpec, { type: "rate" }>) => c.groupBy === "all" && !c.neurons && c.aggregate === "mean" && c.binMs === 0;
 
@@ -99,6 +104,14 @@ const COLOR_TIPS: Record<ColorBy, string> = {
   style: "The layout's colour rules (the first that matches; others grey), with inhibitory neurons as rings",
   population: "A colour per population, with inhibitory neurons as rings",
 };
+/** An entry of the 3D view's colour key: a colour (a ring for inhibitory neurons), and the neurons it stands for. */
+interface KeyGroup {
+  name: string;
+  color: string;
+  ring?: boolean;
+  members: Set<number>;
+}
+
 /** Neurons no colour rule matches: a grey that lets the coloured groups stand out. */
 const NEUTRAL_LIGHT = "#b4b8bd";
 const NEUTRAL_DARK = "#5c6166";
@@ -293,6 +306,67 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     live?.setMembranes(membraneSpecs).catch((e: Error) => setError(e.message));
   }, [live, membraneSpecs]);
   const membraneSources = useBehavior(live?.membranes);
+  // The 3D view's colours: by type (excitatory or inhibitory), or by the layout's colour rules (the first matching
+  // rule; neurons no rule matches in a neutral grey) or population. Then inhibitory neurons are rings, so the type
+  // still shows. The key under the view names each colour's neurons; hovering an entry picks them out.
+  const colorMode: ColorBy = colorBy === "style" && view.styles.length === 0 ? "none" : colorBy;
+  const colorKey = useMemo(() => {
+    const none = { neuronColors: null as string[] | null, groups: [] as KeyGroup[] };
+    if (!network || colorMode === "none") return none;
+    const neurons = network.neurons;
+    const neutral = dark ? NEUTRAL_DARK : NEUTRAL_LIGHT;
+    const groups: KeyGroup[] = [];
+    let neuronColors: string[];
+    if (colorMode === "style") {
+      // Each neuron's rule: the first that matches it.
+      const tests = view.styles.map((r) => selectorTest(r.select));
+      const ruleOf = neurons.map((n) => tests.findIndex((t) => t(n.name)));
+      neuronColors = neurons.map((_, i) => {
+        const rule = view.styles[ruleOf[i]!];
+        return (rule && ((dark && rule.darkColor) || rule.color)) || neutral;
+      });
+      // A rule is named by the series it colours (e.g. a rate group "A"), else by its selector.
+      const series = rateSpecs.flatMap((r) => r.groups.names);
+      view.styles.forEach((rule, k) => {
+        const members = new Set(ruleOf.flatMap((r, i) => (r === k ? [i] : [])));
+        if (!members.size) return;
+        const named = series.filter((n) => tests[k]!(n));
+        const name = named.length ? [...new Set(named)].join(", ") : describeSelector(rule.select);
+        groups.push({ name: groups.some((g) => g.name === name) ? `${name} (${k + 1})` : name, color: neuronColors[[...members][0]!]!, members });
+      });
+      const unmatched = new Set(ruleOf.flatMap((r, i) => (r < 0 ? [i] : [])));
+      if (unmatched.size) groups.push({ name: "no colour rule", color: neutral, members: unmatched });
+    } else {
+      neuronColors = populationColors(neurons);
+      const byPopulation = new Map<string, KeyGroup>();
+      neurons.forEach((n, i) => {
+        const key = n.population || n.name;
+        let g = byPopulation.get(key);
+        if (!g) byPopulation.set(key, (g = { name: key, color: neuronColors[i]!, members: new Set() }));
+        g.members.add(i);
+      });
+      groups.push(...[...byPopulation.values()].slice(0, 24));
+    }
+    const kind = (inhibitory: boolean) => new Set(neurons.flatMap((n, i) => (n.inhibitory === inhibitory ? [i] : [])));
+    groups.push({ name: "excitatory", color: "var(--muted-foreground)", members: kind(false) });
+    groups.push({ name: "inhibitory", color: "var(--muted-foreground)", ring: true, members: kind(true) });
+    return { neuronColors, groups };
+  }, [network, colorMode, view.styles, dark, rateSpecs]);
+  const neuronColors = colorKey.neuronColors;
+  const [keyHover, setKeyHover] = useState<string | null>(null);
+  // The charts' legends are drawn (by stream-charts, inside each chart) into elements under the charts: these, by
+  // chart. Their setters are kept, one per chart, so React doesn't detach and reattach them on every render.
+  const [legendHosts, setLegendHosts] = useState<Record<string, HTMLElement | null>>({});
+  const legendSetters = useRef(new Map<string, (element: HTMLElement | null) => void>());
+  const legendHostFor = (key: string) => {
+    let set = legendSetters.current.get(key);
+    if (!set) {
+      set = (element) => setLegendHosts((h) => (h[key] === element ? h : { ...h, [key]: element }));
+      legendSetters.current.set(key, set);
+    }
+    return set;
+  };
+  const emphasis = useMemo(() => colorKey.groups.find((g) => g.name === keyHover)?.members ?? null, [colorKey, keyHover]);
   // The inputs' on-times, for the charts that shade them (sampling signal formulas takes a while: once per file).
   const wantsBands = view.charts.some((c) => c.bands);
   const bands = useMemo(
@@ -357,27 +431,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
   const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
-  // The 3D view's colours: by type (excitatory or inhibitory), or by the layout's colour rules (the first matching
-  // rule; neurons no rule matches in a neutral grey) or population. Then inhibitory neurons are rings, so the type
-  // still shows.
-  const colorMode = colorBy === "style" && view.styles.length === 0 ? "none" : colorBy;
-  const neuronColors =
-    network && colorMode !== "none"
-      ? colorMode === "style"
-        ? network.neurons.map((n) => styleOf(view.styles, n.name, dark).color ?? (dark ? NEUTRAL_DARK : NEUTRAL_LIGHT))
-        : populationColors(network.neurons)
-      : null;
-  /** The populations and their colours, for the key under the 3D view. */
-  const populationKey = (() => {
-    if (!network || colorMode !== "population") return [];
-    const seen = new Map<string, string>();
-    const cs = neuronColors ?? [];
-    network.neurons.forEach((n, i) => {
-      const key = n.population || n.name;
-      if (!seen.has(key) && seen.size < 12) seen.set(key, cs[i]!);
-    });
-    return [...seen].map(([name, color]) => ({ name, color }));
-  })();
+
   const pulses = firable(inputs);
   // Realtime sources on in the file: what the run will try to stream.
   const wantsRealtime = (inputs?.sources ?? []).filter((x) => x.enabled && isRealtime(x));
@@ -440,6 +494,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         tooltips={tooltips}
         colors={neuronColors}
         inhibitoryRings={colorMode !== "none"}
+        emphasis={emphasis}
         viewKey="run"
       />
     );
@@ -489,18 +544,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   };
 
   /** A rate chart: the whole network's mean (the stream's own rate), or the layout's groups. */
-  const rateChart = (chart: Extract<ChartSpec, { type: "rate" }>, index: number, first: boolean) => {
+  const rateChart = (chart: Extract<ChartSpec, { type: "rate" }>, index: number, first: boolean, legend: LegendShown) => {
+    // (A legend on the right takes room from the chart.)
+    const w = legend.show && legend.position === "right" ? width - RIGHT_LEGEND : width;
     const source = wholeRate(chart) ? live?.rate : rateSources?.get(`rate-${index}`);
     const unit = RATE_UNIT[chart.aggregate];
     const height = chart.height ?? 180;
     return (
       <div className="relative" data-testid={first ? "rate" : undefined} data-time-domain={timeDomain.join(",")}>
-        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
         {source && (
           <Chart
             key={chartKey}
             chartId={200 + index}
-            width={width}
+            width={w}
             height={height}
             dataSource={source}
             color={colors.color}
@@ -520,6 +577,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               autoScaleMin={chart.y.min}
             />
             <ScatterPlot withCadence={cadence} {...ZOOM} />
+            <ChartLegend host={legend.show ? (legendHosts[`rate-${index}`] ?? null) : null} colors={colors} layout={legend.layout} position={legend.show ? legend.position : "below"} seriesNames={rateNames(index, chart)} />
             <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
               <ScatterPlotTooltipContent
                 xLabel="t (ms)"
@@ -540,7 +598,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   let rasterIndex = 0;
   let firstRate = true;
   const items: StackItem[] = view.charts.map((chart, index): StackItem => {
-    const common = { key: `${index}:${chart.type}`, index, type: chart.type, legend: chart.legend ?? view.legend, bands: chart.bands };
+    const legend = legendOf(view, chart);
+    const common = { key: `${index}:${chart.type}`, index, type: chart.type, legend: legend.show, legendPosition: legend.position, bands: chart.bands };
     switch (chart.type) {
       case "raster": {
         const names = chartRows[rasterIndex] ?? [];
@@ -550,7 +609,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       case "rate": {
         const first = firstRate;
         firstRate = false;
-        return { ...common, title: chart.title, series: seriesOf(rateNames(index, chart)), framed: true, content: rateChart(chart, index, first) };
+        return {
+          ...common,
+          title: chart.title,
+          series: seriesOf(rateNames(index, chart)),
+          legendHost: legendHostFor(`rate-${index}`),
+          framed: true,
+          content: rateChart(chart, index, first, legend),
+        };
       }
       case "network3d":
         return {
@@ -617,22 +683,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               </>
             )}
             {show3d && colorMode !== "none" && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="color-key">
-                <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block size-2.5 rounded-full bg-muted-foreground" />
-                  excitatory
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden className="inline-block size-2.5 rounded-full border-2 border-muted-foreground" />
-                  inhibitory
-                </span>
-                {colorMode === "style" && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <span aria-hidden className="inline-block size-2.5 rounded-full" style={{ backgroundColor: dark ? NEUTRAL_DARK : NEUTRAL_LIGHT }} />
-                    no colour rule
-                  </span>
-                )}
-                {populationKey.length > 0 && <ViewLegend items={populationKey} />}
+              <div data-testid="color-key">
+                <ViewLegend items={colorKey.groups} hovered={keyHover} onHover={setKeyHover} />
               </div>
             )}
             {sensors.length > 0 && (
@@ -650,12 +702,25 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           ),
         };
       case "weights":
+        // (Its own panel and header: the title and the edit button go in it.)
         return {
           ...common,
-          title: chart.title,
           legend: false,
           framed: false,
-          content: network && client && <WeightsPanel client={client} session={id} network={network} width={width} labelWidth={labelWidth} colors={colors} windowMs={windowMs} />,
+          ownHeader: true,
+          content: network && client && (
+            <WeightsPanel
+              client={client}
+              session={id}
+              network={network}
+              width={width}
+              labelWidth={labelWidth}
+              colors={colors}
+              windowMs={windowMs}
+              title={chart.title}
+              action={<ChartEditButton type="weights" onClick={() => openLayoutEditor(index)} />}
+            />
+          ),
         };
       case "modulators":
         return {
@@ -669,26 +734,31 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         const names = membraneSpecs.find((m) => m.key === `membrane-${index}`)?.neurons.map((n) => n.name) ?? [];
         const source = membraneSources?.get(`membrane-${index}`);
         const height = chart.height ?? 200;
+        const w = legend.show && legend.position === "right" ? width - RIGHT_LEGEND : width;
         return {
           ...common,
           title: chart.title,
           series: seriesOf(names),
+          legendHost: legendHostFor(`membrane-${index}`),
           framed: true,
           content: source && names.length > 0 && (
             <div className="relative">
-              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: 48, right: 20, top: 0, bottom: 48 }} />}
+              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: 48, right: 20, top: 0, bottom: 48 }} />}
               <MembraneChart
                 dataSource={source}
                 names={names}
                 styles={lineStyles}
                 colors={colors}
-                width={width}
+                width={w}
                 height={height}
                 timeDomain={timeDomain}
                 chartKey={chartKey}
                 bufferMs={bufferMs}
                 cadence={cadence}
                 chartId={20 + index}
+                legendHost={legend.show ? (legendHosts[`membrane-${index}`] ?? null) : null}
+                legendLayout={legend.layout}
+                legendPosition={legend.show ? legend.position : undefined}
               />
             </div>
           ),

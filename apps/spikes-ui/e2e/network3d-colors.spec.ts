@@ -23,7 +23,9 @@ test("the 3D view takes the layout's colours, and the choice is a page setting t
   const key = page.getByTestId("color-key");
   await expect(key).toContainText("excitatory");
   await expect(key).toContainText("inhibitory");
-  await expect(key).toContainText("no colour rule");
+  // An entry per colour rule (named by the series it colours, else by its selector); every neuron here matches one,
+  // so there's no "no colour rule" entry.
+  await expect(key.getByTestId("view-legend-item")).toHaveText(["starts with exc-", "starts with inh-", "excitatory", "inhibitory"]);
   await expect(page.getByTestId("view-layout")).not.toContainText("modified");
 
   // By type: the usual colours, no key; the page differs from the layout.
@@ -33,7 +35,14 @@ test("the 3D view takes the layout's colours, and the choice is a page setting t
 
   // By population: a key naming each.
   await pick(page, "Population");
-  await expect(key.getByTestId("view-legend-item")).toHaveText(["exc", "inh"]);
+  const items = key.getByTestId("view-legend-item");
+  await expect(items).toHaveText(["exc", "inh", "excitatory", "inhibitory"]);
+  // Hovering an entry picks out its neurons in the view; the key fades the other entries.
+  await items.nth(1).hover();
+  await expect(items.nth(1)).toHaveAttribute("data-hovered", "true");
+  await expect(items.nth(0)).toHaveCSS("opacity", "0.35");
+  await page.mouse.move(0, 0);
+  await expect(items.nth(1)).not.toHaveAttribute("data-hovered", "true");
 
   // Revert goes back to the layout's; Save writes the page's choice.
   await page.getByTestId("view-revert").click();

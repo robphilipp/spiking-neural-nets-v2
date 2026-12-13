@@ -8,7 +8,7 @@ import { parse } from "smol-toml";
 //     title in `view-chart-title`;
 //   - a rate or membrane section has `data-series` (names) and `data-series-colors` (resolved colours), in order;
 //   - a raster section has `data-rows`;
-//   - the legend is `view-legend`, one `view-legend-item` per series;
+//   - the legend is drawn into `view-legend` (stream-charts' Legend: a row per series);
 //   - `view-layout` names the view file, and says "modified" when the page differs from it; `view-save`,
 //     `view-revert`, and `view-name` (asked for when there is no view yet).
 //
@@ -53,8 +53,14 @@ test.describe("phase 2: raster and rate charts from the view", () => {
     await openAndBuild(page, "assemblies");
     const rate = rateOf(page);
     await expect(rate).toHaveAttribute("data-series", "A,B,inh");
-    const items = rate.getByTestId("view-legend").getByTestId("view-legend-item");
+    // (ChartLegendHorizontal, stream-charts' legend in a row, drawn into view-legend: an entry per series.)
+    await expect(rate.getByTestId("view-legend").locator('[data-legend="horizontal"]')).toBeVisible();
+    const items = rate.getByTestId("view-legend").locator("[data-series]");
     await expect(items).toHaveText(["A", "B", "inh"]);
+    // Hovering an entry highlights it (and its series in the plot); the others fade.
+    await items.nth(1).hover();
+    await expect(items.nth(1)).toHaveCSS("font-weight", "700");
+    await expect(items.nth(0)).toHaveCSS("opacity", "0.35");
     // The raster has a legend only if it has series (the view's `legend = true` is every chart's default); and a
     // view with `legend = false` has none (the By population layout).
     await pickInputs(page, "populations");

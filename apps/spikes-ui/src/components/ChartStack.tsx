@@ -1,6 +1,6 @@
 import { Pencil } from "lucide-react";
 import type { ReactNode } from "react";
-import type { ChartType } from "../chartView";
+import type { ChartType, LegendPosition } from "../chartView";
 import { Heading, Panel } from "./kit";
 import { ViewLegend } from "./ViewLegend";
 
@@ -15,6 +15,12 @@ export interface StackItem {
    *  data-series and data-series-colors. */
   series?: Array<{ name: string; color: string; width?: number }>;
   legend?: boolean;
+  /** Receives the element the chart draws its legend into (stream-charts' Legend, inside the chart, so hovering
+   *  highlights; see ChartLegend). Without it, a legend is ViewLegend, which doesn't highlight. */
+  legendHost?: (element: HTMLElement | null) => void;
+  /** Where the legend goes (see chartView.ts's LegendPosition): its host above, below or right of the chart; a
+   *  corner draws it over the plot. */
+  legendPosition?: LegendPosition;
   /** Raster rows shown. */
   rows?: number;
   /** Whether the inputs' on-times are shaded behind it. */
@@ -67,8 +73,23 @@ export function ChartStack({ items, onEdit }: { items: StackItem[]; onEdit?: (in
                 {edit}
               </div>
             )}
-            {item.content}
-            {item.legend && item.series && item.series.length > 0 && <ViewLegend items={item.series} />}
+            {(() => {
+              const shown = item.legend && item.series && item.series.length > 0;
+              if (!shown) return item.content;
+              if (!item.legendHost) return (
+                <>
+                  {item.content}
+                  <ViewLegend items={item.series!} />
+                </>
+              );
+              // stream-charts' legend draws into this host, placed as the layout says (over the plot: no host).
+              const position = item.legendPosition ?? "below";
+              const host = <div ref={item.legendHost} className={position === "right" ? "w-44 shrink-0 pt-2" : "relative"} data-testid="view-legend" data-position={position} />;
+              if (position === "above") return <>{host}{item.content}</>;
+              if (position === "right") return <div className="flex items-start gap-3"><div className="min-w-0">{item.content}</div>{host}</div>;
+              if (position === "below") return <>{item.content}{host}</>;
+              return <div className="relative" data-testid="view-legend" data-position={position}>{item.content}</div>;
+            })()}
           </>
         );
         return (

@@ -25,6 +25,18 @@ test("the weights panel follows learning across the whole network", async ({ pag
   const changed = panel.getByText("Changed since build").locator("..");
   await expect(changed).toContainText(/[1-9]/);
   await expect(panel.getByTestId("weight-trend").locator("canvas, svg").first()).toBeVisible();
+  // Its own header has the layout's edit button, which opens the editor at this chart.
+  await panel.getByTestId("view-chart-edit").click();
+  await expect(page.getByTestId("layout-editor")).toBeVisible();
+  await page.getByTestId("layout-close").click();
+  // The trend's legend: a row, one entry per line; hovering one highlights it (and its line), the others fade.
+  const entries = panel.getByTestId("weight-legend").locator("[data-series]");
+  await expect(entries).toHaveText(["mean", "median", "10th percentile", "90th percentile"]);
+  await entries.nth(1).hover();
+  await expect(entries.nth(1)).toHaveCSS("font-weight", "700");
+  await expect(entries.nth(0)).toHaveCSS("opacity", "0.35");
+  await page.mouse.move(0, 0);
+  await expect(entries.nth(0)).toHaveCSS("opacity", "1");
   await page.waitForTimeout(1500);
   await page.screenshot({ path: "test-results/shadcn-run.png", fullPage: true });
   await page.getByTestId("stop").click();

@@ -16,6 +16,7 @@ import {
   describeSelector,
   newChart,
   viewErrorPath,
+  legendOf,
 } from "../src/chartView";
 import { globMatches, parseProject, serializeProject, viewFor } from "../src/project";
 
@@ -312,5 +313,44 @@ describe("for editors", () => {
     expect(describeSelector({ match: { mode: "regex", pattern: "^inh" } })).toBe("/^inh/");
     expect(describeSelector({ names: ["a", "b"] })).toBe("a, b");
     expect(describeSelector({ names: ["a", "b", "c", "d"] })).toBe("4 names");
+  });
+});
+
+describe("legend layout and position", () => {
+  it("read true/false or a table (shown unless show = false), per view and per chart", () => {
+    const v = parseView(`legend = { layout = "column", position = "right" }
+[[chart]]
+type = "rate"
+legend = { position = "top-left" }
+[[chart]]
+type = "rate"
+legend = { show = false, layout = "row" }
+[[chart]]
+type = "rate"
+legend = true
+[[chart]]
+type = "rate"
+`);
+    expect(v).toMatchObject({ legend: true, legendLayout: "column", legendPosition: "right" });
+    expect(v.charts[0]).toMatchObject({ legend: true, legendPosition: "top-left" });
+    expect(v.charts[0]).not.toHaveProperty("legendLayout");
+    expect(v.charts[1]).toMatchObject({ legend: false, legendLayout: "row" });
+    expect(v.charts[2]).toMatchObject({ legend: true });
+    expect(legendOf(v, v.charts[0]!)).toEqual({ show: true, layout: "column", position: "top-left" });
+    expect(legendOf(v, v.charts[1]!)).toEqual({ show: false, layout: "row", position: "right" });
+    expect(legendOf(v, v.charts[3]!)).toEqual({ show: true, layout: "column", position: "right" });
+    expect(legendOf(parseView(""), newChart("rate"))).toEqual({ show: false, layout: "row", position: "below" });
+    expect(parseView(serializeView(v))).toEqual(v);
+  });
+
+  it("write a plain true/false when there's no layout or position", () => {
+    expect(serializeView(parseView("legend = true"))).toContain("legend = true");
+    expect(serializeView(parseView('legend = { position = "above" }'))).toMatch(/\[legend\]\s*position = "above"|legend = \{ position = "above" \}/);
+  });
+
+  it("say what's wrong", () => {
+    expect(() => parseView('legend = { place = "x" }')).toThrow("legend.place isn't a setting here");
+    expect(() => parseView('legend = { position = "middle" }')).toThrow("legend.position must be one of below, above, right");
+    expect(() => parseView('[[chart]]\ntype = "rate"\nlegend = "yes"')).toThrow("chart[1].legend must be true, false or a table");
   });
 });

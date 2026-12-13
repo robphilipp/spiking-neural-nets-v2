@@ -46,3 +46,21 @@ describe("ViewLegend", () => {
     expect(renderToStaticMarkup(<ViewLegend items={[]} />)).toBe("");
   });
 });
+
+describe("ViewLegend hover", () => {
+  it("marks the hovered entry, fades the others, and draws ring swatches", () => {
+    const html = renderToStaticMarkup(
+      <ViewLegend
+        items={[
+          { name: "exc", color: "#123456" },
+          { name: "inh", color: "#654321", ring: true },
+        ]}
+        hovered="inh"
+        onHover={() => {}}
+      />,
+    );
+    expect(html).toContain('data-hovered="true"');
+    expect(html).toContain("opacity:0.35");
+    expect(html).toContain("border-color:#654321");
+  });
+});
