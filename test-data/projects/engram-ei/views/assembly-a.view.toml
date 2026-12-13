@@ -20,6 +20,10 @@ color = "#9a8fb5"
 prefix = "exc-"
 color = "#8c8c8c"
 
+[[style]]
+regex = "gate"
+color = "#d62728"
+
 [[chart]]
 type = "network3d"
 color_by = "style"
@@ -40,6 +44,9 @@ bands = true
 group_by = "regex"
 aggregate = "mean"
 bin_ms = 100
+
+[chart.legend]
+position = "above"
 
 [[chart.groups]]
 name = "A"

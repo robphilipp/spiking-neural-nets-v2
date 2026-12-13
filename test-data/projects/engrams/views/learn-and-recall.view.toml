@@ -41,6 +41,10 @@ regex = "^(pixels|pixel-[0-9]+)$"
 color = "#b5b5b5"
 
 [[chart]]
+type = "network3d"
+color_by = "style"
+
+[[chart]]
 type = "raster"
 title = "Retina (35 pixels), engrams (6 × 8) and inhibition (12)"
 height = 750
@@ -80,10 +84,6 @@ prefix = "engram-4-"
 name = "7"
 prefix = "engram-7-"
 
-#[[chart.groups]]
-#name = "inhibitory"
-#prefix = "inhibitory-"
-
 [chart.y]
 min = 0
 max = 100
@@ -91,8 +91,4 @@ auto = true
 
 [[chart]]
 type = "weights"
-
-[[chart]]
-type = "network3d"
-color_by = "style"
 
