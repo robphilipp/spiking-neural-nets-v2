@@ -186,13 +186,17 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
     const layout = page.getByTestId("view-layout");
     await expect(layout).toContainText("assemblies.view.toml");
     await expect(layout).not.toContainText("modified");
+    // Nothing to save while the page matches the file.
+    await expect(page.getByTestId("view-save")).toBeDisabled();
     await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "1 s", exact: true }).click();
     await expect(layout).toContainText("modified");
+    await expect(page.getByTestId("view-save")).toBeEnabled();
     // Changing it back is no change.
     await page.getByTestId("time-window").click();
     await page.getByRole("option", { name: "20 s", exact: true }).click();
     await expect(layout).not.toContainText("modified");
+    await expect(page.getByTestId("view-save")).toBeDisabled();
   });
 
   // Plan item 5: Revert puts the page back as the file says.

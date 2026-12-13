@@ -1116,11 +1116,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             <Button
               variant="outline"
               size="sm"
-              disabled={!folder}
+              // (Nothing to write while the page matches its layout file; with no file yet, Save makes one.)
+              disabled={!folder || (active.file !== null && !layoutModified)}
               title={
                 !folder
                   ? "Save the project to a folder first: a layout is a file in the project folder"
-                  : active.file
+                  : active.file && !layoutModified
+                    ? `No changes to save: the page matches ${active.file}`
+                    : active.file
                     ? `Write the window, filter, 3D view and chart settings to ${active.file}`
                     : "Save these charts and settings as a new layout: name it, and choose the input files it applies to"
               }
