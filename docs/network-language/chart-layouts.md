@@ -332,7 +332,7 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 
 | Key | Default | What it is |
 | --- | --- | --- |
-| `color_by` | `"none"` | How the neurons are coloured: `"none"` (the usual colours), `"style"` (by the [style rules](#series-styles-style), matched against neurons' names), or `"population"` |
+| `color_by` | `"none"` | How the neurons are coloured, and the 3D view's **Colour** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colours), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are grey), or `"population"` (**Population**: a colour per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
 
 ## The default layout
@@ -406,17 +406,18 @@ line and column. Every other error names the setting by its key path instead: `c
 ## On the Run page
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
-lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view, and sets the
-chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view and sets its
+**Colour** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
 
 ### Modified, and Revert
 
-The layout note above the time charts reads **Layout: assemblies.view.toml**, and **Layout: assemblies.view.toml ·
+The layout note, at the foot of the run panel (open the panel with its arrow, if it's collapsed), reads **Layout:
+assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
-these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, and each `[stream]`
-setting. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
+these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown and its Colour
+choice, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
 until they're saved or discarded.
 
 While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
@@ -425,7 +426,7 @@ you leave the page and come back; the view file is unchanged until you save.
 ### Save layout
 
 **Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
-`filter` when the layout or the page has one, and the 3D view's `shown`. The charts, styles and other keys are the
+`filter` when the layout or the page has one, and the 3D view's `shown` and `color_by` (its Colour choice). The charts, styles and other keys are the
 file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
 controls).
 

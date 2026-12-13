@@ -63,7 +63,8 @@ export const KEYS: Record<string, Docs> = {
   "chart.modulators": { ...COMMON },
   "chart.network3d": {
     ...COMMON,
-    color_by: `How neurons are coloured: ${COLOR_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`none\`).`,
+    color_by:
+      "How neurons are coloured, and the 3D view's Colour choice to start with: `none` (Type: excitatory and inhibitory in their own colours, the default), `style` (Layout: the colour rules, the first that matches, others grey; inhibitory neurons as rings) or `population` (a colour per population; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
   },
   "chart.groups": { name: "The group's name: its line's name, in the legend and for colour rules.", ...SELECTOR },

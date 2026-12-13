@@ -38,6 +38,13 @@ export function colourGroup(view: ChartView, group: GroupSpec, color: string): C
   return { ...view, styles: [groupStyleRule(group, color), ...view.styles.filter((r) => !isGroupRule(r, group.name))] };
 }
 
+/** What each 3D colouring does (as the 3D view's Colour choice explains it). */
+const COLOR_BY_HELP: Record<"none" | "style" | "population", string> = {
+  none: "Type: excitatory and inhibitory neurons in their own colours.",
+  style: "Layout: the layout's colour rules (the first that matches; others grey), with inhibitory neurons as rings.",
+  population: "Population: a colour per population, with inhibitory neurons as rings.",
+};
+
 /** The form for one chart: its own settings, and the settings every chart has. */
 export function ChartForm({
   view,
@@ -118,13 +125,14 @@ export function ChartForm({
       {chart.type === "network3d" && (
         <Row>
           <Choice
-            label="Colour neurons"
-            width={200}
+            label="Colour"
+            width={160}
             value={chart.colorBy}
+            // As the 3D view's own Colour choice names them.
             options={[
-              { value: "none", label: "As usual" },
-              { value: "style", label: "By the colour rules" },
-              { value: "population", label: "By population" },
+              { value: "none", label: "Type" },
+              { value: "style", label: "Layout" },
+              { value: "population", label: "Population" },
             ]}
             onChange={(colorBy) => set({ colorBy })}
           />
@@ -132,6 +140,11 @@ export function ChartForm({
             <Toggle label="Shown at first" checked={chart.shown} onChange={(shown) => set({ shown })} />
           </Unlabelled>
         </Row>
+      )}
+      {chart.type === "network3d" && (
+        <p className="text-xs text-muted-foreground" data-testid="layout-color-by-help">
+          {COLOR_BY_HELP[chart.colorBy]} The 3D view's own Colour choice starts from this, and Save layout keeps what it's set to.
+        </p>
       )}
     </div>
   );
