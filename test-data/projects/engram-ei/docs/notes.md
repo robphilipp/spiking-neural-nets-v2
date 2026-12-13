@@ -191,6 +191,8 @@ kick alone is *which* cells fire, and the raster's rows show that, while the 3D 
 | 5 | Several assemblies: interference, and the within- and between-assembly weights over time | **done**, with the new `istdp` rule and a 1.8 mV cap |
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
 | 7 | Continual learning (no gate). If assemblies merge or drift, add a [Vogels-style inhibitory STDP rule](istdp.md) to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
+| 8 | [Working memory](#step-8-working-memory): hold a cued assembly through a delay without new learning. Persistent (an attractor that keeps firing) against activity-silent (short-term facilitation on E→E, read out by a weak pulse). Cue, delay, distractor, readout; measure how long it holds, how many items, and whether a silent trace can be read out | planned |
+| 9 | Sequence memories: chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | planned |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -705,6 +707,53 @@ cells, is 0.57–0.61 mV with normalization and 0.97–1.21 without.)
 
 So the network can learn continually: the gate isn't needed once each cell's excitatory input is normalized, and
 neither decay nor rehearsal is.
+
+## Step 8: working memory
+
+*Planned.* Steps 1–7 store memories in learned weights, recalled as a burst that ends by itself
+([burst-and-terminate](background.md#two-kinds-of-recall-burst-and-terminate-and-persistent)). Working memory holds
+an item for seconds after one cue, with no new learning, until it is replaced or cleared. Two mechanisms, tried apart
+on the same network and assemblies:
+
+**8a: persistent (an attractor).** The assembly keeps firing through the delay on its own recurrent excitation. A
+variant raises the E→E cap above 1.8 mV, so that learned assemblies can latch; shared inhibition lets one win. It
+switches off on an inhibitory pulse (a drive to the I cells) or when another assembly is cued. Risks: spontaneous
+ignition from the background, and an assembly that can't be switched off.
+
+**8b: activity-silent (short-term facilitation).** After the cue's burst the assembly goes quiet, but its E→E
+synapses stay facilitated for about a second (Mongillo, Barak and Tsodyks 2008). A weak pulse to all E cells then
+reignites the facilitated assembly and not the others. The engine has this already, as `release`, with no change:
+the release probability is `1 − e^(−C·V)`, and C rises by `facilitation_step` with each arriving spike (released or not), decaying
+with `facilitation_time`. Facilitation only matters when release at rest is unreliable, so `variants/step8-silent.boo` sets
+`facilitation_base` 0.01 and `facilitation_step` 0.006 (p ≈ 0.25 at the background rate), `facilitation_time` 1 s,
+depletion as usual (`depletion_time` 200 ms) so each burst still ends, and a higher cap on E→E (3 mV, `potentiation`
+0.03) to make up for the lower release. Learning happens as in steps 2–5, with release on; A→A reaches about 2.6 mV.
+
+First results (`wm-hold`, seed 1): the readout gets 0.93 spikes per cell from the cued assembly 0.5 s after the cue,
+against 0.54–0.60 from the other assembly or with no cue; about 0.7 at 1 s, and no difference at 2 s. Through the
+delay the cued assembly fires at the background rate, so the trace is silent. With `facilitation_time` 2 s, both
+assemblies fire at 10–18 Hz through the delay whatever was cued: not specific. A cap of 4 mV with `potentiation`
+0.05 and a smaller `depletion_step` ran away into network-wide bursting.
+
+**Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
+exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
+
+| Input file | After encoding | Status |
+| --- | --- | --- |
+| `wm-hold` | trials of 8 s: a 300 ms drive to all of A or B (the cue), then a readout pulse to every exc cell 0.5, 1, 2 or 4 s later. The last two trials have no cue: what a pulse ignites on its own | **exists** |
+| `wm-distractor` | cue A, then B halfway through the delay, then the readout: replaced, or both held? | planned |
+| `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? | planned |
+
+(A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
+DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b.
+
+**Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
+readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
+assembly answers; with several cued, how many answer; how often an uncued assembly ignites (from the control).
+
+**From the app.** A working-memory layout: a rate line per assembly (A, B, C, others), the input bands for cues,
+distractors and readouts, and the raster ordered by assembly. Nice to have, not needed: a chart of the mean
+facilitation of an assembly's E→E synapses, to see the silent trace directly; for now the readout pulse measures it.
 
 ## Open issues
 

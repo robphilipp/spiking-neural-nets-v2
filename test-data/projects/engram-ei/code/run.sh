@@ -18,7 +18,8 @@ here="$(cd "$(dirname "$0")" && pwd)"; project="$(dirname "$here")"; repo="$(cd 
 inputs="$1"; rec="$2"; seed="${3:-1}"; py="${PYTHON:-python3}"
 case "$(basename "$inputs")" in
     baseline*) dur=30s ;; three-assemblies*) dur=95s ;; link-short*) dur=57s ;; link-long*) dur=115s ;;
-    continual-610*) dur=610s ;; continual-*) dur=310s ;; *) dur=50s ;;
+    continual-610*) dur=610s ;; continual-*) dur=310s ;;
+    wm-*) dur="$(python3 -c "import json; print(json.load(open('$(dirname "$0")/wm.json'))['end_ms'] // 1000)")s" ;; *) dur=50s ;;
 esac
 net="$project/${NET:-network.boo}"
 rm -rf "$rec"
@@ -38,6 +39,9 @@ elif [[ "$(basename "$inputs")" == continual-* ]]; then
     "$py" crosstalk_stats.py "$rec" --assembly A=0-79 B=80-159 C=140-219 --block A-50:0-39:$c-$((c + 5)) \
         B-50:80-119:$((c + 5))-$((c + 10)) C-50:180-219:$((c + 10))-$((c + 15)) A-25:0-19:$((c + 15))-$((c + 20)) \
         B-25:80-99:$((c + 20))-$((c + 25)) C-25:200-219:$((c + 25))-$end
+    [ "${KEEP_WEIGHTS:-0}" = 1 ] || rm -f "$rec/weights.arrows"
+elif [[ "$(basename "$inputs")" == wm-* ]]; then
+    "$py" wm_stats.py "$rec"
     [ "${KEEP_WEIGHTS:-0}" = 1 ] || rm -f "$rec/weights.arrows"
 elif [[ "$(basename "$inputs")" == three-assemblies* ]]; then
     "$py" assembly_stats.py "$rec" --assembly A=0-79 B=80-159 C=140-219 --times 0,20,40,60,95 \

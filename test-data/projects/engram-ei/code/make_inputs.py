@@ -262,6 +262,81 @@ encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
     return "".join(out) + gate("0", duration_s, "Learning on throughout: the gate never fires."), cue_from
 
 
+# Step 8: working memory. Two disjoint assemblies, A and B, encoded as in step 5; then trials, each in its own slot:
+# a 300 ms presentation of one assembly (the cue), and a readout pulse to every exc cell a delay after the cue ends.
+WM = {"A": range(0, 80), "B": range(80, 160)}
+WM_ENCODE_MS = 20000
+WM_TRIALS_FROM_MS = len(WM) * WM_ENCODE_MS + 5000
+WM_SLOT_MS = 8000                # long enough for facilitation to fade after the readout before the next cue
+WM_CUE_MS = int(os.environ.get("WM_CUE_MS", 300))
+WM_DELAYS_MS = [500, 1000, 2000, 4000]
+WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
+              "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
+
+
+def window(t0, t1):
+    return f"(t >= {t0} ? 1 : 0) * (t < {t1} ? 1 : 0)"
+
+
+def wm_trials():
+    """(cued assembly or None, cue start, readout start) per slot: each delay for A, then B, then two with no cue."""
+    trials = [(name, d) for d in WM_DELAYS_MS for name in WM] + [(None, WM_DELAYS_MS[1])] * 2
+    out = []
+    for j, (name, d) in enumerate(trials):
+        t0 = WM_TRIALS_FROM_MS + j * WM_SLOT_MS
+        out.append((name, t0, t0 + WM_CUE_MS + d))
+    return out
+
+
+def wm_hold():
+    trials = wm_trials()
+    end_ms = WM_TRIALS_FROM_MS + len(trials) * WM_SLOT_MS
+    out = []
+    for j, (name, cells) in enumerate(WM.items()):
+        t0, t1 = j * WM_ENCODE_MS, (j + 1) * WM_ENCODE_MS
+        out.append(f'''
+# Encoding {name} (exc-{cells.start} to exc-{cells.stop - 1}): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "encode-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{window(t0, t1)} * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+''')
+    for name, cells in WM.items():
+        starts = [t0 for n, t0, _ in trials if n == name]
+        out.append(f'''
+# Cue {name}: the encoding drive to all of {name} for {WM_CUE_MS} ms, at {", ".join(f"{t / 1000:g}" for t in starts)} s.
+[[source]]
+name = "cue-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + WM_CUE_MS) for t in starts)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+''')
+    r = WM_READOUT
+    reads = [tr for _, _, tr in trials]
+    out.append(f'''
+# Readout: every exc cell gets {r["max_hz"]} Hz x {r["mv"]} mV for {r["ms"]} ms, at {", ".join(f"{t / 1000:g}" for t in reads)} s.
+[[source]]
+name = "readout"
+kind = "signal"
+neurons = {{ prefix = "exc-" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + r["ms"]) for t in reads)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {r["max_hz"]}, mv = {r["mv"]} }}
+''')
+    enc_end = len(WM) * WM_ENCODE_MS
+    out.append(gate(f"t < {enc_end} ? 1 - pulse(t, 2000, 1000) : 1", end_ms // 1000,
+                    "Learning gate: the gate fires whenever no assembly is being encoded, so cues and readouts don't learn."))
+    return "".join(out), trials, end_ms
+
+
 def doc(title, lines):
     body = "\n".join("# " + l if l else "#" for l in lines)
     return f"# @doc[start]\n# # {title}\n#\n{body}\n# @doc[end]\n"
@@ -349,6 +424,24 @@ def main():
             "Learning stays on the whole time: the gate never fires. Step 7: do the memories last, and do they stay",
             "separate? See `docs/notes.md`.",
         ]) + f'\ndescription = "Three assemblies with learning always on, {duration_s} s."\n' + background() + body)
+    body, trials, end_ms = wm_hold()
+    enc_end = len(WM) * WM_ENCODE_MS
+    write("wm-hold.inputs.toml", doc("Working memory: hold", [
+        "| Time | Phase |",
+        "| --- | --- |",
+    ] + [f"| {j * WM_ENCODE_MS // 1000}-{(j + 1) * WM_ENCODE_MS // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
+         for j, (n, c) in enumerate(WM.items())] + [
+        f"| {enc_end // 1000}-{WM_TRIALS_FROM_MS // 1000} s | Background only |",
+        f"| {WM_TRIALS_FROM_MS // 1000}-{end_ms // 1000} s | **Trials**, {WM_SLOT_MS // 1000} s each: cue A or B ({WM_CUE_MS} ms), then a readout pulse to every exc cell "
+        f"{', '.join(f'{d / 1000:g}' for d in WM_DELAYS_MS)} s later; the last two have no cue |",
+        "",
+        "Learning is on only during encoding. Step 8: does the readout reignite the assembly that was cued, and for",
+        "how long after the cue? Run with `variants/step8-silent.boo` (or `network.boo`). See `docs/notes.md`.",
+    ]) + '\ndescription = "Working memory: cue an assembly, then read it out after a delay."\n' + background() + body)
+    with open(os.path.join(HERE, "wm.json"), "w") as f:
+        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in WM.items()}, "cue_ms": WM_CUE_MS,
+                   "readout_ms": WM_READOUT["ms"], "end_ms": end_ms,
+                   "trials": [{"cued": n, "cue": t0, "readout": tr} for n, t0, tr in trials]}, f, indent=1)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)
 
