@@ -1,58 +1,76 @@
-# Three assemblies (three-assemblies.inputs.toml): A = exc-0..79, B = exc-80..159, C = exc-140..219.
-# B and C share exc-140..159.
 name = "Three assemblies"
-window_s = 5
+window_s = 20
 legend = true
 
 [stream]
-keep_s = 100        # the whole 95 s run
+buffer_ms = 50
+update_ms = 50
+keep_s = 100
+cadence = true
 
-# Series styles: the first rule matching a series name applies. Rules match neuron names (raster, 3D) and the
-# rate chart's group names (A, B, C, inh) alike. The shared cells exc-140..159 take B's colour (B comes first).
 [[style]]
 regex = "^(A|exc-([0-9]|[1-7][0-9]))$"
 color = "#257de0"
+
 [[style]]
 regex = "^(B|exc-(8[0-9]|9[0-9]|1[0-5][0-9]))$"
 color = "#f47230"
+
 [[style]]
 regex = "^(C|exc-(1[4-9][0-9]|2[01][0-9]))$"
 color = "#00a888"
+
 [[style]]
 regex = "^inh"
 color = "#9a8fb5"
+
 [[style]]
 prefix = "exc-"
 color = "#8c8c8c"
 
-# The assemblies' cells and 40 inhibitory cells (220 + 40 rows).
+[[chart]]
+type = "network3d"
+color_by = "style"
+shown = false
+
 [[chart]]
 type = "raster"
 title = "Assemblies A, B, C and some inhibitory cells"
 height = 320
-neurons = { regex = "^(exc-([0-9]|[1-9][0-9]|1[0-9][0-9]|2[01][0-9])|inh-([0-9]|[1-3][0-9]))$" }
-max_rows = 300
 bands = true
 
-# B and C share exc-140..159: groups may overlap, so those 20 cells count in both B's and C's rates.
+[chart.neurons]
+regex = "^(exc-([0-9]|[1-9][0-9]|1[0-9][0-9]|2[01][0-9])|inh-([0-9]|[1-3][0-9]))$"
+
 [[chart]]
 type = "rate"
 title = "Rate per assembly (Hz per neuron)"
+bands = true
 group_by = "regex"
-groups = [
-  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
-  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
-  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
-  { name = "inh", prefix = "inh-" },
-]
 aggregate = "mean"
 bin_ms = 100
-y = { min = 0, max = 30, auto = true }
-bands = true
+
+[[chart.groups]]
+name = "A"
+regex = "^exc-([0-9]|[1-7][0-9])$"
+
+[[chart.groups]]
+name = "B"
+regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$"
+
+[[chart.groups]]
+name = "C"
+regex = "^exc-(1[4-9][0-9]|2[01][0-9])$"
+
+[[chart.groups]]
+name = "inh"
+prefix = "inh-"
+
+[chart.y]
+min = 0
+max = 30
+auto = true
 
 [[chart]]
 type = "weights"
 
-[[chart]]
-type = "network3d"
-color_by = "style"
