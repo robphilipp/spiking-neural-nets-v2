@@ -19,6 +19,7 @@ import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBad
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { DocTip } from "../components/DocTip";
 import { ClusterPanel } from "../components/ClusterPanel";
@@ -26,6 +27,7 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { Network3D } from "../components/Network3D";
+import { ViewLegend } from "../components/ViewLegend";
 import { NeuronMatchField } from "../components/NeuronMatchField";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
@@ -56,7 +58,7 @@ import {
 } from "../activeView";
 import { LayoutEditor } from "../components/layout/LayoutEditor";
 import { NewLayoutForm } from "../components/layout/NewLayoutForm";
-import { ALL_SERIES, type ChartSpec, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
+import { ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
 import { inputBands } from "../inputBands";
@@ -89,6 +91,17 @@ const RATE_UNIT = { mean: "Hz per neuron", sum: "spikes/s", count: "cells" } as 
 
 /** A regular expression matching exactly these names. */
 const exactly = (names: string[]) => new RegExp(`^(?:${names.map((n) => n.replace(/[.*+?^$|()[\]{}\\]/g, "\\$&")).join("|")})$`);
+
+/** The 3D view's colour modes, as the page names and explains them. */
+const COLOR_LABELS: Record<ColorBy, string> = { none: "Type", style: "Layout", population: "Population" };
+const COLOR_TIPS: Record<ColorBy, string> = {
+  none: "Excitatory and inhibitory neurons in their own colours",
+  style: "The layout's colour rules (the first that matches; others grey), with inhibitory neurons as rings",
+  population: "A colour per population, with inhibitory neurons as rings",
+};
+/** Neurons no colour rule matches: a grey that lets the coloured groups stand out. */
+const NEUTRAL_LIGHT = "#b4b8bd";
+const NEUTRAL_DARK = "#5c6166";
 
 /** A colour per population, in the order populations first appear. */
 function populationColors(neurons: Array<{ population: string; name: string }>): string[] {
@@ -129,7 +142,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, windowMs, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, windowMs, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -146,6 +159,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setRegion = viewSetter("run", "region");
   const setPicked = viewSetter("run", "picked");
   const setShow3d = viewSetter("run", "show3d");
+  const setColorBy = viewSetter("run", "colorBy");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
   const tooltips = useSettings((s) => s.tooltips);
@@ -343,14 +357,27 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
   const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
-  // The 3D view's colours, when the layout colours it by its styles (unmatched neurons keep theirs) or populations.
-  const network3d = view.charts.find((c) => c.type === "network3d");
+  // The 3D view's colours: by type (excitatory or inhibitory), or by the layout's colour rules (the first matching
+  // rule; neurons no rule matches in a neutral grey) or population. Then inhibitory neurons are rings, so the type
+  // still shows.
+  const colorMode = colorBy === "style" && view.styles.length === 0 ? "none" : colorBy;
   const neuronColors =
-    network && network3d?.type === "network3d" && network3d.colorBy !== "none"
-      ? network3d.colorBy === "style"
-        ? network.neurons.map((n) => styleOf(view.styles, n.name, dark).color ?? "")
+    network && colorMode !== "none"
+      ? colorMode === "style"
+        ? network.neurons.map((n) => styleOf(view.styles, n.name, dark).color ?? (dark ? NEUTRAL_DARK : NEUTRAL_LIGHT))
         : populationColors(network.neurons)
       : null;
+  /** The populations and their colours, for the key under the 3D view. */
+  const populationKey = (() => {
+    if (!network || colorMode !== "population") return [];
+    const seen = new Map<string, string>();
+    const cs = neuronColors ?? [];
+    network.neurons.forEach((n, i) => {
+      const key = n.population || n.name;
+      if (!seen.has(key) && seen.size < 12) seen.set(key, cs[i]!);
+    });
+    return [...seen].map(([name, color]) => ({ name, color }));
+  })();
   const pulses = firable(inputs);
   // Realtime sources on in the file: what the run will try to stream.
   const wantsRealtime = (inputs?.sources ?? []).filter((x) => x.enabled && isRealtime(x));
@@ -412,6 +439,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         queryState={queryState}
         tooltips={tooltips}
         colors={neuronColors}
+        inhibitoryRings={colorMode !== "none"}
         viewKey="run"
       />
     );
@@ -538,6 +566,23 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 <Heading>{chart.title ?? "Network"}</Heading>
               </div>
               <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
+              {show3d && (
+                <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
+                  <span className="text-muted-foreground">Colour</span>
+                  <Select value={colorMode} onValueChange={(v) => setColorBy(v as ColorBy)}>
+                    <SelectTrigger size="sm" className="w-32" aria-label="Colour the neurons by" data-testid="color-by">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COLOR_BY_CHOICES.map((c) => (
+                        <SelectItem key={c} value={c} disabled={c === "style" && view.styles.length === 0} title={COLOR_TIPS[c]}>
+                          {COLOR_LABELS[c]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -570,6 +615,25 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   {(w, h) => view3d(w, h)}
                 </FullWindowView>
               </>
+            )}
+            {show3d && colorMode !== "none" && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="color-key">
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block size-2.5 rounded-full bg-muted-foreground" />
+                  excitatory
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block size-2.5 rounded-full border-2 border-muted-foreground" />
+                  inhibitory
+                </span>
+                {colorMode === "style" && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className="inline-block size-2.5 rounded-full" style={{ backgroundColor: dark ? NEUTRAL_DARK : NEUTRAL_LIGHT }} />
+                    no colour rule
+                  </span>
+                )}
+                {populationKey.length > 0 && <ViewLegend items={populationKey} />}
+              </div>
             )}
             {sensors.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5" data-testid="sensor-legend">

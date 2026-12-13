@@ -46,33 +46,81 @@ interface Drawable {
   commit(): void;
   /** The neuron a raycast hit, if any. */
   hit(ray: THREE.Raycaster): number | undefined;
+  /** Before each draw (rings turn to face the camera). */
+  beforeRender?(camera: THREE.Camera): void;
   dispose(): void;
 }
 
-function spheres(network: Network, radius: number, pickRadius: number, base: THREE.Color[]): Drawable {
+/**
+ * Instanced spheres; with `rings`, inhibitory neurons are rings instead (a torus turned to face the camera, so it
+ * reads as a ring from any side): the shape says excitatory or inhibitory, so the colour can say something else.
+ */
+function spheres(network: Network, radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
   const n = network.neurons.length;
   const geometry = new THREE.SphereGeometry(radius, 12, 8);
   const material = new THREE.MeshLambertMaterial();
   const mesh = new THREE.InstancedMesh(geometry, material, Math.max(n, 1));
+  const ringed = network.neurons.flatMap((neuron, i) => (rings && neuron.inhibitory ? [i] : []));
+  /** Each ringed neuron's instance in the ring mesh (-1: a sphere). */
+  const ringOf = new Int32Array(n).fill(-1);
+  ringed.forEach((i, k) => (ringOf[i] = k));
+  const ringGeometry = new THREE.TorusGeometry(radius * 0.85, radius * 0.3, 8, 20);
+  const ringMesh = new THREE.InstancedMesh(ringGeometry, material, Math.max(ringed.length, 1));
+  ringMesh.count = ringed.length;
   const matrix = new THREE.Matrix4();
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  const scale = new Float32Array(n).fill(1);
+  const facing = new THREE.Quaternion();
+  const at = new THREE.Vector3();
+  const k3 = new THREE.Vector3();
+  const placeRing = (i: number) => {
+    const k = scale[i]!;
+    matrix.compose(at.set(...network.neurons[i]!.position), facing, k3.set(k, k, k));
+    ringMesh.setMatrixAt(ringOf[i]!, matrix);
+  };
   network.neurons.forEach((neuron, i) => {
-    matrix.makeTranslation(...neuron.position);
-    mesh.setMatrixAt(i, matrix);
-    mesh.setColorAt(i, base[i]!);
+    if (ringOf[i]! >= 0) {
+      mesh.setMatrixAt(i, hidden);
+      mesh.setColorAt(i, base[i]!);
+      placeRing(i);
+      ringMesh.setColorAt(ringOf[i]!, base[i]!);
+    } else {
+      matrix.makeTranslation(...neuron.position);
+      mesh.setMatrixAt(i, matrix);
+      mesh.setColorAt(i, base[i]!);
+    }
   });
   mesh.count = n;
+  const group = new THREE.Group();
+  group.add(mesh);
+  if (ringed.length) group.add(ringMesh);
   return {
-    object: mesh,
+    object: group,
     setColor: (i, c, lit) => {
+      scale[i] = 1 + 0.6 * lit;
+      if (ringOf[i]! >= 0) {
+        ringMesh.setColorAt(ringOf[i]!, c);
+        placeRing(i);
+        return;
+      }
       mesh.setColorAt(i, c);
       const [x, y, z] = network.neurons[i]!.position;
-      const k = 1 + 0.6 * lit;
+      const k = scale[i]!;
       matrix.makeScale(k, k, k).setPosition(x, y, z);
       mesh.setMatrixAt(i, matrix);
     },
     commit: () => {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
+      if (ringMesh.instanceColor) ringMesh.instanceColor.needsUpdate = true;
+      ringMesh.instanceMatrix.needsUpdate = true;
+    },
+    // (Only when the camera has turned: the rings face it.)
+    beforeRender: (camera) => {
+      if (!ringed.length || facing.equals(camera.quaternion)) return;
+      facing.copy(camera.quaternion);
+      for (const i of ringed) placeRing(i);
+      ringMesh.instanceMatrix.needsUpdate = true;
     },
     // The neuron nearest the viewer whose centre passes within the pick radius (the spheres are small to click).
     hit: (ray) => {
@@ -93,52 +141,86 @@ function spheres(network: Network, radius: number, pickRadius: number, base: THR
     },
     dispose: () => {
       geometry.dispose();
+      ringGeometry.dispose();
       material.dispose();
     },
   };
 }
 
-function points(network: Network, radius: number, pickRadius: number, base: THREE.Color[]): Drawable {
-  const n = network.neurons.length;
-  const positions = new Float32Array(n * 3);
-  const colours = new Float32Array(n * 3);
-  network.neurons.forEach((neuron, i) => {
-    positions.set(neuron.position, i * 3);
-    colours.set([base[i]!.r, base[i]!.g, base[i]!.b], i * 3);
-  });
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  const colour = new THREE.BufferAttribute(colours, 3);
-  geometry.setAttribute("color", colour);
-  // A round sprite: a small disc drawn once.
-  const disc = document.createElement("canvas");
-  disc.width = disc.height = 32;
-  const g = disc.getContext("2d")!;
+/** A round sprite, drawn once: a filled disc, or (`ring`) a ring. */
+function sprite(ring: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const g = canvas.getContext("2d")!;
   g.beginPath();
-  g.arc(16, 16, 15, 0, Math.PI * 2);
-  g.fillStyle = "#fff";
-  g.fill();
-  const texture = new THREE.CanvasTexture(disc);
-  const material = new THREE.PointsMaterial({ size: radius * 2, vertexColors: true, map: texture, alphaTest: 0.5, sizeAttenuation: true });
-  const cloud = new THREE.Points(geometry, material);
+  if (ring) {
+    g.arc(16, 16, 12, 0, Math.PI * 2);
+    g.lineWidth = 6;
+    g.strokeStyle = "#fff";
+    g.stroke();
+  } else {
+    g.arc(16, 16, 15, 0, Math.PI * 2);
+    g.fillStyle = "#fff";
+    g.fill();
+  }
+  return new THREE.CanvasTexture(canvas);
+}
+
+/** Points, for big networks: discs; with `rings`, inhibitory neurons are a second cloud, of rings. */
+function points(network: Network, radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
+  const n = network.neurons.length;
+  const ringOf = (i: number) => rings && network.neurons[i]!.inhibitory;
+  /** Each cloud's neurons, and each neuron's cloud and place in it. */
+  const members: [number[], number[]] = [[], []];
+  const cloudOf = new Uint8Array(n);
+  const slot = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = ringOf(i) ? 1 : 0;
+    cloudOf[i] = c;
+    slot[i] = members[c].length;
+    members[c].push(i);
+  }
+  const clouds = members.map((list, c) => {
+    const positions = new Float32Array(list.length * 3);
+    const colours = new Float32Array(list.length * 3);
+    list.forEach((i, j) => {
+      positions.set(network.neurons[i]!.position, j * 3);
+      colours.set([base[i]!.r, base[i]!.g, base[i]!.b], j * 3);
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const colour = new THREE.BufferAttribute(colours, 3);
+    geometry.setAttribute("color", colour);
+    const texture = sprite(c === 1);
+    const material = new THREE.PointsMaterial({ size: radius * 2, vertexColors: true, map: texture, alphaTest: 0.5, sizeAttenuation: true });
+    return { cloud: new THREE.Points(geometry, material), colours, colour, geometry, material, texture, list };
+  });
+  const group = new THREE.Group();
+  for (const c of clouds) if (c.list.length) group.add(c.cloud);
   return {
-    object: cloud,
-    setColor: (i, c) => {
-      colours[i * 3] = c.r;
-      colours[i * 3 + 1] = c.g;
-      colours[i * 3 + 2] = c.b;
+    object: group,
+    setColor: (i, col) => {
+      const { colours } = clouds[cloudOf[i]!]!;
+      const j = slot[i]! * 3;
+      colours[j] = col.r;
+      colours[j + 1] = col.g;
+      colours[j + 2] = col.b;
     },
     commit: () => {
-      colour.needsUpdate = true;
+      for (const c of clouds) c.colour.needsUpdate = true;
     },
     hit: (ray) => {
       ray.params.Points = { threshold: pickRadius };
-      return ray.intersectObject(cloud)[0]?.index;
+      const found = ray.intersectObjects(clouds.filter((c) => c.list.length).map((c) => c.cloud))[0];
+      if (!found || found.index === undefined) return undefined;
+      return clouds.find((c) => c.cloud === found.object)?.list[found.index];
     },
     dispose: () => {
-      geometry.dispose();
-      material.dispose();
-      texture.dispose();
+      for (const c of clouds) {
+        c.geometry.dispose();
+        c.material.dispose();
+        c.texture.dispose();
+      }
     },
   };
 }
@@ -223,6 +305,9 @@ interface Props {
   pickHint?: string;
   /** Each neuron's colour (CSS), instead of excitatory and inhibitory ones (spikes still flash). */
   colors?: string[] | null;
+  /** Inhibitory neurons drawn as rings (excitatory ones stay discs): for when the colours say something else, e.g.
+   *  the layout's groups. */
+  inhibitoryRings?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -250,7 +335,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -374,7 +459,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const excitatory = new THREE.Color(EXCITATORY);
     const inhibitory = new THREE.Color(INHIBITORY);
     const base = network.neurons.map((neuron) => (neuron.inhibitory ? inhibitory : excitatory));
-    const neurons = n <= SPHERES_UP_TO ? spheres(network, radius, pickRadius, base) : points(network, radius, pickRadius, base);
+    const neurons = n <= SPHERES_UP_TO ? spheres(network, radius, pickRadius, base, inhibitoryRings) : points(network, radius, pickRadius, base, inhibitoryRings);
     world.add(neurons.object);
 
     // Every connection, faintly (up to a limit: beyond it they'd be a fog), and the selection's, strongly: each in its
@@ -432,6 +517,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         }
         neurons.commit();
       }
+      neurons.beforeRender?.(camera);
       renderer.render(world, camera);
     };
     draw();
@@ -494,7 +580,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       scene.current = null;
     };
     // The scene is rebuilt for a new network or theme; size changes are handled below.
-  }, [network, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [network, mode, inhibitoryRings]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Neuron colours: given ones, or excitatory and inhibitory.
   useEffect(() => {

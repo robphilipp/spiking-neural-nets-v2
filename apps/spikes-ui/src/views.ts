@@ -1,6 +1,6 @@
 import type { Network, Neuron } from "@spikes/client";
 import { create } from "zustand";
-import type { PageSettings } from "./chartView";
+import type { ColorBy, PageSettings } from "./chartView";
 import type { NeuronMatch } from "./neuronMatch";
 import { recall, rememberIn } from "./store";
 
@@ -24,6 +24,8 @@ export interface Views {
     /** The network `region` and `picked` were chosen in. */
     network: Network | null;
     show3d: boolean;
+    /** The 3D view's colours (see chartView.ts's `ColorBy`). */
+    colorBy: ColorBy;
     /** The raster's time window, ms. */
     windowMs: number;
     /** Distributed runs: shards step in lockstep. */
@@ -66,7 +68,7 @@ export interface Views {
 }
 
 const initial: Views = {
-  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, windowMs: 20_000, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
+  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, colorBy: "none", windowMs: 20_000, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
   inputs: { source: 0, channels: "" },
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },

@@ -117,7 +117,9 @@ export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "membrane", 
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
-export const COLOR_BY_CHOICES: ReadonlyArray<"none" | "style" | "population"> = ["none", "style", "population"];
+/** What colours the 3D view's neurons: their type (excitatory or inhibitory), the colour rules, or their population. */
+export type ColorBy = "none" | "style" | "population";
+export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
 
 /** Today's Run page as a view: the raster (its rows from the filter), the whole network's rate, the 3D view, the
  *  weights and the modulators. */
@@ -604,12 +606,15 @@ export interface PageSettings {
   windowMs: number;
   filter: NeuronMatch;
   show3d: boolean;
+  /** The 3D view's colours: by type (none), the layout's colour rules (style), or population. */
+  colorBy: ColorBy;
   stream: Required<StreamSettings>;
 }
 
 /**
  * `view` with the page's settings in it (what Save layout writes): the window and stream settings always; the filter
- * when the view had one or the page has one; the 3D chart's `shown`. Its charts and styles are the view's.
+ * when the view had one or the page has one; the 3D chart's `shown` and `color_by`. Its charts and styles are the
+ * view's.
  */
 export function withPageSettings(view: ChartView, page: PageSettings): ChartView {
   const { filter: _filter, ...rest } = view;
@@ -619,7 +624,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     windowMs: page.windowMs,
     ...(keepFilter ? { filter: page.filter } : {}),
     stream: { ...page.stream },
-    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d } : c)),
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy } : c)),
   };
 }
 
