@@ -1,67 +1,93 @@
-# learn-and-recall: training (0–36 s, the teacher fires each symbol's engram while it is shown, 400 ms on, 200 ms
-# off), recall of the whole symbols (36–43.2 s), then pattern completion (a third of each symbol's pixels missing).
-# Watch each engram's rate line rise with its own symbol only, and the association weights grow during training.
 name = "Learn and recall"
-window_s = 5
+window_s = 20
 legend = true
 
 [stream]
+buffer_ms = 50
+update_ms = 50
 keep_s = 200
+cadence = true
 
-# Series styles: the first rule matching a series' name applies. Each rule colours an engram's rate line (named
-# after its symbol) and its eight neurons in the raster and the 3D view alike.
 [[style]]
 regex = "^(L|engram-L-[0-7])$"
 color = "#1f77b4"
+
 [[style]]
 regex = "^(T|engram-T-[0-7])$"
 color = "#ff7f0e"
+
 [[style]]
 regex = "^(X|engram-X-[0-7])$"
 color = "#2ca02c"
+
 [[style]]
 regex = "^(2|engram-2-[0-7])$"
 color = "#d62728"
+
 [[style]]
 regex = "^(4|engram-4-[0-7])$"
 color = "#9467bd"
+
 [[style]]
 regex = "^(7|engram-7-[0-7])$"
 color = "#8c564b"
+
 [[style]]
 regex = "^(inhibitory|inhibitory-[0-9]+)$"
 color = "#7f7f7f"
+
 [[style]]
 regex = "^(pixels|pixel-[0-9]+)$"
 color = "#b5b5b5"
 
-# No input bands: a signal source's band follows its first channel only (pixel-0, or engram-L-0 for the teacher),
-# so here they would mark only some of the symbols. The engram rates show each presentation instead.
-
 [[chart]]
 type = "raster"
 title = "Retina (35 pixels), engrams (6 × 8) and inhibition (12)"
-height = 380
-neurons = { regex = "^(pixel|engram|inhibitory)-" }
+height = 750
 max_rows = 100
-order = "index"
+
+[chart.neurons]
+regex = "^(pixel|engram|inhibitory)-"
 
 [[chart]]
 type = "rate"
 title = "Engram rates (Hz per neuron)"
 group_by = "regex"
-groups = [
-  { name = "L", prefix = "engram-L-" },
-  { name = "T", prefix = "engram-T-" },
-  { name = "X", prefix = "engram-X-" },
-  { name = "2", prefix = "engram-2-" },
-  { name = "4", prefix = "engram-4-" },
-  { name = "7", prefix = "engram-7-" },
-  { name = "inhibitory", prefix = "inhibitory-" },
-]
 aggregate = "mean"
 bin_ms = 50
-y = { min = 0, max = 100, auto = true }
+
+[[chart.groups]]
+name = "L"
+prefix = "engram-L-"
+
+[[chart.groups]]
+name = "T"
+prefix = "engram-T-"
+
+[[chart.groups]]
+name = "X"
+prefix = "engram-X-"
+
+[[chart.groups]]
+name = "2"
+prefix = "engram-2-"
+
+[[chart.groups]]
+name = "4"
+prefix = "engram-4-"
+
+[[chart.groups]]
+name = "7"
+prefix = "engram-7-"
+
+#[[chart.groups]]
+#name = "inhibitory"
+#prefix = "inhibitory-"
+
+[chart.y]
+min = 0
+max = 100
+auto = true
 
 [[chart]]
 type = "weights"
@@ -69,3 +95,4 @@ type = "weights"
 [[chart]]
 type = "network3d"
 color_by = "style"
+

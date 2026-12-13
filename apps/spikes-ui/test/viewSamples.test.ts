@@ -147,9 +147,11 @@ describe("engrams views", () => {
       const rates = view.charts.filter((c): c is Extract<ChartSpec, { type: "rate" }> => c.type === "rate");
       const engrams = rateGroups(neurons, rates[0]!);
 
-      it("has a rate line per engram, of its 8 neurons, and one for the 12 inhibitory ones", () => {
-        expect(engrams.names).toEqual([...SYMBOLS, "inhibitory"]);
-        expect(engrams.sizes).toEqual([8, 8, 8, 8, 8, 8, 12]);
+      // learn-and-recall shows the engrams only (its inhibitory line left out, by choice); the others add the pool.
+      const inhibitory = file !== "learn-and-recall";
+      it(`has a rate line per engram, of its 8 neurons${inhibitory ? ", and one for the 12 inhibitory ones" : ""}`, () => {
+        expect(engrams.names).toEqual(inhibitory ? [...SYMBOLS, "inhibitory"] : SYMBOLS);
+        expect(engrams.sizes).toEqual(inhibitory ? [8, 8, 8, 8, 8, 8, 12] : [8, 8, 8, 8, 8, 8]);
         for (const s of SYMBOLS) for (const i of [0, 7]) {
           expect(groupsOf(engrams, idx(`engram-${s}-${i}`)).map((g) => engrams.names[g])).toEqual([s]);
         }
