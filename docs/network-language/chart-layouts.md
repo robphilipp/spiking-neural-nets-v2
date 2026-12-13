@@ -148,13 +148,32 @@ Every key is optional.
 | --- | --- | --- |
 | `name` | `"Untitled"` | The layout's name |
 | `window_s` | the page's own | The time window of the raster and the time charts, in s; above 0. A value the window selector doesn't offer is added to its choices |
-| `legend` | `false` | Whether charts show a legend; a chart's own `legend` overrides it |
+| `legend` | `false` | The charts' legends: `true`, `false`, or [a table](#legends) saying how they're laid out and where. A chart's own `legend` overrides it |
 | `filter` | the page's own | The Run page's "Show neurons" filter to start with: `{ prefix = "…" }` or `{ regex = "…" }` (not `names`) |
 | `[stream]` | | How the charts take in data (below) |
 | `[[style]]` | none | Series styles (below) |
 | `[[chart]]` | the default layout's | The charts, in order (below). With none, the view has the [default layout](#the-default-layout)'s charts |
 
 No other key is allowed, here or in any table below: an unknown key is an error.
+
+### Legends
+
+`legend` is `true` or `false`, or a table that also says how the legend is laid out and where it goes:
+
+```toml
+legend = { layout = "column", position = "right" }
+```
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `show` | `true` | Whether the legend shows. A table without `show` means shown; `{ show = false }` hides it |
+| `layout` | `"row"` | Its entries side by side (`"row"`), or one under another (`"column"`) |
+| `position` | `"below"` | Where it goes: `"below"` or `"above"` the chart, to its `"right"` (the chart narrows to make room), or over a corner of the plot: `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"` |
+
+At the top level, `legend` is every chart's; a chart's own `legend` overrides it, key by key. So with
+`legend = { position = "right" }` at the top, a chart's `legend = { layout = "column" }` is shown, in a column, on the
+right. Only the rate and membrane charts have legends. Saving writes `true` or `false` when there's no `layout` or
+`position`, and the table otherwise.
 
 ## `[stream]`
 
@@ -234,7 +253,7 @@ Every chart takes these keys too, all optional:
 | --- | --- | --- |
 | `title` | the chart's usual title | The chart's title |
 | `height` | the chart's usual height | Height in px; at least 40 |
-| `legend` | the view's `legend` | Whether this chart shows a legend |
+| `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
 `weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate` and `membrane`.
@@ -410,6 +429,11 @@ lays out its charts from it, sets its time window and "Show neurons" filter, sho
 **Colour** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
+
+Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
+hovering a line highlights its entry. Under the 3D view, a key explains its colours (one entry per colour rule, or per
+population, then "no colour rule" for the grey neurons, and the excitatory and inhibitory marks); hovering an entry
+picks out its neurons and fades the rest.
 
 ### Modified, and Revert
 

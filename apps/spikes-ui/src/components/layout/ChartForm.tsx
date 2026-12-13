@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
 import type { ChartSpec, ChartView, GroupBy, GroupSpec, NeuronSelector, RasterOrder, StyleRule } from "../../chartView";
-import { MAX_ROWS, styleOf } from "../../chartView";
+import { legendOf, MAX_ROWS, styleOf } from "../../chartView";
 import { checkGroups, escapeRegex, familySets, freshColors, groupStyleRule, type LayoutWarning, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
 import { familyGroups } from "../../layoutTemplates";
 import { populationsOf, SelectorField } from "./SelectorField";
 import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
+import { LegendFields } from "./LegendFields";
 
 export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   raster: "Raster",
@@ -62,6 +63,9 @@ export function ChartForm({
   const chart = view.charts[index]!;
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
+  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d";
+  // The layout's legend, which an unset layout or position here follows.
+  const layoutLegend = legendOf(view, {});
   return (
     <div className="grid gap-4" data-testid="layout-chart-form">
       <p className="text-sm text-muted-foreground">{CHART_HELP[chart.type]}</p>
@@ -73,7 +77,7 @@ export function ChartForm({
       <Row>
         <Field label="Title" width={260} placeholder="the chart's usual title" value={chart.title ?? ""} onChange={(e) => set({ title: e.target.value || undefined })} data-testid="layout-title" />
         <OptionalNumberField label="Height (px)" width={110} integer min={40} placeholder="usual" value={chart.height} onChange={(height) => set({ height })} />
-        {chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && (
+        {hasLegend && (
           <Choice
             label="Legend"
             width={150}
@@ -92,6 +96,18 @@ export function ChartForm({
           </Unlabelled>
         )}
       </Row>
+      {hasLegend && legendOf(view, chart).show && (
+        <Row>
+          <LegendFields
+            layout={chart.legendLayout}
+            position={chart.legendPosition}
+            inherited={{ layout: layoutLegend.layout, position: layoutLegend.position }}
+            inheritedFrom="as the layout"
+            onChange={(patch) => set(patch)}
+            testId="layout-chart-legend"
+          />
+        </Row>
+      )}
 
       {chart.type === "raster" && (
         <>

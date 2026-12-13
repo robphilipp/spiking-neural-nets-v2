@@ -6,6 +6,7 @@ import type { ChartView, StyleRule } from "../../chartView";
 import { darkVariant, type Neurons, paletteColor } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
 import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
+import { LegendFields } from "./LegendFields";
 import { SelectorField } from "./SelectorField";
 
 /**
@@ -103,6 +104,19 @@ export function GeneralForm({ view, onChange, neurons }: { view: ChartView; onCh
           <Toggle label="Legends" checked={view.legend} onChange={(legend) => onChange({ ...view, legend })} title="Whether charts show a legend; a chart can say otherwise" />
         </Unlabelled>
       </Row>
+      {view.legend && (
+        // Where the charts' legends go, unless a chart says otherwise.
+        <Row>
+          <LegendFields
+            layout={view.legendLayout}
+            position={view.legendPosition}
+            inherited={{ layout: "row", position: "below" }}
+            inheritedFrom="usual"
+            onChange={(patch) => onChange({ ...view, ...patch })}
+            testId="layout-legend"
+          />
+        </Row>
+      )}
       <div className="grid gap-1">
         <Toggle label="Set the page's Show neurons filter" checked={!!view.filter} onChange={(on) => onChange({ ...view, filter: on ? { mode: "prefix", pattern: "" } : undefined })} />
         {view.filter && <NeuronMatchField label="Show neurons" value={view.filter} onChange={(filter) => onChange({ ...view, filter })} neurons={neurons ?? undefined} width={320} />}

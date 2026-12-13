@@ -241,3 +241,19 @@ test("in every section, the controls side by side line up, whatever text a field
   // The error shows once (in the field, not again in the summary).
   await expect(editor(page).getByText(/not a regular expression/)).toHaveCount(1);
 });
+
+test("a chart's legend layout and position: chosen in the form, saved as a legend table", async ({ page }) => {
+  await openAndBuild(page, "assemblies"); // its layout has legend = true
+  await openEditor(page);
+  // The layout's own, in General: the usual, row and below.
+  await expect(editor(page).getByTestId("layout-legend-position")).toContainText("Below the chart (usual)");
+  await rateSection(page);
+  await editor(page).getByTestId("layout-chart-legend-layout").click();
+  await page.getByRole("option", { name: "In a column", exact: true }).click();
+  await editor(page).getByTestId("layout-chart-legend-position").click();
+  await page.getByRole("option", { name: "Right of the chart", exact: true }).click();
+  await editor(page).getByTestId("layout-save").click();
+  const saved = await written(page, `${FOLDER}/views/assemblies.view.toml`);
+  expect((saved.chart as any[]).find((c) => c.type === "rate").legend).toEqual({ layout: "column", position: "right" });
+  expect(saved.legend).toBe(true);
+});

@@ -106,3 +106,14 @@ describe("lineOfError", () => {
   });
   it("uses a TOML syntax error's own line", () => expect(lineOfError("a = 1\nb = = 2\n", null, "Invalid TOML document: line 2, column 5")).toBe(1));
 });
+
+describe("legend placement", () => {
+  it("suggests a legend table's keys and their values, and explains them", () => {
+    expect(labels('[[chart]]\ntype = "rate"\nlegend = { |')).toEqual(["show", "layout", "position"]);
+    expect(labels('legend = { position = "|')).toEqual(["below", "above", "right", "top-left", "top-right", "bottom-left", "bottom-right"]);
+    expect(labels('legend = { layout = |')).toEqual(["row", "column"]);
+    expect(labels("legend = { show = |")).toEqual(["true", "false"]);
+    expect(keyDoc('legend = { position = "right" }', 0, "position")).toMatch(/narrows the chart/);
+    expect(keyDoc('[[chart]]\ntype = "rate"\nlegend = true', 2, "legend")).toMatch(/show, layout, position/);
+  });
+});

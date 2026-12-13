@@ -3,7 +3,7 @@
 // selector), and where in the text an error's key path is (parseView names keys, not lines). Pure functions over
 // the text; the Monaco hook-up is language/viewLanguage.ts.
 
-import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, GROUP_BY_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
+import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, GROUP_BY_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
 
 /** Which table a key belongs to: its meaning there. */
 type Docs = Record<string, string>;
@@ -14,11 +14,13 @@ const SELECTOR: Docs = {
   names: "Exactly these names, as a list.",
 };
 
+const LEGEND_TABLE = "`true`, `false`, or a table `{ show, layout, position }`, where a table without `show` means shown";
+
 const COMMON: Docs = {
   type: `The chart: ${CHART_TYPES.map((t) => `\`${t}\``).join(", ")}. Required.`,
   title: "The chart's title (default: its usual one).",
   height: "Height in px, at least 40 (default: its usual one).",
-  legend: "Whether this chart shows a legend (default: the layout's `legend`).",
+  legend: `This chart's legend: ${LEGEND_TABLE}. What it leaves out is the layout's \`legend\`.`,
   bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `membrane`).",
 };
 
@@ -27,7 +29,7 @@ export const KEYS: Record<string, Docs> = {
   "": {
     name: "The layout's name.",
     window_s: "The time window of the time charts, in s (default: the page's own).",
-    legend: "Whether charts show a legend; a chart's own `legend` overrides it. Default false.",
+    legend: `The charts' legends: ${LEGEND_TABLE}. Default false. A chart's own \`legend\` overrides it.`,
     filter: "The Run page's \"Show neurons\" filter to start with: `{ prefix = \"…\" }` or `{ regex = \"…\" }`.",
   },
   stream: {
@@ -69,6 +71,11 @@ export const KEYS: Record<string, Docs> = {
   },
   "chart.groups": { name: "The group's name: its line's name, in the legend and for colour rules.", ...SELECTOR },
   selector: SELECTOR,
+  legend: {
+    show: "Whether the legend is shown (default true, in a table).",
+    layout: `Its entries ${LEGEND_LAYOUT_CHOICES.map((c) => `\`${c}\``).join(" or ")}: side by side, or one under another (default \`row\`).`,
+    position: `Where it goes: ${LEGEND_POSITION_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`below\`). \`right\` narrows the chart; the corners draw it over the plot.`,
+  },
   "chart.y": { min: "The axis's lower end (default −1).", max: "Its upper end (default the larger of 10 and min + 10).", auto: "Scale the axis to the data (default true)." },
 };
 
@@ -82,8 +89,10 @@ const VALUES: Record<string, readonly string[]> = {
   aggregate: AGGREGATE_CHOICES,
   order: RASTER_ORDER_CHOICES,
   color_by: COLOR_BY_CHOICES,
+  layout: LEGEND_LAYOUT_CHOICES,
+  position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {
@@ -125,6 +134,7 @@ function docsFor(table: string, chartType: string | null): Docs {
     return Object.assign({}, ...CHART_TYPES.map((t) => KEYS[`chart.${t}`]));
   }
   if (table === "chart.neurons") return KEYS.selector!;
+  if (table === "legend" || table === "chart.legend") return KEYS.legend!;
   return KEYS[table] ?? {};
 }
 
@@ -153,7 +163,7 @@ export function completionsAt(text: string, line: number, column: number, names:
   if (before.includes("#")) return [];
 
   // Typing a value: after a key's `=`, and not past it (a `,` ends it, except inside a list).
-  const value = /([a-z_]+)\s*=\s*(\[?\s*(?:"[^"]*",\s*)*)?"?([^"]*)$/.exec(before);
+  const value = /([a-z_]+)\s*=\s*(\[?\s*(?:"[^"]*",\s*)*)?"?([^"={]*)$/.exec(before);
   const tail = before.slice(before.lastIndexOf("=") + 1);
   if (value && before.lastIndexOf("=") > before.lastIndexOf("{") && (!tail.includes(",") || tail.trim().startsWith("["))) {
     const key = value[1]!;
@@ -170,7 +180,7 @@ export function completionsAt(text: string, line: number, column: number, names:
 
   const inline = inlineTable(lines, line, before);
   const docs =
-    inline === "group" ? KEYS["chart.groups"]! : inline === "y" ? KEYS["chart.y"]! : inline !== null ? KEYS.selector! : (() => {
+    inline === "group" ? KEYS["chart.groups"]! : inline === "y" ? KEYS["chart.y"]! : inline === "legend" ? KEYS.legend! : inline !== null ? KEYS.selector! : (() => {
       const { table, chartType } = tableAt(lines, line);
       return docsFor(table, chartType);
     })();
@@ -184,6 +194,7 @@ export function keyDoc(text: string, line: number, key: string): string | null {
   const inline = inlineTable(lines, line, before);
   if (inline === "group") return KEYS["chart.groups"]![key] ?? null;
   if (inline === "y") return KEYS["chart.y"]![key] ?? null;
+  if (inline === "legend") return KEYS.legend![key] ?? null;
   if (inline !== null) return KEYS.selector![key] ?? null;
   const { table, chartType } = tableAt(lines, line);
   return docsFor(table, chartType)[key] ?? KEYS[""]![key] ?? null;
