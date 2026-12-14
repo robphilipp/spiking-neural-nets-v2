@@ -2,8 +2,10 @@
 //  - a "forgetter" neuron that releases "forget", and an exc receptor for it (decay_gain=50, rules=[stdp_fast, anti])
 //    that makes the fast E->E layer and the anti-Hebbian I->E layer decay 51 times faster while it is present: 200 ms
 //    of forgetter firing at 100 Hz wipes both, as if 30 s had passed.
-// Run it with the wm-* inputs regenerated with WM_FREEZE_OPEN_MS (500 or 1000) and WM_FORGET_MS=200: the forgetter
-// fires 1 s before each trial ends, so every trial starts from a clean slate. See docs/notes.md, step 8.
+//  - the fast layer decays over 16 s, not 4: with a wipe between trials, a slow decay holds the trace longer without
+//    building up from trial to trial (with 4 s, as in step8-gated, the capacity test holds three items).
+// Run it with the wm-* inputs regenerated with WM_FREEZE_OPEN_MS=1000 and WM_FORGET_MS=200 (and WM_CLEAR_MS=200 for
+// wm-hold): the forgetter fires 1 s before each trial ends, so every trial starts clean. See docs/notes.md, step 8.
 //
 // The rest is step8-gated.boo:
 // Engram in a recurrent E-I network, step 8 variant (working memory, activity-silent, gated): network.boo plus
@@ -64,7 +66,7 @@ synapse_types=[
     // assembly's idle rate low enough not to bind to the next one (1.8 mV; see docs/notes.md, steps 4 and 5).
     (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=1.8)),
     // Fast Hebbian layer (step 8b'): starts at 0, grows when its cells fire together, fades back over seconds.
-    (name=ee_fast, weight=0, learning=stdp_fast, limits=(min=0, max=1.0), decay=(time=4 s)),
+    (name=ee_fast, weight=0, learning=stdp_fast, limits=(min=0, max=1.0), decay=(time=16 s)),
     (name=ei, weight=0.5),
     // Inhibitory plasticity toward the 5 Hz target (istdp below).
     (name=ie, weight=6, learning=istdp, limits=(min=0, max=30)),
