@@ -808,6 +808,26 @@ Ways on: learned E→I, so that each assembly recruits inhibition that falls on 
 assembly); larger or denser assemblies (80 cells with p = 0.1 gives each cell about 8 partners in its assembly), so
 an assembly can hold at a gain that doesn't tip the other; or 8b with an engine facilitation model.
 
+Coincidence instead of rate (`variants/step8-fast.boo`): a second E→E layer whose synapses start at 0, grow with
+pre–post coincidence (`stdp_hard`, 0.1 / 0.025 over 20 ms), and fade back to 0 with `decay=(time=2 s)`. Unlike
+facilitation (linear in the presynaptic rate) this grows only where both cells fire, roughly as the product of the
+rates, so a cued assembly should strengthen itself and not its neighbours. Learning is on through the trials
+(`WM_LEARN_TRIALS=1`, readout on, no clear pulse); 125 s, seed 1:
+
+| Fast cap (mV) | During encoding | Through the trials |
+| --- | --- | --- |
+| 1.5 | runs away within 2 s (everything at 60–140 Hz) | — |
+| 0.4 | runs away by 12 s; rest of exc at 50–80 Hz | everything at 20–60 Hz, slowly falling; no cue effect |
+| 0.3 | B's encoding tips it: rest of exc at 60–75 Hz | A, B and rest at 16–45 Hz, falling; no cue effect |
+| 0.2 | A holds between its pulses (8 → 12 Hz) and climbs during B's encoding (13 → 60 Hz); rest at 5 Hz | **A and B both hold at 45–53 Hz from the second trial on**, rest at 6 Hz, whatever the cue, also in the no-cue trials |
+
+At 0.2 mV the fast layer does what the gain couldn't: activity that holds on its own and stays in the cued
+assemblies (rest of exc at background). But it holds A and B together. A is already reverberating when B is
+encoded, so A↔B pairs fire together and their fast synapses grow too; through the trials A and B keep each other up,
+and a cue to either changes nothing. The first trial shows a little selectivity (cue A: A 34 Hz, B 28 Hz) before
+the joint state takes over. So coincidence isn't enough while A and B overlap in time: something has to make them
+compete, the same gap as before. (Weight events had to be off for these runs: see Open issues.)
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
@@ -820,7 +840,7 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
 `NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
-for the clear pulse, and `WM_HOLD=1` for step8-hold).
+for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` with `WM_LEARN_TRIALS=1`.
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
@@ -832,6 +852,11 @@ facilitation of an assembly's E→E synapses, to see the silent trace directly; 
 
 ## Open issues
 
+- **Weight events use unbounded memory.** With `record_weights` on (the default), a run whose weights change often
+  grows without limit: about 15 MB/s with `istdp` alone and 80 MB/s with step 8's fast layer, so a 125 s run is killed
+  at the session's 4 GB limit. With weight events off, memory levels off at about 1.2 GB. Filtering weights out of the
+  viewer's subscription didn't help, so the growth is elsewhere (the runtime's event queue or the recorder's channel).
+  Step 8's fast-layer runs used a local build with `record_weights` off.
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
   one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
   denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
