@@ -192,7 +192,7 @@ kick alone is *which* cells fire, and the raster's rows show that, while the 3D 
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
 | 7 | Continual learning (no gate). If assemblies merge or drift, add a [Vogels-style inhibitory STDP rule](istdp.md) to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
 | 8 | [Working memory](#step-8-working-memory): hold a cued assembly through a delay without new learning. Persistent (an attractor that keeps firing) against activity-silent (short-term facilitation on E→E, read out by a weak pulse). Cue, delay, distractor, readout; measure how long it holds, how many items, and whether a silent trace can be read out | **done**: activity-silent, in a fast E→E layer that learns only after a cue (receptor `rules`) and is wiped between trials (receptor `decay_gain`, added to the engine); holds 2–3 items for 4 s. Holding by firing: no |
-| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: learned from compressed sequences (30 ms elements), a cue drives the later assemblies and holds the earlier ones down, over seeds 1–3; but nothing replays in time |
+| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: learned from compressed sequences (30 ms elements), a cue drives the later assemblies and holds the earlier ones down, over seeds 1–3; but nothing replays in time (pulses with adaptation read out the chain's end, whatever the cue) |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -1090,10 +1090,41 @@ cross from one element to the next in order, as in theta sequences and replay:
   The chain is an association, A → {B, C}, not a sequence in time: a forward link adds input to the next assembly
   but can't ignite it on its own, so nothing goes on after the drive (the "recall is weak" issue).
 
-**Next.** Timed replay needs each element to keep going briefly by itself and then hand over: for example step 8's
-fast layer holding the cued assembly for a few hundred ms, with the sequence links as the handover and the anti
-layer ending each element as the next one starts. A partial cue (half of A), to see whether the chain completes
-from less than a whole element, is a smaller step.
+**Replay, first try: pulses and adaptation** (`seq-replay`, `variants/step9-replay.boo`). Since nothing here
+keeps firing by itself (step 8), the idea was to step through the chain with a rhythm instead, like theta cycles:
+after the cue, 6 weak pulses to every exc cell (200 Hz × 2.5 mV for 20 ms), 100 ms apart, each igniting whichever
+assembly is most primed. Adaptation would hold back the assembly that just fired, while the sequence links prime
+the next: A on the cue, B on pulse 1, C on pulse 2. The engine has no adaptation current, but homeostatic intrinsic
+plasticity can stand in for one: `homeostasis=(target_rate=5 Hz, strength=0.5, window=20 ms, min_shift=-5 mV,
+max_shift=0 mV)` with `intrinsic_plasticity=(decay_time=150 ms)` lowers a cell's excitability by about 0.5 mV per
+spike in a burst, recovering over 150 ms, and leaves idle firing alone. `seq-replay` has the same encoding and
+training as `seq-learn`; its tests are a cue then the pulses, with pulse-only tests (no cue) as the control, and
+`seq_stats.py` reports each assembly's answer to each pulse. Seed 1.
+
+Spikes per cell per pulse (pulses 1–6 differ little, so the range is given):
+
+| Network | Before training, no cue: A, B, C | After, cue A: A, B, C | After, no cue: A, B, C | Rest |
+| --- | --- | --- | --- | --- |
+| `step9-seq.boo` (no adaptation) | 0.82–0.89, 0.69–0.86, 0.69–0.80 | 0.48–0.62, 0.53–0.72, **0.94–1.11** | 0.48–0.59, 0.54–0.71, **0.94–1.07** | 0.45–0.51 |
+| `step9-replay.boo` (adaptation 0.5) | 0.57–0.70, 0.56–0.64, 0.52–0.65 | 0.38–0.50, 0.44–0.59, **0.68–0.90** | 0.37–0.43, 0.38–0.60, **0.71–0.83** | 0.46–0.52 |
+| adaptation 1.0 | | 0.34–0.42, 0.42–0.54, **0.58–0.73** | 0.34–0.44, 0.44–0.52, **0.66–0.72** | 0.46–0.50 |
+| adaptation 0.5, pulses at 150 Hz | | 0.32–0.37, 0.39–0.49, **0.66–0.74** | 0.36–0.41, 0.39–0.46, **0.61–0.72** | 0.41–0.45 |
+
+**It doesn't replay.** After training, C, the end of the chain, answers every pulse most, whatever the cue, and
+just as much with no cue; A and B fall to about the background. Two things are missing:
+
+- **No trace of the cue.** Already at the first pulse, 100 ms after the cue ends, a cued run looks like a no-cue
+  one (with no adaptation, A 0.57 against 0.59 and C 1.11 against 1.00). These networks have nothing that outlasts
+  the cue's burst by more than about 50 ms (step 8's fast layer isn't in them).
+- **A pulse to every cell runs the whole chain.** Within one 20 ms pulse, whatever A and B fire drives C through
+  the learned links, so C wins every pulse: the chain's end is a sink. Adaptation only lowers everything; it
+  can't tell the elements apart without a trace of which one came last.
+
+**Next.** Replay needs a trace of where the chain is, and a readout that moves one step at a time. A candidate:
+step 8's fast layer (gated to the cue, with `forget` between trials) to mark the cued element, so that the pulses
+reignite it; adaptation to hold it back on the next pulse; and the sequence links to move to the next element, with
+pulses weak enough that one element's firing can't run on through the rest. A smaller step: a partial cue (half
+of A), to see whether the chain completes from less than a whole element.
 
 ## Open issues
 
@@ -1137,7 +1168,7 @@ from less than a whole element, is a smaller step.
 | `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
-| `variants/step9-seq.boo`, `variants/step9-split.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart |
+| `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -1146,6 +1177,7 @@ from less than a whole element, is a smaller step.
 | `continual-310.inputs.toml`, `continual-610.inputs.toml`, `continual-rehearse.inputs.toml` | The three assemblies with learning always on, 310 s or 610 s, the last with rehearsal (step 7) |
 | `wm-hold.inputs.toml`, `wm-distractor.inputs.toml`, `wm-capacity.inputs.toml` | Working memory: cue, delay and readout; with a distractor; three items (step 8). Trials in `code/wm*.json` |
 | `seq-learn.inputs.toml` | Encode A, B and C, train the order A, B, C (compressed: 30 ms each), and cue each before and after (step 9). Tests in `code/seq.json` |
+| `seq-replay.inputs.toml` | As `seq-learn`, but each test is a cue and then 6 weak pulses to every exc cell, 100 ms apart, with pulse-only tests as the control (step 9). Tests in `code/seq-replay.json` |
 | `code/pools.json` | The step 6 pools, cues and timing (written by `make_inputs.py`) |
 | `code/make_inputs.py` | Writes the input files; edit it rather than the files (`WM_*` and `SEQ_*` environment variables give the variants) |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
