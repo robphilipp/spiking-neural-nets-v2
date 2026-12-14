@@ -406,3 +406,27 @@ neurons=[
         "{errors:?}"
     );
 }
+
+#[test]
+fn a_receptor_can_speed_up_weight_decay() {
+    let d = parse(
+        "(
+learning_rules=[(name=fast, rule=stdp_hard, potentiation=0.1, potentiation_time=20 ms, depression=0.1, depression_time=20 ms)],
+modulators=[(name=forget, clearance_time=20 ms)],
+neurons=[
+    (name=a, position=[0, 0, 0], receptors=[(modulator=forget, decay_gain=200, rules=fast)]),
+    (name=b, position=[0, 0, 0], receptors=[(modulator=forget)]),
+],
+)",
+    )
+    .unwrap();
+    let a = &d.neuron("a").unwrap().receptors()[0];
+    assert_eq!((a.decay, a.rules), (200.0, 0b01));
+    assert_eq!(d.neuron("b").unwrap().receptors()[0].decay, 0.0);
+
+    let errors = parse(
+        "(modulators=[(name=m, clearance_time=50 ms)], neurons=[(name=x, position=[0,0,0], receptors=[(modulator=m, decay_gain=-1)])])",
+    )
+    .unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("can't be negative")), "{errors:?}");
+}

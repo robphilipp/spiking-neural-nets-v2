@@ -209,3 +209,62 @@ fn a_receptor_that_names_a_rule_gates_only_that_rule() {
     assert!(slow > 1.0, "the slow rule isn't named, so it still learns: {slow}");
     assert_eq!(fast, 1.0, "the fast rule is frozen");
 }
+
+const FORGETTING: &str = "(
+synapse_types=[
+    (name=slow, release=(), learning=slow, weight=1, limits=(min=0, max=10), decay=(time=1 s)),
+    (name=fast, release=(), learning=fast, weight=1, limits=(min=0, max=10), decay=(time=1 s)),
+],
+neurons=[
+    (name=pre, threshold=5 mV, membrane_noise=0 mV, conduction_speed=10 m/s, position=[0, 0, 0]),
+    (name=post, threshold=5 mV, membrane_noise=0 mV, position=[100, 0, 0],
+        receptors=[(modulator=forget, decay_gain=1000, rules=fast)]),
+],
+connections=[
+    (from=pre, to=post, type=slow),
+    (from=pre, to=post, type=fast),
+],
+learning_rules=[
+    (name=slow, rule=stdp_hard, depression=0.01, depression_time=10 ms, potentiation=0.2, potentiation_time=10 ms),
+    (name=fast, rule=stdp_hard, depression=0.01, depression_time=10 ms, potentiation=0.2, potentiation_time=10 ms),
+],
+modulators=[
+    (name=forget, clearance_time=20 ms, latency=1 ms),
+],
+)";
+
+/// Pairs pre before post (both weights grow), releases `forget` at 30 ms or not, and brings the synapses up to date
+/// with a pre spike at 300 ms; returns the post's (slow, fast) weights.
+fn forgetting_run(forget: bool) -> (f32, f32) {
+    let mut rt = runtime(1);
+    let description = spikes_dna::parse(FORGETTING).unwrap();
+    let net = build(&mut rt, &description, &BuildOptions::default());
+    let (pre, post) = (net.neuron("pre").unwrap(), net.neuron("post").unwrap());
+    rt.inject(pre.id(), ms(5.0), NeuronMsg::External { mv: 10.0 }.into());
+    rt.inject(post.id(), ms(8.0), NeuronMsg::External { mv: 10.0 }.into());
+    if forget {
+        let site = net.add_release_site(&mut rt, [100.0, 0.0, 0.0]);
+        let m = net.modulator("forget").unwrap();
+        rt.inject(
+            site.id(),
+            ms(30.0),
+            ModulatorMsg::Release { kind: m, amount: 5.0 }.into(),
+        );
+    }
+    rt.inject(pre.id(), ms(300.0), NeuronMsg::External { mv: 10.0 }.into());
+    rt.run_until(ms(400.0));
+    let actor = rt.actor::<NeuronActor>(post.id()).unwrap();
+    let mut weights: Vec<(u16, f32)> = actor.synapses.iter().map(|s| (s.params, s.weight)).collect();
+    weights.sort_by_key(|w| w.0);
+    (weights[0].1, weights[1].1)
+}
+
+#[test]
+fn a_receptor_with_a_decay_gain_erases_only_its_rules_weights() {
+    let (slow, fast) = forgetting_run(false);
+    assert!(slow > 1.05 && fast > 1.05, "both learn, and decay slowly: {slow}, {fast}");
+    let (slow_forgot, fast_forgot) = forgetting_run(true);
+    // 5 × 20 ms of concentration × 1000: the fast weight decays as if 100 s had passed.
+    assert!((fast_forgot - 1.0).abs() < 1e-4, "the fast weight is back at its start: {fast_forgot}");
+    assert_eq!(slow_forgot, slow, "the slow rule isn't named, so it decays as usual");
+}

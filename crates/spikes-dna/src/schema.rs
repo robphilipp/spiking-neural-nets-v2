@@ -553,9 +553,10 @@ pub static RECORDS: &[RecordSchema] = &[
             key("plasticity_gain", "STDP changes × (1 + gain·c).", Value::Number).default("0"),
             key(
                 "rules",
-                "The learning rules `plasticity_gain` applies to (default: all but `istdp`).",
+                "The learning rules `plasticity_gain` and `decay_gain` apply to (default: all but `istdp`, and every decaying synapse).",
                 Value::References { to: "learning" },
             ),
+            key("decay_gain", "Weight decay rate × (1 + gain·c); not negative.", Value::Number).default("0"),
             key(
                 "eligibility_time",
                 "Three-factor learning: eligibility trace time constant (with `learning_rate`).",

@@ -25,7 +25,7 @@ use tempo_core::{SimDuration, SimTime};
 use crate::crossing;
 use crate::intrinsic::IntrinsicParams;
 use crate::modulation::{Effects, Modulators, NoModulators, Receptor, ThreeFactor};
-use crate::synapse::{Synapse, SynapseParams};
+use crate::synapse::{Synapse, SynapseParams, WeightDecay};
 use crate::units::{decay, duration_ms, since_ms, wiener};
 
 /// Sub-threshold resonance: a damped oscillation at `frequency_hz` with amplitude time constant `damping_ms`.
@@ -477,7 +477,23 @@ impl Model<'_> {
                 });
             }
         }
-        syn.advance(params, now, rng);
+        let extra_ms = self.extra_decay_ms(params, syn.last, now);
+        syn.advance_with(params, now, extra_ms, rng);
+    }
+
+    /// How much longer than `[t0, now]` a synapse's weight decays over that interval, from the receptors with a
+    /// `decay` effect that apply to its rule: `Σ α_δ·∫ c(s) ds`, in ms. A rate `(1 + α_δ·c)/τ` decays by
+    /// `exp(−(Δt + α_δ·∫c)/τ)`.
+    fn extra_decay_ms(&self, params: &SynapseParams, t0: SimTime, now: SimTime) -> f64 {
+        if matches!(params.decay, WeightDecay::None) {
+            return 0.0;
+        }
+        let bit = 1u64.checked_shl(u32::from(params.rule)).unwrap_or(0);
+        self.receptors
+            .iter()
+            .filter(|r| r.decay != 0.0 && (r.rules == 0 || r.rules & bit != 0))
+            .map(|r| r.decay * self.modulators.decayed_integral(r.modulator, t0, now, f64::INFINITY))
+            .sum()
     }
 
     /// Applies an STDP change: to the eligibility trace for three-factor learning, otherwise to the weight

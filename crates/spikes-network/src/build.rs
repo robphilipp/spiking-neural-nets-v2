@@ -423,7 +423,8 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             (name.clone(), table(synapse_params(&plain, description)))
         })
         .collect();
-    // Each modulator: whether any receptor uses it for a direct potential, and for three-factor learning.
+    // Each modulator: whether any receptor uses it for a direct potential, and integrates it over time
+    // (three-factor learning or weight decay).
     let uses = |k: usize, effect: &dyn Fn(&spikes_model::Receptor) -> bool| {
         population_table
             .items
@@ -438,8 +439,8 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             .enumerate()
             .map(|(k, m)| {
                 let direct = uses(k, &|r| r.direct_mv != 0.0);
-                let three_factor = uses(k, &|r| r.three_factor.is_some());
-                ModulatorKind::from_description(m, direct, three_factor)
+                let integrated = uses(k, &|r| r.three_factor.is_some() || r.decay != 0.0);
+                ModulatorKind::from_description(m, direct, integrated)
             })
             .collect(),
     );

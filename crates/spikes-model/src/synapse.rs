@@ -231,6 +231,12 @@ impl Synapse {
 
     /// Brings the synapse up to `now`: weight noise and decay toward equilibrium, release sums and STDP traces.
     pub fn advance<R: Rng + ?Sized>(&mut self, p: &SynapseParams, now: SimTime, rng: &mut R) {
+        self.advance_with(p, now, 0.0, rng);
+    }
+
+    /// As [`advance`](Self::advance), with the weight decaying as if `extra_ms` more had passed (a receptor's
+    /// `decay` speeding it up: `∫ α_δ·c(s) ds` over the interval).
+    pub fn advance_with<R: Rng + ?Sized>(&mut self, p: &SynapseParams, now: SimTime, extra_ms: f64, rng: &mut R) {
         let dt = since_ms(now, self.last);
         if dt <= 0.0 {
             return;
@@ -240,7 +246,7 @@ impl Synapse {
         if matches!(p.decay, WeightDecay::None) && p.weight_noise == 0.0 {
             self.weight = p.limit.apply(f64::from(self.weight)) as f32;
         } else {
-            let factor = p.stickiness.adjust(p.decay.factor(dt), dt);
+            let factor = p.stickiness.adjust(p.decay.factor(dt + extra_ms), dt);
             let noise = wiener(p.weight_noise, dt, rng);
             let eq = f64::from(self.equilibrium);
             let w = eq + (f64::from(self.weight) + noise - eq) * factor;

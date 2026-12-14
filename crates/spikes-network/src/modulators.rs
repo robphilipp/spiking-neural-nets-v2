@@ -47,15 +47,15 @@ pub struct ModulatorKind {
     pub falloff_um: Option<f64>,
     /// Whether any receptor has a direct-potential effect (then releases also wake the neurons they reach).
     pub direct: bool,
-    /// Whether any receptor uses it for three-factor learning (then releases are kept for at least
-    /// [`RETENTION_MS`]).
-    pub three_factor: bool,
+    /// Whether any receptor integrates it over time, for three-factor learning or weight decay (then releases are
+    /// kept for at least [`RETENTION_MS`], so a synapse that is brought up to date late still sees them).
+    pub integrated: bool,
 }
 
 impl ModulatorKind {
-    /// From a parsed description; `direct` and `three_factor` say whether any receptor uses it for a direct
-    /// potential, and for three-factor learning.
-    pub fn from_description(d: &ModulatorDescription, direct: bool, three_factor: bool) -> Self {
+    /// From a parsed description; `direct` and `integrated` say whether any receptor uses it for a direct
+    /// potential, and integrates it over time (three-factor learning or weight decay).
+    pub fn from_description(d: &ModulatorDescription, direct: bool, integrated: bool) -> Self {
         Self {
             name: d.name.clone(),
             clearance_ms: d.clearance_ms,
@@ -64,7 +64,7 @@ impl ModulatorKind {
             latency: SimDuration::from_millis_f64(d.latency_ms),
             falloff_um: d.falloff_um,
             direct,
-            three_factor,
+            integrated,
         }
     }
 
@@ -81,7 +81,7 @@ impl ModulatorKind {
             RETENTION_MS
         };
         let cleared = self.latency.as_millis_f64() + travel_ms + CLEARANCE_SPANS * self.clearance_ms;
-        if self.three_factor {
+        if self.integrated {
             cleared.max(RETENTION_MS)
         } else {
             cleared
@@ -283,7 +283,7 @@ mod tests {
             latency: SimDuration::from_millis_f64(1.0),
             falloff_um: None,
             direct: false,
-            three_factor,
+            integrated: three_factor,
         }
     }
 

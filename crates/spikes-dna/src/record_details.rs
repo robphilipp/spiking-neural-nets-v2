@@ -243,6 +243,7 @@ $$
 - $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
 - $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all but `istdp`); $\alpha_\eta$: `plasticity_gain`
 - $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
+- a decaying synapse relaxes toward its equilibrium at $1 + \alpha_\delta c$ times its usual rate (with `rules`, only synapses with those learning rules); $\alpha_\delta \ge 0$: `decay_gain`
 
 Gains of several receptors multiply; direct potentials add. `plasticity_gain=-1` switches learning off while $c \ge 1$.
 
@@ -467,7 +468,12 @@ pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
     (
         "receptor",
         "rules",
-        r"The learning rules $g_\eta$ applies to: a name or a list. Without it, every rule but `istdp`.",
+        r"The learning rules $g_\eta$ and $\alpha_\delta$ apply to: a name or a list. Without it, every rule but `istdp` for $g_\eta$, and every decaying synapse for $\alpha_\delta$.",
+    ),
+    (
+        "receptor",
+        "decay_gain",
+        r"Weight decay rate $\times\, (1 + \alpha_\delta c)$, with $\alpha_\delta \ge 0$.",
     ),
     (
         "receptor",

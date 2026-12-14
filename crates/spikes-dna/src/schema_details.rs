@@ -801,11 +801,30 @@ Speeds up or slows down learning on the neuron's incoming synapses while the mod
         "rules",
         r"**Rule-specific gating:** different receptors on one neuron can gate different kinds of plasticity, as different neuromodulator receptors do in real neurons.
 
-Limits this receptor's `plasticity_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, the gain applies to every rule but `istdp`.
+Limits this receptor's `plasticity_gain` and `decay_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, `plasticity_gain` applies to every rule but `istdp`, and `decay_gain` to every synapse that decays.
 
 **Example:** a gate that freezes a fast learning layer while leaving the slow one alone: `receptors=[(modulator=freeze, plasticity_gain=-1, rules=stdp_fast)]`.
 
 **Note:** naming `istdp` here makes this receptor scale it, though `istdp` otherwise ignores modulation. At most 4 receptors of a neuron can name rules.",
+    ),
+    (
+        "receptor",
+        "decay_gain",
+        r"**Active forgetting:** a signal that erases what a synapse has learned, rather than waiting for it to fade. A clear or reset signal in a working-memory network can wipe the short-term traces this way.
+
+Speeds up the weight decay of the neuron's incoming synapses while the modulator is present: a synapse with a `decay` relaxes toward its starting weight at
+
+`1 + decay_gain × c`
+
+times its usual rate.
+
+- `c`: the modulator's concentration at the neuron
+
+**Applies to:** synapses whose connection type has a `decay`; with `rules`, only those with the rules named.
+
+**Example:** a short burst of `forget` wipes a fast layer that decays over 4 s: `receptors=[(modulator=forget, decay_gain=200, rules=stdp_fast)]`. With the modulator at `c = 1` for 20 ms, the weights decay as if 4 s had passed.
+
+**Note:** it can't be negative. It needs the releases' history, so the modulator's releases are kept for a minute.",
     ),
     (
         "receptor",

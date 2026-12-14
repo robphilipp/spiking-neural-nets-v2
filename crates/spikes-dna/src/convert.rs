@@ -1073,9 +1073,22 @@ fn receptor(node: &Node, refs: &Refs<'_>, errors: &mut Errors) -> Option<Recepto
         threshold: rec.quantity("threshold_gain", Quantity::Dimensionless, Some(0.0), errors),
         plasticity: rec.quantity("plasticity_gain", Quantity::Dimensionless, Some(0.0), errors),
         rules: rule_mask(&rec, refs.rules, errors),
+        decay: decay_gain(&rec, errors),
         three_factor,
         direct_mv: rec.quantity("direct_potential", Quantity::Potential, Some(0.0), errors),
     })
+}
+
+/// A receptor's `decay_gain`: a speed-up of weight decay, so not negative (a slower decay would need a rate that
+/// stops at zero, which can't be integrated exactly).
+fn decay_gain(rec: &Rec<'_>, errors: &mut Errors) -> f64 {
+    let gain = rec.quantity("decay_gain", Quantity::Dimensionless, Some(0.0), errors);
+    if gain < 0.0 {
+        let span = rec.get("decay_gain").map_or(rec.span, |n| n.span);
+        errors.add(span, "'decay_gain' speeds up weight decay: it can't be negative");
+        return 0.0;
+    }
+    gain
 }
 
 /// A receptor's `rules`: a learning rule's name or a list of them, as a bit mask over rule indices (0 if none).

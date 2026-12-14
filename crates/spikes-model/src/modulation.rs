@@ -8,6 +8,7 @@
 //! | inhibitory gain `α_inh` | inhibitory synaptic input × `max(0, 1 + α_inh·c)` |
 //! | threshold `α_θ` | threshold × `max(0, 1 + α_θ·c)` |
 //! | plasticity `α_η` | STDP weight changes × `max(0, 1 + α_η·c)`: of every rule but inhibitory STDP, or only of the receptor's own `rules` |
+//! | decay `α_δ` | weight decay rate × `1 + α_δ·c` (`α_δ ≥ 0`): of every decaying synapse, or only of the receptor's own `rules` |
 //! | three-factor learning | STDP changes go to an eligibility trace `e` (time constant `τ_e`); the weight changes by `rate·∫ e(s)·c(s) ds` |
 //! | direct potential `m` (mV) | adds `m·c` to the potential tested against the threshold |
 //!
@@ -80,6 +81,11 @@ pub struct Receptor {
     /// otherwise ignore modulation.
     #[serde(default)]
     pub rules: u64,
+    /// Weight-decay coefficient `α_δ ≥ 0`: a decaying synapse relaxes toward its equilibrium at `1 + α_δ·c` times its
+    /// usual rate, so the modulator erases what it has learned. With `rules`, only synapses with those rules;
+    /// otherwise every decaying synapse. Synapses without decay are left alone.
+    #[serde(default)]
+    pub decay: f64,
     /// Three-factor learning.
     pub three_factor: Option<ThreeFactor>,
     /// Direct potential per unit concentration, in mV.
@@ -96,6 +102,7 @@ impl Receptor {
             threshold: 0.0,
             plasticity: 0.0,
             rules: 0,
+            decay: 0.0,
             three_factor: None,
             direct_mv: 0.0,
         }
