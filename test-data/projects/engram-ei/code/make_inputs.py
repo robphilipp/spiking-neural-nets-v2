@@ -287,6 +287,7 @@ WM_CLEAR = {"max_hz": int(os.environ.get("WM_CLEAR_HZ", 400)), "mv": float(os.en
 WM_LEARN_TRIALS = os.environ.get("WM_LEARN_TRIALS", "") == "1"   # learning on through the trials (gate quiet)
 WM_HOLD = os.environ.get("WM_HOLD", "") == "1"   # drive the "holder" neuron (step 8a's network) through the trials
 WM_FREEZE_OPEN_MS = int(os.environ.get("WM_FREEZE_OPEN_MS", 0))   # drive the "freezer" neuron except this long from each cue (0: none)
+WM_FORGET_MS = int(os.environ.get("WM_FORGET_MS", 0))   # drive the "forgetter" neuron this long, 1 s before each slot ends (0: none)
 WM_FREEZE_ENCODING = os.environ.get("WM_FREEZE_ENCODING", "") == "1"   # drive the "freezer" neuron until the trials, then never
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
@@ -435,6 +436,20 @@ kind = "signal"
 neurons = {{ prefix = "freezer" }}
 duration = "{end_ms / 1000:.0f} s"
 formula = "t < {trials_from} ? 1 : 0"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+''')
+    if WM_FORGET_MS:
+        forgets = [t0 + WM_SLOT_MS - 1000 for _, t0, _, _ in trials]
+        out.append(f'''
+# Forget: the forgetter neuron fires at about 100 Hz for {WM_FORGET_MS} ms, 1 s before each trial ends, releasing "forget",
+# which wipes the fast E->E and anti-Hebbian I->E layers (variants/step8-forget.boo): each trial starts clean.
+[[source]]
+name = "forgetter"
+kind = "signal"
+neurons = {{ prefix = "forgetter" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + WM_FORGET_MS) for t in forgets)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')

@@ -1002,13 +1002,16 @@ facilitation of an assembly's E→E synapses, to see the silent trace directly; 
 - **Completion is graded.** A sharper, more attractor-like completion would need denser connections within an
   assembly. In cortex that comes from cells that are connected already being recruited together. Here it could come
   from allocation by excitability (step 6), or from larger assemblies.
-- **Weight recordings are large** (about 1 GB per 50 s); `code/run.sh` deletes them after the analysis unless
-  `KEEP_WEIGHTS=1`. Runs were also slow (0.2–0.6× real time) until the `spikes-app` session found that the engine
+- **Weight recordings are large** (about 1 GB per 50 s, and about 9 GB for a 125 s run with the fast layer);
+  `code/run.sh` deletes them after the analysis unless `KEEP_WEIGHTS=1`, and `spikes run --no-weights` doesn't
+  record them at all. A single-shard run also used to buffer every event of the run in memory (one window for the
+  whole run); the runtime now caps a window at 10 ms (`RuntimeConfig::max_window`). Runs were also slow (0.2–0.6× real time) until the `spikes-app` session found that the engine
   kept every modulator release for 60 s while the gate released `consolidate` at up to 100 Hz. With its fix (commit
   02fed28) runs take 2–6× real time: about 30 s for the 95 s three-assembly protocol.
 - **The workspace test `the_sample_projects_resolve_as_recorded`** (`crates/spikes-session/tests/input_file.rs`) wants
-  a golden file for every sample project's input files. `engram-assemblies` has none and fails it now; `engram-ei`
-  will need them too (`UPDATE_GOLDEN=1`).
+  a golden file for every sample project's input files (`UPDATE_GOLDEN=1` writes them). `engram-ei`'s are all there;
+  the test fails anyway, on last-digit float differences in the `ring-even-spaced` golden files, which predate this
+  project.
 
 ## Files
 
