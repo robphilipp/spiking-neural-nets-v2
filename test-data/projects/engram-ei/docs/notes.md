@@ -881,7 +881,41 @@ not in firing, and read out by an unspecific probe. Unlike 8b's facilitation (wh
 lasts about a second), the trace is specific to the cued assembly's own synapses and lasts as long as the fast
 decay allows. With an 8 s decay the trace carries over into the next 8 s slot (the uncued assembly and the no-cue
 trials answer more too) and the cued assembly fires at 7–11 Hz through the delay: a step toward holding by firing.
-Seed 1 only so far.
+
+**Seeds.** With `step8-gated.boo` (4 s decay), readout A / B for cue A, then cue B:
+
+| Seed | 0.5 s | 1 s | 2 s | 4 s | No cue |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1.93/1.00, 1.05/1.88 | 1.56/1.39, 1.09/1.98 | 1.59/0.97, 1.15/1.51 | 1.07/0.85, 1.01/1.23 | 0.89/0.86, 1.16/1.04 |
+| 2 | 1.90/1.15, 0.94/1.71 | 1.60/1.27, 0.84/1.60 | 1.48/1.24, 0.94/1.48 | **0.88/1.04**, 0.60/1.19 | 0.97/1.14, 0.91/0.95 |
+| 3 | 1.90/1.43, 1.21/2.08 | 2.10/0.96, 1.49/2.33 | 1.49/1.12, 1.23/2.20 | 1.20/1.10, 1.50/1.74 | 1.21/1.26, 0.97/0.99 |
+
+The cued assembly answers more in all 18 trials up to 2 s, and in 5 of 6 at 4 s.
+
+**Distractor** (`wm-distractor`, `step8-gated.boo`): a cue, the other assembly 1 s later, the readout 1 s after the
+distractor ends (2 s after the first cue ends). Readout A / B:
+
+| Seed | A then B | B then A | A alone | B alone | No cue |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2.21/2.16, 1.76/2.11 | 2.99/3.70, 2.56/2.71 | 2.58/2.09, 1.59/1.27 | 1.52/2.17, 0.93/1.24 | 0.89/1.00, 0.86/1.15 |
+| 2 | 1.56/2.17, 1.65/2.25 | 1.65/2.00, 1.60/1.81 | 1.82/1.66, **0.86/1.11** | 0.81/1.54, 0.61/1.18 | 0.76/1.12, 0.95/0.74 |
+| 3 | 2.20/2.26, 2.21/2.41 | **4.41/4.25**, 2.55/3.08 | 2.21/1.95, 1.75/1.25 | 1.76/2.35, 1.26/1.48 | 0.61/1.18, 0.80/0.66 |
+
+**Both are held**: after two cues both assemblies answer about twice as much as with no cue, whichever came first.
+The distractor doesn't replace the first item: competition (the anti layer) acts on firing, and the items are held
+in fast synapses, which only grow, so each cue adds its own trace. B tends to answer a little more than A whatever
+the order (it is slightly more excitable in these networks), so there's no clear primacy or recency: the network
+holds a set, not a sequence. In seed 3's first B-then-A trial the two traces together ignited both assemblies,
+which held at about 50 Hz through the delay (bold).
+
+**Holding by firing.** With a 16 s decay, `WM_FREEZE_OPEN_MS=1000` and the clear pulse (`WM_CLEAR_MS=200`), seed 1:
+the first two trials are selective and partly sustained (after cue A, A at 9.5 → 7.1 Hz through the delay and B at
+6.4 → 4.8; after cue B, B at 12.7 → 8.8 and A at 8.9 → 7.3; readout 2.49/1.71 and 1.55/2.04). From the third
+trial on, traces left from earlier trials (16 s decay, 8 s slots) add up: A and B ignite together and the whole
+network climbs to 50–60 Hz; the clear pulse stops the firing but not the synapses, so it reignites, and it settles
+only in the last no-cue trials as the traces fade. Holding by firing needs a trace that's kept up by the firing and
+erased with it: the fast layer learning while its assembly fires (not only at the cue) with a short decay, so that
+the clear pulse ends both. That reopens binding during the delay, which the anti layer would have to prevent.
 
 **Input files.** `wm-hold` and `wm-distractor` exist; `wm-capacity` is planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
@@ -890,7 +924,7 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 | --- | --- | --- |
 | `wm-hold` | trials of 8 s: a 300 ms drive to all of A or B (the cue), then a readout pulse to every exc cell 0.5, 1, 2 or 4 s later. The last two trials have no cue: what a pulse ignites on its own | **exists** |
 | `wm-distractor` | trials of 8 s: a cue (300 ms), the other assembly as a distractor 1 s later, the readout at 2.3 s (1 s after the distractor); A then B, B then A, A alone, B alone, twice each, then two with no cue. Replaced, or both held? Trials in `code/wm-distractor.json` (`WM_JSON=code/wm-distractor.json` for `wm_stats.py`) | **exists** |
-| `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? | planned |
+| `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? (Two are held: see the distractor results.) | planned |
 
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
