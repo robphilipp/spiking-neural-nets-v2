@@ -502,21 +502,31 @@ SEQ_TESTS = 5                                             # each assembly is cue
 SEQ_DRIVE = {"max_hz": 400, "mv": 2.5}
 
 
-def seq_layout():
-    """(test-before start, training start, test-after start, end), in ms."""
+# Replay: each test is a cue, then SEQ_PULSES weak pulses to every exc cell, one every SEQ_PULSE_EVERY_MS (like theta
+# cycles) from SEQ_PULSE_EVERY_MS after the cue ends; with no-cue tests (pulses only) as the control. Each pulse
+# ignites whichever assembly is most primed: in order, B after a cue to A, then C.
+SEQ_PULSES = int(os.environ.get("SEQ_PULSES", 6))
+SEQ_PULSE_EVERY_MS = int(os.environ.get("SEQ_PULSE_EVERY_MS", 100))
+SEQ_PULSE = {"ms": int(os.environ.get("SEQ_PULSE_MS", 20)), "max_hz": int(os.environ.get("SEQ_PULSE_HZ", 200)),
+             "mv": float(os.environ.get("SEQ_PULSE_MV", 2.5))}
+
+
+def seq_layout(kinds=len(SEQ)):
+    """(test-before start, training start, test-after start, end), in ms, with `kinds` kinds of test."""
     _, enc_end, before = wm_layout(SEQ)
-    block = SEQ_TESTS * len(SEQ) * SEQ_TEST_EVERY_MS
+    block = SEQ_TESTS * kinds * SEQ_TEST_EVERY_MS
     train = before + block
     after = train + SEQ_REPS * SEQ_EVERY_MS + 5000
     return before, train, after, after + block
 
 
-def seq_inputs():
-    before, train, after, end_ms = seq_layout()
-    starts = wm_layout(SEQ)[0]
+def seq_inputs(replay=False):
     names = list(SEQ)
-    tests = [(block, names[k % len(names)], t0 + k * SEQ_TEST_EVERY_MS)
-             for block, t0 in [("before", before), ("after", after)] for k in range(SEQ_TESTS * len(names))]
+    kinds = names + [None] if replay else names
+    before, train, after, end_ms = seq_layout(len(kinds))
+    starts = wm_layout(SEQ)[0]
+    tests = [(block, kinds[k % len(kinds)], t0 + k * SEQ_TEST_EVERY_MS)
+             for block, t0 in [("before", before), ("after", after)] for k in range(SEQ_TESTS * len(kinds))]
     shows = [train + j * SEQ_EVERY_MS for j in range(SEQ_REPS)]
     out = []
     for j, (name, cells) in enumerate(SEQ.items()):
@@ -536,7 +546,7 @@ encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
         cue_at = [t for _, n, t in tests if n == name]
         show_at = [t + k * (SEQ_STEP_MS + SEQ_GAP_MS) for t in shows]
         out.append(f'''
-# {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(SEQ) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * (SEQ_STEP_MS + SEQ_GAP_MS)} ms into
+# {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(kinds) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * (SEQ_STEP_MS + SEQ_GAP_MS)} ms into
 # each presentation ({SEQ_REPS} of them, every {SEQ_EVERY_MS / 1000:g} s from {train / 1000:g} s).
 [[source]]
 name = "seq-{name}"
@@ -546,6 +556,21 @@ duration = "{end_ms / 1000:.0f} s"
 formula = "{" + ".join([window(t, t + SEQ_CUE_MS) for t in cue_at] + [window(t, t + SEQ_STEP_MS) for t in show_at])}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv"]} }}
+''')
+    pulses = [t + SEQ_CUE_MS + k * SEQ_PULSE_EVERY_MS for _, _, t in tests for k in range(1, SEQ_PULSES + 1)] if replay else []
+    if replay:
+        p = SEQ_PULSE
+        out.append(f'''
+# Pulses: every exc cell gets {p["max_hz"]} Hz x {p["mv"]} mV for {p["ms"]} ms, {SEQ_PULSES} times, every {SEQ_PULSE_EVERY_MS} ms from {SEQ_PULSE_EVERY_MS} ms after each
+# test cue ends (and at the same times in the no-cue tests).
+[[source]]
+name = "pulses"
+kind = "signal"
+neurons = {{ prefix = "exc-" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + p["ms"]) for t in pulses)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {p["max_hz"]}, mv = {p["mv"]} }}
 ''')
     encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in starts)
     training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS + (len(SEQ) - 1) * SEQ_GAP_MS) for t in shows)
@@ -567,8 +592,9 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
     else:
         out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
                         "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
-    with open(os.path.join(HERE, "seq.json"), "w") as f:
+    with open(os.path.join(HERE, "seq-replay.json" if replay else "seq.json"), "w") as f:
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
+                   **({"pulses": SEQ_PULSES, "pulse_every_ms": SEQ_PULSE_EVERY_MS, "pulse_ms": SEQ_PULSE["ms"]} if replay else {}),
                    "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
                    "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
     return "".join(out), end_ms
@@ -722,6 +748,22 @@ def main():
         "going, in order, and not the other way round? Trials in `code/seq.json`, for `code/seq_stats.py`. See",
         "`docs/notes.md`.",
     ]) + '\ndescription = "Sequences: encode A, B, C; train the order A, B, C; cue each before and after."\n' + background() + body)
+    body, end_ms = seq_inputs(replay=True)
+    before, train, after, _ = seq_layout(len(SEQ) + 1)
+    p = SEQ_PULSE
+    write("seq-replay.inputs.toml", doc("Sequences: replay", [
+        "| Time | Phase |",
+        "| --- | --- |",
+    ] + encoding_rows(SEQ) + [
+        f"| {before // 1000}-{train // 1000} s | **Test before**: a {SEQ_CUE_MS} ms cue to all of A, B or C, or none, in turn, every {SEQ_TEST_EVERY_MS // 1000} s, {SEQ_TESTS} each; "
+        f"then {SEQ_PULSES} pulses to every exc cell ({p['max_hz']} Hz x {p['mv']} mV, {p['ms']} ms), every {SEQ_PULSE_EVERY_MS} ms |",
+        f"| {train // 1000}-{(after - 5000) // 1000} s | **Training**: A, B, C for {SEQ_STEP_MS} ms each, " + (f"{SEQ_GAP_MS} ms apart" if SEQ_GAP_MS else "back to back") + f", {SEQ_REPS} times, every {SEQ_EVERY_MS / 1000:g} s, learning on |",
+        f"| {after // 1000}-{end_ms // 1000} s | **Test after**: as before |",
+        "",
+        "Learning is on only during encoding and training. Step 9: after a cue to A, do the pulses that follow ignite",
+        "B, then C, one per pulse? Run with `variants/step9-replay.boo`. Tests in `code/seq-replay.json`, for",
+        "`code/seq_stats.py` (`SEQ_JSON=code/seq-replay.json`). See `docs/notes.md`.",
+    ]) + '\ndescription = "Sequences: train A, B, C; then a cue and a train of pulses: does the chain replay in order?"\n' + background() + body)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)
 

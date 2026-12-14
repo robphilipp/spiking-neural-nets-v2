@@ -11,6 +11,10 @@ bins just after the cue, then the one after it; the previous ones should stay at
 Then the timing within the cue: each assembly's rate in 10 ms bins from the cue's start, and "when", the centre of
 mass (ms) of its rise above its own rate in the 500 ms before the cue. In order means A's centre comes first, then
 B's, then C's.
+
+With pulses (seq-replay), last: each assembly's answer to each pulse after the cue (spikes per cell, from the
+pulse's start to 30 ms after its end), per block and cue, and for no cue. Replay in order shows as B answering
+most to the first pulses after a cue to A, then C.
 """
 import json
 import os
@@ -76,6 +80,23 @@ def main():
                 excess = np.clip(rates - base, 0, None)
                 when = (excess * (edges[:-1] + 0.005)).sum() / excess.sum() * 1000 if excess.sum() > 0 else float("nan")
                 print(f"  {'':>6} {g:>10}  " + "".join(f"{x:>5.0f}" for x in rates) + f"   {when:>4.0f}")
+
+    if "pulses" in seq:
+        every, width = seq["pulse_every_ms"] / 1000, (seq["pulse_ms"] + 30) / 1000
+
+        def count(g, t0, t1):
+            i0, i1 = np.searchsorted(st, [t0, t1])
+            return groups[g][i0:i1].sum() / sizes[g]
+
+        print("  pulses (spikes per cell per pulse, pulse 1 first)")
+        for block in ["before", "after"]:
+            for cued in seq["order"] + [None]:
+                ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
+                print(f"  {block:>6} cue {cued or '-'}      " + "".join(f"{k:>7}" for k in range(1, seq["pulses"] + 1)))
+                for g in names:
+                    row = [np.mean([count(g, t + cue_s + k * every, t + cue_s + k * every + width) for t in ats])
+                           for k in range(1, seq["pulses"] + 1)]
+                    print(f"  {'':>6} {g:>10}  " + "".join(f"{x:>7.2f}" for x in row))
 
 
 if __name__ == "__main__":
