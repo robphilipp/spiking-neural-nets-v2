@@ -493,7 +493,7 @@ SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 200))     # each element of a tr
 SEQ_REPS = int(os.environ.get("SEQ_REPS", 20))            # training presentations
 SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
 SEQ_SPLIT = os.environ.get("SEQ_SPLIT", "") == "1"        # in training, only the sequence layer learns (step9-split.boo)
-SEQ_EVERY_MS = 1500                                       # from one presentation's start to the next
+SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 1500))  # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
 SEQ_TEST_EVERY_MS = 3000
 SEQ_TESTS = 5                                             # each assembly is cued this many times per test block
