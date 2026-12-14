@@ -492,6 +492,7 @@ SEQ = WM3
 SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 200))     # each element of a training presentation
 SEQ_REPS = int(os.environ.get("SEQ_REPS", 20))            # training presentations
 SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
+SEQ_SPLIT = os.environ.get("SEQ_SPLIT", "") == "1"        # in training, only the sequence layer learns (step9-split.boo)
 SEQ_EVERY_MS = 1500                                       # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
 SEQ_TEST_EVERY_MS = 3000
@@ -546,8 +547,24 @@ encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv
 ''')
     encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in starts)
     training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS + (len(SEQ) - 1) * SEQ_GAP_MS) for t in shows)
-    out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
-                    "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
+    if SEQ_SPLIT:
+        out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000)", end_ms // 1000,
+                        "Learning gate: the gate fires except while an assembly is being encoded, so the slow layer doesn't learn the sequence."))
+        out.append(f'''
+# Sequence gate: the seqgate neuron fires at about 100 Hz except while the sequence is being shown, releasing "seqfreeze",
+# which stops the sequence layer learning (variants/step9-split.boo): it learns only in training.
+[[source]]
+name = "seqgate"
+kind = "signal"
+neurons = {{ prefix = "seqgate" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "1 - ({training})"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+''')
+    else:
+        out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
+                        "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
     with open(os.path.join(HERE, "seq.json"), "w") as f:
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
                    "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
