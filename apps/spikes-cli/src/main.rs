@@ -78,6 +78,10 @@ struct RunArgs {
     /// Also convert the recording to Parquet.
     #[arg(long, requires = "record")]
     parquet: bool,
+    /// Don't emit weight changes: the recording's weights table stays empty. A learning network makes millions of weight
+    /// changes a second, gigabytes for a long run; learning itself is unaffected.
+    #[arg(long)]
+    no_weights: bool,
     /// An input file (`*.inputs.toml`): its sources, targets, channels and trials, as the app runs them. Realtime
     /// sources (microphone, camera, sensor) are skipped. Data files are read from the file's folder.
     #[arg(long, value_name = "FILE")]
@@ -247,6 +251,7 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
         seed: args.seed,
         shards: args.shards,
         min_delay: args.min_delay.unwrap_or(spikes_session::DEFAULT_MIN_DELAY),
+        record_weights: !args.no_weights,
         ..BuildSettings::default()
     })?;
     if !args.quiet {

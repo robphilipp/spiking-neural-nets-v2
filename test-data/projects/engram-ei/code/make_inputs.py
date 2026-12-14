@@ -278,6 +278,7 @@ WM_CLEAR_MS = int(os.environ.get("WM_CLEAR_MS", 0))   # an inhibitory pulse this
 WM_CLEAR = {"max_hz": int(os.environ.get("WM_CLEAR_HZ", 400)), "mv": float(os.environ.get("WM_CLEAR_MV", 2.5))}
 WM_LEARN_TRIALS = os.environ.get("WM_LEARN_TRIALS", "") == "1"   # learning on through the trials (gate quiet)
 WM_HOLD = os.environ.get("WM_HOLD", "") == "1"   # drive the "holder" neuron (step 8a's network) through the trials
+WM_FREEZE_OPEN_MS = int(os.environ.get("WM_FREEZE_OPEN_MS", 0))   # drive the "freezer" neuron except this long from each cue (0: none)
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
 
@@ -363,6 +364,20 @@ kind = "signal"
 neurons = {{ prefix = "holder" }}
 duration = "{end_ms / 1000:.0f} s"
 formula = "t >= {WM_TRIALS_FROM_MS} ? 1 : 0"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+''')
+    if WM_FREEZE_OPEN_MS:
+        opens = [t0 for n, t0, _ in trials if n]
+        out.append(f'''
+# Freeze: the freezer neuron fires at about 100 Hz except for {WM_FREEZE_OPEN_MS} ms from each cue's start, releasing "freeze", which
+# stops the fast E->E layer learning (variants/step8-gated.boo): it learns only from what a cue sets going.
+[[source]]
+name = "freezer"
+kind = "signal"
+neurons = {{ prefix = "freezer" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "1 - ({" + ".join(window(t, t + WM_FREEZE_OPEN_MS) for t in opens)})"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')
