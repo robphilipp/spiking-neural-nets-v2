@@ -753,6 +753,25 @@ it into a burst that the unfacilitated assembly can't make. Longer facilitation 
 to the tipping point; 8a, persistent holding, likely more robust here; or a facilitation model in the engine that
 background firing barely touches (Tsodyks–Markram's utilization), to be agreed first.
 
+First results for 8a (`wm-hold` with a clear pulse, `WM_CLEAR_MS=200`: 400 Hz × 2.5 mV to every inh cell for 200
+ms, 1 s before each trial ends; seed 1). `variants/step8-persistent.boo` raises the E→E cap and speeds up STDP:
+
+| E→E cap, `stdp_ee` potentiation / depression | Encoding | Trials |
+| --- | --- | --- |
+| 3 mV, 0.03 / 0.012 | A latches by 7 s; then everything runs away, every E→E weight at the cap and every exc cell at 435 Hz by 13 s | — |
+| 3 mV, 0.04 / 0.024 (step 4's) or 0.03 / 0.018 | no runaway, but A latches during its own encoding and binds with B while B is encoded; A+B fire at 100–200 Hz | — |
+| 2.3 / 2.5 / 2.7 mV, 0.03 / 0.018 | A latches during its encoding, idles at about 10 Hz while B is encoded, then climbs with B's pulses and binds with it (from about 30 s) | A and B fire together at 10–16 / 20–45 / 50–75 Hz in every trial, cued or not; the clear pulse doesn't switch them off |
+| 2.5 mV, 0.03 / 0.021 | A stays at 3–5 Hz while B is encoded: separate | nothing latches: delay at background, readout as with no cue |
+| 2.5 mV, 0.03 / 0.024 | separate | nothing latches |
+
+The runaway in the first row comes from the ratio: 0.03 / 0.012 lowers the rate above which STDP potentiates (about
+12 Hz with network.boo's 5:3), so once A latched, the rest of the network, pushed above it, potentiated too. With
+the 5:3 ratio kept, the trade-off is step 5's again: weights that let A hold on its own also keep A active enough to
+bind with the next assembly encoded. The window between (depression 0.018–0.021) is narrow, if there is one. Ways on:
+encode with network.boo's learning and raise the E→E gain only for the trials (an engine feature: a modulator that
+scales E→E transmission, without learning); encode A and B far apart, with a clear pulse after each encoding; or
+`istdp` faster, to hold A down while B is encoded.
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
@@ -763,7 +782,9 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 | `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? | planned |
 
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
-DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b.
+DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
+`NET=variants/step8-persistent.boo` for 8a (with `WM_CLEAR_MS=200 python3 code/make_inputs.py` first for the clear
+pulse).
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which

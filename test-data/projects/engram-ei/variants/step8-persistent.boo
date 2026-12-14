@@ -1,7 +1,8 @@
 // Engram in a recurrent E-I network, step 8a variant (working memory, persistent): network.boo with a higher cap
-// on E->E, so that a learned assembly latches on after a cue and keeps firing through the delay on its own recurrent
-// excitation (step 4 found latching at about 3 mV). Shared inhibition should let only one assembly hold at a time,
-// and an inhibitory pulse (a drive to the inh cells) switch it off. See docs/notes.md, step 8.
+// on E->E (2.5 mV) and faster STDP (0.03 / 0.018, network.boo's 5:3 ratio), so that a learned assembly can latch on
+// and keep firing on its own recurrent excitation (step 4 found latching at about 3 mV). It doesn't work yet: here A
+// is still active while B is encoded, the two bind, and the merged assembly fires whether cued or not. With
+// depression 0.021 they stay separate but nothing latches. See docs/notes.md, step 8.
 //
 // The rest is network.boo (steps 2-5: learning assemblies and recalling them from partial cues):
 //
@@ -38,7 +39,7 @@ synapse_types=[
     // E->E starts weak: if the average rises to 0.4 mV or more, the network falls into network-wide bursts.
     // The cap keeps a learned assembly well below the point where it latches on (about 3 mV), and keeps an encoded
     // assembly's idle rate low enough not to bind to the next one (1.8 mV; see docs/notes.md, steps 4 and 5).
-    (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=3)),
+    (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=2.5)),
     (name=ei, weight=0.5),
     // Inhibitory plasticity toward the 5 Hz target (istdp below).
     (name=ie, weight=6, learning=istdp, limits=(min=0, max=30)),
@@ -58,6 +59,6 @@ connections=[
 learning_rules=[
     // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated.
     (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
-    (name=stdp_ee, rule=stdp_hard, potentiation=0.03, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
+    (name=stdp_ee, rule=stdp_hard, potentiation=0.03, potentiation_time=20 ms, depression=0.018, depression_time=40 ms),
 ],
 )
