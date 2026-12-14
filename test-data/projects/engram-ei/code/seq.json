@@ -1,0 +1,198 @@
+{
+ "assemblies": {
+  "A": [
+   0,
+   79
+  ],
+  "B": [
+   80,
+   159
+  ],
+  "C": [
+   160,
+   239
+  ]
+ },
+ "cue_ms": 100,
+ "step_ms": 200,
+ "order": [
+  "A",
+  "B",
+  "C"
+ ],
+ "train": [
+  110000,
+  111500,
+  113000,
+  114500,
+  116000,
+  117500,
+  119000,
+  120500,
+  122000,
+  123500,
+  125000,
+  126500,
+  128000,
+  129500,
+  131000,
+  132500,
+  134000,
+  135500,
+  137000,
+  138500
+ ],
+ "end_ms": 190000,
+ "tests": [
+  {
+   "block": "before",
+   "cued": "A",
+   "at": 65000
+  },
+  {
+   "block": "before",
+   "cued": "B",
+   "at": 68000
+  },
+  {
+   "block": "before",
+   "cued": "C",
+   "at": 71000
+  },
+  {
+   "block": "before",
+   "cued": "A",
+   "at": 74000
+  },
+  {
+   "block": "before",
+   "cued": "B",
+   "at": 77000
+  },
+  {
+   "block": "before",
+   "cued": "C",
+   "at": 80000
+  },
+  {
+   "block": "before",
+   "cued": "A",
+   "at": 83000
+  },
+  {
+   "block": "before",
+   "cued": "B",
+   "at": 86000
+  },
+  {
+   "block": "before",
+   "cued": "C",
+   "at": 89000
+  },
+  {
+   "block": "before",
+   "cued": "A",
+   "at": 92000
+  },
+  {
+   "block": "before",
+   "cued": "B",
+   "at": 95000
+  },
+  {
+   "block": "before",
+   "cued": "C",
+   "at": 98000
+  },
+  {
+   "block": "before",
+   "cued": "A",
+   "at": 101000
+  },
+  {
+   "block": "before",
+   "cued": "B",
+   "at": 104000
+  },
+  {
+   "block": "before",
+   "cued": "C",
+   "at": 107000
+  },
+  {
+   "block": "after",
+   "cued": "A",
+   "at": 145000
+  },
+  {
+   "block": "after",
+   "cued": "B",
+   "at": 148000
+  },
+  {
+   "block": "after",
+   "cued": "C",
+   "at": 151000
+  },
+  {
+   "block": "after",
+   "cued": "A",
+   "at": 154000
+  },
+  {
+   "block": "after",
+   "cued": "B",
+   "at": 157000
+  },
+  {
+   "block": "after",
+   "cued": "C",
+   "at": 160000
+  },
+  {
+   "block": "after",
+   "cued": "A",
+   "at": 163000
+  },
+  {
+   "block": "after",
+   "cued": "B",
+   "at": 166000
+  },
+  {
+   "block": "after",
+   "cued": "C",
+   "at": 169000
+  },
+  {
+   "block": "after",
+   "cued": "A",
+   "at": 172000
+  },
+  {
+   "block": "after",
+   "cued": "B",
+   "at": 175000
+  },
+  {
+   "block": "after",
+   "cued": "C",
+   "at": 178000
+  },
+  {
+   "block": "after",
+   "cued": "A",
+   "at": 181000
+  },
+  {
+   "block": "after",
+   "cued": "B",
+   "at": 184000
+  },
+  {
+   "block": "after",
+   "cued": "C",
+   "at": 187000
+  }
+ ]
+}

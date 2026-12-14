@@ -485,6 +485,75 @@ def write_wm_json(name, trials, end_ms, assemblies=WM):
                               for label, t0, cues, tr in trials]}, f, indent=1)
 
 
+# Step 9: sequences. A, B and C are encoded as in wm-capacity; each is cued on its own (the test before training);
+# then the sequence A, B, C is shown again and again, each for SEQ_STEP_MS and back to back, with learning on; then
+# the same test again. Does a cue to A now set B and then C going, in order?
+SEQ = WM3
+SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 200))     # each element of a training presentation
+SEQ_REPS = int(os.environ.get("SEQ_REPS", 20))            # training presentations
+SEQ_EVERY_MS = 1500                                       # from one presentation's start to the next
+SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
+SEQ_TEST_EVERY_MS = 3000
+SEQ_TESTS = 5                                             # each assembly is cued this many times per test block
+SEQ_DRIVE = {"max_hz": 400, "mv": 2.5}
+
+
+def seq_layout():
+    """(test-before start, training start, test-after start, end), in ms."""
+    _, enc_end, before = wm_layout(SEQ)
+    block = SEQ_TESTS * len(SEQ) * SEQ_TEST_EVERY_MS
+    train = before + block
+    after = train + SEQ_REPS * SEQ_EVERY_MS + 5000
+    return before, train, after, after + block
+
+
+def seq_inputs():
+    before, train, after, end_ms = seq_layout()
+    starts = wm_layout(SEQ)[0]
+    names = list(SEQ)
+    tests = [(block, names[k % len(names)], t0 + k * SEQ_TEST_EVERY_MS)
+             for block, t0 in [("before", before), ("after", after)] for k in range(SEQ_TESTS * len(names))]
+    shows = [train + j * SEQ_EVERY_MS for j in range(SEQ_REPS)]
+    out = []
+    for j, (name, cells) in enumerate(SEQ.items()):
+        t0 = starts[j]; t1 = t0 + WM_ENCODE_MS
+        out.append(f'''
+# Encoding {name} (exc-{cells.start} to exc-{cells.stop - 1}): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
+[[source]]
+name = "encode-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{window(t0, t1)} * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
+''')
+    for k, (name, cells) in enumerate(SEQ.items()):
+        cue_at = [t for _, n, t in tests if n == name]
+        show_at = [t + k * SEQ_STEP_MS for t in shows]
+        out.append(f'''
+# {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(SEQ) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * SEQ_STEP_MS} ms into
+# each presentation ({SEQ_REPS} of them, every {SEQ_EVERY_MS / 1000:g} s from {train / 1000:g} s).
+[[source]]
+name = "seq-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(cells)}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join([window(t, t + SEQ_CUE_MS) for t in cue_at] + [window(t, t + SEQ_STEP_MS) for t in show_at])}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv"]} }}
+''')
+    encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in starts)
+    training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS) for t in shows)
+    out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
+                    "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
+    with open(os.path.join(HERE, "seq.json"), "w") as f:
+        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
+                   "step_ms": SEQ_STEP_MS, "order": names, "train": shows, "end_ms": end_ms,
+                   "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
+    return "".join(out), end_ms
+
+
 def doc(title, lines):
     body = "\n".join("# " + l if l else "#" for l in lines)
     return f"# @doc[start]\n# # {title}\n#\n{body}\n# @doc[end]\n"
@@ -619,6 +688,20 @@ def main():
         "`docs/notes.md`.",
     ]) + '\ndescription = "Working memory: three cues, then the readout."\n' + background() + body)
     write_wm_json("wm-capacity.json", trials, end_ms, WM3)
+    body, end_ms = seq_inputs()
+    before, train, after, _ = seq_layout()
+    write("seq-learn.inputs.toml", doc("Sequences: learn A, B, C", [
+        "| Time | Phase |",
+        "| --- | --- |",
+    ] + encoding_rows(SEQ) + [
+        f"| {before // 1000}-{train // 1000} s | **Test before**: a {SEQ_CUE_MS} ms cue to all of A, B or C in turn, every {SEQ_TEST_EVERY_MS // 1000} s, {SEQ_TESTS} each |",
+        f"| {train // 1000}-{(after - 5000) // 1000} s | **Training**: A, B, C for {SEQ_STEP_MS} ms each, back to back, {SEQ_REPS} times, every {SEQ_EVERY_MS / 1000:g} s, learning on |",
+        f"| {after // 1000}-{end_ms // 1000} s | **Test after**: as before |",
+        "",
+        "Learning is on only during encoding and training. Step 9: after training, does a cue to A set B and then C",
+        "going, in order, and not the other way round? Trials in `code/seq.json`, for `code/seq_stats.py`. See",
+        "`docs/notes.md`.",
+    ]) + '\ndescription = "Sequences: encode A, B, C; train the order A, B, C; cue each before and after."\n' + background() + body)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)
 
