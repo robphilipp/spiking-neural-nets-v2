@@ -276,6 +276,7 @@ WM_DELAYS_MS = [500, 1000, 2000, 4000]
 WM_REFRESH_MS = int(os.environ.get("WM_REFRESH_MS", 0))   # refresh pulses through the delay, every this many ms (0: none)
 WM_CLEAR_MS = int(os.environ.get("WM_CLEAR_MS", 0))   # an inhibitory pulse this long, 1 s before each slot ends (0: none)
 WM_CLEAR = {"max_hz": int(os.environ.get("WM_CLEAR_HZ", 400)), "mv": float(os.environ.get("WM_CLEAR_MV", 2.5))}
+WM_HOLD = os.environ.get("WM_HOLD", "") == "1"   # drive the "holder" neuron (step 8a's network) through the trials
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
 
@@ -350,6 +351,19 @@ duration = "{end_ms / 1000:.0f} s"
 formula = "{" + ".join(window(t, t + r["ms"]) for t in reads)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {r["max_hz"]}, mv = {r["mv"]} }}
+''')
+    if WM_HOLD:
+        out.append(f'''
+# Hold: the holder neuron fires at about 100 Hz from {WM_TRIALS_FROM_MS / 1000:g} s to the end, releasing "hold", which turns up
+# E->E transmission (variants/step8-persistent.boo). Off during encoding.
+[[source]]
+name = "holder"
+kind = "signal"
+neurons = {{ prefix = "holder" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "t >= {WM_TRIALS_FROM_MS} ? 1 : 0"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')
     if WM_CLEAR_MS:
         clears = [t0 + WM_SLOT_MS - 1000 for _, t0, _ in trials]
