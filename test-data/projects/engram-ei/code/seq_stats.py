@@ -7,6 +7,10 @@ Reads the tests from code/seq.json (written by make_inputs.py), or from the file
 (before and after training) and each cued assembly, averaged over its cues: each assembly's rate (Hz) in time bins
 from the cue's start: during the cue, then after it ends. A learned chain shows as the next assembly firing in the
 bins just after the cue, then the one after it; the previous ones should stay at background.
+
+Then the timing within the cue: each assembly's rate in 10 ms bins from the cue's start, and "when", the centre of
+mass (ms) of its rise above its own rate in the 500 ms before the cue. In order means A's centre comes first, then
+B's, then C's.
 """
 import json
 import os
@@ -58,6 +62,20 @@ def main():
                             for t in ats]
                     row.append(np.mean(vals))
                 print(f"  {'':>6} {g:>10}       " + "".join(f"{x:>9.1f}" for x in row))
+
+
+    print("  timing (Hz, 10 ms bins from the cue's start; when: centre of the rise, ms)")
+    edges = np.arange(0, 160, 10) / 1000
+    for block in ["before", "after"]:
+        for cued in seq["order"]:
+            ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
+            print(f"  {block:>6} cue {cued}      " + "".join(f"{int(e * 1000):>5}" for e in edges[:-1]) + "   when")
+            for g in seq["assemblies"]:
+                rates = np.mean([[rate(g, t + a, t + b) for a, b in zip(edges[:-1], edges[1:])] for t in ats], axis=0)
+                base = np.mean([rate(g, t - 0.5, t) for t in ats])
+                excess = np.clip(rates - base, 0, None)
+                when = (excess * (edges[:-1] + 0.005)).sum() / excess.sum() * 1000 if excess.sum() > 0 else float("nan")
+                print(f"  {'':>6} {g:>10}  " + "".join(f"{x:>5.0f}" for x in rates) + f"   {when:>4.0f}")
 
 
 if __name__ == "__main__":

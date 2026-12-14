@@ -491,6 +491,7 @@ def write_wm_json(name, trials, end_ms, assemblies=WM):
 SEQ = WM3
 SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 200))     # each element of a training presentation
 SEQ_REPS = int(os.environ.get("SEQ_REPS", 20))            # training presentations
+SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
 SEQ_EVERY_MS = 1500                                       # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
 SEQ_TEST_EVERY_MS = 3000
@@ -530,9 +531,9 @@ encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
 ''')
     for k, (name, cells) in enumerate(SEQ.items()):
         cue_at = [t for _, n, t in tests if n == name]
-        show_at = [t + k * SEQ_STEP_MS for t in shows]
+        show_at = [t + k * (SEQ_STEP_MS + SEQ_GAP_MS) for t in shows]
         out.append(f'''
-# {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(SEQ) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * SEQ_STEP_MS} ms into
+# {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(SEQ) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * (SEQ_STEP_MS + SEQ_GAP_MS)} ms into
 # each presentation ({SEQ_REPS} of them, every {SEQ_EVERY_MS / 1000:g} s from {train / 1000:g} s).
 [[source]]
 name = "seq-{name}"
@@ -544,12 +545,12 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv"]} }}
 ''')
     encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in starts)
-    training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS) for t in shows)
+    training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS + (len(SEQ) - 1) * SEQ_GAP_MS) for t in shows)
     out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
                     "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
     with open(os.path.join(HERE, "seq.json"), "w") as f:
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
-                   "step_ms": SEQ_STEP_MS, "order": names, "train": shows, "end_ms": end_ms,
+                   "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
                    "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
     return "".join(out), end_ms
 
@@ -695,7 +696,7 @@ def main():
         "| --- | --- |",
     ] + encoding_rows(SEQ) + [
         f"| {before // 1000}-{train // 1000} s | **Test before**: a {SEQ_CUE_MS} ms cue to all of A, B or C in turn, every {SEQ_TEST_EVERY_MS // 1000} s, {SEQ_TESTS} each |",
-        f"| {train // 1000}-{(after - 5000) // 1000} s | **Training**: A, B, C for {SEQ_STEP_MS} ms each, back to back, {SEQ_REPS} times, every {SEQ_EVERY_MS / 1000:g} s, learning on |",
+        f"| {train // 1000}-{(after - 5000) // 1000} s | **Training**: A, B, C for {SEQ_STEP_MS} ms each, " + (f"{SEQ_GAP_MS} ms apart" if SEQ_GAP_MS else "back to back") + f", {SEQ_REPS} times, every {SEQ_EVERY_MS / 1000:g} s, learning on |",
         f"| {after // 1000}-{end_ms // 1000} s | **Test after**: as before |",
         "",
         "Learning is on only during encoding and training. Step 9: after training, does a cue to A set B and then C",
