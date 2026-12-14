@@ -11,6 +11,7 @@ export type Value =
   | { type: "choice"; values: string[] }
   | { type: "name" }
   | { type: "reference"; to: string }
+  | { type: "references"; to: string }
   | { type: "ids" }
   | { type: "bool" }
   | { type: "weight" }
@@ -273,6 +274,8 @@ export function describeValue(k: Key): string {
         ? v.values.filter((x) => x !== "stdp").join(" | ")
         : v.type === "reference"
           ? `name of a ${v.to}`
+          : v.type === "references"
+            ? `name of a ${v.to}, or a list [a, b]`
           : v.type === "record"
             ? `record (…)`
             : v.type === "list"
@@ -340,6 +343,7 @@ export function suggestions(text: string, offset: number): Suggestion[] {
     case "bool":
       return [value("true"), value("false")];
     case "reference":
+    case "references":
       return referenceNames(ctx.root, k.value.to).map((x) => value(x));
     case "ids":
       return referenceNames(ctx.root, "neurons").map((x) => value(x));

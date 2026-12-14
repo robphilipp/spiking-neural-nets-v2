@@ -1587,7 +1587,16 @@
           "type": "number"
         },
         "default": "0",
-        "details": "**Metaplasticity:** a change in how readily synapses learn, rather than in the synapses themselves. Neuromodulators such as acetylcholine and dopamine are thought to gate learning this way.\n\nSpeeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by\n\n`max(0, 1 + plasticity_gain × c)`\n\n- `c`: the modulator's concentration at the neuron\n\n**Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.\n\n**Ignored:** with three-factor learning (`eligibility_time`), which has its own rate."
+        "details": "**Metaplasticity:** a change in how readily synapses learn, rather than in the synapses themselves. Neuromodulators such as acetylcholine and dopamine are thought to gate learning this way.\n\nSpeeds up or slows down learning on the neuron's incoming synapses while the modulator is present. STDP weight changes are multiplied by\n\n`max(0, 1 + plasticity_gain × c)`\n\n- `c`: the modulator's concentration at the neuron\n\n**Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.\n\n**Applies to:** the rules named in `rules`; without `rules`, every rule but `istdp`.\n\n**Ignored:** with three-factor learning (`eligibility_time`), which has its own rate."
+      },
+      {
+        "key": "rules",
+        "doc": "The learning rules `plasticity_gain` applies to (default: all but `istdp`).",
+        "value": {
+          "type": "references",
+          "to": "learning"
+        },
+        "details": "**Rule-specific gating:** different receptors on one neuron can gate different kinds of plasticity, as different neuromodulator receptors do in real neurons.\n\nLimits this receptor's `plasticity_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, the gain applies to every rule but `istdp`.\n\n**Example:** a gate that freezes a fast learning layer while leaving the slow one alone: `receptors=[(modulator=freeze, plasticity_gain=-1, rules=stdp_fast)]`.\n\n**Note:** naming `istdp` here makes this receptor scale it, though `istdp` otherwise ignores modulation. At most 4 receptors of a neuron can name rules."
       },
       {
         "key": "eligibility_time",

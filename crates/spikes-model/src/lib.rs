@@ -24,7 +24,7 @@ pub mod synapse;
 pub mod units;
 
 pub use intrinsic::{Homeostasis, IntrinsicParams};
-pub use modulation::{Modulators, NoModulators, Pulse, Receptor, ThreeFactor};
+pub use modulation::{MAX_TARGETED_RECEPTORS, Modulators, NoModulators, Pulse, Receptor, ThreeFactor};
 pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };

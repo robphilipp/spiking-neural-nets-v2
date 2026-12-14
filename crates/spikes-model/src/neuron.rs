@@ -482,7 +482,7 @@ impl Model<'_> {
 
     /// Applies an STDP change: to the eligibility trace for three-factor learning, otherwise to the weight
     /// (scaled by the plasticity modulation). A rule that ignores modulation (inhibitory STDP) always changes the
-    /// weight directly, unscaled.
+    /// weight directly, scaled only by receptors that name it.
     fn learn(&self, syn: &mut Synapse, index: u32, dw: f64, fx: &Effects, changes: &mut Vec<WeightChange>) {
         if dw == 0.0 {
             return;
@@ -493,7 +493,7 @@ impl Model<'_> {
             syn.eligibility += dw as f32;
             return;
         }
-        let gain = if direct { 1.0 } else { fx.plasticity };
+        let gain = fx.plasticity_for(params.rule, direct);
         let before = syn.weight;
         syn.weight = params.limit.apply(f64::from(before) + dw * gain) as f32;
         if syn.weight != before {

@@ -94,6 +94,7 @@ fn value(v: &Value) -> String {
         Value::Choice { values } => values.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", "),
         Value::Name => "name".into(),
         Value::Reference { to } => format!("name of a {}", reference(to)),
+        Value::References { to } => format!("name of a {0}, or a list of them", reference(to)),
         Value::Ids => "neurons".into(),
         Value::Bool => "`true` or `false`".into(),
         Value::Weight => "number, `uniform(…)` or `normal(…)`".into(),

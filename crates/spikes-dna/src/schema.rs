@@ -69,6 +69,11 @@ pub enum Value {
         /// What it refers to: `learning`, `stickiness`, `modulator`, `neuronType`, `synapseType`, `node`.
         to: &'static str,
     },
+    /// Names of things defined elsewhere: one name, or a list of them `[a, b]`.
+    References {
+        /// What they refer to (as for [`Value::Reference`]).
+        to: &'static str,
+    },
     /// Neurons: a population, a set, a neuron name or an id range (`input-1{1:7:1}`), or a list of them.
     Ids,
     /// `true` or `false`.
@@ -546,6 +551,11 @@ pub static RECORDS: &[RecordSchema] = &[
             key("inhibitory_gain", "Inhibitory input × (1 + gain·c).", Value::Number).default("0"),
             key("threshold_gain", "Threshold × (1 + gain·c).", Value::Number).default("0"),
             key("plasticity_gain", "STDP changes × (1 + gain·c).", Value::Number).default("0"),
+            key(
+                "rules",
+                "The learning rules `plasticity_gain` applies to (default: all but `istdp`).",
+                Value::References { to: "learning" },
+            ),
             key(
                 "eligibility_time",
                 "Three-factor learning: eligibility trace time constant (with `learning_rate`).",

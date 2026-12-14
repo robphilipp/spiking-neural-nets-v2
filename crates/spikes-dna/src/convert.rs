@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
-    AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule, NeuronKind, NeuronParams,
-    Receptor, Release, Resonance, Sign, Stickiness, ThreeFactor, WeightDecay, WeightLimit,
+    AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule, MAX_TARGETED_RECEPTORS,
+    NeuronKind, NeuronParams, Receptor, Release, Resonance, Sign, Stickiness, ThreeFactor, WeightDecay, WeightLimit,
 };
 
 use crate::Neurons;
@@ -499,6 +499,17 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         }
     }
 
+    // Each learning rule's index (its position in `learning`), for receptors that name rules.
+    let rule_index: HashMap<String, u16> = learning
+        .keys()
+        .enumerate()
+        .map(|(i, name)| (name.clone(), u16::try_from(i).unwrap_or(u16::MAX)))
+        .collect();
+    let refs = Refs {
+        modulators: &modulator_index,
+        rules: &rule_index,
+    };
+
     // Neurons: types, then listed neurons, then populations.
     let neuron_types = types(
         list(&top, "neuron_types", &mut errors),
@@ -523,7 +534,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             [0.0; 3]
         });
         let node_name = node_of(&rec, &mut errors);
-        if let Some(mut n) = neuron_settings(&settings, &modulator_index, &mut errors) {
+        if let Some(mut n) = neuron_settings(&settings, &refs, &mut errors) {
             n.id = name;
             n.location_um = location;
             n.node = node_name;
@@ -546,7 +557,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         }
         let settings = with_type(&rec, &neuron_types, "neuron type", POPULATION_OWN, &mut errors);
         let node_name = node_of(&rec, &mut errors);
-        let Some(mut template) = neuron_settings(&settings, &modulator_index, &mut errors) else {
+        let Some(mut template) = neuron_settings(&settings, &refs, &mut errors) else {
             continue;
         };
         template.node = node_name.clone();
@@ -1037,7 +1048,8 @@ fn modulator_ref(rec: &Rec<'_>, key: &str, modulators: &HashMap<String, u16>, er
     }
 }
 
-fn receptor(node: &Node, modulators: &HashMap<String, u16>, errors: &mut Errors) -> Option<Receptor> {
+fn receptor(node: &Node, refs: &Refs<'_>, errors: &mut Errors) -> Option<Receptor> {
+    let modulators = refs.modulators;
     let rec = Rec::of(node, "receptor", errors)?;
     rec.check_keys(&schema::keys("receptor", None), errors);
     let three_factor = match (rec.get("eligibility_time"), rec.get("learning_rate")) {
@@ -1060,9 +1072,58 @@ fn receptor(node: &Node, modulators: &HashMap<String, u16>, errors: &mut Errors)
         inhibitory_gain: rec.quantity("inhibitory_gain", Quantity::Dimensionless, Some(0.0), errors),
         threshold: rec.quantity("threshold_gain", Quantity::Dimensionless, Some(0.0), errors),
         plasticity: rec.quantity("plasticity_gain", Quantity::Dimensionless, Some(0.0), errors),
+        rules: rule_mask(&rec, refs.rules, errors),
         three_factor,
         direct_mv: rec.quantity("direct_potential", Quantity::Potential, Some(0.0), errors),
     })
+}
+
+/// A receptor's `rules`: a learning rule's name or a list of them, as a bit mask over rule indices (0 if none).
+fn rule_mask(rec: &Rec<'_>, rules: &HashMap<String, u16>, errors: &mut Errors) -> u64 {
+    let Some(node) = rec.get("rules") else {
+        return 0;
+    };
+    let names: Vec<(&str, Span)> = match &node.value {
+        Value::Ids(words) => words.iter().map(|w| (w.as_str(), node.span)).collect(),
+        Value::List(items) => items
+            .iter()
+            .flat_map(|item| match &item.value {
+                Value::Ids(words) => words.iter().map(|w| (w.as_str(), item.span)).collect(),
+                _ => {
+                    errors.add(item.span, "'rules' takes names of learning rules");
+                    Vec::new()
+                }
+            })
+            .collect(),
+        _ => {
+            errors.add(
+                node.span,
+                "'rules' takes a learning rule's name or a list of them: rules=[a, b]",
+            );
+            return 0;
+        }
+    };
+    if names.is_empty() {
+        errors.add(node.span, "'rules' is empty: leave it out to modulate every rule");
+    }
+    let mut mask = 0u64;
+    for (name, span) in names {
+        match rules.get(name) {
+            None => errors.add(
+                span,
+                format!("learning rule '{name}' isn't defined in 'learning_rules'"),
+            ),
+            Some(&i) if i >= 64 => errors.add(
+                span,
+                format!(
+                    "'rules' can name only the first 64 learning rules (in name order); '{name}' is number {}",
+                    i + 1
+                ),
+            ),
+            Some(&i) => mask |= 1u64 << i,
+        }
+    }
+    mask
 }
 
 /// Defaults for settings a neuron doesn't give.
@@ -1082,7 +1143,16 @@ mod default {
 }
 
 /// A neuron's settings (a type's merged with its own), without its name, position or node.
-fn neuron_settings(rec: &Rec<'_>, modulators: &HashMap<String, u16>, errors: &mut Errors) -> Option<NeuronDescription> {
+/// What a neuron's settings can refer to by name.
+struct Refs<'a> {
+    /// Modulator indices.
+    modulators: &'a HashMap<String, u16>,
+    /// Learning-rule indices.
+    rules: &'a HashMap<String, u16>,
+}
+
+fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Option<NeuronDescription> {
+    let modulators = refs.modulators;
     let q = |key, quantity, default, errors: &mut Errors| rec.quantity(key, quantity, Some(default), errors);
     let dynamics = rec.word("dynamics", Some("monostable_integrator"), schema::DYNAMICS, errors);
     let inhibitory = rec.boolean("inhibitory", false, errors);
@@ -1183,7 +1253,17 @@ fn neuron_settings(rec: &Rec<'_>, modulators: &HashMap<String, u16>, errors: &mu
 
     let receptors = match rec.get("receptors").map(|n| (&n.value, n.span)) {
         None => Vec::new(),
-        Some((Value::List(items), _)) => items.iter().filter_map(|n| receptor(n, modulators, errors)).collect(),
+        Some((Value::List(items), span)) => {
+            let receptors: Vec<Receptor> = items.iter().filter_map(|n| receptor(n, refs, errors)).collect();
+            let targeted = receptors.iter().filter(|r| r.rules != 0).count();
+            if targeted > MAX_TARGETED_RECEPTORS {
+                errors.add(
+                    span,
+                    format!("at most {MAX_TARGETED_RECEPTORS} receptors of a neuron can name 'rules' (got {targeted})"),
+                );
+            }
+            receptors
+        }
         Some((_, span)) => {
             errors.add(span, "'receptors' must be a list: receptors=[(modulator=…, …)]");
             Vec::new()

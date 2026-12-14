@@ -313,6 +313,12 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription) -> Synap
         stickiness: description.stickiness[&spec.stickiness],
         release: spec.release,
         learning: description.learning[&spec.learning].clone(),
+        rule: description
+            .learning
+            .keys()
+            .position(|name| *name == spec.learning)
+            .and_then(|i| u16::try_from(i).ok())
+            .unwrap_or(u16::MAX),
         weight_noise: spec.weight_noise,
         normalize: spec.normalize,
     }

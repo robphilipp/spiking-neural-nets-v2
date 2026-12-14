@@ -149,3 +149,63 @@ fn a_neuron_can_release_a_modulator_when_it_spikes() {
     assert_eq!(spikes[1].0, "target");
     assert!((spikes[1].1 - 3.1).abs() < 1e-9, "{}", spikes[1].1);
 }
+
+const GATED: &str = "(
+synapse_types=[
+    (name=slow, release=(), learning=slow, weight=1, limits=(min=0, max=10)),
+    (name=fast, release=(), learning=fast, weight=1, limits=(min=0, max=10)),
+],
+neurons=[
+    (name=pre, threshold=5 mV, membrane_noise=0 mV, conduction_speed=10 m/s, position=[0, 0, 0]),
+    (name=post, threshold=5 mV, membrane_noise=0 mV, position=[100, 0, 0],
+        receptors=[(modulator=freeze, plasticity_gain=-1, rules=fast)]),
+],
+connections=[
+    (from=pre, to=post, type=slow),
+    (from=pre, to=post, type=fast),
+],
+learning_rules=[
+    (name=slow, rule=stdp_hard, depression=0.01, depression_time=10 ms, potentiation=0.02, potentiation_time=10 ms),
+    (name=fast, rule=stdp_hard, depression=0.01, depression_time=10 ms, potentiation=0.02, potentiation_time=10 ms),
+],
+modulators=[
+    (name=freeze, clearance_time=200 ms, latency=1 ms),
+],
+)";
+
+/// Pairs pre before post, with or without `freeze` present; returns the post's (slow, fast) weights.
+fn gated_run(freeze: bool) -> (f32, f32) {
+    let mut rt = runtime(1);
+    let description = spikes_dna::parse(GATED).unwrap();
+    let net = build(&mut rt, &description, &BuildOptions::default());
+    let (pre, post) = (net.neuron("pre").unwrap(), net.neuron("post").unwrap());
+    if freeze {
+        let site = net.add_release_site(&mut rt, [100.0, 0.0, 0.0]);
+        let m = net.modulator("freeze").unwrap();
+        rt.inject(
+            site.id(),
+            ms(0.0),
+            ModulatorMsg::Release { kind: m, amount: 5.0 }.into(),
+        );
+    }
+    rt.inject(pre.id(), ms(5.0), NeuronMsg::External { mv: 10.0 }.into());
+    rt.inject(post.id(), ms(8.0), NeuronMsg::External { mv: 10.0 }.into());
+    rt.run_until(ms(50.0));
+    let actor = rt.actor::<NeuronActor>(post.id()).unwrap();
+    let mut weights: Vec<(u16, f32)> = actor.synapses.iter().map(|s| (s.params, s.weight)).collect();
+    // The two connections have their own parameter sets: slow's comes first.
+    weights.sort_by_key(|w| w.0);
+    (weights[0].1, weights[1].1)
+}
+
+#[test]
+fn a_receptor_that_names_a_rule_gates_only_that_rule() {
+    let (slow, fast) = gated_run(false);
+    assert!(
+        slow > 1.0 && fast > 1.0,
+        "both learn without the modulator: {slow}, {fast}"
+    );
+    let (slow, fast) = gated_run(true);
+    assert!(slow > 1.0, "the slow rule isn't named, so it still learns: {slow}");
+    assert_eq!(fast, 1.0, "the fast rule is frozen");
+}

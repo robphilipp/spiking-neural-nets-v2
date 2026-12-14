@@ -7,7 +7,7 @@
 //! | excitatory gain `α_exc` | excitatory synaptic input × `max(0, 1 + α_exc·c)` |
 //! | inhibitory gain `α_inh` | inhibitory synaptic input × `max(0, 1 + α_inh·c)` |
 //! | threshold `α_θ` | threshold × `max(0, 1 + α_θ·c)` |
-//! | plasticity `α_η` | STDP weight changes × `max(0, 1 + α_η·c)` |
+//! | plasticity `α_η` | STDP weight changes × `max(0, 1 + α_η·c)`: of every rule but inhibitory STDP, or only of the receptor's own `rules` |
 //! | three-factor learning | STDP changes go to an eligibility trace `e` (time constant `τ_e`); the weight changes by `rate·∫ e(s)·c(s) ds` |
 //! | direct potential `m` (mV) | adds `m·c` to the potential tested against the threshold |
 //!
@@ -75,6 +75,11 @@ pub struct Receptor {
     pub threshold: f64,
     /// STDP coefficient `α_η`.
     pub plasticity: f64,
+    /// The learning rules `α_η` applies to, as a bit mask over rule indices (bit `k`: rule `k`). Zero: every rule
+    /// that doesn't ignore modulation (all but inhibitory STDP). A rule named here is scaled even if it would
+    /// otherwise ignore modulation.
+    #[serde(default)]
+    pub rules: u64,
     /// Three-factor learning.
     pub three_factor: Option<ThreeFactor>,
     /// Direct potential per unit concentration, in mV.
@@ -90,11 +95,15 @@ impl Receptor {
             inhibitory_gain: 0.0,
             threshold: 0.0,
             plasticity: 0.0,
+            rules: 0,
             three_factor: None,
             direct_mv: 0.0,
         }
     }
 }
+
+/// How many receptors of one neuron may name their own learning rules (`Receptor::rules`).
+pub const MAX_TARGETED_RECEPTORS: usize = 4;
 
 /// The combined effect of a neuron's receptors at one moment.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -102,7 +111,10 @@ pub(crate) struct Effects {
     pub(crate) excitatory: f64,
     pub(crate) inhibitory: f64,
     pub(crate) threshold: f64,
+    /// The plasticity gain of the receptors that name no rules.
     pub(crate) plasticity: f64,
+    /// The plasticity gains of the receptors that name their rules: (rule mask, gain). Unused entries have mask 0.
+    pub(crate) targeted: [(u64, f64); MAX_TARGETED_RECEPTORS],
     pub(crate) direct_mv: f64,
 }
 
@@ -112,8 +124,22 @@ impl Effects {
         inhibitory: 1.0,
         threshold: 1.0,
         plasticity: 1.0,
+        targeted: [(0, 1.0); MAX_TARGETED_RECEPTORS],
         direct_mv: 0.0,
     };
+
+    /// The factor on the STDP changes of a synapse with learning rule `rule` (its index), which `ignores` modulation
+    /// unless a receptor names it.
+    pub(crate) fn plasticity_for(&self, rule: u16, ignores: bool) -> f64 {
+        let bit = 1u64.checked_shl(u32::from(rule)).unwrap_or(0);
+        let mut gain = if ignores { 1.0 } else { self.plasticity };
+        for &(mask, g) in &self.targeted {
+            if mask & bit != 0 {
+                gain *= g;
+            }
+        }
+        gain
+    }
 
     pub(crate) fn at(receptors: &[Receptor], modulators: &dyn Modulators, t: SimTime) -> Self {
         let mut fx = Self::NONE;
@@ -126,7 +152,13 @@ impl Effects {
             fx.excitatory *= gain(r.excitatory_gain);
             fx.inhibitory *= gain(r.inhibitory_gain);
             fx.threshold *= gain(r.threshold);
-            fx.plasticity *= gain(r.plasticity);
+            if r.rules == 0 {
+                fx.plasticity *= gain(r.plasticity);
+            } else if let Some(slot) = fx.targeted.iter_mut().find(|t| t.0 == 0) {
+                *slot = (r.rules, gain(r.plasticity));
+            } else {
+                debug_assert!(false, "more than {MAX_TARGETED_RECEPTORS} receptors name their rules");
+            }
             fx.direct_mv += r.direct_mv * c;
         }
         fx
@@ -259,5 +291,31 @@ mod tests {
         assert_eq!(fx.gate(2.0), 6.0);
         assert_eq!(fx.gate(-2.0), 0.0);
         assert_eq!(Effects::at(&receptors, &NoModulators, SimTime::ZERO), Effects::NONE);
+    }
+
+    #[test]
+    fn a_receptor_that_names_rules_scales_only_those() {
+        let receptors = [
+            Receptor {
+                plasticity: -0.5,
+                ..Receptor::new(0)
+            },
+            Receptor {
+                plasticity: -1.0,
+                rules: 0b100, // rule 2 only
+                ..Receptor::new(0)
+            },
+            Receptor {
+                plasticity: 1.0,
+                rules: 0b1000, // rule 3, which otherwise ignores modulation
+                ..Receptor::new(0)
+            },
+        ];
+        let fx = Effects::at(&receptors, &Constant(1.0), SimTime::ZERO);
+        assert_eq!(fx.plasticity_for(1, false), 0.5);
+        assert_eq!(fx.plasticity_for(2, false), 0.0);
+        assert_eq!(fx.plasticity_for(3, true), 2.0);
+        assert_eq!(fx.plasticity_for(4, true), 1.0);
+        assert_eq!(Effects::NONE.plasticity_for(2, false), 1.0);
     }
 }

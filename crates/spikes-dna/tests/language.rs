@@ -359,3 +359,50 @@ neurons=[
         "{errors:?}"
     );
 }
+
+#[test]
+fn a_receptor_can_name_the_learning_rules_it_gates() {
+    // Rules are indexed in name order, "flat" included: fast 0, flat 1, slow 2.
+    let d = parse(
+        "(
+learning_rules=[
+    (name=slow, rule=stdp_hard, potentiation=0.01, potentiation_time=20 ms, depression=0.01, depression_time=20 ms),
+    (name=fast, rule=stdp_hard, potentiation=0.1, potentiation_time=20 ms, depression=0.1, depression_time=20 ms),
+],
+modulators=[(name=freeze, clearance_time=50 ms)],
+neurons=[
+    (name=a, position=[0, 0, 0], receptors=[(modulator=freeze, plasticity_gain=-1, rules=fast)]),
+    (name=b, position=[0, 0, 0], receptors=[(modulator=freeze, plasticity_gain=-1, rules=[fast, slow])]),
+    (name=c, position=[0, 0, 0], receptors=[(modulator=freeze, plasticity_gain=-1)]),
+],
+)",
+    )
+    .unwrap();
+    assert_eq!(d.neuron("a").unwrap().receptors()[0].rules, 0b001);
+    assert_eq!(d.neuron("b").unwrap().receptors()[0].rules, 0b101);
+    assert_eq!(d.neuron("c").unwrap().receptors()[0].rules, 0);
+
+    for (bad, says) in [
+        ("rules=nope", "learning rule 'nope' isn't defined"),
+        ("rules=[]", "'rules' is empty"),
+        ("rules=1", "'rules' takes"),
+    ] {
+        let text = format!(
+            "(modulators=[(name=m, clearance_time=50 ms)], neurons=[(name=x, position=[0,0,0], receptors=[(modulator=m, plasticity_gain=-1, {bad})])])"
+        );
+        let errors = parse(&text).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
+    }
+    let five = (0..5)
+        .map(|_| "(modulator=m, plasticity_gain=-1, rules=flat)")
+        .collect::<Vec<_>>()
+        .join(", ");
+    let errors = parse(&format!(
+        "(modulators=[(name=m, clearance_time=50 ms)], neurons=[(name=x, position=[0,0,0], receptors=[{five}])])"
+    ))
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("at most 4 receptors")),
+        "{errors:?}"
+    );
+}

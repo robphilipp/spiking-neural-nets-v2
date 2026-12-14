@@ -485,7 +485,9 @@ fn normalization_does_nothing_while_the_total_is_at_its_equilibrium() {
         normalize: true,
         ..SynapseParams::fixed()
     }];
-    rig.synapses = (0..3).map(|i| Synapse::new(0.2 * f64::from(i + 1), 0.2 * f64::from(i + 1), Sign::Excitatory, 0)).collect();
+    rig.synapses = (0..3)
+        .map(|i| Synapse::new(0.2 * f64::from(i + 1), 0.2 * f64::from(i + 1), Sign::Excitatory, 0))
+        .collect();
     assert!(rig.input(1.0, Input::External { mv: 50.0 }).spike.is_some());
     assert!(rig.changes.is_empty());
 }

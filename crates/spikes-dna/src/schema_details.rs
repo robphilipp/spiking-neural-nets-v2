@@ -792,7 +792,20 @@ Speeds up or slows down learning on the neuron's incoming synapses while the mod
 
 **Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.
 
+**Applies to:** the rules named in `rules`; without `rules`, every rule but `istdp`.
+
 **Ignored:** with three-factor learning (`eligibility_time`), which has its own rate.",
+    ),
+    (
+        "receptor",
+        "rules",
+        r"**Rule-specific gating:** different receptors on one neuron can gate different kinds of plasticity, as different neuromodulator receptors do in real neurons.
+
+Limits this receptor's `plasticity_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, the gain applies to every rule but `istdp`.
+
+**Example:** a gate that freezes a fast learning layer while leaving the slow one alone: `receptors=[(modulator=freeze, plasticity_gain=-1, rules=stdp_fast)]`.
+
+**Note:** naming `istdp` here makes this receptor scale it, though `istdp` otherwise ignores modulation. At most 4 receptors of a neuron can name rules.",
     ),
     (
         "receptor",

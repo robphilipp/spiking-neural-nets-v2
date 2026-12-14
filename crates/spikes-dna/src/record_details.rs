@@ -241,7 +241,7 @@ $$
 
 - $g_e$, $g_i$: multiply the neuron's excitatory and inhibitory synaptic input; $\alpha_e$, $\alpha_i$: `excitatory_gain`, `inhibitory_gain`
 - $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
-- $g_\eta$: multiplies the STDP changes of its incoming synapses; $\alpha_\eta$: `plasticity_gain`
+- $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all but `istdp`); $\alpha_\eta$: `plasticity_gain`
 - $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
 
 Gains of several receptors multiply; direct potentials add. `plasticity_gain=-1` switches learning off while $c \ge 1$.
@@ -463,6 +463,11 @@ pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
         "receptor",
         "plasticity_gain",
         r"STDP changes $\times\, (1 + \alpha_\eta c)$.",
+    ),
+    (
+        "receptor",
+        "rules",
+        r"The learning rules $g_\eta$ applies to: a name or a list. Without it, every rule but `istdp`.",
     ),
     (
         "receptor",

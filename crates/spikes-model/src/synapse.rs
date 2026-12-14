@@ -154,6 +154,10 @@ pub struct SynapseParams {
     pub release: Option<Release>,
     /// Learning rule.
     pub learning: LearningRule,
+    /// The learning rule's index (its position among the network's rules), for receptors that name the rules they
+    /// modulate.
+    #[serde(default)]
+    pub rule: u16,
     /// Weight noise magnitude `Ω_w` (Wiener process, per √ms; `wnm`).
     pub weight_noise: f64,
     /// Synaptic normalization: at each of the receiver's spikes, its normalized incoming synapses are shifted by
@@ -171,6 +175,7 @@ impl SynapseParams {
             stickiness: Stickiness::None,
             release: None,
             learning: LearningRule::None,
+            rule: 0,
             weight_noise: 0.0,
             normalize: false,
         }
