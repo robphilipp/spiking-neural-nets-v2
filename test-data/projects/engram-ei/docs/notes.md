@@ -831,6 +831,32 @@ handed events to subscribers only at the end of the run, so a run's weight chang
 in memory. Fixed in the runtime: windows are now at most `max_window`, 10 ms, long. A recorded 125 s run of this
 network, with all 264 million weight changes, now peaks at 340 MB, with the same spikes.)
 
+Adding competition. The diagnosis says A and B must compete; with fixed random inhibition they can't. Learned E→I
+alone (`stdp_hard` on `ei`, gated like E→E) keeps A and B apart during encoding (A stays at 8–12 Hz through B's) but
+nothing holds: with `istdp`, inhibition learned from A falls back on A, not on B. So an anti-Hebbian I→E layer
+(`ie_anti`, `variants/step8-compete.boo`): synapses that weaken when the inh and exc cells fire together (`stdp_hard`
+with negative potentiation; the upper limit above the start, since the rule stops at its limit) and recover over
+3 s, so an inh cell driven by A ends up inhibiting B more than A. Same protocol as above, 125 s, seed 1; per trial
+A / B rate (Hz) 0.3–1 s after the cue:
+
+| Anti layer / fast cap (mV) | During B's encoding | Through the trials |
+| --- | --- | --- |
+| 3 / 0.2, 0.3, 0.4 | A pushed to 1–2.5 Hz (below the rest) | **the cued assembly leads, A or B**: cue A 4.2–5 / 2.3–3.1, cue B 3.5–6.9 / 2.4–3.6; gone after 1 s; no holding; rest at 2 Hz |
+| 2.5 / 0.4 | A at 3–16 Hz | the cued one leads (cue B: 9.0 / 6.7, 13.6 / 10.5) but both drift up trial by trial; bound and holding at 45–50 Hz from the 7th trial, rest climbing to 21 Hz |
+| 2 / 0.3 | A at 3–9 Hz | cued leads by 1.5–2 Hz; no holding |
+| 2 / 0.4 | A climbs to 79 Hz with B | everything at 20–45 Hz from the first trial |
+| 1.5 / 0.2, 0.25 | A at 4–11 Hz | cued leads by 1–2.5 Hz; no holding |
+| 1.5 / 0.3 | A climbs to 31 Hz with B | both climb over three trials, then hold at about 50 Hz, rest to 15 Hz |
+| E→I learning only (fast 0.2) | A at 8–12 Hz | A 8–10, B 6–8 whatever the cue; no holding |
+
+For the first time the cued assembly wins whichever it is (before, A always led). But there is a cliff, not a sweet
+spot: enough inhibition to keep A and B apart is enough to stop anything holding, and less lets them bind. The
+2.5 / 0.4 run shows why: the fast layer learns through the trials too, and every time A and B fire together, even at
+5–10 Hz, their fast synapses grow; trial by trial the two drift up together until they latch as one. Next: let the
+fast layer learn only just after a cue, so A↔B links never grow during the delay and the anti layer only has to hold
+the uncued assembly down. That needs the engine to gate one learning rule apart from the others (now only `istdp`
+can ignore the gate).
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
@@ -843,7 +869,7 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
 `NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
-for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` with `WM_LEARN_TRIALS=1`.
+for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`.
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
