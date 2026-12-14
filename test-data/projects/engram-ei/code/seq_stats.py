@@ -83,6 +83,7 @@ def main():
 
     if "pulses" in seq:
         every, width = seq["pulse_every_ms"] / 1000, (seq["pulse_ms"] + 30) / 1000
+        first = seq.get("first_pulse_ms", seq["cue_ms"] + seq["pulse_every_ms"]) / 1000
 
         def count(g, t0, t1):
             i0, i1 = np.searchsorted(st, [t0, t1])
@@ -94,8 +95,8 @@ def main():
                 ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
                 print(f"  {block:>6} cue {cued or '-'}      " + "".join(f"{k:>7}" for k in range(1, seq["pulses"] + 1)))
                 for g in names:
-                    row = [np.mean([count(g, t + cue_s + k * every, t + cue_s + k * every + width) for t in ats])
-                           for k in range(1, seq["pulses"] + 1)]
+                    row = [np.mean([count(g, t + first + k * every, t + first + k * every + width) for t in ats])
+                           for k in range(seq["pulses"])]
                     print(f"  {'':>6} {g:>10}  " + "".join(f"{x:>7.2f}" for x in row))
 
 

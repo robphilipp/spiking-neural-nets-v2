@@ -507,6 +507,7 @@ SEQ_DRIVE = {"max_hz": 400, "mv": 2.5}
 # ignites whichever assembly is most primed: in order, B after a cue to A, then C.
 SEQ_PULSES = int(os.environ.get("SEQ_PULSES", 6))
 SEQ_PULSE_EVERY_MS = int(os.environ.get("SEQ_PULSE_EVERY_MS", 100))
+SEQ_PULSE_OFFSET_MS = int(os.environ.get("SEQ_PULSE_OFFSET_MS", 0))   # the first pulse from the cue's start (0: one period after its end)
 SEQ_PULSE = {"ms": int(os.environ.get("SEQ_PULSE_MS", 20)), "max_hz": int(os.environ.get("SEQ_PULSE_HZ", 200)),
              "mv": float(os.environ.get("SEQ_PULSE_MV", 2.5))}
 
@@ -557,12 +558,13 @@ formula = "{" + ".join([window(t, t + SEQ_CUE_MS) for t in cue_at] + [window(t, 
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv"]} }}
 ''')
-    pulses = [t + SEQ_CUE_MS + k * SEQ_PULSE_EVERY_MS for _, _, t in tests for k in range(1, SEQ_PULSES + 1)] if replay else []
+    first = SEQ_PULSE_OFFSET_MS or SEQ_CUE_MS + SEQ_PULSE_EVERY_MS
+    pulses = [t + first + k * SEQ_PULSE_EVERY_MS for _, _, t in tests for k in range(SEQ_PULSES)] if replay else []
     if replay:
         p = SEQ_PULSE
         out.append(f'''
-# Pulses: every exc cell gets {p["max_hz"]} Hz x {p["mv"]} mV for {p["ms"]} ms, {SEQ_PULSES} times, every {SEQ_PULSE_EVERY_MS} ms from {SEQ_PULSE_EVERY_MS} ms after each
-# test cue ends (and at the same times in the no-cue tests).
+# Pulses: every exc cell gets {p["max_hz"]} Hz x {p["mv"]} mV for {p["ms"]} ms, {SEQ_PULSES} times, every {SEQ_PULSE_EVERY_MS} ms from {first} ms after each
+# test cue starts (and at the same times in the no-cue tests).
 [[source]]
 name = "pulses"
 kind = "signal"
@@ -594,7 +596,8 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
                         "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
     with open(os.path.join(HERE, "seq-replay.json" if replay else "seq.json"), "w") as f:
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
-                   **({"pulses": SEQ_PULSES, "pulse_every_ms": SEQ_PULSE_EVERY_MS, "pulse_ms": SEQ_PULSE["ms"]} if replay else {}),
+                   **({"pulses": SEQ_PULSES, "pulse_every_ms": SEQ_PULSE_EVERY_MS, "pulse_ms": SEQ_PULSE["ms"],
+                       "first_pulse_ms": first} if replay else {}),
                    "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
                    "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
     return "".join(out), end_ms

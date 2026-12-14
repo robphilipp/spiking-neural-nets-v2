@@ -95,8 +95,8 @@ formula = "(t >= 71000 ? 1 : 0) * (t < 71100 ? 1 : 0) + (t >= 83000 ? 1 : 0) * (
 sample = "1 ms"
 encoding = { kind = "rate", max_hz = 400, mv = 2.5 }
 
-# Pulses: every exc cell gets 200 Hz x 2.5 mV for 20 ms, 6 times, every 100 ms from 100 ms after each
-# test cue ends (and at the same times in the no-cue tests).
+# Pulses: every exc cell gets 200 Hz x 2.5 mV for 20 ms, 6 times, every 100 ms from 200 ms after each
+# test cue starts (and at the same times in the no-cue tests).
 [[source]]
 name = "pulses"
 kind = "signal"

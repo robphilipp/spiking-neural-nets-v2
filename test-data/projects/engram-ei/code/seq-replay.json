@@ -17,6 +17,7 @@
  "pulses": 6,
  "pulse_every_ms": 100,
  "pulse_ms": 20,
+ "first_pulse_ms": 200,
  "step_ms": 30,
  "order": [
   "A",
