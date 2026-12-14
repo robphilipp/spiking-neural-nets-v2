@@ -917,19 +917,62 @@ only in the last no-cue trials as the traces fade. Holding by firing needs a tra
 erased with it: the fast layer learning while its assembly fires (not only at the cue) with a short decay, so that
 the clear pulse ends both. That reopens binding during the delay, which the anti layer would have to prevent.
 
-**Input files.** `wm-hold` and `wm-distractor` exist; `wm-capacity` is planned. Each encodes disjoint assemblies (A is
+**A trace kept up by firing: no.** `wm-hold` regenerated with `WM_FREEZE_ENCODING=1` (the freezer fires only until
+the trials, so the fast layer learns all through them) and `WM_CLEAR_MS=200`, on `step8-gated.boo` with the fast
+layer's cap and decay changed; seed 1. Readout A / B after cue A and cue B (0.5 s delay), and the no-cue trials:
+
+| Fast cap, decay | Cue A, 0.5 s | Cue B, 0.5 s | No cue | Cued assembly through the delay |
+| --- | --- | --- | --- | --- |
+| 1.0 mV, 0.5 s | 1.07/1.05 | 1.23/1.51 | 0.93/1.07, 1.00/1.09 | 4–6 Hz |
+| 1.0 mV, 1 s | 1.65/0.95 | 1.44/1.73 | 1.14/1.05, 1.07/1.24 | 4–6 Hz |
+| 1.5 mV, 0.5 s | 1.34/1.01 | 1.05/1.48 | 0.96/1.07, 0.93/0.95 | 4–6 Hz |
+| 1.5 mV, 1 s | 1.74/1.05 | 0.90/1.68 | 1.48/1.45, 1.02/1.23 | 4–7 Hz |
+
+(Background is about 3 Hz.) Nothing holds by firing, and nothing runs away either: after the cue the assembly falls
+to a few Hz, too slow for `stdp_fast` to keep its synapses up (they grow only when pre and post fire within 20 ms
+of each other, often), so the trace decays as before and only faster. Learning all the time also learns from
+every readout pulse, which drives every exc cell, so the no-cue readouts rise to about 1.0–1.5 spikes per cell
+(less with the 1 s window) and the readout is less selective at every delay. The 1 s window from the cue is
+better on both counts. A trace kept up by firing would need firing that is fast and selective by itself, which is
+the problem the trace was meant to solve; the network holds items silently, in synapses, and that's where step 8
+stops.
+
+**Capacity** (`wm-capacity`, `step8-gated.boo`): three assemblies, cues 1 s apart, the readout 1 s after the last
+cue ends. Readout A / B / C (spikes per cell; no cue is about 0.5–1.0):
+
+| Window, seed | A B C | C B A | B C A | A alone | B alone | C alone |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 s, 1 | 2.48/1.96/2.08 | **5.62/5.58/5.54** | **5.47/5.50/5.56** | 2.31/2.15/2.30 | 0.84/0.95/0.89 | 0.66/0.82/1.04 |
+| 1 s, 2 | 1.96/2.38/2.66 | **6.35/6.44/6.25** | **5.46/5.62/5.69** | 1.71/1.61/1.70 | 0.59/1.21/1.04 | 0.54/0.69/1.00 |
+| 1 s, 3 | **4.71/4.91/4.62** | **5.55/5.45/5.56** | **6.60/6.54/6.59** | 2.35/1.89/2.06 | 0.61/0.91/0.71 | 0.79/0.61/0.76 |
+| 500 ms, 1 | 1.82/1.54/1.23 | 2.27/2.27/2.05 | 2.67/2.29/2.01 | 2.17/1.55/1.70 | 1.35/1.43/1.25 | 1.00/1.12/1.35 |
+| 500 ms, 2 | 1.59/1.96/2.14 | 1.74/2.19/1.98 | 1.61/1.70/1.86 | 1.30/0.91/0.91 | 0.71/1.35/1.25 | 0.89/1.41/1.82 |
+| 500 ms, 3 | 2.09/2.06/2.50 | 2.64/2.69/2.92 | **4.03/3.98/3.69** | 2.19/1.66/1.43 | 0.82/1.27/1.09 | 1.40/1.31/1.76 |
+
+(Bold: the assemblies ignite together and fire through the delay, at 36–60 Hz.) With the 1 s window, three cues
+1 s apart make 3 s of learning without a break: what A is still doing when B is cued binds A to B, and so on. The
+cross-links add up from trial to trial and by the second three-cue trial (the first in seed 3) all three ignite
+together and the whole network climbs to 50–60 Hz. With a 500 ms window (`WM_FREEZE_OPEN_MS=500`) the windows don't
+touch: **three items are held** in 8 of 9 three-cue trials, each at about 2–3× the no-cue level, with no clear
+order effect (no primacy, no recency). Seed 3's last one ignites A, B and C together at about 36 Hz, though the rest
+of the network stays at background. Alone, the cued assembly answers most in 9 of 9 trials, but by little: the
+others carry the earlier trials' cross-links (4 s decay, 8 s slots). So the limit here isn't how many traces fit
+(they add) but how cleanly they stay apart: overlapping learning windows bind items, and binding is what fails.
+
+**Input files.** `wm-hold`, `wm-distractor` and `wm-capacity` exist. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
 | Input file | After encoding | Status |
 | --- | --- | --- |
 | `wm-hold` | trials of 8 s: a 300 ms drive to all of A or B (the cue), then a readout pulse to every exc cell 0.5, 1, 2 or 4 s later. The last two trials have no cue: what a pulse ignites on its own | **exists** |
 | `wm-distractor` | trials of 8 s: a cue (300 ms), the other assembly as a distractor 1 s later, the readout at 2.3 s (1 s after the distractor); A then B, B then A, A alone, B alone, twice each, then two with no cue. Replaced, or both held? Trials in `code/wm-distractor.json` (`WM_JSON=code/wm-distractor.json` for `wm_stats.py`) | **exists** |
-| `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? (Two are held: see the distractor results.) | planned |
+| `wm-capacity` | trials of 8 s: three cues (300 ms) 1 s apart, the readout at 3.3 s (1 s after the last cue ends); A B C, C B A, B C A, then A, B and C alone, then two with no cue. Which come back, and in what order? Trials in `code/wm-capacity.json` | **exists** |
 
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
 `NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
-for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`, `NET=variants/step8-gated.boo` with `WM_FREEZE_OPEN_MS=1000`.
+for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`, `NET=variants/step8-gated.boo` with `WM_FREEZE_OPEN_MS=1000` (`WM_FREEZE_OPEN_MS=500` for `wm-capacity`;
+`WM_FREEZE_ENCODING=1` instead freezes the fast layer only during encoding).
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
