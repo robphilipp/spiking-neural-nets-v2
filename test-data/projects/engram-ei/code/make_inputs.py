@@ -276,6 +276,7 @@ WM_DELAYS_MS = [500, 1000, 2000, 4000]
 WM_REFRESH_MS = int(os.environ.get("WM_REFRESH_MS", 0))   # refresh pulses through the delay, every this many ms (0: none)
 WM_CLEAR_MS = int(os.environ.get("WM_CLEAR_MS", 0))   # an inhibitory pulse this long, 1 s before each slot ends (0: none)
 WM_CLEAR = {"max_hz": int(os.environ.get("WM_CLEAR_HZ", 400)), "mv": float(os.environ.get("WM_CLEAR_MV", 2.5))}
+WM_LEARN_TRIALS = os.environ.get("WM_LEARN_TRIALS", "") == "1"   # learning on through the trials (gate quiet)
 WM_HOLD = os.environ.get("WM_HOLD", "") == "1"   # drive the "holder" neuron (step 8a's network) through the trials
 WM_READOUT = {"ms": int(os.environ.get("WM_READOUT_MS", 30)), "max_hz": int(os.environ.get("WM_READOUT_HZ", 300)),
               "mv": float(os.environ.get("WM_READOUT_MV", 2.5))}
@@ -380,7 +381,8 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {WM_CLEAR["max_hz"]}, mv = {WM_CLEAR["mv"]} }}
 ''')
     encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in WM_ENCODE_STARTS)
-    out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000)", end_ms // 1000,
+    learn_trials = f" * (t < {WM_TRIALS_FROM_MS} ? 1 : 0)" if WM_LEARN_TRIALS else ""
+    out.append(gate(f"(1 - ({encoding}) * pulse(t, 2000, 1000)){learn_trials}", end_ms // 1000,
                     "Learning gate: the gate fires whenever no assembly is being encoded, so cues and readouts don't learn."))
     return "".join(out), trials, end_ms
 

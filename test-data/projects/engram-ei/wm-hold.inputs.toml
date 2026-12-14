@@ -84,6 +84,6 @@ name = "gate"
 kind = "signal"
 neurons = { prefix = "gate" }
 duration = "125 s"
-formula = "1 - ((t >= 0 ? 1 : 0) * (t < 20000 ? 1 : 0) + (t >= 20000 ? 1 : 0) * (t < 40000 ? 1 : 0)) * pulse(t, 2000, 1000)"
+formula = "(1 - ((t >= 0 ? 1 : 0) * (t < 20000 ? 1 : 0) + (t >= 20000 ? 1 : 0) * (t < 40000 ? 1 : 0)) * pulse(t, 2000, 1000))"
 sample = "1 ms"
 encoding = { kind = "rate", max_hz = 100, mv = 10 }

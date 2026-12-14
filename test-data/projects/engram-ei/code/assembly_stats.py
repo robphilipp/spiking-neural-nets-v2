@@ -9,6 +9,9 @@ window it prints the firing rate of each assembly and of the other exc cells, an
 
 --decay-s TAU: the E->E synapses decay toward their starting weight with time constant TAU seconds (`decay=(time=…)`).
 The recording holds only learning changes, so each weight is decayed from its last change to the snapshot time.
+
+--initial-weight LO-HI: only the E->E synapses whose starting weight is in this range, to tell apart two E->E layers
+(e.g. variants/step8-fast.boo's slow layer, which starts at 0.2 mV, from its fast one, which starts at 0).
 """
 import sys
 import numpy as np
@@ -66,6 +69,11 @@ def main():
     post0 = np.array(syn["post"], dtype=np.uint64); idx0 = np.array(syn["synapse"], dtype=np.uint64)
     pre0 = np.array(syn["pre"], dtype=np.uint64); w0 = np.array(syn["weight"], dtype=np.float64)
     is_exc = np.isin(pre0, exc_ids) & np.isin(post0, exc_ids)
+    # --initial-weight LO-HI: only the E->E synapses that start in this range (to tell apart two E->E layers).
+    lo_hi = arg_list("--initial-weight", [])
+    if lo_hi:
+        lo, hi = (float(x) for x in lo_hi[0].split("-"))
+        is_exc &= (w0 >= lo) & (w0 <= hi)
     post0, idx0, pre0, w0 = post0[is_exc], idx0[is_exc], pre0[is_exc], w0[is_exc]
     key0 = post0 * np.uint64(1 << 20) + idx0
     order0 = np.argsort(key0); key0, pre0, post0, w0 = key0[order0], pre0[order0], post0[order0], w0[order0]
