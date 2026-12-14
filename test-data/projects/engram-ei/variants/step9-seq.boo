@@ -1,8 +1,9 @@
 // Engram in a recurrent E-I network, step 9 variant (sequences): network.boo plus a sequence layer (ee_seq: E->E,
 // starts at 0, cap 0.3 mV) that learns with stdp_seq, an STDP rule whose depression outweighs its potentiation, so
 // that only ordered firing (one assembly just before the next) strengthens it. It learns while the gate is quiet, as
-// the slow layer does. Run it with seq-learn: after training A, B, C, a cue to A drives B and C and a cue to B drives
-// C, but not the other way round. See docs/notes.md, step 9.
+// the slow layer does (so the slow layer learns the sequence too, and does most of it). Run it with seq-learn: after
+// training A, B, C (compressed, 30 ms each), a cue to A drives B and C and a cue to B drives C, while the earlier
+// assemblies are held below their usual rate. See docs/notes.md, step 9.
 //
 // The rest is network.boo:
 // Engram in a recurrent E-I network (steps 2-5: learning assemblies and recalling them from partial cues).

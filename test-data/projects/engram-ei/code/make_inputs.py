@@ -486,14 +486,16 @@ def write_wm_json(name, trials, end_ms, assemblies=WM):
 
 
 # Step 9: sequences. A, B and C are encoded as in wm-capacity; each is cued on its own (the test before training);
-# then the sequence A, B, C is shown again and again, each for SEQ_STEP_MS and back to back, with learning on; then
-# the same test again. Does a cue to A now set B and then C going, in order?
+# then the sequence A, B, C is shown again and again, compressed (30 ms each, back to back, like a theta sequence or
+# a replay), with learning on; then the same test again. Does a cue to A now drive B and C, and not the other way?
+# Compressed, most spike pairs in training cross from one element to the next in order; with 200 ms elements
+# (SEQ_STEP_MS=200 SEQ_REPS=20 SEQ_EVERY_MS=1500) they are mostly within an element and the order is hard to learn.
 SEQ = WM3
-SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 200))     # each element of a training presentation
-SEQ_REPS = int(os.environ.get("SEQ_REPS", 20))            # training presentations
+SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 30))      # each element of a training presentation
+SEQ_REPS = int(os.environ.get("SEQ_REPS", 100))           # training presentations
 SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
 SEQ_SPLIT = os.environ.get("SEQ_SPLIT", "") == "1"        # in training, only the sequence layer learns (step9-split.boo)
-SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 1500))  # from one presentation's start to the next
+SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 500))   # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
 SEQ_TEST_EVERY_MS = 3000
 SEQ_TESTS = 5                                             # each assembly is cued this many times per test block

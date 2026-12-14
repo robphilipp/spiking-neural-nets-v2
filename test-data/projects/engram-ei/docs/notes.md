@@ -192,7 +192,7 @@ kick alone is *which* cells fire, and the raster's rows show that, while the 3D 
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
 | 7 | Continual learning (no gate). If assemblies merge or drift, add a [Vogels-style inhibitory STDP rule](istdp.md) to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
 | 8 | [Working memory](#step-8-working-memory): hold a cued assembly through a delay without new learning. Persistent (an attractor that keeps firing) against activity-silent (short-term facilitation on E→E, read out by a weak pulse). Cue, delay, distractor, readout; measure how long it holds, how many items, and whether a silent trace can be read out | **done**: activity-silent, in a fast E→E layer that learns only after a cue (receptor `rules`) and is wiped between trials (receptor `decay_gain`, added to the engine); holds 2–3 items for 4 s. Holding by firing: no |
-| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: the order is learned (a cue drives the next assemblies, not the previous), but nothing replays after the cue |
+| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: learned from compressed sequences (30 ms elements), a cue drives the later assemblies and holds the earlier ones down, over seeds 1–3; but nothing replays in time |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -1028,41 +1028,72 @@ facilitation of an assembly's E→E synapses, to see the silent trace directly; 
 ## Step 9: sequences
 
 *Started.* A chain of assemblies that recalls in order: a cue to A sets B going, then C. Learned the simplest way:
-A, B and C (as in `wm-capacity`) are shown back to back, 200 ms each, so A's last spikes come just before B's first,
-and STDP strengthens A→B and weakens B→A.
+A, B and C (as in `wm-capacity`) are shown one after another, again and again, with learning on, so that A's spikes
+come just before B's and STDP strengthens A→B and weakens B→A.
 
 **The protocol** (`seq-learn`): encode A, B and C (60 s); test: a 100 ms cue to all of A, B or C in turn, every
-3 s, 5 each (45 s); train: A, B, C back to back, 20 times, every 1.5 s, learning on only then (30 s); test again.
-`code/seq_stats.py` gives each assembly's rate during the cue and in bins after it, per test block and cue
-(`SEQ_REPS` sets the number of presentations). Seed 1.
+3 s, 5 each (45 s); train: the sequence shown 100 times, every 500 ms, each element 30 ms, back to back (50 s); test
+again. `code/seq_stats.py` gives each assembly's rate during the cue and in bins after it, per block and cue, and
+its timing within the cue (10 ms bins and the centre of its rise). `SEQ_STEP_MS`, `SEQ_REPS`, `SEQ_EVERY_MS`,
+`SEQ_GAP_MS` (a gap between elements) and `SEQ_SPLIT=1` (for `step9-split.boo`) give the variants.
 
-**Results.** Rates (Hz) during a cue to A, B or C, after training (before training in brackets):
+**First try: 200 ms elements** (`SEQ_STEP_MS=200 SEQ_REPS=20 SEQ_EVERY_MS=1500`; seed 1 unless noted). Rates
+(Hz) during a cue, after training (before in brackets):
 
 | Network | Cue A: B, C | Cue B: A, C | Cue C: A, B |
 | --- | --- | --- | --- |
-| `network.boo`, 20 presentations | 10.0 (4.9), 7.1 (4.7) | 3.1 (5.6), 11.7 (5.7) | 4.3 (5.4), 3.4 (4.1) |
-| `network.boo`, 60 presentations | 35.4 (4.9), 40.6 (4.7) | 4.4 (5.6), 37.3 (5.7) | 6.8 (5.4), 7.5 (4.1) |
-| sequence layer, balanced STDP, cap 0.5 | the whole network at 25–45 Hz from the start of training | | |
-| `variants/step9-seq.boo` (sequence layer, cap 0.3) | 18.0 (8.2), 13.1 (5.8) | 7.8 (7.9), 18.1 (6.1) | 7.4 (8.2), 6.6 (6.9) |
-| the same, cap 0.6 | 18.1, 13.2 | 8.5, 17.5 | 8.5, 7.4 |
+| `network.boo` (the slow layer learns in training) | 10.0 (4.9), 7.1 (4.7) | 3.1 (5.6), 11.7 (5.7) | 4.3 (5.4), 3.4 (4.1) |
+| the same, 60 presentations | 35.4 (4.9), 40.6 (4.7) | 4.4 (5.6), 37.3 (5.7) | 6.8 (5.4), 7.5 (4.1) |
+| the same, 60 presentations, seed 2 | 58.8 (6.0), 65.6 (5.4) | **35.1** (8.7), 59.5 (6.5) | **35.6** (11.8), **41.7** (5.4) |
+| plus a sequence layer, balanced STDP, cap 0.5 | the whole network at 25–45 Hz from the start of training | | |
+| `step9-seq.boo` (sequence layer, depression 1.5× potentiation) | 18.0 (8.2), 13.1 (5.8) | 7.8 (7.9), 18.1 (6.1) | 7.4 (8.2), 6.6 (6.9) |
+| the same, seeds 2 and 3 | 11.7 (7.0), 9.9 (5.4); 25.4 (8.7), 21.7 (8.4) | 3.5 (5.3), 20.5 (5.6); 8.6 (9.2), 25.8 (8.8) | 4.8 (5.8), 5.7 (7.0); 10.4 (8.4), **15.5** (9.6) |
+| `step9-split.boo` (only the sequence layer learns in training), 60 presentations, seeds 1–3 | 6.4, 4.5; 5.7, 4.8; 7.3, 5.9 | about as before | about as before |
+| the same with balanced STDP | 8.5 (6.8), 8.0 (6.5) | 6.0 (7.2), 7.8 (5.6) | 8.1 (7.6), 6.8 (6.1) |
+| the same with potentiation 2× depression | 14.9 (7.7), 11.9 (6.9) | **16.3** (9.8), 14.5 (7.3) | **16.8** (8.7), **15.6** (7.2) |
 
-- **The order is learned.** After training, a cue drives the assemblies that came after it and not the ones
-  before: B and C during a cue to A, C during a cue to B, nothing during a cue to C. Backward links even weaken
-  (with `network.boo`, A during a cue to B falls from 5.6 to 3.1 Hz).
-- **With the slow layer** (`stdp_ee`, as `network.boo` has it), 20 presentations give a small effect and 60 a large
-  one, but C ends up idling at 11–13 Hz (it gets input from both A and B).
-- **A separate sequence layer** (`ee_seq`, starting at 0) with balanced STDP ran away as soon as training started:
-  at the drive's rates, correlated firing strengthens synapses everywhere. With depression 1.5 times potentiation
-  (`stdp_seq` in `variants/step9-seq.boo`) only ordered firing builds it up. It's stable, the idle rates don't
-  change, and the cap barely matters (0.3 or 0.6 mV).
-- **Nothing replays.** In every network the next assemblies fire *during* the cue and fall back to background
-  within 50 ms of its end: B and C come on with A rather than after it, and none of them goes on by itself. A
-  forward link 0.3 mV strong (or the slow layer's) adds input but can't ignite the next assembly on its own: the
-  "recall is weak" issue again.
+(Bold: backward.) The order is learned, a little: B and C during a cue to A, C during a cue to B, and the backward
+ones even weaken. But it's fragile. More training merges the assemblies (once A drives B, the two fire together in
+training and the slow layer binds them both ways; seed 2 binds every pair). A separate layer learns nothing, or
+nothing in particular, or binds both ways, depending only on the balance of its STDP rule; with the slow layer
+frozen in training (split gating, through receptor `rules`) the depression-heavy rule learns nothing at all, so the
+order in `step9-seq` came mostly from the slow layer. A sequence layer with a 50 ms synaptic delay, trained with a
+50 ms gap between elements (so that A's last spikes arrive at B as B starts), learns no more.
 
-**Next.** Replay needs each element to fire on its own for a while, and then hand over to the next: for example,
-each assembly held briefly by step 8's fast layer, with the sequence layer as the handover, or a cue to part of A
-followed by a readout pulse, as in step 8, to see which assembly comes back. Seeds 2–3 for the sequence layer.
+The reason: each 200 ms element gives only about 20 ms of ordered spike pairs at its boundary (A's last spikes, B's
+first), and 600 ms of unordered pairs within and between the driven assemblies, about 30 times as many. The rule
+would have to cancel those almost exactly, and in a recurrent network with correlated firing it can't.
+
+**Compressed sequences** (the protocol as it is now: 30 ms elements, 100 presentations every 500 ms). Most pairs now
+cross from one element to the next in order, as in theta sequences and replay:
+
+| Network, seed | Cue A: B, C | Cue B: A, C | Cue C: A, B | Rest, idle |
+| --- | --- | --- | --- | --- |
+| `network.boo`, 1 | 7.2 (4.9), 10.2 (4.7) | 1.6 (5.6), 19.9 (5.7) | 2.5 (5.4), 2.6 (4.1) | 4.9 (4.5) |
+| `network.boo`, 2 | 7.4 (6.0), 14.9 (5.4) | 6.1 (8.7), 24.8 (6.5) | 6.8 (11.8), 2.7 (5.4) | 5.2 (4.6) |
+| `network.boo`, 3 | 10.2 (5.9), 14.9 (7.4) | 2.2 (5.4), 25.7 (6.0) | 3.0 (7.7), 2.5 (6.3) | 5.1 (4.5) |
+| `step9-seq.boo`, 1 | 12.1 (8.2), 18.4 (5.8) | 5.5 (7.9), 28.3 (6.1) | 4.4 (8.2), 2.8 (6.9) | 5.3 (4.9) |
+| `step9-seq.boo`, 2 | 10.9 (7.0), 16.5 (5.4) | 2.1 (5.3), 29.2 (5.6) | 2.6 (5.8), 3.3 (7.0) | 5.1 (4.8) |
+| `step9-seq.boo`, 3 | 13.8 (8.7), 21.9 (8.4) | 4.4 (9.2), 31.2 (8.8) | 4.2 (8.4), 5.5 (9.6) | 5.1 (4.7) |
+| `step9-split.boo`, 1 | 9.3 (6.1), 8.4 (5.6) | 5.8 (7.4), 9.1 (5.7) | 5.7 (6.9), 5.3 (6.2) | |
+| `step9-split.boo`, balanced STDP, 1 | 8.8 (6.8), 10.9 (6.5) | 5.8 (7.2), 10.2 (5.6) | 6.5 (7.6), 5.4 (6.1) | 5.6 (4.7) |
+
+- **The order is learned, every time.** In 6 of 6 runs a cue drives the assemblies after it and not the ones
+  before; the ones before are pushed *below* their old rate (to 2–6 Hz), so the chain is one-way. The idle rates
+  barely change (the rest of the network 4.9–5.3 Hz, from 4.5–4.9) and nothing merges, even with 100
+  presentations. Even the separate layers, which learned nothing in order with 200 ms elements, now do.
+- **`step9-seq.boo` is a little stronger than `network.boo`**: C at 28–31 Hz during a cue to B, against 20–26.
+- **A drives C more than B**, in every run. Not followed up: C may get input from both A and B, or B, which has
+  C after it, may be held down by `istdp` after training.
+- **Nothing replays in order.** Within the cue, B and C rise in the first 10 ms and stay up with A (the centres of
+  their rises are within 5–10 ms of A's), and all three fall back to background within 50 ms of the cue's end.
+  The chain is an association, A → {B, C}, not a sequence in time: a forward link adds input to the next assembly
+  but can't ignite it on its own, so nothing goes on after the drive (the "recall is weak" issue).
+
+**Next.** Timed replay needs each element to keep going briefly by itself and then hand over: for example step 8's
+fast layer holding the cued assembly for a few hundred ms, with the sequence links as the handover and the anti
+layer ending each element as the next one starts. A partial cue (half of A), to see whether the chain completes
+from less than a whole element, is a smaller step.
 
 ## Open issues
 
@@ -1106,7 +1137,7 @@ followed by a readout pulse, as in step 8, to see which assembly comes back. See
 | `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
-| `variants/step9-seq.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9 |
+| `variants/step9-seq.boo`, `variants/step9-split.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -1114,7 +1145,7 @@ followed by a readout pulse, as in step 8, to see which assembly comes back. See
 | `link-short.inputs.toml`, `link-long.inputs.toml` | Encode A and B (random pools of 200) 2 s or 60 s apart, then cue each (step 6) |
 | `continual-310.inputs.toml`, `continual-610.inputs.toml`, `continual-rehearse.inputs.toml` | The three assemblies with learning always on, 310 s or 610 s, the last with rehearsal (step 7) |
 | `wm-hold.inputs.toml`, `wm-distractor.inputs.toml`, `wm-capacity.inputs.toml` | Working memory: cue, delay and readout; with a distractor; three items (step 8). Trials in `code/wm*.json` |
-| `seq-learn.inputs.toml` | Encode A, B and C, train the order A, B, C, and cue each before and after (step 9). Tests in `code/seq.json` |
+| `seq-learn.inputs.toml` | Encode A, B and C, train the order A, B, C (compressed: 30 ms each), and cue each before and after (step 9). Tests in `code/seq.json` |
 | `code/pools.json` | The step 6 pools, cues and timing (written by `make_inputs.py`) |
 | `code/make_inputs.py` | Writes the input files; edit it rather than the files (`WM_*` and `SEQ_*` environment variables give the variants) |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
