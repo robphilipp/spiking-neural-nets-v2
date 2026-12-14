@@ -772,6 +772,42 @@ encode with network.boo's learning and raise the E→E gain only for the trials 
 scales E→E transmission, without learning); encode A and B far apart, with a clear pulse after each encoding; or
 `istdp` faster, to hold A down while B is encoded.
 
+Further attempts at 8a (seed 1; the `make_inputs.py` settings `WM_GAP_MS`, `WM_HOLD` are new). A correction to the
+table above: the 2.3–2.7 mV rows count rates during the encoding pulses; between pulses A idles at 11–14 Hz, near
+`stdp_hard`'s 12 Hz threshold, and that is what binds it to B while B is encoded.
+
+| Change (cap 2.5 mV, 0.03 / 0.018 unless given) | A→A, A↔B (mV) | Result |
+| --- | --- | --- |
+| 20 s of background between encoding A and B | — | A still idles at 10–14 Hz through the gap; A and B bind from about 55 s |
+| `istdp` rate 0.06 (with or without the gap) | — | A idles at 7–8 Hz; A and B stay separate; a cue gives a burst, nothing latches |
+| `istdp` 0.06, cap 3 mV | 2.82, 0.84 | partly bound; no latch |
+| `istdp` 0.06, cap 3.5 mV | 3.2–3.4, 3.0 | bound; both at about 250 Hz throughout |
+| `istdp` 0.12, cap 3.5 mV | 2.78, 0.49 | separate; no latch |
+
+Latching sets in at about 3 mV, and so does binding: an assembly that holds on its own is also active enough to bind
+with the next one encoded.
+
+So, learning and holding apart (`variants/step8-hold.boo`): `network.boo` learns as usual (A→A 1.64, B→B 1.58, A↔B
+0.28 mV: separate), and a `hold` modulator, released by a holder neuron only through the trials, turns up excitatory
+input from other neurons with a receptor `excitatory_gain` (background input isn't affected). Per trial, A / B rate
+(Hz) from 1 s to 6.9 s after the cue, with no readout (`WM_READOUT_HZ=1`) and the clear pulse at 5 mV:
+
+| Gain on exc / on inh cells | After cue A | After cue B | Rest of exc | Clear pulse |
+| --- | --- | --- | --- | --- |
+| ×1.9 / none | 20–37 / 16–28 | 19–32 / 15–25 | 4.6–5 | no effect |
+| ×2.2 / none | 34–62 / 27–49 | 36–54 / 28–43 | — | no effect |
+| ×2.2 / ×3, ×2.2 / ×5, ×2.5 / ×5 | 2–9 / 2–7 | the same | 1.6–3.4 | — |
+| ×1.9 / ×1.5 | 11–18 / 9–14 | 11–18 / 9–13 | 3.6–4.6 | no effect |
+| ×2.5 / ×2 | 16–40 / 11–24 | 15–33 / 10–18 | 2.4–4.4 | no effect |
+
+With the gain the assemblies sit near ignition, and a cue to either lifts both, A always ahead (it is slightly
+stronger), carried over from trial to trial: a shared raised state, not a memory of the cue. More inhibition lowers
+both together rather than making them compete. The readout pulse made it worse (it ignites both); persistent holding
+doesn't need it. What's missing is competition between assemblies: inhibition here is unspecific (E→I fixed, random).
+Ways on: learned E→I, so that each assembly recruits inhibition that falls on the other (or a pool of inh cells per
+assembly); larger or denser assemblies (80 cells with p = 0.1 gives each cell about 8 partners in its assembly), so
+an assembly can hold at a gain that doesn't tip the other; or 8b with an engine facilitation model.
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
@@ -783,8 +819,8 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
-`NET=variants/step8-persistent.boo` for 8a (with `WM_CLEAR_MS=200 python3 code/make_inputs.py` first for the clear
-pulse).
+`NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
+for the clear pulse, and `WM_HOLD=1` for step8-hold).
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
