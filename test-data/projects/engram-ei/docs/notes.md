@@ -192,7 +192,7 @@ kick alone is *which* cells fire, and the raster's rows show that, while the 3D 
 | 6 | Allocation and linking: LTP-IE (`intrinsic_plasticity`) with a short decay; encode B soon after A, or long after | **done**: a timing effect, but it merges sequences |
 | 7 | Continual learning (no gate). If assemblies merge or drift, add a [Vogels-style inhibitory STDP rule](istdp.md) to the engine | **done**: they merge slowly even with `istdp`; synaptic normalization (added to the engine) fixes it |
 | 8 | [Working memory](#step-8-working-memory): hold a cued assembly through a delay without new learning. Persistent (an attractor that keeps firing) against activity-silent (short-term facilitation on E→E, read out by a weak pulse). Cue, delay, distractor, readout; measure how long it holds, how many items, and whether a silent trace can be read out | **done**: activity-silent, in a fast E→E layer that learns only after a cue (receptor `rules`) and is wiped between trials (receptor `decay_gain`, added to the engine); holds 2–3 items for 4 s. Holding by firing: no |
-| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: learned from compressed sequences (30 ms elements), a cue drives the later assemblies and holds the earlier ones down, over seeds 1–3; but nothing replays in time (pulses with adaptation read out the chain's end, whatever the cue) |
+| 9 | [Sequence memories](#step-9-sequences): chains of assemblies that recall in order (A → B → C), learned with asymmetric STDP across a short gap, or chained by facilitation; then replay, forward and from a middle element | **started**: learned from compressed sequences (30 ms elements), a cue drives the later assemblies and holds the earlier ones down, over seeds 1–3. Replay one step at a time: a 100 ms delay line, clocked by weak pulses, hands over to the next element on the next pulse, but the step after that is faint |
 
 What the engine has and lacks for this (from the v2 source, `notes/engrams/notes.md` and the `spikes-app` session):
 pair-based STDP only (`stdp_hard`, `stdp_soft`, `stdp_alpha`), settable per connection; no inhibitory STDP (added in
@@ -1120,11 +1120,47 @@ just as much with no cue; A and B fall to about the background. Two things are m
   the learned links, so C wins every pulse: the chain's end is a sink. Adaptation only lowers everything; it
   can't tell the elements apart without a trace of which one came last.
 
-**Next.** Replay needs a trace of where the chain is, and a readout that moves one step at a time. A candidate:
-step 8's fast layer (gated to the cue, with `forget` between trials) to mark the cued element, so that the pulses
-reignite it; adaptation to hold it back on the next pulse; and the sequence links to move to the next element, with
-pulses weak enough that one element's firing can't run on through the rest. A smaller step: a partial cue (half
-of A), to see whether the chain completes from less than a whole element.
+**Replay, second try: a clocked chain** (`variants/step9-clock.boo`). Marking the cued element with step 8's fast
+layer would make the pulses reignite it, which isn't what's wanted, and wouldn't stop the chain running to its end
+within one pulse. Instead the handover is timed by a delay: the sequence layer gets a 100 ms synaptic delay, the
+same as the pulse period, so A's spikes on the cue reach B at pulse 1, B's spikes on pulse 1 reach C at pulse 2, and
+nothing can run ahead within a pulse. The training matches it: 30 ms elements 130 ms apart (`SEQ_GAP_MS=100`), so
+A's delayed spikes arrive at B just before B fires, every pairing in order; and the slow layer, whose STDP windows
+are 20–40 ms, can't link elements that far apart, so it builds none of the A→C and B→C links that made C the
+sink. Tests: a 30 ms cue, the first pulse 100 ms from its start (`SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100`).
+Adaptation as in `step9-replay.boo`. Seed 1; spikes per cell at pulses 1 and 2 after training, against the no-cue
+tests at the same pulse in brackets:
+
+| Sequence layer cap, pulses | Cue A, pulse 1: B | Cue A, pulse 2: C | Cue B, pulse 1: C | Pulse 1, others (cue A: A, C) |
+| --- | --- | --- | --- | --- |
+| 0.6 mV, 200 Hz | 0.72 (0.58) | 0.92 (0.84) | 1.07 (0.85) | 0.34, 0.81 |
+| 0.6 mV, 200 Hz, no adaptation | 0.97 (0.79) | 1.06 (1.20) | 1.17 (1.01) | 0.53, 0.96 |
+| 1.0 mV, 200 Hz | 1.02 (0.65) | 0.91 (0.97) | 1.16 (0.89) | 0.34, 0.82 |
+| 1.0 mV, 150 Hz | 0.90 (0.53) | 0.82 (0.79) | 1.07 (0.75) | 0.33, 0.74 |
+| 1.0 mV, 120 Hz | 0.88 (0.51) | 0.76 (0.70) | 1.02 (0.68) | 0.29, 0.62 |
+| 1.0 mV, 100 Hz | 0.76 (0.49) | 0.66 (0.67) | 0.96 (0.64) | 0.29, 0.50 |
+| 1.5 mV, 120 Hz | 0.96 (0.45) | 0.81 (0.63) | 0.95 (0.67) | 0.33, 0.63 |
+| 1.5 mV, 100 Hz | 0.85 (0.52) | 0.69 (0.64) | 0.98 (0.62) | 0.29, 0.62 |
+
+(Before training, a cue changes nothing at pulse 1: with cap 1.0, B 0.58 after a cue to A against 0.55 with none.)
+
+- **One step works.** After a cue, the next element answers pulse 1, the one its delayed input arrives at, 1.2–2.1
+  times as much as with no cue; with weak pulses (100–120 Hz) it's the assembly that answers most. It's learned,
+  it's timed (pulse 1, not 2) and it's one-way (a cue to C changes nothing).
+- **The second step is faint.** C at pulse 2 after a cue to A is up by at most 0.18 spikes per cell (cap 1.5, 120 Hz),
+  and not at all in most settings. B's extra answer at pulse 1, about 0.3–0.5 spikes per cell, is a fraction of what
+  the 30 ms cue gives A (about 2), so it passes on only a fraction of the drive. A chain that keeps going needs each
+  element to fire as hard as the cue made the first one: the pulse plus the delayed input would have to ignite the
+  whole assembly, which is completion, the "recall is weak" issue once more.
+- **C still answers more than A and B with no cue** (0.6–0.7 against 0.3–0.5), now through the delayed links:
+  each pulse makes A and B fire a little, and that reaches C at the next pulse. Weaker pulses shrink it.
+- **Adaptation helps** (the cued A stays at 0.3 on pulse 1, against 0.5 without), and makes the next element stand
+  out more.
+
+**Next.** The handover works; what's missing is amplification, so that a primed element fires as a whole and
+passes the same drive on. Options: stronger assemblies (denser or stronger E→E within each, so a partial ignition
+completes), the pulses timed to the delayed input's peak, or a pulse that grows with each cycle. A partial cue
+(half of A) would show how much completion there is now.
 
 ## Open issues
 
@@ -1168,7 +1204,7 @@ of A), to see whether the chain completes from less than a whole element.
 | `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
-| `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells |
+| `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo`, `variants/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |

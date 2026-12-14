@@ -1,10 +1,12 @@
 // Engram in a recurrent E-I network, step 9 variant (sequences, clocked replay): step9-replay.boo with a 100 ms
-// synaptic delay on the sequence layer (and a 0.6 mV cap), the same as the period of the readout pulses. A's spikes
+// synaptic delay on the sequence layer (and a 1.5 mV cap), the same as the period of the readout pulses. A's spikes
 // on a cue reach B at the next pulse, B's on that pulse reach C at the one after, so the chain moves one element per
 // pulse and can't run ahead within one. Train it with elements 130 ms apart (seq-replay regenerated with
 // SEQ_GAP_MS=100), so A's delayed spikes arrive just before B fires and the slow layer, whose windows are 20-40 ms,
 // links no elements; test with a 30 ms cue and the first pulse 100 ms from its start (SEQ_CUE_MS=30
-// SEQ_PULSE_OFFSET_MS=100). Adaptation as in step9-replay.boo. See docs/notes.md, step 9.
+// SEQ_PULSE_OFFSET_MS=100) and weak pulses (SEQ_PULSE_HZ=120). Adaptation as in step9-replay.boo. After a cue, the
+// next element answers the first pulse; the one after that answers the second only faintly. See docs/notes.md,
+// step 9.
 //
 // The rest is step9-replay.boo:
 // Engram in a recurrent E-I network, step 9 variant (sequences, replay): step9-seq.boo plus adaptation on the exc
@@ -54,7 +56,7 @@ synapse_types=[
     // assembly's idle rate low enough not to bind to the next one (1.8 mV; see docs/notes.md, steps 4 and 5).
     (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=1.8)),
     // Sequence layer: starts at 0; learns order, not co-activity (see stdp_seq). Gated like ee.
-    (name=ee_seq, weight=0, learning=stdp_seq, limits=(min=0, max=0.6), delay=100 ms),
+    (name=ee_seq, weight=0, learning=stdp_seq, limits=(min=0, max=1.5), delay=100 ms),
     (name=ei, weight=0.5),
     // Inhibitory plasticity toward the 5 Hz target (istdp below).
     (name=ie, weight=6, learning=istdp, limits=(min=0, max=30)),
