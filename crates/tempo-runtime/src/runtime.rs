@@ -66,6 +66,10 @@ pub struct RuntimeConfig {
     pub min_remote_delay: Option<SimDuration>,
     /// While paced, windows are at most this long, so no shard gets further than this ahead of the clock.
     pub max_paced_window: SimDuration,
+    /// Windows are at most this long even when not paced. Emitted events reach subscribers (and progress reaches
+    /// the clock) at the end of each window, so this bounds how many events wait in memory: without it, a single
+    /// shard (whose lookahead is unlimited) would hold every event of a run until the run ends.
+    pub max_window: SimDuration,
     /// While waiting for the clock, spin (rather than sleep) for the last this-much wall time.
     pub spin_threshold: Duration,
     /// Post a [`crate::SystemEvent::CannotKeepUp`] warning when a paced run falls this far behind the clock.
@@ -97,6 +101,7 @@ impl Default for RuntimeConfig {
             pacing: Pacing::AsFastAsPossible,
             min_remote_delay: None,
             max_paced_window: SimDuration::from_millis(1),
+            max_window: SimDuration::from_millis(10),
             spin_threshold: Duration::from_micros(200),
             keep_up_warning: Duration::from_millis(20),
             ingress_delay: SimDuration::from_millis(1),
@@ -903,6 +908,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             end,
             lookahead: self.lookahead(),
             max_paced_window: self.config.max_paced_window,
+            max_window: self.config.max_window,
             spin_threshold: self.config.spin_threshold,
             keep_up_warning: self.config.keep_up_warning,
         };

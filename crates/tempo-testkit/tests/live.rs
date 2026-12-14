@@ -298,6 +298,41 @@ fn subscribers_never_slow_the_simulation_down() {
 }
 
 #[test]
+fn a_single_shard_hands_events_over_while_running() {
+    // One shard has no cross-shard lookahead to bound its windows. Events must still reach subscribers in
+    // windows of at most `max_window`, not all at the end of the run (which held a whole run's events in memory).
+    let network = lif::LifConfig {
+        neurons: 500,
+        synapses_per_neuron: 20,
+        input_until: ms(200),
+        ..lif::LifConfig::default()
+    };
+    let max_window = ms(10).since_start();
+    let mut rt = Runtime::new(RuntimeConfig {
+        max_window,
+        ..RuntimeConfig::default()
+    });
+    lif::build(&mut rt, &network);
+    let events = rt.subscribe_lossless();
+    rt.run_until(ms(200));
+
+    let mut batches = 0;
+    let mut total = 0;
+    while let Some(batch) = events.next_batch_timeout(Duration::ZERO) {
+        let (first, last) = (batch[0].at, batch[batch.len() - 1].at);
+        assert!(
+            last - first < max_window,
+            "a batch spans {:?}, more than one window",
+            last - first
+        );
+        batches += 1;
+        total += batch.len();
+    }
+    assert!(total > 0, "the network emits events");
+    assert!(batches >= 10, "200 ms in windows of at most 10 ms: {batches} batches");
+}
+
+#[test]
 fn falling_behind_the_clock_raises_a_warning_but_keeps_the_speed() {
     // 2,000 neurons at 1,000× real time (300 ms due in 0.3 ms), warning 1 ms behind: computing them takes longer
     // than that in any build, so it falls behind. (At 100× with the default 20 ms, an optimized build keeps up.)

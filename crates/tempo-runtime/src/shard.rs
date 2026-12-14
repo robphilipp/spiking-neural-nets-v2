@@ -591,6 +591,8 @@ pub(crate) struct RunPlan {
     pub(crate) lookahead: SimDuration,
     /// Longest window while paced, so shards never run more than this far ahead of the clock.
     pub(crate) max_paced_window: SimDuration,
+    /// Longest window in any case, so events are handed to subscribers at least this often.
+    pub(crate) max_window: SimDuration,
     pub(crate) spin_threshold: Duration,
     /// Warn (once) when the simulation falls this far behind the clock.
     pub(crate) keep_up_warning: Duration,
@@ -621,7 +623,8 @@ fn decide(plan: &RunPlan, clock: &ClockHandle, stop: bool, last_end: SimTime, ne
         lookahead.min(plan.max_paced_window)
     } else {
         lookahead
-    };
+    }
+    .min(plan.max_window);
     let end = start.saturating_add(span.max(SimDuration::NANOSECOND)).min(plan.end);
     Decision {
         start: start.as_nanos(),

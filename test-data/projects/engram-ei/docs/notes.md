@@ -826,7 +826,10 @@ assemblies (rest of exc at background). But it holds A and B together. A is alre
 encoded, so A↔B pairs fire together and their fast synapses grow too; through the trials A and B keep each other up,
 and a cue to either changes nothing. The first trial shows a little selectivity (cue A: A 34 Hz, B 28 Hz) before
 the joint state takes over. So coincidence isn't enough while A and B overlap in time: something has to make them
-compete, the same gap as before. (Weight events had to be off for these runs: see Open issues.)
+compete, the same gap as before. (These runs needed weight events off: with one shard and no pacing, the engine
+handed events to subscribers only at the end of the run, so a run's weight changes, 2 million a second here, piled up
+in memory. Fixed in the runtime: windows are now at most `max_window`, 10 ms, long. A recorded 125 s run of this
+network, with all 264 million weight changes, now peaks at 340 MB, with the same spikes.)
 
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
@@ -852,11 +855,6 @@ facilitation of an assembly's E→E synapses, to see the silent trace directly; 
 
 ## Open issues
 
-- **Weight events use unbounded memory.** With `record_weights` on (the default), a run whose weights change often
-  grows without limit: about 15 MB/s with `istdp` alone and 80 MB/s with step 8's fast layer, so a 125 s run is killed
-  at the session's 4 GB limit. With weight events off, memory levels off at about 1.2 GB. Filtering weights out of the
-  viewer's subscription didn't help, so the growth is elsewhere (the runtime's event queue or the recorder's channel).
-  Step 8's fast-layer runs used a local build with `record_weights` off.
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
   one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
   denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
