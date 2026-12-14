@@ -883,13 +883,13 @@ decay allows. With an 8 s decay the trace carries over into the next 8 s slot (t
 trials answer more too) and the cued assembly fires at 7–11 Hz through the delay: a step toward holding by firing.
 Seed 1 only so far.
 
-**Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
+**Input files.** `wm-hold` and `wm-distractor` exist; `wm-capacity` is planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
 | Input file | After encoding | Status |
 | --- | --- | --- |
 | `wm-hold` | trials of 8 s: a 300 ms drive to all of A or B (the cue), then a readout pulse to every exc cell 0.5, 1, 2 or 4 s later. The last two trials have no cue: what a pulse ignites on its own | **exists** |
-| `wm-distractor` | cue A, then B halfway through the delay, then the readout: replaced, or both held? | planned |
+| `wm-distractor` | trials of 8 s: a cue (300 ms), the other assembly as a distractor 1 s later, the readout at 2.3 s (1 s after the distractor); A then B, B then A, A alone, B alone, twice each, then two with no cue. Replaced, or both held? Trials in `code/wm-distractor.json` (`WM_JSON=code/wm-distractor.json` for `wm_stats.py`) | **exists** |
 | `wm-capacity` | cue A, B and C in turn, 300 ms apart; then the readout: which come back, and in what order? | planned |
 
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml

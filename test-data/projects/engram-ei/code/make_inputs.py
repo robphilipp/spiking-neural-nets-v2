@@ -288,17 +288,34 @@ def window(t0, t1):
 
 
 def wm_trials():
-    """(cued assembly or None, cue start, readout start) per slot: each delay for A, then B, then two with no cue."""
+    """Per slot: (label, slot start, cues [(assembly, start)], readout start): each delay for A, then B, then two
+    with no cue."""
     trials = [(name, d) for d in WM_DELAYS_MS for name in WM] + [(None, WM_DELAYS_MS[1])] * 2
     out = []
     for j, (name, d) in enumerate(trials):
         t0 = WM_TRIALS_FROM_MS + j * WM_SLOT_MS
-        out.append((name, t0, t0 + WM_CUE_MS + d))
+        out.append((name, t0, [(name, t0)] if name else [], t0 + WM_CUE_MS + d))
     return out
 
 
-def wm_hold():
-    trials = wm_trials()
+# The distractor protocol: a cue, then the other assembly as a distractor, then the readout; with the single cues and
+# no cue as controls. Times from the slot start.
+WM_DISTRACT_AT_MS = 1000         # the distractor's start
+WM_DISTRACT_READ_MS = 2300       # the readout: 2 s after the first cue ends, 1 s after the distractor ends
+
+
+def wm_distractor_trials():
+    """As wm_trials, for the distractor protocol: A then B, B then A, A alone, B alone (twice each), and no cue."""
+    plan = [("A", "B"), ("B", "A"), ("A",), ("B",)] * 2 + [()] * 2
+    out = []
+    for j, cues in enumerate(plan):
+        t0 = WM_TRIALS_FROM_MS + j * WM_SLOT_MS
+        label = ">".join(cues) or None
+        out.append((label, t0, [(c, t0 + k * WM_DISTRACT_AT_MS) for k, c in enumerate(cues)], t0 + WM_DISTRACT_READ_MS))
+    return out
+
+
+def wm_inputs(trials):
     end_ms = WM_TRIALS_FROM_MS + len(trials) * WM_SLOT_MS
     r = WM_READOUT
     out = []
@@ -316,7 +333,7 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
 ''')
     for name, cells in WM.items():
-        starts = [t0 for n, t0, _ in trials if n == name]
+        starts = [t for _, _, cues, _ in trials for n, t in cues if n == name]
         out.append(f'''
 # Cue {name}: the encoding drive to all of {name} for {WM_CUE_MS} ms, at {", ".join(f"{t / 1000:g}" for t in starts)} s.
 [[source]]
@@ -328,9 +345,10 @@ formula = "{" + ".join(window(t, t + WM_CUE_MS) for t in starts)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
 ''')
-    reads = [tr for _, _, tr in trials]
+    reads = [tr for _, _, _, tr in trials]
     if WM_REFRESH_MS:
-        pulses = [t for n, t0, tr in trials if n for t in range(t0 + WM_CUE_MS + WM_REFRESH_MS, tr - WM_REFRESH_MS // 2, WM_REFRESH_MS)]
+        pulses = [t for _, _, cues, tr in trials if cues
+                  for t in range(cues[-1][1] + WM_CUE_MS + WM_REFRESH_MS, tr - WM_REFRESH_MS // 2, WM_REFRESH_MS)]
         out.append(f'''
 # Refresh: the readout pulse every {WM_REFRESH_MS} ms through each delay after a cue, so a facilitated assembly reignites
 # and stays facilitated.
@@ -368,7 +386,7 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')
     if WM_FREEZE_OPEN_MS:
-        opens = [t0 for n, t0, _ in trials if n]
+        opens = [t for _, _, cues, _ in trials for _, t in cues]
         out.append(f'''
 # Freeze: the freezer neuron fires at about 100 Hz except for {WM_FREEZE_OPEN_MS} ms from each cue's start, releasing "freeze", which
 # stops the fast E->E layer learning (variants/step8-gated.boo): it learns only from what a cue sets going.
@@ -382,7 +400,7 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')
     if WM_CLEAR_MS:
-        clears = [t0 + WM_SLOT_MS - 1000 for _, t0, _ in trials]
+        clears = [t0 + WM_SLOT_MS - 1000 for _, t0, _, _ in trials]
         out.append(f'''
 # Clear: every inh cell gets {WM_CLEAR["max_hz"]} Hz x {WM_CLEAR["mv"]} mV for {WM_CLEAR_MS} ms, 1 s before each trial ends, so a held
 # assembly is switched off before the next cue.
@@ -400,6 +418,17 @@ encoding = {{ kind = "rate", max_hz = {WM_CLEAR["max_hz"]}, mv = {WM_CLEAR["mv"]
     out.append(gate(f"(1 - ({encoding}) * pulse(t, 2000, 1000)){learn_trials}", end_ms // 1000,
                     "Learning gate: the gate fires whenever no assembly is being encoded, so cues and readouts don't learn."))
     return "".join(out), trials, end_ms
+
+
+def write_wm_json(name, trials, end_ms):
+    """The trials of a wm-* input file, for wm_stats.py: per trial its label, first cue, all cues and readout."""
+    with open(os.path.join(HERE, name), "w") as f:
+        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in WM.items()}, "cue_ms": WM_CUE_MS,
+                   "readout_ms": WM_READOUT["ms"], "end_ms": end_ms, "slot_ms": WM_SLOT_MS,
+                   "clear_ms": WM_CLEAR_MS,
+                   "trials": [dict({"cued": label, "cue": cues[0][1] if cues else t0, "readout": tr},
+                                   **({"cues": [{"name": n, "at": t} for n, t in cues]} if len(cues) > 1 else {}))
+                              for label, t0, cues, tr in trials]}, f, indent=1)
 
 
 def doc(title, lines):
@@ -489,25 +518,36 @@ def main():
             "Learning stays on the whole time: the gate never fires. Step 7: do the memories last, and do they stay",
             "separate? See `docs/notes.md`.",
         ]) + f'\ndescription = "Three assemblies with learning always on, {duration_s} s."\n' + background() + body)
-    body, trials, end_ms = wm_hold()
+    body, trials, end_ms = wm_inputs(wm_trials())
     enc_end = WM_ENCODE_END_MS
+    encoding_rows = [f"| {WM_ENCODE_STARTS[j] // 1000}-{(WM_ENCODE_STARTS[j] + WM_ENCODE_MS) // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
+                     for j, (n, c) in enumerate(WM.items())] + [f"| {enc_end // 1000}-{WM_TRIALS_FROM_MS // 1000} s | Background only |"]
     write("wm-hold.inputs.toml", doc("Working memory: hold", [
         "| Time | Phase |",
         "| --- | --- |",
-    ] + [f"| {WM_ENCODE_STARTS[j] // 1000}-{(WM_ENCODE_STARTS[j] + WM_ENCODE_MS) // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
-         for j, (n, c) in enumerate(WM.items())] + [
-        f"| {enc_end // 1000}-{WM_TRIALS_FROM_MS // 1000} s | Background only |",
+    ] + encoding_rows + [
         f"| {WM_TRIALS_FROM_MS // 1000}-{end_ms // 1000} s | **Trials**, {WM_SLOT_MS // 1000} s each: cue A or B ({WM_CUE_MS} ms), then a readout pulse to every exc cell "
         f"{', '.join(f'{d / 1000:g}' for d in WM_DELAYS_MS)} s later; the last two have no cue |",
         "",
         "Learning is on only during encoding. Step 8: does the readout reignite the assembly that was cued, and for",
         "how long after the cue? Run with `variants/step8-silent.boo` (or `network.boo`). See `docs/notes.md`.",
     ]) + '\ndescription = "Working memory: cue an assembly, then read it out after a delay."\n' + background() + body)
-    with open(os.path.join(HERE, "wm.json"), "w") as f:
-        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in WM.items()}, "cue_ms": WM_CUE_MS,
-                   "readout_ms": WM_READOUT["ms"], "end_ms": end_ms, "slot_ms": WM_SLOT_MS,
-                   "clear_ms": WM_CLEAR_MS,
-                   "trials": [{"cued": n, "cue": t0, "readout": tr} for n, t0, tr in trials]}, f, indent=1)
+    write_wm_json("wm.json", trials, end_ms)
+
+    body, trials, end_ms = wm_inputs(wm_distractor_trials())
+    write("wm-distractor.inputs.toml", doc("Working memory: distractor", [
+        "| Time | Phase |",
+        "| --- | --- |",
+    ] + encoding_rows + [
+        f"| {WM_TRIALS_FROM_MS // 1000}-{end_ms // 1000} s | **Trials**, {WM_SLOT_MS // 1000} s each: a cue ({WM_CUE_MS} ms), the other assembly as a distractor "
+        f"{WM_DISTRACT_AT_MS / 1000:g} s later, and a readout pulse to every exc cell at {WM_DISTRACT_READ_MS / 1000:g} s: A then B, B then A, A alone, B alone, "
+        "twice each; the last two have no cue |",
+        "",
+        "Learning is on only during encoding. Step 8: after a distractor, which assembly does the readout reignite:",
+        "the first, the distractor, or both? Run with `variants/step8-gated.boo` and `WM_FREEZE_OPEN_MS=1000`. See",
+        "`docs/notes.md`.",
+    ]) + '\ndescription = "Working memory: a cue, then a distractor, then the readout."\n' + background() + body)
+    write_wm_json("wm-distractor.json", trials, end_ms)
     with open(os.path.join(HERE, "pools.json"), "w") as f:
         json.dump(metas, f, indent=1)
 
