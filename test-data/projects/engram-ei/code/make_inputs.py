@@ -266,7 +266,10 @@ encoding = {{ kind = "rate", max_hz = 500, mv = 4 }}
 # a 300 ms presentation of one assembly (the cue), and a readout pulse to every exc cell a delay after the cue ends.
 WM = {"A": range(0, 80), "B": range(80, 160)}
 WM_ENCODE_MS = 20000
-WM_TRIALS_FROM_MS = len(WM) * WM_ENCODE_MS + 5000
+WM_GAP_MS = int(os.environ.get("WM_GAP_MS", 0))   # background only between one encoding and the next
+WM_ENCODE_STARTS = [j * (WM_ENCODE_MS + WM_GAP_MS) for j in range(len(WM))]
+WM_ENCODE_END_MS = WM_ENCODE_STARTS[-1] + WM_ENCODE_MS
+WM_TRIALS_FROM_MS = WM_ENCODE_END_MS + 5000
 WM_SLOT_MS = 8000                # long enough for facilitation to fade after the readout before the next cue
 WM_CUE_MS = int(os.environ.get("WM_CUE_MS", 300))
 WM_DELAYS_MS = [500, 1000, 2000, 4000]
@@ -297,7 +300,7 @@ def wm_hold():
     r = WM_READOUT
     out = []
     for j, (name, cells) in enumerate(WM.items()):
-        t0, t1 = j * WM_ENCODE_MS, (j + 1) * WM_ENCODE_MS
+        t0 = WM_ENCODE_STARTS[j]; t1 = t0 + WM_ENCODE_MS
         out.append(f'''
 # Encoding {name} (exc-{cells.start} to exc-{cells.stop - 1}): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, {t0 / 1000:.0f}-{t1 / 1000:.0f} s.
 [[source]]
@@ -362,8 +365,8 @@ formula = "{" + ".join(window(t, t + WM_CLEAR_MS) for t in clears)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {WM_CLEAR["max_hz"]}, mv = {WM_CLEAR["mv"]} }}
 ''')
-    enc_end = len(WM) * WM_ENCODE_MS
-    out.append(gate(f"t < {enc_end} ? 1 - pulse(t, 2000, 1000) : 1", end_ms // 1000,
+    encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in WM_ENCODE_STARTS)
+    out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000)", end_ms // 1000,
                     "Learning gate: the gate fires whenever no assembly is being encoded, so cues and readouts don't learn."))
     return "".join(out), trials, end_ms
 
@@ -456,11 +459,11 @@ def main():
             "separate? See `docs/notes.md`.",
         ]) + f'\ndescription = "Three assemblies with learning always on, {duration_s} s."\n' + background() + body)
     body, trials, end_ms = wm_hold()
-    enc_end = len(WM) * WM_ENCODE_MS
+    enc_end = WM_ENCODE_END_MS
     write("wm-hold.inputs.toml", doc("Working memory: hold", [
         "| Time | Phase |",
         "| --- | --- |",
-    ] + [f"| {j * WM_ENCODE_MS // 1000}-{(j + 1) * WM_ENCODE_MS // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
+    ] + [f"| {WM_ENCODE_STARTS[j] // 1000}-{(WM_ENCODE_STARTS[j] + WM_ENCODE_MS) // 1000} s | **Encoding {n}** (exc-{c.start} to exc-{c.stop - 1}), 1 s on, 1 s off |"
          for j, (n, c) in enumerate(WM.items())] + [
         f"| {enc_end // 1000}-{WM_TRIALS_FROM_MS // 1000} s | Background only |",
         f"| {WM_TRIALS_FROM_MS // 1000}-{end_ms // 1000} s | **Trials**, {WM_SLOT_MS // 1000} s each: cue A or B ({WM_CUE_MS} ms), then a readout pulse to every exc cell "

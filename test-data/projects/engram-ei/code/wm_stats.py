@@ -2,7 +2,7 @@
 
     python wm_stats.py RECORD_DIR
 
-Reads the trials from code/wm.json (written by make_inputs.py). For each trial, per assembly and for the other exc
+Reads the trials from code/wm.json (written by make_inputs.py), or from the file WM_JSON names. For each trial, per assembly and for the other exc
 cells: the rate in the last 200 ms of the delay (Hz; persistent holding shows here), and the response to the
 readout pulse, spikes per cell from its start to 50 ms after its end. The response is also given for the same assemblies in the
 no-cue trials, so "cued minus uncued" is what the trace adds. "after Hz" is each group's rate in the last 500 ms of
@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def main():
     run = sys.argv[1]
-    wm = json.load(open(os.path.join(HERE, "wm.json")))
+    wm = json.load(open(os.environ.get("WM_JSON", os.path.join(HERE, "wm.json"))))
     neurons = read(f"{run}/neurons.arrow", False).to_pydict()
     idx = {n: int(name.split("-")[1]) for n, name in zip(neurons["neuron"], neurons["name"]) if name.startswith("exc-")}
     sp = read(f"{run}/spikes.arrows", True)
