@@ -857,6 +857,32 @@ fast layer learn only just after a cue, so A↔B links never grow during the del
 the uncued assembly down. That needs the engine to gate one learning rule apart from the others (now only `istdp`
 can ignore the gate).
 
+Gating the fast layer to the cues (`variants/step8-gated.boo`). Receptors can now name the learning rules they gate
+(`rules=…`), so the fast layer gets its own gate: a "freezer" neuron fires except for 1 s from each cue's start
+(`WM_FREEZE_OPEN_MS=1000`), and its receptor names only `stdp_fast`. The `consolidate` receptor names only `stdp_ee`,
+so the slow layer learns during encoding as in step 5 (the gate fires through the trials again), and the anti layer
+is ungated. Weights recorded through the first trial: during the 300 ms cue, A→A fast synapses go from 0 to 0.84 mV
+on average, A→B to 0.08, A→rest to 0.04. The trace is specific; and now A and B can't bind during the delay.
+
+Through the trials nothing holds (both at 3–6 Hz after the cue, the rest at 3 Hz), and the cued assembly leads only
+for 1–3 s; with the anti layer at 2.5–3 mV, fast caps 0.4 and 0.6 do the same. But a readout pulse finds the trace:
+spikes per cell of A / B in the 30 ms readout pulse, fast cap 1 mV, anti layer 1.5 mV:
+
+| Fast decay | Cue A, 0.5 / 1 / 2 / 4 s | Cue B, 0.5 / 1 / 2 / 4 s | No cue |
+| --- | --- | --- | --- |
+| 2 s | 1.61/0.97, 1.77/1.52, 1.24/0.90, 1.31/0.91 | 1.31/2.14, 1.23/1.69, 1.09/1.76, **1.27/0.93** | 1.14/1.11, 1.02/1.14 |
+| **4 s** | 1.93/1.00, 1.56/1.39, 1.59/0.97, 1.07/0.85 | 1.05/1.88, 1.09/1.98, 1.15/1.51, 1.01/1.23 | 0.89/0.86, 1.16/1.04 |
+| 8 s | 2.00/0.97, 2.19/1.59, 2.29/1.69, 1.60/1.34 | 1.39/2.16, 1.71/2.58, 1.62/2.60, 1.16/1.54 | 1.29/1.38, 0.85/1.18 |
+| 4 s, cap 1.5 mV | 2.25/1.09, 1.90/1.23, 1.66/0.97, 1.36/0.96 | 0.95/2.04, 1.19/1.86, 1.00/1.68, 1.32/1.36 | 0.84/0.93, 1.05/1.12 |
+
+**The cued assembly answers the readout more, A or B, at every delay** (with the 4 s decay, 1.8–1.9× at 0.5 s,
+1.2–1.3× at 4 s; equal with no cue). Activity-silent working memory: the item is held in fast Hebbian synapses,
+not in firing, and read out by an unspecific probe. Unlike 8b's facilitation (which a cue only doubles, and which
+lasts about a second), the trace is specific to the cued assembly's own synapses and lasts as long as the fast
+decay allows. With an 8 s decay the trace carries over into the next 8 s slot (the uncued assembly and the no-cue
+trials answer more too) and the cued assembly fires at 7–11 Hz through the delay: a step toward holding by firing.
+Seed 1 only so far.
+
 **Input files.** Only `wm-hold` exists so far; the others are planned. Each encodes disjoint assemblies (A is
 exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one), idles, then:
 
@@ -869,7 +895,7 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 (A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
 DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
 `NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
-for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`.
+for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`, `NET=variants/step8-gated.boo` with `WM_FREEZE_OPEN_MS=1000`.
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
