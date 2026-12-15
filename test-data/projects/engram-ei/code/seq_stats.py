@@ -12,6 +12,9 @@ Then the timing within the cue: each assembly's rate in 10 ms bins from the cue'
 mass (ms) of its rise above its own rate in the 500 ms before the cue. In order means A's centre comes first, then
 B's, then C's.
 
+With partial cues (`cue_fraction` in the JSON), each assembly's uncued part is reported too, as "A-" and so on: how
+much of the assembly the cue recruits beyond the cells it drives.
+
 With pulses (seq-replay), last: each assembly's answer to each pulse after the cue (spikes per cell, from the
 pulse's start to 30 ms after its end), per block and cue, and for no cue. Replay in order shows as B answering
 most to the first pulses after a cue to A, then C.
@@ -44,6 +47,10 @@ def main():
         inside |= m
     groups["rest"] = (cell >= 0) & ~inside
     sizes["rest"] = len(idx) - sum(sizes.values())
+    if "cue_fraction" in seq:   # partial cues: each assembly's uncued part ("A-" ...), for completion
+        for n, (a, b) in seq["assemblies"].items():
+            k = a + round((b - a + 1) * seq["cue_fraction"])
+            groups[n + "-"] = (cell >= k) & (cell <= b); sizes[n + "-"] = b - k + 1
     cue_s = seq["cue_ms"] / 1000
 
     def rate(g, t0, t1):

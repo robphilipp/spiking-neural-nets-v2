@@ -497,6 +497,7 @@ SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element 
 SEQ_SPLIT = os.environ.get("SEQ_SPLIT", "") == "1"        # in training, only the sequence layer learns (step9-split.boo)
 SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 500))   # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
+SEQ_CUE_FRACTION = float(os.environ.get("SEQ_CUE_FRACTION", 1))   # below 1: cue only the first part of the assembly
 SEQ_TEST_EVERY_MS = 3000
 SEQ_TESTS = 5                                             # each assembly is cued this many times per test block
 SEQ_DRIVE = {"max_hz": 400, "mv": 2.5}
@@ -546,6 +547,20 @@ encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
     for k, (name, cells) in enumerate(SEQ.items()):
         cue_at = [t for _, n, t in tests if n == name]
         show_at = [t + k * (SEQ_STEP_MS + SEQ_GAP_MS) for t in shows]
+        if SEQ_CUE_FRACTION < 1:
+            part = cells[:round(len(cells) * SEQ_CUE_FRACTION)]
+            out.append(f'''
+# {name}: a {SEQ_CUE_MS} ms partial test cue to exc-{part.start} to exc-{part.stop - 1} only ({SEQ_CUE_FRACTION:g} of the assembly), before and after training.
+[[source]]
+name = "cue-{name}"
+kind = "signal"
+neurons = {{ regex = "{regex(part)}" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(window(t, t + SEQ_CUE_MS) for t in cue_at)}"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = {SEQ_DRIVE["max_hz"]}, mv = {SEQ_DRIVE["mv"]} }}
+''')
+            cue_at = []
         out.append(f'''
 # {name}: a {SEQ_CUE_MS} ms test cue every {SEQ_TEST_EVERY_MS * len(kinds) / 1000:g} s before and after training; in training, {SEQ_STEP_MS} ms from {k * (SEQ_STEP_MS + SEQ_GAP_MS)} ms into
 # each presentation ({SEQ_REPS} of them, every {SEQ_EVERY_MS / 1000:g} s from {train / 1000:g} s).
@@ -598,6 +613,7 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
         json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
                    **({"pulses": SEQ_PULSES, "pulse_every_ms": SEQ_PULSE_EVERY_MS, "pulse_ms": SEQ_PULSE["ms"],
                        "first_pulse_ms": first} if replay else {}),
+                   **({"cue_fraction": SEQ_CUE_FRACTION} if SEQ_CUE_FRACTION < 1 else {}),
                    "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
                    "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
     return "".join(out), end_ms
