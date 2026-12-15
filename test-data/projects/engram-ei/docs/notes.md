@@ -19,7 +19,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 4: recall](#step-4-recall) · [Step 5: several assemblies](#step-5-several-assemblies) ·
 [The current network](#the-current-network) · [Step 6: allocation and linking](#step-6-allocation-and-linking) ·
 [Step 7: continual learning](#step-7-continual-learning) ·
-[Open issues](#open-issues) · [Files](#files) ·
+[Step 8: working memory](#step-8-working-memory) · [Step 9: sequences](#step-9-sequences) ·
+[Steps 8 and 9: write-up](#steps-8-and-9-write-up) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -65,6 +66,18 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   without giving others up. With learning always on, the links between assemblies stay at 0.06 mV for 10 minutes
   (seeds 1–3), the assemblies idle at 4–6 Hz, and recall stays separate. It weakens recall with the gate, so it is
   a variant (`variants/step7-normalize.boo`).
+- **Working memory is held silently, in synapses** (step 8). Holding by firing failed: assemblies strong enough to
+  latch also bind together. Short-term facilitation failed too: background firing keeps every synapse facilitated.
+  What works is a fast E→E layer that learns from coincidences only for 1 s after a cue, an anti-Hebbian I→E layer
+  for competition, and a `forget` signal that wipes both between trials. Two engine features were added for it:
+  receptor `rules` and `decay_gain`. A weak readout pulse finds the cued item 1.5–2× above the other 4 s later
+  (24 of 24 trials, seeds 1–3). The network holds two items through a distractor, and three cued 1 s apart.
+- **Sequences: the order is learned, replay manages one step** (step 9). Trained on compressed sequences (30 ms
+  elements), a cue drives the later assemblies and holds the earlier ones down, on every seed. But the link is an
+  association, not a replay in time. With a 100 ms delay line clocked by weak pulses, a cue to A makes B answer the
+  next pulse 1.8–2.1× more, on time and on every seed. The step after that is faint, because each element passes on
+  only a fraction of its drive. The write-up, with figures, is in
+  [Steps 8 and 9: write-up](#steps-8-and-9-write-up).
 
 ## The network at a glance
 
@@ -1151,7 +1164,7 @@ tests at the same pulse in brackets:
   it's timed (pulse 1, not 2) and it's one-way (a cue to C changes nothing).
 - **The second step is faint.** C at pulse 2 after a cue to A is up by at most 0.18 spikes per cell (cap 1.5, 120 Hz;
   0.03 and 0.12 on seeds 2 and 3), and not at all in most settings. The first step holds on all three seeds. B's extra answer at pulse 1, about 0.3–0.5 spikes per cell, is a fraction of what
-  the 30 ms cue gives A (about 2), so it passes on only a fraction of the drive. A chain that keeps going needs each
+  the 30 ms cue gives A (about 1.7), so it passes on only a fraction of the drive. A chain that keeps going needs each
   element to fire as hard as the cue made the first one: the pulse plus the delayed input would have to ignite the
   whole assembly, which is completion, the "recall is weak" issue once more.
 - **C still answers more than A and B with no cue** (0.6–0.7 against 0.3–0.5), now through the delayed links:
@@ -1163,6 +1176,211 @@ tests at the same pulse in brackets:
 passes the same drive on. Options: stronger assemblies (denser or stronger E→E within each, so a partial ignition
 completes), the pulses timed to the delayed input's peak, or a pulse that grows with each cycle. A partial cue
 (half of A) would show how much completion there is now.
+
+## Steps 8 and 9: write-up
+
+Steps 8 and 9 asked two questions of the same network, the step 5 network with three separate assemblies A, B and
+C (exc-0 to exc-79, exc-80 to exc-159, exc-160 to exc-239):
+
+- **Working memory (step 8):** can it hold an item for seconds after one cue, with no new long-term learning?
+- **Sequences (step 9):** can it learn the order A → B → C and replay it?
+
+This section gathers the results in figures, says what worked and what didn't and why, and ends with next steps. The
+detail, and every variant tried, is in the two step sections above. All figures are from seeds 1–3 unless they say
+otherwise, and are drawn by `code/step89_figures.py` (commands at the end of this section).
+
+### Results
+
+**Working memory is held in synapses, not in firing.** The best network, `variants/step8-forget.boo`, has three
+parts:
+
+- **A fast E→E layer.** Its synapses start at 0 and grow with pre–post coincidence. It learns only for 1 s after each
+  cue (a `freeze` modulator, gated per rule with receptor `rules`) and decays over 16 s.
+- **An anti-Hebbian I→E layer.** It makes the assemblies compete.
+- **A `forget` signal.** It wipes both layers between trials (receptor `decay_gain`).
+
+After a 300 ms cue the cued assembly goes back to near background, but a weak readout pulse to every exc cell finds
+the trace. The cued assembly answers more than the other in 24 of 24 trials, still 1.5–2× as much 4 s after the cue
+(figure 1).
+
+![Step 8: readout response of the cued and the other assembly against delay](img/wm-forget.png)
+
+*Figure 1. `step8-forget.boo` on `wm-hold` (with the forgetter and the clear pulse). Each trial cues A or B for
+300 ms; a 30 ms readout pulse to every exc cell follows 0.5–4 s after the cue ends. Large dots: the mean over seeds
+1–3 and both cued assemblies; small dots: each seed. The grey band is the range of the two no-cue trials.*
+
+The same network holds two items through a distractor (both answer about twice the no-cue level, whichever came
+first). It holds three items cued 1 s apart in 8 of 9 trials, with no primacy or recency (step 8's capacity tables).
+
+**The order of a sequence is learned, if the sequence is compressed.** Training shows A, B and C for 30 ms each, back
+to back, 100 times. Afterwards a cue drives the assemblies after it and pushes the ones before it *below* their old
+rate (figure 2), on every seed:
+
+- cue A: B 11–14 Hz, C 17–22 Hz;
+- cue B: C 28–31 Hz;
+- backward (cue C, or A during a cue to B): 2–6 Hz.
+
+Before training all of these were 5–9 Hz. Nothing merges, and the rest of the network stays at 4–5 Hz.
+
+![Step 9: rates during the cue, before and after training](img/seq-learn.png)
+
+*Figure 2. `step9-seq.boo` on `seq-learn` (compressed). Each panel is one cued assembly; the bars are the other two
+assemblies' rates during the 100 ms cue, before (hatched) and after (filled) training, averaged over 5 cues and
+seeds 1–3 (dots: seeds).*
+
+But the learned link is an association, not a sequence in time. B and C rise within 10 ms of A and fall with it
+(figure 3). A forward link adds input to the next assembly but can't ignite it on its own, so nothing carries on
+after the drive ends.
+
+![Step 9: timing within the cue](img/seq-timing.png)
+
+*Figure 3. The same runs, after training, cue A: each assembly's rate in 5 ms bins from the cue's start (grey: the
+cue).*
+
+**Replay by a rhythm, first try: the end of the chain wins.** `variants/step9-replay.boo` adds adaptation and follows
+each cue with 6 weak pulses to every exc cell, 100 ms apart, like theta cycles. Each pulse was meant to ignite the
+next element. Instead C answers every pulse most, just as much with no cue as after a cue to A (figure 4).
+
+![Step 9: answers to the pulses, first replay design](img/seq-replay-sink.png)
+
+*Figure 4. `step9-replay.boo` on `seq-replay` (200 Hz pulses), after training, seed 1: each assembly's answer to
+each pulse (spikes per cell from the pulse's start to 30 ms after its end), after a cue to A (left) and with no
+cue (right).*
+
+**Replay, second try: a clocked chain hands over one step.** `variants/step9-clock.boo` gives the sequence layer a
+100 ms synaptic delay, equal to the pulse period, and spaces the training elements 130 ms apart to match (figure 5).
+A's spikes from the cue then arrive at B at pulse 1; B's spikes at pulse 1 arrive at C at pulse 2. Nothing can run
+ahead within a pulse.
+
+![Step 9: the clocked chain, training and replay](img/seq-clock-schematic.png)
+
+*Figure 5. The clocked chain. Top: in training, each element's delayed spikes reach the next element just before it
+fires, so every pairing is in order. Bottom: in replay, the delay hands each element's spikes to the next pulse. The
+labels give the measured outcome (figures 6 and 7).*
+
+After a cue to A, B answers pulse 1 far more than with no cue, on time and on every seed (figure 6). But C at
+pulse 2 barely differs from the no-cue run.
+
+![Step 9: the clocked chain, rates after a cue to A against no cue](img/seq-clock.png)
+
+*Figure 6. `step9-clock.boo` (sequence layer cap 1.5 mV) on `seq-replay` with a 30 ms cue and 120 Hz pulses, after
+training: each assembly's rate in 5 ms bins after a cue to A (colour) and with pulses only (grey), averaged over
+5 tests and seeds 1–3. Blue band: the cue; grey bands: the pulses.*
+
+Figure 7 puts the handovers side by side, per seed:
+
+- **First step:** cue A → B and cue B → C at pulse 1 add 0.28–0.52 spikes per cell, 1.4–2.1× the no-cue answer.
+- **Second step:** cue A → C at pulse 2 adds 0.03–0.18.
+- **Backward:** cue C → A adds nothing.
+
+![Step 9: the cue's effect at each handover, per seed](img/seq-clock-seeds.png)
+
+*Figure 7. The same runs: each handover's extra answer (cue minus no cue, spikes per cell) at the pulse its
+delayed input arrives at. Dots: seeds 1–3; bars: means.*
+
+### What worked, and why
+
+- **A coincidence trace, gated to the cue, is specific.** The fast layer grows only where the pre- and postsynaptic
+  cells fire together, roughly as the product of their rates. So a cued assembly strengthens its own synapses (A→A
+  0 → 0.84 mV during a cue) and hardly any others (A→B 0.08, A→rest 0.04). Facilitation (8b) was linear in the
+  presynaptic rate and failed for exactly that reason.
+- **Gating per rule is what made it usable.** With the fast layer learning all the time, items bound together during
+  the delay and the network ran away within a few trials. Learning only for 1 s after a cue removes the delay-period
+  binding. That needed a new engine feature, receptor `rules`: a modulator can gate one learning rule and leave the
+  others alone.
+- **Wiping between trials lets the trace last longer.** Without `forget`, a decay longer than the trial slot
+  carried traces over and the network ran away. With the wipe (`decay_gain`, also new), the decay can be 16 s,
+  which keeps the cued item at 1.5–2× the other at 4 s, against 1.2–1.3× with a 4 s decay. `decay_gain` uses the
+  exact integral of the releases, so a 200 ms burst of the forgetter acts like a fixed amount of elapsed time
+  whatever the step size.
+- **Anti-Hebbian inhibition gives competition.** It's the first mechanism here that let the cued assembly lead
+  whichever it was. Before it, the stronger assembly, A, always led.
+- **Compressing the sequence makes the order learnable.** With 200 ms elements, only about 20 ms of each element's
+  spike pairs cross into the next element in order, against about 600 ms of unordered pairs. The rule would have to
+  cancel those almost exactly, and in a recurrent network it can't. With 30 ms elements most pairs cross in order,
+  as in theta sequences and replay. The depression-heavy rule then weakens the backward links below their start,
+  which is why the earlier assemblies are pushed down and the chain is one-way.
+- **A delay line separates the steps in time.** Matching the synaptic delay to the pulse period does two things.
+  Each element can only reach the next on the next pulse, so the chain can't run to its end within one pulse, which
+  is what broke the first design. And training with elements 130 ms apart is too slow for the ordinary E→E layer
+  (STDP windows of 20–40 ms), so it builds none of the A→C and B→C shortcuts that made C the sink.
+- **The controls made the effects readable.** Before-training blocks, no-cue trials, backward cues and three seeds
+  were part of every protocol. Every claim above is a difference from one of them, not an absolute rate.
+
+### What didn't work, and why
+
+- **Holding by firing (8a).** An assembly latches once its weights reach about 3 mV, but at that strength it is
+  also active enough during the next encoding to bind with it. With inhibition that is fixed and random, nothing
+  makes the assemblies compete. A global gain lifted all of them together: a shared raised state, not a memory of
+  the cue.
+- **Short-term facilitation (8b).** Background firing (about 4 Hz) keeps every E→E synapse partly facilitated. A
+  cue only doubles release probability (about 0.3 to 0.6), which isn't enough to tip the cued assembly into a burst
+  the others can't make. The trace lasted about a second.
+- **A trace kept up by firing.** After the cue the assembly falls to a few Hz, too slow for coincidence learning
+  to renew its synapses, and learning all the time also learns from every readout pulse. Holding by firing would
+  need firing that is already fast and selective, the problem the trace was meant to solve.
+- **Capacity fails by binding, not by space.** Traces add, so three fit. But learning windows that overlap link the
+  items, and linked items ignite together.
+- **The sequence is an association, not a timed replay** (figure 3). A forward link adds input but can't ignite the
+  next assembly on its own. This is the project's standing weakness, recall is weak (completion is graded), seen
+  from a new side.
+- **Pulses alone can't step through the chain** (figure 4). Nothing in these networks outlasts the cue's burst by
+  more than about 50 ms, so at the first pulse a cued run looks like a no-cue one. And within one 20 ms pulse
+  whatever A and B fire drives C through the learned links, so the end of the chain is a sink. Adaptation lowers
+  everything; it can't tell the elements apart.
+- **The second handover is faint** (figures 6 and 7). B's extra answer at pulse 1, about 0.4 spikes per cell, is a
+  fraction of what the cue gives A (about 1.7: A fires at about 56 Hz through the 30 ms cue). So B passes on only a fraction of the drive,
+  and C's extra answer at pulse 2 is a fraction of a fraction. A chain that keeps going needs each element to fire
+  as hard as the first, with the pulse and the delayed input together igniting the whole assembly. That is
+  amplification, or completion, again. Without a cue, C still answers pulses more than A and B: each pulse makes A
+  and B fire a little, and the delayed links pass that on.
+
+### Next steps
+
+1. **Measure completion in the clocked network** (cheap). Cue half of A and count how much of A, then B, fires. If a
+   half cue gives much less than half the answer, amplification is clearly the bottleneck. If it gives about half,
+   the problem is in the handover.
+2. **Amplify each element.** Three candidates, in order of cost:
+   - **Pulse timing:** time the pulses to the peak of the delayed input (the delay plus the rise of B's
+     membrane potential), not to a fixed period.
+   - **Growing pulses:** pulses that grow from one cycle to the next, to make up for the loss at each step.
+   - **Denser assemblies:** denser or stronger E→E connections within each assembly (now about 8 partners per cell),
+     so a partial ignition completes.
+   
+   The last also attacks the "recall is weak" issue that has limited steps 4–9.
+3. **Make assemblies compete through inhibition.** Learned E→I, or a pool of inh cells per assembly, would help
+   both steps: holding by firing (8a), and stopping the end of a chain from winning.
+4. **Put the two steps together.** Use step 8's trace to remember where a sequence was interrupted, and restart
+   replay from there after a delay. Also test the plan's other step 9 items, replay from a middle element and
+   backward replay, once two steps work forward.
+5. **Engine features this work points to:**
+   - **An adaptation current.** Homeostatic intrinsic plasticity stands in for one now.
+   - **A Tsodyks–Markram facilitation model**, which background firing barely touches. This would give 8b a fair
+     test.
+   - **Saving and reloading weights**, so that training and testing can be separate runs. Every protocol here
+     re-encodes the assemblies first.
+
+### How the figures were made
+
+Each recording is a `spikes run` of a network on an input file regenerated by `code/make_inputs.py` with the
+settings given. The runs use `--shards 1 --no-weights` and the run lengths given, seeds 1, 2 and 3:
+
+| Figure | Network | Inputs (regenerate with) | Run | Test file |
+| --- | --- | --- | --- | --- |
+| 1 | `variants/step8-forget.boo` | `wm-hold` (`WM_FREEZE_OPEN_MS=1000 WM_FORGET_MS=200 WM_CLEAR_MS=200`) | 125 s | `code/wm.json` |
+| 2, 3 | `variants/step9-seq.boo` | `seq-learn` (defaults) | 215 s | `code/seq.json` |
+| 4 | `variants/step9-replay.boo` | `seq-replay` (defaults), seed 1 only | 245 s | `code/seq-replay.json` |
+| 6, 7 | `variants/step9-clock.boo` | `seq-replay` (`SEQ_GAP_MS=100 SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100 SEQ_PULSE_HZ=120`) | 245 s | `code/seq-replay.json` |
+
+Copy each test file after regenerating, since the next run of `make_inputs.py` overwrites it. Then draw the figures
+into `docs/img/`:
+
+```
+python3 code/step89_figures.py wm=R1,R2,R3 wm_json=WM.json learn=R1,R2,R3 learn_json=SEQ.json \
+    replay=R1 replay_json=REPLAY.json clock=R1,R2,R3 clock_json=CLOCK.json schematic=1
+```
+
+Figure 5 is a diagram and needs no recording.
 
 ## Open issues
 
@@ -1220,6 +1438,7 @@ completes), the pulses timed to the delayed input's peak, or a pulse that grows 
 | `code/make_inputs.py` | Writes the input files; edit it rather than the files (`WM_*` and `SEQ_*` environment variables give the variants) |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py`, `code/wm_stats.py`, `code/seq_stats.py` | The analyses |
+| `code/step89_figures.py` | Draws the step 8 and 9 figures in `docs/img/` (`wm-forget`, `seq-*`) from recordings; see [How the figures were made](#how-the-figures-were-made) |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
