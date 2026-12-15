@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use spikes_model::{LearningRule, NeuronParams, Receptor, Release, Sign, Stickiness, WeightDecay, WeightLimit};
+use spikes_model::{
+    LearningRule, NeuronParams, Receptor, Release, ShortTerm, Sign, Stickiness, SynapticCurrent, WeightDecay,
+    WeightLimit,
+};
 
 use crate::Span;
 
@@ -121,6 +124,12 @@ pub struct SynapseSpec {
     /// Synaptic normalization: the receiver holds the total weight of its normalized synapses fixed.
     #[serde(default)]
     pub normalize: bool,
+    /// A slow synapse's current (NMDA-like), if any.
+    #[serde(default)]
+    pub current: Option<SynapticCurrent>,
+    /// Tsodyks–Markram short-term plasticity, if any.
+    #[serde(default)]
+    pub short_term: Option<ShortTerm>,
 }
 
 impl SynapseSpec {
@@ -141,6 +150,8 @@ impl SynapseSpec {
             release: None,
             weight_noise: 0.0,
             normalize: false,
+            current: None,
+            short_term: None,
         }
     }
 }

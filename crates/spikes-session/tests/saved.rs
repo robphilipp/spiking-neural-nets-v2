@@ -175,3 +175,47 @@ fn a_paused_run_is_saved_where_it_waits_and_keeps_running_after() {
     run_for(&restored, SimTime::from_start(ms(300)) - at);
     assert_eq!(neurons(&restored), expected);
 }
+
+/// What a network learned carries into a fresh run of it through saved weights: the fresh run starts at time zero,
+/// at rest, and behaves as the trained network would from rest.
+#[test]
+fn weights_carry_learning_into_a_fresh_run() {
+    let engine = Engine::new();
+    let build = |session: &Session, seed: u64| {
+        session
+            .build(BuildSettings {
+                seed,
+                ..BuildSettings::default()
+            })
+            .unwrap();
+    };
+    let trained = engine.create("trained", NET).unwrap();
+    build(&trained, 9);
+    let fresh_bytes = trained.save_weights().unwrap();
+    trained
+        .add_input(InputSpec::Poisson {
+            targets: (0..120).collect(),
+            rate_hz: 3_000.0,
+            mv: 12.0,
+            duration: Some(SimDuration::from_millis(450)),
+        })
+        .unwrap();
+    run_for(&trained, SimDuration::from_millis(500));
+    let learned = trained.save_weights().unwrap();
+    assert_ne!(learned, fresh_bytes, "the run changed some weights");
+
+    // Into a fresh build of the same network: the weights are the learned ones, the clock and state at rest.
+    let tested = engine.create("tested", NET).unwrap();
+    build(&tested, 9);
+    assert!(tested.load_weights(&learned).unwrap() > 0);
+    assert_eq!(tested.save_weights().unwrap(), learned);
+    assert_eq!(tested.sim_time(), SimTime::ZERO);
+    assert!(neurons(&tested).iter().all(|n| n.spikes == 0));
+
+    // Another seed wires another network: refused.
+    let other = engine.create("other", NET).unwrap();
+    build(&other, 10);
+    let err = other.load_weights(&learned).unwrap_err();
+    assert!(err.to_string().contains("don't fit"), "{err}");
+    assert!(other.load_weights(b"nonsense").is_err());
+}

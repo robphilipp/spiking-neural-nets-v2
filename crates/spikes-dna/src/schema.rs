@@ -295,6 +295,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Record { record: "homeostasis" },
             ),
             key(
+                "adaptation",
+                "Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops.",
+                Value::Record { record: "adaptation" },
+            ),
+            key(
                 "resonance",
                 "Resonator settings.",
                 Value::Record { record: "resonance" },
@@ -523,6 +528,23 @@ pub static RECORDS: &[RecordSchema] = &[
         ],
     },
     RecordSchema {
+        name: "adaptation",
+        doc: "A spike-triggered adaptation current: each spike adds a negative current of charge `amount` that \
+              decays over `time`. Firing steadily at rate r, it holds the potential down by about \
+              decay_time × r × amount.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "amount",
+                "Charge per spike: the drop in potential if the current were instantaneous.",
+                MV,
+            )
+            .required(),
+            key("time", "Decay time constant of the current.", MS).required(),
+        ],
+    },
+    RecordSchema {
         name: "homeostasis",
         doc: "Homeostatic intrinsic plasticity: the threshold drifts so the firing rate approaches a target.",
         kind_key: None,
@@ -556,7 +578,12 @@ pub static RECORDS: &[RecordSchema] = &[
                 "The learning rules `plasticity_gain` and `decay_gain` apply to (default: all but `istdp`, and every decaying synapse).",
                 Value::References { to: "learning" },
             ),
-            key("decay_gain", "Weight decay rate × (1 + gain·c); not negative.", Value::Number).default("0"),
+            key(
+                "decay_gain",
+                "Weight decay rate × (1 + gain·c); not negative.",
+                Value::Number,
+            )
+            .default("0"),
             key(
                 "eligibility_time",
                 "Three-factor learning: eligibility trace time constant (with `learning_rate`).",
@@ -646,6 +673,19 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Bool,
             )
             .default("false"),
+            key(
+                "current",
+                "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in \
+                 the potential (integrators only).",
+                Value::Record {
+                    record: "synapticCurrent",
+                },
+            ),
+            key(
+                "short_term",
+                "Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal.",
+                Value::Record { record: "shortTerm" },
+            ),
         ],
     },
     RecordSchema {
@@ -677,6 +717,47 @@ pub static RECORDS: &[RecordSchema] = &[
         keys: &[
             key("min", "Lowest weight.", Value::Number).required(),
             key("max", "Highest weight.", Value::Number).required(),
+        ],
+    },
+    RecordSchema {
+        name: "synapticCurrent",
+        doc: "A slow synaptic current: each signal of weight w injects charge w (mV) as a current decaying over \
+              `time`, so the potential rises and falls slowly instead of jumping. With `half_activation` it is \
+              voltage-gated like an NMDA receptor: the charge is scaled by 1/(1 + e^(−(u − half_activation)/slope)) at \
+              the potential u when the signal arrives.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "time",
+                "Decay time constant of the current (about 100 ms for NMDA).",
+                MS,
+            )
+            .required(),
+            key(
+                "half_activation",
+                "Voltage gate: the potential at which it is half open (default: no gate).",
+                MV,
+            ),
+            key("slope", "Voltage gate: how sharply it opens.", MV).default("2 mV"),
+        ],
+    },
+    RecordSchema {
+        name: "shortTerm",
+        doc: "Tsodyks–Markram short-term plasticity: each signal uses a fraction u of the available resources x and \
+              transmits weight × u·x / use (a signal at rest transmits the weight). u jumps toward 1 after each signal \
+              and relaxes to `use` over `facilitation_time`; x drops by u·x and recovers over `recovery_time`.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "use",
+                "Baseline use U, above 0 and at most 1: low U facilitates, high U depresses.",
+                Value::Number,
+            )
+            .required(),
+            key("facilitation_time", "Facilitation time constant.", MS).required(),
+            key("recovery_time", "Recovery (depression) time constant.", MS).required(),
         ],
     },
     RecordSchema {

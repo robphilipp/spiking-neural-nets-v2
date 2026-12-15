@@ -491,3 +491,109 @@ fn normalization_does_nothing_while_the_total_is_at_its_equilibrium() {
     assert!(rig.input(1.0, Input::External { mv: 50.0 }).spike.is_some());
     assert!(rig.changes.is_empty());
 }
+
+// ---------- slow currents and adaptation ----------
+
+fn slow_rig(weight: f64, gate: Option<spikes_model::VoltageGate>) -> Rig {
+    let mut params = NeuronParams::monostable_integrator(10.0);
+    params.decay_ms = 20.0;
+    params.refractory_ms = 2.0;
+    let mut rig = Rig::new(params);
+    rig.synapse_params[0].current = Some(spikes_model::SynapticCurrent { tau_ms: 100.0, gate });
+    rig.synapses[0] = Synapse::new(weight, weight, Sign::Excitatory, 0);
+    rig
+}
+
+/// `κ(t)` for τm = 20 ms, τs = 100 ms: the potential from a current of 1 mV/ms.
+fn kappa(t: f64) -> f64 {
+    ((-t / 100.0).exp() - (-t / 20.0).exp()) / (1.0 / 20.0 - 1.0 / 100.0)
+}
+
+#[test]
+fn a_slow_synapse_fires_the_neuron_later_through_a_wakeup() {
+    // Weight 100 as a current of 100 mV / 100 ms = 1 mV/ms: the potential is κ(t), which reaches 10 mV before its
+    // peak (13.4 mV at about 40 ms). A jump of 100 mV would fire at once; the slow synapse asks to be woken then.
+    let mut rig = slow_rig(100.0, None);
+    let out = rig.input(0.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!(out.spike.is_none());
+    let expected = (1..400_000)
+        .map(|i| f64::from(i) * 1e-4)
+        .find(|&t| kappa(t) >= 10.0)
+        .unwrap();
+    let Wakeup::In(after) = out.wakeup else {
+        panic!("expected a wake-up, got {:?}", out.wakeup)
+    };
+    assert!(
+        (after.as_millis_f64() - expected).abs() < 0.01,
+        "{} against {expected}",
+        after.as_millis_f64()
+    );
+    let fired = rig.wakeup(SimTime::from_start(after));
+    assert!(fired.spike.is_some());
+}
+
+#[test]
+fn a_weak_slow_input_rises_and_falls_without_firing() {
+    let mut rig = slow_rig(50.0, None);
+    let out = rig.input(0.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!(out.spike.is_none());
+    assert_eq!(out.wakeup, Wakeup::Cancel);
+    // 40 ms later the potential is κ(40)/2 (an external 0 mV input reads it).
+    let at40 = rig.external(40.0, 0.0);
+    assert!(
+        (at40.membrane_mv - kappa(40.0) / 2.0).abs() < 1e-9,
+        "{}",
+        at40.membrane_mv
+    );
+}
+
+#[test]
+fn a_voltage_gated_slow_synapse_adds_most_to_a_depolarized_neuron() {
+    let gate = Some(spikes_model::VoltageGate {
+        half_mv: 5.0,
+        slope_mv: 1.0,
+    });
+    let read = |depolarize: f64| {
+        let mut rig = slow_rig(50.0, gate);
+        rig.external(0.0, depolarize);
+        rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+        let without = depolarize * (-41.0f64 / 20.0).exp();
+        rig.external(41.0, 0.0).membrane_mv - without
+    };
+    let (rest, depolarized) = (read(0.0), read(8.0));
+    // Gate at 0 mV: 1/(1 + e^5) ≈ 0.0067; at 8·e^(−1/20) ≈ 7.6 mV: ≈ 0.93.
+    assert!((depolarized - 0.5 * kappa(40.0) * 0.931).abs() < 0.01, "{depolarized}");
+    assert!(depolarized > 100.0 * rest, "{rest} {depolarized}");
+}
+
+#[test]
+fn adaptation_slows_firing_under_steady_drive() {
+    let spikes = |adaptation: Option<spikes_model::Adaptation>| {
+        let mut params = NeuronParams::monostable_integrator(10.0);
+        params.decay_ms = 20.0;
+        params.refractory_ms = 2.0;
+        params.adaptation = adaptation;
+        let mut rig = Rig::new(params);
+        (0..200)
+            .filter_map(|i| {
+                let t = f64::from(i) * 2.5;
+                rig.external(t, 2.0).spike.map(|_| t)
+            })
+            .collect::<Vec<_>>()
+    };
+    let plain = spikes(None);
+    let adapted = spikes(Some(spikes_model::Adaptation {
+        amount_mv: 10.0,
+        tau_ms: 100.0,
+    }));
+    assert!(
+        adapted.len() < plain.len() * 3 / 4,
+        "{} against {}",
+        adapted.len(),
+        plain.len()
+    );
+    // Without adaptation the intervals are regular; with it they lengthen.
+    let interval = |s: &[f64], k: usize| s[k + 1] - s[k];
+    assert_eq!(interval(&plain, 0), interval(&plain, plain.len() - 2));
+    assert!(interval(&adapted, adapted.len() - 2) > interval(&adapted, 0));
+}

@@ -209,6 +209,57 @@ $$
 An input adds to $u$, so inputs about $1/f$ apart add up and others partly cancel. A crossing between inputs, as the ringing swings up, is found exactly. A **bistable** resonator that fires settles onto a limit cycle of radius `limit_cycle`, firing once per cycle at the peak. A pulse that leaves the state $(x, u)$ inside the separatrix, $\sqrt{x^2 + u^2} <$ `separatrix`, stops the firing and the neuron rings down to rest."#,
     ),
     (
+        "adaptation",
+        r#"**Purpose:** spike-frequency adaptation: a current that holds a neuron's firing down while it fires, and fades after it stops.
+
+**What it does:** between events the potential follows
+
+$$
+\frac{du}{dt} = -\frac{u}{\tau_m} + I_a(t), \qquad I_a \leftarrow I_a - \frac{a}{\tau_a} \text{ at each spike}, \qquad I_a(t) \propto e^{-t/\tau_a}
+$$
+
+- $u$: the membrane potential (mV); $\tau_m$: `decay_time`
+- $I_a$: the adaptation current (mV/ms)
+- $a$: `amount`; $\tau_a$: `time`
+
+solved exactly between events. Firing steadily at rate $r$, it lowers the potential by about $\tau_m\, r\, a$. Integrators only."#,
+    ),
+    (
+        "synapticCurrent",
+        r#"**Purpose:** a slow synapse, like an NMDA receptor: each signal injects a current with its own time course instead of a jump in the potential.
+
+**What it does:** a signal of weight $w$ (after short-term plasticity and modulation) adds $q/\tau_s$ to a current that then decays, and the potential follows
+
+$$
+\frac{du}{dt} = -\frac{u}{\tau_m} + I_s(t), \qquad I_s(t) \propto e^{-t/\tau_s},
+\qquad
+q = w \cdot \frac{1}{1 + e^{-(u - u_{1/2})/k}}
+$$
+
+- $\tau_s$: `time`; $\tau_m$: the neuron's `decay_time`
+- $u_{1/2}$: `half_activation`; $k$: `slope` (without `half_activation`, $q = w$)
+- $u$: the potential when the signal arrives
+
+One signal raises the potential by $q\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $q$, spread over about $\tau_s$. Currents with the same time constant add up; crossings of the threshold between events are found and the neuron fires then. Integrators only."#,
+    ),
+    (
+        "shortTerm",
+        r#"**Purpose:** deterministic short-term plasticity (Tsodyks & Markram): signals in quick succession facilitate or depress.
+
+**What it does:** each signal transmits
+
+$$
+w \cdot \frac{u\,x}{U}, \quad\text{then}\quad u \leftarrow u + U(1 - u), \quad x \leftarrow x - u\,x
+$$
+
+and between signals $u$ relaxes to $U$ with time constant $\tau_F$ and $x$ to 1 with $\tau_D$.
+
+- $U$: `use`; $\tau_F$: `facilitation_time`; $\tau_D$: `recovery_time`
+- $u$: the current use; $x$: the fraction of resources available
+
+A signal at rest transmits $w$. Not with `release`."#,
+    ),
+    (
         "homeostasis",
         r#"**Purpose:** homeostatic intrinsic plasticity: steers a neuron's firing rate toward a target by adjusting its excitability.
 

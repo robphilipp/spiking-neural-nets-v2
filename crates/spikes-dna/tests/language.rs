@@ -428,5 +428,71 @@ neurons=[
         "(modulators=[(name=m, clearance_time=50 ms)], neurons=[(name=x, position=[0,0,0], receptors=[(modulator=m, decay_gain=-1)])])",
     )
     .unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("can't be negative")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.message.contains("can't be negative")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn slow_synapses_short_term_plasticity_and_adaptation() {
+    let d = parse(
+        "(
+neuron_types=[(name=pyr, decay_time=20 ms, adaptation=(amount=1 mV, time=150 ms))],
+synapse_types=[
+    (name=nmda, weight=0.5, current=(time=100 ms, half_activation=5 mV)),
+    (name=slow, weight=0.5, current=(time=80 ms)),
+    (name=fac, weight=0.5, short_term=(use=0.1, facilitation_time=1500 ms, recovery_time=200 ms)),
+],
+populations=[(name=p, type=pyr, count=2, random=(box=(corner=[0, 0, 0], size=[1, 1, 1])))],
+connections=[
+    (from=p, to=p, pattern=all_to_all, type=nmda),
+    (from=p, to=p, pattern=all_to_all, type=slow),
+    (from=p, to=p, pattern=all_to_all, type=fac),
+],
+)",
+    )
+    .unwrap();
+    let a = d.neurons.iter().next().unwrap().params().adaptation.unwrap();
+    assert_eq!((a.amount_mv, a.tau_ms), (1.0, 150.0));
+    let nmda = d.connections[0].synapse.current.unwrap();
+    assert_eq!(nmda.tau_ms, 100.0);
+    let gate = nmda.gate.unwrap();
+    assert_eq!((gate.half_mv, gate.slope_mv), (5.0, 2.0));
+    assert!(d.connections[1].synapse.current.unwrap().gate.is_none());
+    let st = d.connections[2].synapse.short_term.unwrap();
+    assert_eq!(
+        (st.use_base, st.facilitation_tau_ms, st.recovery_tau_ms),
+        (0.1, 1500.0, 200.0)
+    );
+
+    let x = "neurons=[(name=x, position=[0,0,0])], connections=[(from=x, to=x, pattern=all_to_all, type=s)]";
+    for (text, message) in [
+        (
+            format!("synapse_types=[(name=s, weight=1, current=(time=0 ms))], {x}"),
+            "'time' above 0",
+        ),
+        (
+            format!(
+                "synapse_types=[(name=s, weight=1, short_term=(use=1.5, facilitation_time=1 s, recovery_time=1 s))], {x}"
+            ),
+            "at most 1",
+        ),
+        (
+            format!(
+                "synapse_types=[(name=s, weight=1, release=(), short_term=(use=0.5, facilitation_time=1 s, recovery_time=1 s))], {x}"
+            ),
+            "not both",
+        ),
+        (
+            "neuron_types=[(name=r, dynamics=monostable_resonator, resonance=(frequency=40 Hz, damping_time=50 ms), \
+             adaptation=(amount=1 mV, time=100 ms))], \
+             neurons=[(name=y, type=r, position=[0,0,0])]"
+                .to_string(),
+            "for integrators",
+        ),
+    ] {
+        let errors = parse(&format!("({text})")).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains(message)), "{text}: {errors:?}");
+    }
 }

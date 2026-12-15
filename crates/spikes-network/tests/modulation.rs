@@ -262,9 +262,15 @@ fn forgetting_run(forget: bool) -> (f32, f32) {
 #[test]
 fn a_receptor_with_a_decay_gain_erases_only_its_rules_weights() {
     let (slow, fast) = forgetting_run(false);
-    assert!(slow > 1.05 && fast > 1.05, "both learn, and decay slowly: {slow}, {fast}");
+    assert!(
+        slow > 1.05 && fast > 1.05,
+        "both learn, and decay slowly: {slow}, {fast}"
+    );
     let (slow_forgot, fast_forgot) = forgetting_run(true);
     // 5 × 20 ms of concentration × 1000: the fast weight decays as if 100 s had passed.
-    assert!((fast_forgot - 1.0).abs() < 1e-4, "the fast weight is back at its start: {fast_forgot}");
+    assert!(
+        (fast_forgot - 1.0).abs() < 1e-4,
+        "the fast weight is back at its start: {fast_forgot}"
+    );
     assert_eq!(slow_forgot, slow, "the slow rule isn't named, so it decays as usual");
 }

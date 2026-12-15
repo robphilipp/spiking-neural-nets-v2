@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
-    AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule, MAX_TARGETED_RECEPTORS,
-    NeuronKind, NeuronParams, Receptor, Release, Resonance, Sign, Stickiness, ThreeFactor, WeightDecay, WeightLimit,
+    Adaptation, AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
+    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
+    SynapticCurrent, ThreeFactor, VoltageGate, WeightDecay, WeightLimit,
 };
 
 use crate::Neurons;
@@ -1240,6 +1241,26 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
             .as_ref()
             .map_or(default, |r| r.quantity(key, quantity, Some(default), errors))
     };
+    let adaptation = rec.record("adaptation", "adaptation", errors).and_then(|a| {
+        a.check_keys(&schema::keys("adaptation", None), errors);
+        let amount_mv = a.quantity("amount", Quantity::Potential, None, errors);
+        let tau_ms = a.quantity("time", Quantity::Time, None, errors);
+        if tau_ms.is_nan() || tau_ms <= 0.0 {
+            errors.add(a.span, "'adaptation' needs a 'time' above 0");
+            return None;
+        }
+        if !matches!(
+            kind,
+            NeuronKind::MonostableIntegrator | NeuronKind::BistableIntegrator { .. }
+        ) {
+            errors.add(
+                a.span,
+                "'adaptation' is for integrators: a resonator has no slow currents",
+            );
+            return None;
+        }
+        Some(Adaptation { amount_mv, tau_ms })
+    });
 
     let params = NeuronParams {
         kind,
@@ -1262,6 +1283,7 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
             decay_ms: ip("decay_time", Quantity::Time, default::IP_DECAY_MS, errors),
             homeostasis,
         },
+        adaptation,
     };
 
     let receptors = match rec.get("receptors").map(|n| (&n.value, n.span)) {
@@ -1371,6 +1393,48 @@ fn synapse_spec(
             depletion_tau_ms: t("depletion_time", d.depletion_tau_ms, errors),
         }
     });
+    let current = rec.record("current", "synaptic current", errors).and_then(|c| {
+        c.check_keys(&schema::keys("synapticCurrent", None), errors);
+        let tau_ms = c.quantity("time", Quantity::Time, None, errors);
+        if tau_ms.is_nan() || tau_ms <= 0.0 {
+            errors.add(c.span, "a synaptic 'current' needs a 'time' above 0");
+            return None;
+        }
+        let gate = c.get("half_activation").is_some().then(|| VoltageGate {
+            half_mv: c.quantity("half_activation", Quantity::Potential, None, errors),
+            slope_mv: c.quantity("slope", Quantity::Potential, Some(2.0), errors),
+        });
+        if gate.is_some_and(|g| g.slope_mv.is_nan() || g.slope_mv <= 0.0) {
+            errors.add(c.span, "the voltage gate's 'slope' must be above 0 mV");
+            return None;
+        }
+        Some(SynapticCurrent { tau_ms, gate })
+    });
+    let short_term = rec.record("short_term", "short-term plasticity", errors).and_then(|s| {
+        s.check_keys(&schema::keys("shortTerm", None), errors);
+        let use_base = s.quantity("use", Quantity::Dimensionless, None, errors);
+        let facilitation_tau_ms = s.quantity("facilitation_time", Quantity::Time, None, errors);
+        let recovery_tau_ms = s.quantity("recovery_time", Quantity::Time, None, errors);
+        if !(use_base > 0.0 && use_base <= 1.0) {
+            errors.add(s.span, "short-term plasticity's 'use' must be above 0 and at most 1");
+            return None;
+        }
+        if !(facilitation_tau_ms > 0.0 && recovery_tau_ms > 0.0) {
+            errors.add(s.span, "short-term plasticity's times must be above 0");
+            return None;
+        }
+        Some(ShortTerm {
+            use_base,
+            facilitation_tau_ms,
+            recovery_tau_ms,
+        })
+    });
+    if release.is_some() && short_term.is_some() {
+        errors.add(
+            rec.span,
+            "a synapse has either stochastic 'release' or deterministic 'short_term' plasticity, not both",
+        );
+    }
     let sign = rec
         .optional_word("sign", &["excitatory", "inhibitory"], errors)
         .map(|s| {
@@ -1392,5 +1456,7 @@ fn synapse_spec(
         release,
         weight_noise: rec.quantity("weight_noise", Quantity::Dimensionless, Some(0.0), errors),
         normalize: rec.boolean("normalize", false, errors),
+        current,
+        short_term,
     })
 }

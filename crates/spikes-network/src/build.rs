@@ -321,6 +321,8 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription) -> Synap
             .unwrap_or(u16::MAX),
         weight_noise: spec.weight_noise,
         normalize: spec.normalize,
+        current: spec.current,
+        short_term: spec.short_term,
     }
 }
 

@@ -4,7 +4,7 @@
 
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
-Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
+Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -60,6 +60,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `conduction_speed` | speed (m/s) | `10 m/s` | Axon conduction speed: an outgoing connection's delay is its synaptic delay plus distance / speed. |
 | `intrinsic_plasticity` | record: [intrinsicPlasticity](#record-intrinsicplasticity) | – | Intrinsic plasticity: the threshold shifts with each spike. |
 | `homeostasis` | record: [homeostasis](#record-homeostasis) | – | Homeostatic intrinsic plasticity: steer the firing rate toward a target. |
+| `adaptation` | record: [adaptation](#record-adaptation) | – | Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops. |
 | `resonance` | record: [resonance](#record-resonance) | – | Resonator settings. *Only for `monostable_resonator`, `bistable_resonator`.* |
 | `receptors` | list of [receptor](#record-receptor) | – | Neuromodulator receptors: how modulators change this neuron. |
 | `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
@@ -145,6 +146,29 @@ It is integrated exactly between events. Firing above the target lowers $b$; sil
 | `window` | time (ms) | `1 s` | Window over which the rate is estimated. |
 | `min_shift` | potential (mV) | – | Lowest threshold shift. |
 | `max_shift` | potential (mV) | – | Highest threshold shift. |
+
+## Record: adaptation
+
+*Written as `adaptation=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** spike-frequency adaptation: a current that holds a neuron's firing down while it fires, and fades after it stops.
+
+**What it does:** between events the potential follows
+
+$$
+\frac{du}{dt} = -\frac{u}{\tau_m} + I_a(t), \qquad I_a \leftarrow I_a - \frac{a}{\tau_a} \text{ at each spike}, \qquad I_a(t) \propto e^{-t/\tau_a}
+$$
+
+- $u$: the membrane potential (mV); $\tau_m$: `decay_time`
+- $I_a$: the adaptation current (mV/ms)
+- $a$: `amount`; $\tau_a$: `time`
+
+solved exactly between events. Firing steadily at rate $r$, it lowers the potential by about $\tau_m\, r\, a$. Integrators only.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `amount` | potential (mV) | *required* | Charge per spike: the drop in potential if the current were instantaneous. |
+| `time` | time (ms) | *required* | Decay time constant of the current. |
 
 ## Record: receptor
 

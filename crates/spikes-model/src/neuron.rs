@@ -23,6 +23,7 @@ use rand_core::Rng;
 use tempo_core::{SimDuration, SimTime};
 
 use crate::crossing;
+use crate::currents::{self, Adaptation, Current, SynapticCurrent};
 use crate::intrinsic::IntrinsicParams;
 use crate::modulation::{Effects, Modulators, NoModulators, Receptor, ThreeFactor};
 use crate::synapse::{Synapse, SynapseParams, WeightDecay};
@@ -119,6 +120,9 @@ pub struct NeuronParams {
     pub spike_mv: f64,
     /// Intrinsic plasticity.
     pub intrinsic: IntrinsicParams,
+    /// Spike-triggered adaptation current (integrators only; see [`crate::currents`]).
+    #[serde(default)]
+    pub adaptation: Option<Adaptation>,
 }
 
 impl NeuronParams {
@@ -135,6 +139,7 @@ impl NeuronParams {
             noise_mv: 0.0,
             spike_mv: 1.0,
             intrinsic: IntrinsicParams::OFF,
+            adaptation: None,
         }
     }
 }
@@ -169,6 +174,9 @@ pub struct NeuronState {
     pub angle: f64,
     /// Spikes fired so far.
     pub spikes: u64,
+    /// Integrators: slow synaptic and adaptation currents (see [`crate::currents`]), as of `last_event`.
+    #[serde(default)]
+    pub currents: Vec<Current>,
 }
 
 impl NeuronState {
@@ -184,6 +192,7 @@ impl NeuronState {
             phase: Phase::Rest,
             angle: 0.0,
             spikes: 0,
+            currents: Vec::new(),
         }
     }
 }
@@ -336,8 +345,8 @@ impl Model<'_> {
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
         let fx = Effects::at(self.receptors, self.modulators, now);
-        let (value, synapse) = match input {
-            Input::External { mv } => (mv, None),
+        let (value, synapse, current) = match input {
+            Input::External { mv } => (mv, None, None),
             Input::Synaptic { synapse, mv } => {
                 let syn = &mut syns[synapse as usize];
                 let params = &self.synapses[usize::from(syn.params)];
@@ -353,15 +362,24 @@ impl Model<'_> {
                 if !matches!(params.learning, crate::LearningRule::None) {
                     syn.record_signal();
                 }
-                // Modulators scale synaptic input by the gain for its sign.
-                (fx.gate(syn.efficacy() * mv), Some(synapse))
+                // Short-term plasticity scales the signal; modulators scale it by the gain for its sign.
+                let short_term = syn.short_term(params);
+                // A resonator has no slow currents: it takes a slow synapse's signal as a jump.
+                let integrator = matches!(
+                    self.neuron.kind,
+                    NeuronKind::MonostableIntegrator | NeuronKind::BistableIntegrator { .. }
+                );
+                let current = params.current.filter(|_| integrator);
+                (fx.gate(syn.efficacy() * mv * short_term), Some(synapse), current)
             }
         };
+        // A slow synapse's signal goes into a current instead of the potential.
         let event = Event {
             now,
-            value: Some(value),
+            value: Some(if current.is_some() { 0.0 } else { value }),
             synapse,
             fx,
+            current: current.map(|c| (c, value)),
         };
         match self.neuron.kind {
             NeuronKind::MonostableIntegrator => self.integrator(st, syns, event, rng, changes),
@@ -391,6 +409,7 @@ impl Model<'_> {
             value: None,
             synapse: None,
             fx: Effects::at(self.receptors, self.modulators, now),
+            current: None,
         };
         match (self.neuron.kind, st.phase) {
             (NeuronKind::BistableIntegrator { tonic_rate_hz, .. }, Phase::Tonic) => {
@@ -422,6 +441,7 @@ impl Model<'_> {
             value: None,
             synapse: None,
             fx: Effects::at(self.receptors, self.modulators, now),
+            current: None,
         };
         match (self.neuron.kind, st.phase) {
             (_, Phase::Tonic) => Outcome::quiet(st.u),
@@ -549,6 +569,9 @@ impl Model<'_> {
         let now = event.now;
         st.spikes += 1;
         st.last_fire = Some(now);
+        if let Some(a) = self.neuron.adaptation {
+            currents::add(&mut st.currents, a.tau_ms, -a.amount_mv);
+        }
         self.neuron.intrinsic.on_spike(&mut st.b, &mut st.rate_hz);
         for (i, syn) in syns.iter_mut().enumerate() {
             if syn.count == 0 {
@@ -652,6 +675,49 @@ impl Model<'_> {
         self.learn(syn, index, dw, &event.fx, changes);
     }
 
+    /// For an integrator below threshold: when will its slow currents and direct-potential modulators carry it to
+    /// `target`? Without currents, see [`Self::predict_direct_crossing`]. With them the potential is
+    /// `u·e^(−t/τm) + Σ I·κ(t) + Σ m·e^(−t/τ)`: a bound rules most cases out cheaply, and the rest are scanned.
+    fn predict_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
+        if st.currents.is_empty() {
+            return self.predict_direct_crossing(u, now, target);
+        }
+        let tau_m = self.neuron.decay_ms;
+        let terms: Vec<(f64, f64)> = self
+            .receptors
+            .iter()
+            .filter(|r| r.direct_mv != 0.0)
+            .map(|r| {
+                (
+                    r.direct_mv * self.modulators.level(r.modulator, now),
+                    self.modulators.clearance_ms(r.modulator),
+                )
+            })
+            .filter(|(m, _)| *m != 0.0)
+            .collect();
+        let bound = u.max(0.0)
+            + currents::excitatory_bound(&st.currents, tau_m)
+            + terms.iter().map(|(m, _)| m.max(0.0)).sum::<f64>();
+        if bound < target {
+            return Wakeup::Cancel;
+        }
+        let f = |t: f64| {
+            u * decay(t, tau_m)
+                + currents::contribution(&st.currents, tau_m, t)
+                + terms.iter().map(|(m, tau)| m * decay(t, *tau)).sum::<f64>()
+        };
+        let horizon = 5.0
+            * st.currents
+                .iter()
+                .map(|c| c.tau_ms)
+                .chain(terms.iter().map(|(_, tau)| *tau))
+                .fold(tau_m, f64::max);
+        match crossing::first_crossing(f, target, horizon) {
+            Some(t) => Wakeup::In(duration_ms(t).max(SimDuration::NANOSECOND)),
+            None => Wakeup::Cancel,
+        }
+    }
+
     /// For an integrator below threshold: when will direct-potential modulators carry `u + m(t)` to `target`?
     /// `u` decays with the membrane time constant and each modulator's contribution with its clearance time
     /// constant; future releases arrive as their own events, so they needn't be predicted.
@@ -699,7 +765,13 @@ impl Model<'_> {
         let p = self.neuron;
         let now = event.now;
         let dt = self.elapse(st, now);
-        let decayed = ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms)).max(p.min_potential_mv);
+        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt);
+        let decayed =
+            ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
+        if let Some((c, q)) = event.current {
+            let open = c.gate.map_or(1.0, |g| g.open(decayed));
+            currents::add(&mut st.currents, c.tau_ms, q * open);
+        }
         let threshold = p.threshold_mv * event.fx.threshold;
         let direct = event.fx.direct_mv;
         let Some(eta) = self.refractoriness(st, now) else {
@@ -707,10 +779,9 @@ impl Model<'_> {
             // modulator may still push it over when the period ends, so look again then.
             st.u = p.min_potential_mv;
             self.depress(st, syns, event, changes);
+            let driven = direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0);
             let wakeup = match self.refractory_end(st) {
-                Some(end) if direct > 0.0 => {
-                    Wakeup::In(end.saturating_duration_since(now).max(SimDuration::NANOSECOND))
-                }
+                Some(end) if driven => Wakeup::In(end.saturating_duration_since(now).max(SimDuration::NANOSECOND)),
                 _ => Wakeup::Keep,
             };
             return Outcome {
@@ -728,7 +799,7 @@ impl Model<'_> {
             st.u = updated;
             self.depress(st, syns, event, changes);
             return Outcome {
-                wakeup: self.predict_direct_crossing(updated, now, threshold - eta - st.b),
+                wakeup: self.predict_crossing(st, updated, now, threshold - eta - st.b),
                 ..Outcome::quiet((updated + eta).max(p.min_potential_mv))
             };
         }
@@ -753,7 +824,21 @@ impl Model<'_> {
             }
             _ => {
                 st.u = p.min_potential_mv;
-                Outcome::spike(rise, st.u)
+                // Slow excitatory currents may carry it over again once the refractory period ends.
+                let wakeup = match self.refractory_end(st) {
+                    Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
+                        let rest = end.saturating_duration_since(now);
+                        match self.predict_crossing(st, st.u, now, threshold - st.b - direct) {
+                            Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
+                            other => other,
+                        }
+                    }
+                    _ => Wakeup::Keep,
+                };
+                Outcome {
+                    wakeup,
+                    ..Outcome::spike(rise, st.u)
+                }
             }
         }
     }
@@ -779,7 +864,13 @@ impl Model<'_> {
         };
         let now = event.now;
         let dt = self.elapse(st, now);
-        let decayed = ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms)).max(p.min_potential_mv);
+        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt);
+        let decayed =
+            ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
+        if let Some((c, q)) = event.current {
+            let open = c.gate.map_or(1.0, |g| g.open(decayed));
+            currents::add(&mut st.currents, c.tau_ms, q * open);
+        }
         st.u = (event.value.unwrap_or(0.0) + decayed)
             .max(p.min_potential_mv)
             .min(p.threshold_mv * event.fx.threshold);
@@ -976,4 +1067,6 @@ struct Event {
     synapse: Option<u32>,
     /// Neuromodulator effects at this moment.
     fx: Effects,
+    /// A slow synapse's signal: its current and its charge in mV (then `value` is 0).
+    current: Option<(SynapticCurrent, f64)>,
 }

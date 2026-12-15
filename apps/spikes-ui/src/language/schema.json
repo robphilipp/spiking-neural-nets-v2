@@ -304,6 +304,15 @@
         "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
+        "key": "adaptation",
+        "doc": "Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops.",
+        "value": {
+          "type": "record",
+          "record": "adaptation"
+        },
+        "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
+      },
+      {
         "key": "resonance",
         "doc": "Resonator settings.",
         "value": {
@@ -546,6 +555,15 @@
           "record": "homeostasis"
         },
         "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+      },
+      {
+        "key": "adaptation",
+        "doc": "Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops.",
+        "value": {
+          "type": "record",
+          "record": "adaptation"
+        },
+        "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -808,6 +826,15 @@
           "record": "homeostasis"
         },
         "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+      },
+      {
+        "key": "adaptation",
+        "doc": "Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops.",
+        "value": {
+          "type": "record",
+          "record": "adaptation"
+        },
+        "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -1122,6 +1149,15 @@
           "record": "homeostasis"
         },
         "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+      },
+      {
+        "key": "adaptation",
+        "doc": "Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops.",
+        "value": {
+          "type": "record",
+          "record": "adaptation"
+        },
+        "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -1483,6 +1519,34 @@
     ]
   },
   {
+    "name": "adaptation",
+    "doc": "A spike-triggered adaptation current: each spike adds a negative current of charge `amount` that decays over `time`. Firing steadily at rate r, it holds the potential down by about decay_time × r × amount.",
+    "keys": [
+      {
+        "key": "amount",
+        "doc": "Charge per spike: the drop in potential if the current were instantaneous.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "required": true,
+        "details": "The charge each spike adds to the adaptation current: how far the potential would drop if the current were instantaneous. The steady drop when firing at rate `r` is about `decay_time × r × amount`. A negative amount makes each spike excite the neuron instead.\n\n**Values:** required, in mV."
+      },
+      {
+        "key": "time",
+        "doc": "Decay time constant of the current.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How long the adaptation current lasts: its decay time constant. Longer adapts to slower changes in rate, and takes longer to recover.\n\n**Values:** required, above 0, in ms."
+      }
+    ]
+  },
+  {
     "name": "homeostasis",
     "doc": "Homeostatic intrinsic plasticity: the threshold drifts so the firing rate approaches a target.",
     "keys": [
@@ -1768,6 +1832,24 @@
         },
         "default": "false",
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
+      },
+      {
+        "key": "current",
+        "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
+        "value": {
+          "type": "record",
+          "record": "synapticCurrent"
+        },
+        "details": "**A slow synapse**, like an NMDA receptor: instead of moving the potential at once, each signal injects a current that decays over `current.time`. The signal's weight `w` becomes a charge, so the total drive is the same as a fast synapse of the same weight, but it peaks later and lower and lasts about `time` (for 100 ms into a 20 ms membrane: about 0.13 w, 40 ms after the signal). Slow input from many signals adds up over a long window, so it can carry activity from one moment to the next.\n\nWith `half_activation` it is also voltage-gated, so it adds most to neurons that are already depolarized.\n\n**Only for** integrators: a resonator's input is always a jump.\n\n**Values:** default: none (the signal moves the potential at once)."
+      },
+      {
+        "key": "short_term",
+        "doc": "Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal.",
+        "value": {
+          "type": "record",
+          "record": "shortTerm"
+        },
+        "details": "**Short-term plasticity**, deterministic (Tsodyks & Markram): each signal is scaled by how much of the synapse's resources it uses, so a run of signals facilitates or depresses. A signal at rest transmits the weight. Unlike `release`, which draws whether each signal gets through, it never drops a signal.\n\n**Values:** default: none. Not with `release`."
       }
     ]
   },
@@ -1894,6 +1976,24 @@
         },
         "default": "false",
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
+      },
+      {
+        "key": "current",
+        "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
+        "value": {
+          "type": "record",
+          "record": "synapticCurrent"
+        },
+        "details": "**A slow synapse**, like an NMDA receptor: instead of moving the potential at once, each signal injects a current that decays over `current.time`. The signal's weight `w` becomes a charge, so the total drive is the same as a fast synapse of the same weight, but it peaks later and lower and lasts about `time` (for 100 ms into a 20 ms membrane: about 0.13 w, 40 ms after the signal). Slow input from many signals adds up over a long window, so it can carry activity from one moment to the next.\n\nWith `half_activation` it is also voltage-gated, so it adds most to neurons that are already depolarized.\n\n**Only for** integrators: a resonator's input is always a jump.\n\n**Values:** default: none (the signal moves the potential at once)."
+      },
+      {
+        "key": "short_term",
+        "doc": "Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal.",
+        "value": {
+          "type": "record",
+          "record": "shortTerm"
+        },
+        "details": "**Short-term plasticity**, deterministic (Tsodyks & Markram): each signal is scaled by how much of the synapse's resources it uses, so a run of signals facilitates or depresses. A signal at rest transmits the weight. Unlike `release`, which draws whether each signal gets through, it never drops a signal.\n\n**Values:** default: none. Not with `release`."
       }
     ]
   },
@@ -1935,6 +2035,81 @@
         },
         "required": true,
         "details": "The highest the weight can go.\n\n**Values:** required; not below `min`."
+      }
+    ]
+  },
+  {
+    "name": "synapticCurrent",
+    "doc": "A slow synaptic current: each signal of weight w injects charge w (mV) as a current decaying over `time`, so the potential rises and falls slowly instead of jumping. With `half_activation` it is voltage-gated like an NMDA receptor: the charge is scaled by 1/(1 + e^(−(u − half_activation)/slope)) at the potential u when the signal arrives.",
+    "keys": [
+      {
+        "key": "time",
+        "doc": "Decay time constant of the current (about 100 ms for NMDA).",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How long each signal's current lasts: its decay time constant. About 100 ms for NMDA receptors, 2–5 ms for AMPA receptors (which is close to a jump).\n\n**Values:** required, above 0, in ms."
+      },
+      {
+        "key": "half_activation",
+        "doc": "Voltage gate: the potential at which it is half open (default: no gate).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "Makes the current voltage-gated, like an NMDA receptor's magnesium block. A signal's charge is scaled by\n\n`1 / (1 + e^(−(u − half_activation) / slope))`\n\n- `u`: the receiving neuron's potential when the signal arrives, in mV\n\nso a neuron near rest gets little of it, and a depolarized one most. The gate is taken at the moment of arrival, an approximation of a gate that acts all the time.\n\n**Values:** default: no gate, in mV."
+      },
+      {
+        "key": "slope",
+        "doc": "Voltage gate: how sharply it opens.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "default": "2 mV",
+        "details": "How sharply the voltage gate opens around `half_activation`: over about 4 × slope it goes from 12% to 88% open.\n\n**Values:** default 2 mV; above 0."
+      }
+    ]
+  },
+  {
+    "name": "shortTerm",
+    "doc": "Tsodyks–Markram short-term plasticity: each signal uses a fraction u of the available resources x and transmits weight × u·x / use (a signal at rest transmits the weight). u jumps toward 1 after each signal and relaxes to `use` over `facilitation_time`; x drops by u·x and recovers over `recovery_time`.",
+    "keys": [
+      {
+        "key": "use",
+        "doc": "Baseline use U, above 0 and at most 1: low U facilitates, high U depresses.",
+        "value": {
+          "type": "number"
+        },
+        "required": true,
+        "details": "The baseline use `U`: the fraction of the resources a signal at rest uses. Low (0.05–0.2) gives facilitating synapses, whose later signals in a burst are stronger; high (0.5–0.9) gives depressing ones, whose first signal is the strongest.\n\n**Values:** required, above 0 and at most 1."
+      },
+      {
+        "key": "facilitation_time",
+        "doc": "Facilitation time constant.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How long the increased use lasts after a signal (`τF`): how long the synapse stays facilitated. About 1.5 s in Mongillo, Barak and Tsodyks's working-memory model.\n\n**Values:** required, above 0, in ms."
+      },
+      {
+        "key": "recovery_time",
+        "doc": "Recovery (depression) time constant.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How long the used resources take to recover (`τD`): how long the synapse stays depressed. About 0.2 s in Mongillo, Barak and Tsodyks's model.\n\n**Values:** required, above 0, in ms."
       }
     ]
   },
@@ -2184,6 +2359,24 @@
         },
         "default": "false",
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
+      },
+      {
+        "key": "current",
+        "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
+        "value": {
+          "type": "record",
+          "record": "synapticCurrent"
+        },
+        "details": "**A slow synapse**, like an NMDA receptor: instead of moving the potential at once, each signal injects a current that decays over `current.time`. The signal's weight `w` becomes a charge, so the total drive is the same as a fast synapse of the same weight, but it peaks later and lower and lasts about `time` (for 100 ms into a 20 ms membrane: about 0.13 w, 40 ms after the signal). Slow input from many signals adds up over a long window, so it can carry activity from one moment to the next.\n\nWith `half_activation` it is also voltage-gated, so it adds most to neurons that are already depolarized.\n\n**Only for** integrators: a resonator's input is always a jump.\n\n**Values:** default: none (the signal moves the potential at once)."
+      },
+      {
+        "key": "short_term",
+        "doc": "Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal.",
+        "value": {
+          "type": "record",
+          "record": "shortTerm"
+        },
+        "details": "**Short-term plasticity**, deterministic (Tsodyks & Markram): each signal is scaled by how much of the synapse's resources it uses, so a run of signals facilitates or depresses. A signal at rest transmits the weight. Unlike `release`, which draws whether each signal gets through, it never drops a signal.\n\n**Values:** default: none. Not with `release`."
       }
     ]
   },

@@ -48,6 +48,8 @@ Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\
 | `release` | record: [release](#record-release) | – | Stochastic transmitter release (default: none; `release=()` for the standard model). |
 | `weight_noise` | number | `0` | Noise added to the weight at each signal. |
 | `normalize` | `true` or `false` | `false` | Synaptic normalization: the receiver holds the total weight of these synapses fixed. |
+| `current` | record: [synapticCurrent](#record-synapticcurrent) | – | A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only). |
+| `short_term` | record: [shortTerm](#record-shortterm) | – | Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal. |
 
 ## Record: synapseType
 
@@ -132,6 +134,57 @@ With the defaults, a rested synapse releases with $p = 1 - e^{-50} \approx 1$. `
 | `depletion_base` | number | `10` | Available vesicles V₀ when rested. |
 | `depletion_step` | number | `1` | Depletion per release. |
 | `depletion_time` | time (ms) | `100 ms` | Depletion recovery time constant. |
+
+## Record: synapticCurrent
+
+*Written as `current=(…)` in [synapseSettings](#record-synapsesettings).*
+
+**Purpose:** a slow synapse, like an NMDA receptor: each signal injects a current with its own time course instead of a jump in the potential.
+
+**What it does:** a signal of weight $w$ (after short-term plasticity and modulation) adds $q/\tau_s$ to a current that then decays, and the potential follows
+
+$$
+\frac{du}{dt} = -\frac{u}{\tau_m} + I_s(t), \qquad I_s(t) \propto e^{-t/\tau_s},
+\qquad
+q = w \cdot \frac{1}{1 + e^{-(u - u_{1/2})/k}}
+$$
+
+- $\tau_s$: `time`; $\tau_m$: the neuron's `decay_time`
+- $u_{1/2}$: `half_activation`; $k$: `slope` (without `half_activation`, $q = w$)
+- $u$: the potential when the signal arrives
+
+One signal raises the potential by $q\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $q$, spread over about $\tau_s$. Currents with the same time constant add up; crossings of the threshold between events are found and the neuron fires then. Integrators only.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `time` | time (ms) | *required* | Decay time constant of the current (about 100 ms for NMDA). |
+| `half_activation` | potential (mV) | – | Voltage gate: the potential at which it is half open (default: no gate). |
+| `slope` | potential (mV) | `2 mV` | Voltage gate: how sharply it opens. |
+
+## Record: shortTerm
+
+*Written as `short_term=(…)` in [synapseSettings](#record-synapsesettings).*
+
+**Purpose:** deterministic short-term plasticity (Tsodyks & Markram): signals in quick succession facilitate or depress.
+
+**What it does:** each signal transmits
+
+$$
+w \cdot \frac{u\,x}{U}, \quad\text{then}\quad u \leftarrow u + U(1 - u), \quad x \leftarrow x - u\,x
+$$
+
+and between signals $u$ relaxes to $U$ with time constant $\tau_F$ and $x$ to 1 with $\tau_D$.
+
+- $U$: `use`; $\tau_F$: `facilitation_time`; $\tau_D$: `recovery_time`
+- $u$: the current use; $x$: the fraction of resources available
+
+A signal at rest transmits $w$. Not with `release`.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `use` | number | *required* | Baseline use U, above 0 and at most 1: low U facilitates, high U depresses. |
+| `facilitation_time` | time (ms) | *required* | Facilitation time constant. |
+| `recovery_time` | time (ms) | *required* | Recovery (depression) time constant. |
 
 ## Record: connection
 

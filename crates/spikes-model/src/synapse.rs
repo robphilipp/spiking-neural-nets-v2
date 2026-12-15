@@ -7,6 +7,7 @@
 use rand_core::Rng;
 use tempo_core::SimTime;
 
+use crate::currents::SynapticCurrent;
 use crate::stdp::LearningRule;
 use crate::units::{decay, since_ms, uniform, wiener};
 
@@ -141,6 +142,21 @@ impl Release {
     };
 }
 
+/// Short-term plasticity after Tsodyks and Markram: each signal uses a fraction `u` of the available resources `x`,
+/// and transmits `w·u·x/U`, so a signal at rest transmits the weight `w`. Use facilitates (`u ← u + U(1 − u)` after
+/// each signal, relaxing to `U` with `τF`) and resources deplete (`x ← x − u·x`, recovering to 1 with `τD`).
+/// Deterministic, unlike [`Release`], and background firing at a few Hz leaves it near rest when `τF` and `τD` are
+/// short next to the gaps between signals.
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShortTerm {
+    /// Baseline use `U` in `(0, 1]`.
+    pub use_base: f64,
+    /// Facilitation time constant `τF` in ms.
+    pub facilitation_tau_ms: f64,
+    /// Recovery (depression) time constant `τD` in ms.
+    pub recovery_tau_ms: f64,
+}
+
 /// Parameters shared by a class of synapses (indexed by [`Synapse::params`]).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SynapseParams {
@@ -164,6 +180,13 @@ pub struct SynapseParams {
     /// equal amounts so that their total weight is back at the total of their equilibrium weights.
     #[serde(default)]
     pub normalize: bool,
+    /// A slow synapse: its signals inject a current with this time course instead of a jump in the potential (see
+    /// [`crate::currents`]). Integrators only.
+    #[serde(default)]
+    pub current: Option<SynapticCurrent>,
+    /// Tsodyks–Markram short-term plasticity (not with `release`).
+    #[serde(default)]
+    pub short_term: Option<ShortTerm>,
 }
 
 impl SynapseParams {
@@ -178,6 +201,8 @@ impl SynapseParams {
             rule: 0,
             weight_noise: 0.0,
             normalize: false,
+            current: None,
+            short_term: None,
         }
     }
 }
@@ -195,9 +220,10 @@ pub struct Synapse {
     pub params: u16,
     /// When this synapse was last brought up to date.
     pub last: SimTime,
-    /// Facilitation sum `Σ exp(−(t−tᵢ)/τc)·α` (without the base).
+    /// Facilitation sum `Σ exp(−(t−tᵢ)/τc)·α` (without the base); with [`ShortTerm`], the use above its base,
+    /// `u − U`.
     pub facilitation: f32,
-    /// Depletion sum `Σ exp(−(t−tⱼ)/τv)·β` (without the base).
+    /// Depletion sum `Σ exp(−(t−tⱼ)/τv)·β` (without the base); with [`ShortTerm`], the resources used, `1 − x`.
     pub depletion: f32,
     /// STDP traces `[T0, T1]` since the receiver's last spike.
     pub trace: [f32; 2],
@@ -256,6 +282,9 @@ impl Synapse {
         if let Some(r) = &p.release {
             self.facilitation *= decay(dt, r.facilitation_tau_ms) as f32;
             self.depletion *= decay(dt, r.depletion_tau_ms) as f32;
+        } else if let Some(s) = &p.short_term {
+            self.facilitation *= decay(dt, s.facilitation_tau_ms) as f32;
+            self.depletion *= decay(dt, s.recovery_tau_ms) as f32;
         }
         // STDP traces: every signal is dt older. T1 = Σ d·e^(−d/τ) needs T0 before it decays.
         if self.count > 0 {
@@ -293,6 +322,21 @@ impl Synapse {
             self.depletion += r.depletion_magnitude as f32;
         }
         released
+    }
+
+    /// Short-term plasticity for a signal arriving now (after [`Self::arrive`]): the factor `u·x/U` its weight is
+    /// scaled by (1 without [`ShortTerm`]), then facilitation and depletion.
+    pub fn short_term(&mut self, p: &SynapseParams) -> f64 {
+        let Some(s) = &p.short_term else {
+            return 1.0;
+        };
+        let u = s.use_base + f64::from(self.facilitation);
+        let x = 1.0 - f64::from(self.depletion);
+        let used = u * x;
+        let u_next = u + s.use_base * (1.0 - u);
+        self.facilitation = (u_next - s.use_base) as f32;
+        self.depletion = (1.0 - (x - used)) as f32;
+        used / s.use_base
     }
 
     /// Records a released signal for STDP potentiation at the receiver's next spike (d = 0: adds 1 to T0).
@@ -394,5 +438,36 @@ mod tests {
         assert!((f64::from(s.trace[0]) - t0).abs() < 1e-6);
         assert!((f64::from(s.trace[1]) - t1).abs() < 1e-5);
         assert_eq!(s.count, 2);
+    }
+
+    #[test]
+    fn tsodyks_markram_facilitates_or_depresses() {
+        let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(1);
+        let run = |use_base: f64,
+                   facilitation_tau_ms: f64,
+                   recovery_tau_ms: f64,
+                   rng: &mut rand_xoshiro::Xoshiro256PlusPlus| {
+            let p = SynapseParams {
+                short_term: Some(ShortTerm {
+                    use_base,
+                    facilitation_tau_ms,
+                    recovery_tau_ms,
+                }),
+                ..SynapseParams::fixed()
+            };
+            let mut s = Synapse::new(1.0, 1.0, Sign::Excitatory, 0);
+            [0, 10, 20, 2_000].map(|t| {
+                assert!(s.arrive(&p, at_ms(t), rng));
+                s.short_term(&p)
+            })
+        };
+        // Facilitating (U = 0.1, τF = 1 s, τD = 100 ms): at rest 1, then u = 0.19 at 10 ms (barely decayed), x ≈ 0.9.
+        let f = run(0.1, 1_000.0, 100.0, &mut rng);
+        assert!((f[0] - 1.0).abs() < 1e-6);
+        assert!(f[1] > 1.5 && f[2] > f[1], "{f:?}");
+        // Depressing (U = 0.8, τF = 10 ms, τD = 500 ms): each signal in a burst transmits less; rested 2 s later.
+        let d = run(0.8, 10.0, 500.0, &mut rng);
+        assert!(d[1] < 0.4 && d[2] < d[1], "{d:?}");
+        assert!(d[3] > 0.9, "{d:?}");
     }
 }

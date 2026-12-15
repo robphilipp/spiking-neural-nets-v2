@@ -99,6 +99,14 @@ struct RunArgs {
     /// Record the membrane potential of matching neurons on every update. Repeatable.
     #[arg(long, value_name = "PREFIX")]
     observe: Vec<String>,
+    /// Before the run, set every synapse's weight from this file (written by `--save-weights`). The network must be
+    /// built from a description with the same neurons and connections, with the same seed; the run starts at time
+    /// zero, at rest. So a network can be trained in one run and tested in others.
+    #[arg(long, value_name = "FILE")]
+    load_weights: Option<PathBuf>,
+    /// After the run, write every synapse's weight to this file (for `--load-weights`).
+    #[arg(long, value_name = "FILE")]
+    save_weights: Option<PathBuf>,
     /// Don't print progress.
     #[arg(long, short)]
     quiet: bool,
@@ -311,6 +319,15 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     for prefix in &args.observe {
         session.observe(&matching(&session, prefix)?, true)?;
     }
+    if let Some(path) = &args.load_weights {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let set = session
+            .load_weights(&bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if !args.quiet {
+            println!("weights {}: {set} synapses set", path.display());
+        }
+    }
 
     // Count spikes from live frames; a generous budget keeps them exact or per-neuron counts.
     let viewer = session.attach(ViewSettings {
@@ -367,6 +384,12 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
                 code = ExitCode::FAILURE;
             }
             _ => {}
+        }
+    }
+    if let Some(path) = &args.save_weights {
+        std::fs::write(path, session.save_weights()?).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !args.quiet {
+            println!("weights saved to {}", path.display());
         }
     }
     if args.parquet

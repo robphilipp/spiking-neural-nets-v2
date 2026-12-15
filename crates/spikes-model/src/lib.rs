@@ -11,11 +11,13 @@
 //! - [`intrinsic`]: intrinsic plasticity, with optional homeostasis.
 //! - [`modulation`]: neuromodulator receptors and their effects.
 //! - [`crossing`]: predicting threshold crossings between events.
+//! - [`currents`]: slow synaptic currents (NMDA-like) and adaptation, for integrators.
 //!
 //! The model follows the documented v1 model (wiki, `dna-defs.md`, paper), not v1's code where the two differ;
 //! the differences are listed in `docs/plans/neurons/README.md`.
 
 pub mod crossing;
+pub mod currents;
 pub mod intrinsic;
 pub mod modulation;
 pub mod neuron;
@@ -23,10 +25,11 @@ pub mod stdp;
 pub mod synapse;
 pub mod units;
 
+pub use currents::{Adaptation, SynapticCurrent, VoltageGate};
 pub use intrinsic::{Homeostasis, IntrinsicParams};
 pub use modulation::{MAX_TARGETED_RECEPTORS, Modulators, NoModulators, Pulse, Receptor, ThreeFactor};
 pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };
 pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule};
-pub use synapse::{Release, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit};
+pub use synapse::{Release, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit};
