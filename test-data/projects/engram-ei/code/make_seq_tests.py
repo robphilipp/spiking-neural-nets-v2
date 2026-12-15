@@ -11,9 +11,11 @@ Each test, every SEQ_TEST_EVERY_MS from 2 s: a cue to A, B or C (or none), then 
 make_inputs.py settings apply (SEQ_CUE_MS, SEQ_CUE_FRACTION, SEQ_PULSES, SEQ_PULSE_*). And:
 
     SEQ_PAUSE_AFTER=k SEQ_PAUSE_MS=d   after the k-th pulse, the next ones come d ms later (an interrupted sequence)
-    SEQ_REPLAY_GATE=1                  the "replaygate" neuron fires (100 Hz) from each cue to the end of its pulses,
-                                       releasing a modulator the network may use (step9-*-gain.boo)
     SEQ_KINDS=A,B,C,-                  which tests ("-": no cue), each SEQ_TESTS times, in turn
+    SEQ_PULSES=0                       no pulses: the cue alone (fast replay, step9-slow.boo)
+    SEQ_WM=1                           for networks with step 8's fast layer (step9-wm.boo): the "freezer" neuron
+                                       fires except from each cue to the end of its pulses, so the fast layer learns
+                                       only then, and the "forgetter" fires for 200 ms, 600 ms before the next test
 """
 import json
 import os
@@ -23,7 +25,7 @@ import make_inputs as mi
 
 PAUSE_AFTER = int(os.environ.get("SEQ_PAUSE_AFTER", 0))
 PAUSE_MS = int(os.environ.get("SEQ_PAUSE_MS", 0))
-REPLAY_GATE = os.environ.get("SEQ_REPLAY_GATE", "") == "1"
+WM = os.environ.get("SEQ_WM", "") == "1"
 KINDS = [None if k == "-" else k for k in os.environ.get("SEQ_KINDS", "A,B,C,-").split(",")]
 START_MS = 2000
 
@@ -58,7 +60,9 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {mi.SEQ_DRIVE["max_hz"]}, mv = {mi.SEQ_DRIVE["mv"]} }}
 ''')
     pulses = [t + o for _, t in tests for o in offsets]
-    parts.append(f'''
+    last = (offsets[-1] + p["ms"]) if offsets else mi.SEQ_CUE_MS
+    if pulses:
+        parts.append(f'''
 [[source]]
 name = "pulses"
 kind = "signal"
@@ -68,16 +72,25 @@ formula = "{" + ".join(mi.window(t, t + p["ms"]) for t in pulses)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {p["max_hz"]}, mv = {p["mv"]} }}
 ''')
-    if REPLAY_GATE:
-        last = offsets[-1] + p["ms"]
+    if WM:
         parts.append(f'''
-# The replay gate: fires from each cue to the end of its pulses.
+# Freeze: the freezer neuron fires except from each cue to the end of its pulses, so the fast layer learns only then.
 [[source]]
-name = "replaygate"
+name = "freezer"
 kind = "signal"
-neurons = {{ prefix = "replaygate" }}
+neurons = {{ prefix = "freezer" }}
 duration = "{end_ms / 1000:.0f} s"
-formula = "{" + ".join(mi.window(t, t + last) for _, t in tests)}"
+formula = "1 - ({" + ".join(mi.window(t, t + last) for _, t in tests)})"
+sample = "1 ms"
+encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
+
+# Forget: the forgetter neuron fires for 200 ms, 600 ms before each next test, wiping the fast layer.
+[[source]]
+name = "forgetter"
+kind = "signal"
+neurons = {{ prefix = "forgetter" }}
+duration = "{end_ms / 1000:.0f} s"
+formula = "{" + ".join(mi.window(t + every - 600, t + every - 400) for _, t in tests)}"
 sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
 ''')
