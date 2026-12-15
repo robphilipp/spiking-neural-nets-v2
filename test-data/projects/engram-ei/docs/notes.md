@@ -1173,9 +1173,9 @@ tests at the same pulse in brackets:
   out more.
 
 **Next.** The handover works; what's missing is amplification, so that a primed element fires as a whole and
-passes the same drive on. Options: stronger assemblies (denser or stronger E→E within each, so a partial ignition
-completes), the pulses timed to the delayed input's peak, or a pulse that grows with each cycle. A partial cue
-(half of A) would show how much completion there is now.
+passes the same drive on. The options, ranked by biological plausibility, are in the write-up's
+[Next steps](#next-steps): denser assemblies first. The 100 ms delay itself should give way to a realistic timing
+mechanism. A partial cue (half of A) would show how much completion there is now.
 
 ## Steps 8 and 9: write-up
 
@@ -1337,23 +1337,46 @@ delayed input arrives at. Dots: seeds 1–3; bars: means.*
 
 ### Next steps
 
+The options are ranked by how biologically plausible they are, not only by cost. The clocked chain shows that a
+handover can work, but its 100 ms synaptic delay is not realistic: delays within a local circuit are a few
+milliseconds, and long-range axons add a few tens at most.
+
 1. **Measure completion in the clocked network** (cheap). Cue half of A and count how much of A, then B, fires. If a
    half cue gives much less than half the answer, amplification is clearly the bottleneck. If it gives about half,
    the problem is in the handover.
-2. **Amplify each element.** Three candidates, in order of cost:
-   - **Pulse timing:** time the pulses to the peak of the delayed input (the delay plus the rise of B's
-     membrane potential), not to a fixed period.
-   - **Growing pulses:** pulses that grow from one cycle to the next, to make up for the loss at each step.
-   - **Denser assemblies:** denser or stronger E→E connections within each assembly (now about 8 partners per cell),
-     so a partial ignition completes.
-   
-   The last also attacks the "recall is weak" issue that has limited steps 4–9.
-3. **Make assemblies compete through inhibition.** Learned E→I, or a pool of inh cells per assembly, would help
+2. **Amplify each element**, most plausible first:
+   - **Denser or stronger connections within each assembly** (now about 8 partners per cell in an assembly of 80),
+     so that a partial ignition completes. This is realistic. Cortical pyramidal cells are wired in clusters, more
+     often reciprocally than chance, and cells with similar responses connect more often. Unitary connection
+     strengths have a heavy tail of strong connections. In the hippocampus, CA3's dense recurrent connections are
+     the classic substrate for pattern completion. This also attacks the "recall is weak" issue that has limited
+     steps 4–9.
+   - **A neuromodulatory gain during replay.** Also plausible: acetylcholine is low during sharp-wave states, which
+     strengthens recurrent excitation in CA3 (Hasselmo's account). The engine can do this now, with a receptor
+     `excitatory_gain` on a modulator released only during replay, as `step8-hold.boo` did for holding. The risk is
+     the step 8 result: a global gain lifted every assembly together. Here the chain itself would have to supply
+     the specificity, and the gain would only need to be on during replay.
+   - **Pulses timed to the delayed input's peak, or pulses that grow from one cycle to the next.** Not realistic:
+     a real rhythm isn't tuned to one circuit's latency, and nothing in theta or gamma grows from cycle to cycle to
+     make up for a chain's losses. Keep pulse timing as a diagnostic only, and drop growing pulses.
+3. **Replace the 100 ms delay with a realistic timing mechanism.** There are two candidates:
+   - **Fast replay.** Make the steps short, as in sharp-wave ripples (about 10–20 ms per element), with short delays.
+     That is close to a synfire chain, which propagates reliably only when each group is large and densely connected
+     to the next: the same requirement as item 2.
+   - **A slow excitatory current carrying the handover**, like NMDA receptors (about 100 ms), at theta timescales.
+     This needs an engine feature. The engine's receptors are neuromodulatory: they sit on the neuron and change how
+     it responds to a modulator released by a gate (gain, threshold, plasticity per rule with `rules`, decay with
+     `decay_gain`, three-factor learning, direct potential). A synapse has no transmitter receptor types: each
+     spike adds its weight to the potential at once. NMDA-like transmission would need per-synapse kinetics: a
+     synapse type with its own current time constant, and ideally a dependence on voltage, so that it amplifies
+     only cells that are already depolarized. To be agreed first.
+4. **Make assemblies compete through inhibition.** Learned E→I, or a pool of inh cells per assembly, would help
    both steps: holding by firing (8a), and stopping the end of a chain from winning.
-4. **Put the two steps together.** Use step 8's trace to remember where a sequence was interrupted, and restart
+5. **Put the two steps together.** Use step 8's trace to remember where a sequence was interrupted, and restart
    replay from there after a delay. Also test the plan's other step 9 items, replay from a middle element and
    backward replay, once two steps work forward.
-5. **Engine features this work points to:**
+6. **Other engine features this work points to:**
+   - **Synaptic kinetics per synapse type** (item 3).
    - **An adaptation current.** Homeostatic intrinsic plasticity stands in for one now.
    - **A Tsodyks–Markram facilitation model**, which background firing barely touches. This would give 8b a fair
      test.
