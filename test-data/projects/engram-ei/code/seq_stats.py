@@ -52,6 +52,8 @@ def main():
             k = a + round((b - a + 1) * seq["cue_fraction"])
             groups[n + "-"] = (cell >= k) & (cell <= b); sizes[n + "-"] = b - k + 1
     cue_s = seq["cue_ms"] / 1000
+    blocks = [b for b in ["before", "after"] if any(t["block"] == b for t in seq["tests"])]
+    kinds = list(dict.fromkeys(t["cued"] for t in seq["tests"]))   # in the order tested, None for no cue
 
     def rate(g, t0, t1):
         i0, i1 = np.searchsorted(st, [t0, t1])
@@ -62,8 +64,8 @@ def main():
 
     print(run)
     names = list(groups)
-    for block in ["before", "after"]:
-        for cued in seq["order"]:
+    for block in blocks:
+        for cued in [k for k in kinds if k]:
             ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
             print(f"  {block:>6} cue {cued}  (Hz)  " + "".join(f"{label(b):>9}" for b in BINS_MS))
             for g in names:
@@ -77,8 +79,8 @@ def main():
 
     print("  timing (Hz, 10 ms bins from the cue's start; when: centre of the rise, ms)")
     edges = np.arange(0, 160, 10) / 1000
-    for block in ["before", "after"]:
-        for cued in seq["order"]:
+    for block in blocks:
+        for cued in [k for k in kinds if k]:
             ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
             print(f"  {block:>6} cue {cued}      " + "".join(f"{int(e * 1000):>5}" for e in edges[:-1]) + "   when")
             for g in seq["assemblies"]:
@@ -91,19 +93,19 @@ def main():
     if "pulses" in seq:
         every, width = seq["pulse_every_ms"] / 1000, (seq["pulse_ms"] + 30) / 1000
         first = seq.get("first_pulse_ms", seq["cue_ms"] + seq["pulse_every_ms"]) / 1000
+        offsets = [o / 1000 for o in seq.get("pulse_offsets_ms", [])] or [first + k * every for k in range(seq["pulses"])]
 
         def count(g, t0, t1):
             i0, i1 = np.searchsorted(st, [t0, t1])
             return groups[g][i0:i1].sum() / sizes[g]
 
         print("  pulses (spikes per cell per pulse, pulse 1 first)")
-        for block in ["before", "after"]:
-            for cued in seq["order"] + [None]:
+        for block in blocks:
+            for cued in kinds:
                 ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
                 print(f"  {block:>6} cue {cued or '-'}      " + "".join(f"{k:>7}" for k in range(1, seq["pulses"] + 1)))
                 for g in names:
-                    row = [np.mean([count(g, t + first + k * every, t + first + k * every + width) for t in ats])
-                           for k in range(seq["pulses"])]
+                    row = [np.mean([count(g, t + o, t + o + width) for t in ats]) for o in offsets]
                     print(f"  {'':>6} {g:>10}  " + "".join(f"{x:>7.2f}" for x in row))
 
 
