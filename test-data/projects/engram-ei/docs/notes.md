@@ -83,8 +83,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   almost none of the uncued half (completion 0.01–0.11, seeds 1–3), and the handover falls in proportion. Denser
   assemblies (capped low enough not to latch) amplify selectively; a replay gain amplifies everything. A slow,
   NMDA-like current (new in the engine, with adaptation currents, Tsodyks–Markram plasticity and saved weights)
-  times the elements 20–40 ms apart without a long delay, but each step is weak. Step 8's anti-Hebbian inhibition
-  gives the best replay yet (B 2.7×, C 1.6×). An interrupted sequence doesn't resume, a middle start works, and
+  times the elements 20–40 ms apart without a long delay, but each step is weak. More inhibition (step 8's anti-Hebbian layer, or
+  the same layer fixed) gives the best replay yet on seeds 1–3 (B 2.3–2.7×, C 1.3–1.6×). An interrupted sequence doesn't resume, a middle start works, and
   backward replay doesn't happen. See
   [Step 9b](#step-9b-completion-amplification-timing-competition-interruption).
 
@@ -1595,13 +1595,19 @@ The control is the same layer with learning off (`variants/step9-inh.boo`): extr
 | `step9-anti.boo` (anti-Hebbian) | 2.68× | 1.56× | 2.10× | 0.30 |
 | `step9-wm.boo` (anti + fast layer) | 2.61× | 1.60× | 2.17× | 0.31 |
 
-Seed 1 only; seeds 2 and 3 of `step9-anti.boo` and `step9-inh.boo` are still to be checked.
+Over seeds 1–3, the extra inhibition helps on every seed, and the learning adds little:
+
+| Network (training, seeds 1–3) | B on pulse 1 | C on pulse 2 | C on pulse 1 after a cue to B |
+| --- | --- | --- | --- |
+| `step9-clock.boo` | 1.75–2.16× | 1.04–1.28× | 1.42–1.63× |
+| `step9-inh.boo` | 2.26–2.60× | 1.28–1.56× | 2.46–2.78× |
+| `step9-anti.boo` | 2.53–2.68× | 1.34–1.56× | 2.10–2.81× |
 
 The anti layer is what improves `step9-wm.boo`; the fast layer adds nothing. Most of the effect is the extra
 inhibition. It quiets the background: the rest of the network answers a pulse with no cue at 0.29–0.31 spikes per
 cell instead of 0.36. The assemblies' answers with no cue drop too (B 0.37–0.39 instead of 0.45), while a primed
 assembly's answer barely does (B 0.88–1.02 instead of 0.96), so the primed one stands out more. The learned version
-adds a little on top, on seed 1 (C 1.56× against 1.33×).
+gives B a slightly higher ratio on two of three seeds, and the ranges overlap.
 
 The anti layer does not visibly hold down the element that has just fired. After its burst on pulse 1, B answers
 pulse 2 at its no-cue level in every network (0.38 against 0.37 with the anti layer, 0.59 against 0.57 without).
@@ -1662,8 +1668,8 @@ second layer trained on the reverse.
 - **The slow current gives realistic timing** (20–40 ms per element), without a 100 ms delay. It still needs
   amplification, and with pulses it shares the end-of-chain bias.
 - **Inhibition improves replay more than excitation does**, by quieting the background more than the primed
-  assembly. Anti-Hebbian inhibition does best: B 2.7× and C 1.6× from a 30 ms cue (seed 1). Most of it is the extra
-  inhibition itself.
+  assembly. Anti-Hebbian inhibition does best (B 2.5–2.7×, C 1.3–1.6×, seeds 1–3), but fixed extra
+  inhibition does nearly as well (B 2.3–2.6×): it is the inhibition, not its learning.
 - **Not solved:** a second step as strong as the first, resuming after an interruption, and backward replay.
 
 The next combination to try is denser assemblies (0.3 mV) with the anti layer and the slow current, all three of
