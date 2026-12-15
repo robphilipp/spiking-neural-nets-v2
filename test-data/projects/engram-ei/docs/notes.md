@@ -20,7 +20,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [The current network](#the-current-network) · [Step 6: allocation and linking](#step-6-allocation-and-linking) ·
 [Step 7: continual learning](#step-7-continual-learning) ·
 [Step 8: working memory](#step-8-working-memory) · [Step 9: sequences](#step-9-sequences) ·
-[Steps 8 and 9: write-up](#steps-8-and-9-write-up) · [Open issues](#open-issues) · [Files](#files) ·
+[Steps 8 and 9: write-up](#steps-8-and-9-write-up) ·
+[Step 9b: completion, amplification, timing, competition, interruption](#step-9b-completion-amplification-timing-competition-interruption) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -78,6 +79,14 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   next pulse 1.8–2.1× more, on time and on every seed. The step after that is faint, because each element passes on
   only a fraction of its drive. The write-up, with figures, is in
   [Steps 8 and 9: write-up](#steps-8-and-9-write-up).
+- **Step 9b: amplification is the bottleneck; inhibition helps most** (seed 1 unless noted). A half cue recruits
+  almost none of the uncued half (completion 0.01–0.11, seeds 1–3), and the handover falls in proportion. Denser
+  assemblies (capped low enough not to latch) amplify selectively; a replay gain amplifies everything. A slow,
+  NMDA-like current (new in the engine, with adaptation currents, Tsodyks–Markram plasticity and saved weights)
+  times the elements 20–40 ms apart without a long delay, but each step is weak. Step 8's anti-Hebbian inhibition
+  gives the best replay yet (B 2.7×, C 1.6×). An interrupted sequence doesn't resume, a middle start works, and
+  backward replay doesn't happen. See
+  [Step 9b](#step-9b-completion-amplification-timing-competition-interruption).
 
 ## The network at a glance
 
@@ -1337,6 +1346,8 @@ delayed input arrives at. Dots: seeds 1–3; bars: means.*
 
 ### Next steps
 
+These were followed up in [Step 9b](#step-9b-completion-amplification-timing-competition-interruption).
+
 The options are ranked by how biologically plausible they are, not only by cost. The clocked chain shows that a
 handover can work, but its 100 ms synaptic delay is not realistic: delays within a local circuit are a few
 milliseconds, and long-range axons add a few tens at most.
@@ -1405,6 +1416,277 @@ python3 code/step89_figures.py wm=R1,R2,R3 wm_json=WM.json learn=R1,R2,R3 learn_
 
 Figure 5 is a diagram and needs no recording.
 
+## Step 9b: completion, amplification, timing, competition, interruption
+
+The write-up above ended with six next steps. Step 6, the engine features, came first, because the others need them:
+
+- **Slow synaptic currents.** A synapse type can carry its weight as charge that flows in over a time constant
+  (`current=(time=100 ms)`), optionally gated by the target's voltage, like NMDA receptors.
+- **An adaptation current** (`adaptation=(amount, time)` on integrators).
+- **Tsodyks–Markram short-term plasticity** (`short_term=(use, facilitation_time, recovery_time)`).
+- **Saving and reloading learned weights** (`spikes run --save-weights FILE`, `--load-weights FILE`). With these,
+  a network is trained once and then tested in short runs.
+
+This section covers steps 1–5 on the clocked chain, `variants/step9-clock.boo`. The answer to a pulse is measured as
+in figure 6: spikes per cell from the pulse's start to 30 ms after it ends. It is compared with the same pulse in the
+tests with no cue (×). Unless noted, a figure or number is seed 1 with 5 tests per cue.
+
+### The test-only protocol
+
+`code/make_seq_tests.py` writes a short input file of tests alone: no encoding, no training, learning off throughout.
+Its `--load-weights` counterpart is any network with the same neurons and connections as the one that saved them. The
+neurons must be exactly the same, because a neuron's id depends on the whole set of neurons, and the random wiring
+depends on the ids. A network with one extra gate neuron, for example, is wired differently, and the weights are
+refused.
+
+A test run of `step9-clock.boo` with its own saved weights gives B 1.89× on the first pulse after a cue to A. The
+training run's own tests give 2.16×. The protocol works, but its numbers sit a little below the training runs'.
+Compare each with its own kind.
+
+Options:
+
+| Setting | What it does |
+| --- | --- |
+| `SEQ_CUE_FRACTION` | Cue only part of each assembly |
+| `SEQ_PAUSE_AFTER`, `SEQ_PAUSE_MS` | Delay the later pulses |
+| `SEQ_PULSES=0` | The cue alone |
+| `SEQ_WM=1` | Open step 8's fast layer from each cue to the end of its pulses, and wipe it before the next test |
+
+### 1. Completion: the bottleneck is amplification
+
+**Protocol.** Rerun the clocked protocol (`seq-replay` with `SEQ_GAP_MS=100 SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100
+SEQ_PULSE_HZ=120`, 245 s) with `SEQ_CUE_FRACTION=0.5` (seeds 1–3) and `0.25` (seed 1). The cue drives only the
+first half or quarter of each assembly. `seq_stats.py` reports the uncued part as "A-" and so on.
+
+**Result.** During the cue, the cued cells fire at 42–45 Hz, as with a full cue. The uncued half of A fires at only
+5–9 Hz, against 4.4–4.9 Hz for the rest of the network. Measured as the uncued cells' extra firing over the cued
+cells', completion is 0.01–0.11 for a half cue and 0.05 for a quarter.
+
+B's answer to the next pulse then falls in proportion to the cue (figure 8):
+
+| Cue | B on pulse 1 | Seeds |
+| --- | --- | --- |
+| All of A | 1.75–2.16× | 1–3 |
+| Half of A | 1.41–1.67× | 1–3 |
+| A quarter of A | 1.13× | 1 |
+
+So the handover passes on what the cue gives it, with no amplification. The B cells the cue never reached answer as
+much as the others (the "B-" rows), so the handover itself spreads across the whole of B. What is missing is
+completion within A.
+
+![Step 9b: completion and the handover for full and partial cues](img/seq-partial.png)
+
+*Figure 8. `step9-clock.boo` with full cues (seeds 1–3), half cues (seeds 1–3) and quarter cues (seed 1). Left: the
+rate during the 30 ms cue to A, for the cued part of A, the uncued part, and the rest of the network (means over
+seeds). Right: B's answer to the first pulse after the cue, over its answer with no cue; dots are seeds, and the
+dashed line is a handover in proportion to the cue.*
+
+This differs from step 4, where a 50% cue recruited the uncued half strongly. There, one assembly had grown to
+2.1–2.3 mV with nothing holding it down. Here, three assemblies are capped at 1.8 mV, `istdp` holds every cell near
+5 Hz, and the cells adapt. That is what keeps the three assemblies apart (step 5), and it costs completion.
+
+### 2. Amplification
+
+**Replay gain** (`variants/step9-clock-gain.boo`). The exc cells' excitatory input from other neurons is multiplied
+by 1 + g·c while `consolidate` is present (receptor `excitatory_gain`). In a test run the gate fires throughout, so
+the gain stands for an offline state with less acetylcholine, as in Hasselmo's account of CA3 during rest and sleep.
+It is a receptor on an existing modulator, not a new gate neuron, so the clock network's saved weights still fit.
+
+Test runs on the seed 1 clock weights:
+
+| Gain g | B on pulse 1 | C on pulse 2 | Rest of the network, no cue (spikes per cell) |
+| --- | --- | --- | --- |
+| 0 | 0.89 vs 0.47: 1.89× | 1.00× | 0.40 |
+| 0.25 | 2.32 vs 0.83: 2.78× | 1.31× | 0.42 |
+| 0.5 | 3.15 vs 1.52: 2.07× | 0.97× | 0.50 |
+| 1 | 6.97 vs 3.88: 1.80× | 1.13× | 0.85 |
+
+A small gain helps. At 0.25, B answers 2.6 times as many spikes as without the gain, and the ratio rises. But it
+amplifies every assembly, cued or not: with no cue, C answers pulse 2 with 1.89 spikes per cell, against 0.67
+without the gain. At 0.5 and above, every pulse ignites the assemblies whatever the cue, and the ratio falls back.
+
+With a half cue and g = 0.5, completion rises to 0.35 and B to 2.18×. That happens only because the whole network is
+near ignition: the rest of the network fires at 11.5 Hz during the cue, not 5. The gain amplifies, but it isn't
+selective, as step 8 found for holding.
+
+**Denser assemblies** (`variants/step9-dense.boo`). Extra E→E connections within each assembly, with probability
+0.2, give each assembly cell about 24 partners in its assembly instead of 8. They are trained with the clocked
+protocol.
+
+- **The extra connections as `ee`** (learning, cap 1.8 mV). The assemblies latch on: after any pulse A, B and C fire
+  3.5–3.8 spikes per cell (60–80 Hz), with or without a cue, and already before the sequence is trained. Three times
+  the recurrent capacity is well past the point where an assembly latches (step 4).
+- **Capped at 0.3 mV** (`ee_dense`, about 1.3 times the capacity). This works:
+
+  | Run | B on pulse 1 | C on pulse 2 | Completion (half cue) | B on pulse 1 (half cue) |
+  | --- | --- | --- | --- | --- |
+  | Training | 1.35 vs 0.58: 2.33× (clock 2.16×) | 1.34× (clock 1.28×) | | |
+  | Test-only | 2.84× (clock 1.89×) | 1.17× (clock 1.00×) | 0.20 (clock 0.07) | 1.72× (clock 1.11×) |
+
+  The rest of the network stays at 4.9 Hz during a cue.
+- **Capped at 0.6 mV.** Completion is higher, 0.41, but the assemblies answer pulses more with no cue too, and the
+  ratios are lower (1.92× and 0.95× in training, 1.43× with a half cue).
+
+So denser assemblies amplify selectively, which the gain doesn't, as long as their total recurrent capacity stays
+below the latching point. This is the realistic option (clustered cortical wiring, CA3's recurrent collaterals).
+But the wiring here knows the assemblies in advance, and the second step, C on pulse 2, gains little.
+
+### 3. Timing without the 100 ms delay
+
+**A slow current on the sequence layer** (`variants/step9-slow.boo`). This is `step9-replay.boo` with `ee_seq`
+carried by a 100 ms current (`current=(time=100 ms)`), short delays only, and the cap raised to 1.5 mV. It is not
+voltage-gated: the gate is taken when the signal arrives, which would block the priming of a resting cell. It is
+trained on `seq-replay`, with elements back to back.
+
+During a 100 ms cue the order comes out in time, which the fast synapses never managed. In the training run's tests,
+the centre of each assembly's rise after the cue's start is:
+
+| Cue to | A | B | C |
+| --- | --- | --- | --- |
+| A, slow current | 51 ms | 72 ms | 98 ms |
+| A, fast synapses (`step9-replay.boo`) | 51 ms | 55 ms | 53 ms (both at once) |
+| B, slow current | | 51 ms | 73 ms |
+
+With a cue to B, C rises from 13 to about 25 Hz, starting about 40 ms in, and stays up to the cue's end.
+
+With a 30 ms cue and no pulses (a test run), a cue to B lifts C to 16–19 Hz during the cue, and C stays at 13–14 Hz
+for 30–50 ms after the cue ends: a delayed, lasting handover. A cue to A gives B only a blip at about 40 ms
+(figure 9). With the fast synapses, C rises during the cue itself and falls with it.
+
+![Step 9b: A, B and C after a 30 ms cue, fast synapses against a slow current](img/seq-slow-timing.png)
+
+*Figure 9. Test runs with no pulses, on weights trained by `step9-replay.boo` (fast synapses, top) and
+`step9-slow.boo` (slow current, bottom), seed 1. Each assembly's rate in 10 ms bins from the cue's start (grey: the
+cue), averaged over 5 cues.*
+
+So a slow current gives the right timing on a realistic scale: tens of milliseconds per element, as in compressed
+theta sequences. But each step is weak, for the same reason as in item 1. With pulses, B answers the first pulse
+after a cue to A only 1.27× more, and C answers every pulse at about 0.9 spikes per cell whatever the cue. The end
+of the chain wins again, because the slow current integrates the sequence layer's input from every element. Fast
+replay with no pulses, as a synfire chain would need, doesn't propagate at all: no element is strong enough to
+ignite the next on its own.
+
+### 4. Competition through inhibition
+
+**Inhibitory pools** (`variants/step9-pools.boo`). These are hand-wired:
+- Inh cells 0–19, 20–39 and 40–59 form one pool per assembly.
+- Each pool is driven by its assembly (probability 0.3, 1.5 mV) and inhibits the other two (0.3, 4 mV).
+
+The answers come out in order, and the end of the chain no longer wins:
+- A cue to A gets B on pulse 1 (2.70×), with C held at 0.16, then C on pulse 2.
+- A cue to B gets C on pulse 1 (1.64×).
+- With no cue, B and C answer alike.
+
+But the pools inhibit all the time, so every assembly sits below the rest of the network: 0.14–0.27 spikes per pulse,
+against 0.41. With a half cue nothing is left (1.11×). Halving the pool's inhibition (2 mV) gives back most of the
+level but none of the order (1.92×, 1.32×).
+
+**Anti-Hebbian inhibition** (`variants/step9-anti.boo`). This is step 8's anti layer added to the clock network: a
+second set of I→E synapses (1.5 mV, probability 0.1) that grows onto cells that have just fired and fades over 3 s.
+It is not gated. It came up by accident. The combined network for item 5 (`step9-wm.boo`) has it, and in training,
+with its fast layer frozen at 0, it replayed better than anything so far.
+
+The control is the same layer with learning off (`variants/step9-inh.boo`): extra inhibition, nothing learned.
+
+| Network (seed 1, training) | B on pulse 1 | C on pulse 2 | C on pulse 1 after a cue to B | Rest (no cue) |
+| --- | --- | --- | --- | --- |
+| `step9-clock.boo` | 2.16× | 1.28× | 1.42× | 0.36 |
+| `step9-inh.boo` (more inhibition) | 2.37× | 1.33× | 2.62× | 0.29 |
+| `step9-anti.boo` (anti-Hebbian) | 2.68× | 1.56× | 2.10× | 0.30 |
+| `step9-wm.boo` (anti + fast layer) | 2.61× | 1.60× | 2.17× | 0.31 |
+
+Seed 1 only; seeds 2 and 3 of `step9-anti.boo` and `step9-inh.boo` are still to be checked.
+
+The anti layer is what improves `step9-wm.boo`; the fast layer adds nothing. Most of the effect is the extra
+inhibition. It quiets the background: the rest of the network answers a pulse with no cue at 0.29–0.31 spikes per
+cell instead of 0.36. The assemblies' answers with no cue drop too (B 0.37–0.39 instead of 0.45), while a primed
+assembly's answer barely does (B 0.88–1.02 instead of 0.96), so the primed one stands out more. The learned version
+adds a little on top, on seed 1 (C 1.56× against 1.33×).
+
+The anti layer does not visibly hold down the element that has just fired. After its burst on pulse 1, B answers
+pulse 2 at its no-cue level in every network (0.38 against 0.37 with the anti layer, 0.59 against 0.57 without).
+Its effect is on contrast, not on order. The pools do order the answers, but they cost too much level.
+
+Figure 10 compares the networks.
+
+![Step 9b: the handover after a cue to A, by network](img/seq-variants.png)
+
+*Figure 10. Training runs of the clocked protocol, seed 1: B's answer to the first pulse after a cue to A (orange)
+and C's to the second (green), against the same pulses with no cue (dashed outlines). "dense" is
+`step9-dense.boo` (cap 0.3 mV); "pools", `step9-pools.boo`; "more inhibition", `step9-inh.boo`; "anti-Hebbian",
+`step9-anti.boo`; "anti + fast layer", `step9-wm.boo`.*
+
+### 5. Interruption, a middle start, and backward replay
+
+**Interruption** (`variants/step9-wm.boo`). The clock network plus step 8's fast layer (open from each cue to the end
+of its pulses, wiped before the next test) and anti layer. Trained with the fast layer frozen, it is tested on its
+saved weights with the second pulse 300 ms late (`SEQ_PAUSE_AFTER=1 SEQ_PAUSE_MS=300`).
+
+The chain doesn't resume (figure 11):
+- B answers pulse 1 as before (0.99).
+- After the pause, B doesn't come back (0.38 vs 0.33 with no cue), and C doesn't follow (0.42 vs 0.40).
+- Without the pause, C answers pulse 2 1.49× more.
+
+The anti layer and the clock network alone do no better:
+- In `step9-anti.boo`, C gets 1.36×.
+- In `step9-clock.boo`, C gets 1.25×. Its second step is faint even without a pause (1.00× in a test run).
+
+![Step 9b: answers to each pulse after a cue to A, with a 300 ms pause after the first](img/seq-pause.png)
+
+*Figure 11. Test runs with the second pulse 300 ms late (grey: no pulses), on each network's own weights, seed 1.
+Solid lines: after a cue to A; dotted: no cue.*
+
+The handover is a 100 ms delay line, so B's spikes on pulse 1 reach C at 200 ms, when no pulse comes. The fast layer
+doesn't hold B as "where the sequence stopped". It is open from the cue, so it binds A and B together, and a pulse
+after the pause doesn't reignite B. To resume, the network would need a trace of the last active element that a
+later pulse can reignite, without the anti layer suppressing it. That is step 8's holding, applied to the last
+element rather than the first.
+
+**A middle start** works wherever the first step does. A cue to B gets C on the next pulse in every network:
+
+| Network | C after a cue to B |
+| --- | --- |
+| `step9-clock.boo` | 1.42–1.63× (seeds 1–3) |
+| `step9-inh.boo`, `step9-anti.boo`, `step9-wm.boo` | 2.1–2.6× |
+
+**Backward replay** doesn't happen. A cue to C gets B at 0.72–1.30× its no-cue answer, about 1 in every network.
+That is expected: `stdp_seq` is asymmetric, so the sequence layer holds only the forward links. Backward replay, as
+seen in hippocampal awake replay, would need either symmetric links (a slow, symmetric window, as in BTSP) or a
+second layer trained on the reverse.
+
+### What it adds up to
+
+- **Completion is the bottleneck.** The handover is proportional to the cue, and an assembly hardly completes itself.
+  Of the amplifiers, denser assemblies kept below the latching point amplify selectively. A replay gain amplifies
+  everything.
+- **The slow current gives realistic timing** (20–40 ms per element), without a 100 ms delay. It still needs
+  amplification, and with pulses it shares the end-of-chain bias.
+- **Inhibition improves replay more than excitation does**, by quieting the background more than the primed
+  assembly. Anti-Hebbian inhibition does best: B 2.7× and C 1.6× from a 30 ms cue (seed 1). Most of it is the extra
+  inhibition itself.
+- **Not solved:** a second step as strong as the first, resuming after an interruption, and backward replay.
+
+The next combination to try is denser assemblies (0.3 mV) with the anti layer and the slow current, all three of
+which are realistic. Then an NMDA-like gate on the within-assembly connections, so that completion is a threshold
+effect rather than a linear one.
+
+### How the step 9b figures were made
+
+Training runs use `spikes run NET --inputs INPUTS --for 245s --seed S --shards 1 --no-weights --save-weights W`. Test
+runs use `spikes run NET --inputs TESTS --for 62s --seed 1 --shards 1 --no-weights --load-weights W`, with TESTS from
+`code/make_seq_tests.py`. The clocked inputs are `seq-replay` regenerated with `SEQ_GAP_MS=100 SEQ_CUE_MS=30
+SEQ_PULSE_OFFSET_MS=100 SEQ_PULSE_HZ=120`, with `SEQ_CUE_FRACTION` for figure 8. The test files are made with the same
+settings, plus:
+- `SEQ_PULSES=0 SEQ_CUE_MS=30` for figure 9;
+- `SEQ_PAUSE_AFTER=1 SEQ_PAUSE_MS=300` for figure 11, with `SEQ_WM=1` for `step9-wm.boo`.
+
+`step9-wm.boo` trains on the clocked inputs plus a `freezer` source firing throughout. Then:
+
+```
+python3 code/step9b_figures.py partial=FRACTION:JSON:RUN,... variants=NAME:JSON:RUN,... \
+    timing=NAME:JSON:RUN,... pause=NAME:JSON:RUN,...
+```
+
 ## Open issues
 
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
@@ -1448,6 +1730,7 @@ Figure 5 is a diagram and needs no recording.
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
 | `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
 | `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo`, `variants/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
+| `variants/step9-clock-gain.boo`, `variants/step9-dense.boo`, `variants/step9-slow.boo`, `variants/step9-pools.boo`, `variants/step9-anti.boo`, `variants/step9-inh.boo`, `variants/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -1462,6 +1745,8 @@ Figure 5 is a diagram and needs no recording.
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py`, `code/wm_stats.py`, `code/seq_stats.py` | The analyses |
 | `code/step89_figures.py` | Draws the step 8 and 9 figures in `docs/img/` (`wm-forget`, `seq-*`) from recordings; see [How the figures were made](#how-the-figures-were-made) |
+| `code/make_seq_tests.py` | Writes test-only input files for networks with loaded weights (`--load-weights`), step 9b |
+| `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |

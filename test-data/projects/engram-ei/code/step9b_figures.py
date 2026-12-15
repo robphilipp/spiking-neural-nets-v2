@@ -183,6 +183,12 @@ def fig_pause(spec, out):
     fig, axes = plt.subplots(1, len(rs), figsize=(4.5 * len(rs), 3.2), sharey=True, squeeze=False)
     for ax, (label, r) in zip(axes[0], rs):
         offs = r.seq["pulse_offsets_ms"]
+        gaps = np.diff(offs)
+        if gaps.size and gaps.max() > gaps.min():   # the pause
+            k = int(np.argmax(gaps))
+            ax.axvspan(offs[k] + r.seq["pulse_ms"], offs[k + 1], color="#eeeeee")
+            ax.text((offs[k] + offs[k + 1]) / 2, 0.98, "no pulses", transform=ax.get_xaxis_transform(),
+                    ha="center", va="top", color=MUTED, fontsize=8)
         for g in ["A", "B", "C"]:
             ax.plot(offs, r.pulses(g, "A"), "o-", color=COL[g], lw=2, ms=6, mec="white", label=g)
             ax.plot(offs, r.pulses(g, None), ":", color=COL[g], lw=1.2)
