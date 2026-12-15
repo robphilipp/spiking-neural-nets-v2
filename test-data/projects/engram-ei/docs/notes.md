@@ -1140,6 +1140,8 @@ tests at the same pulse in brackets:
 | 1.0 mV, 120 Hz | 0.88 (0.51) | 0.76 (0.70) | 1.02 (0.68) | 0.29, 0.62 |
 | 1.0 mV, 100 Hz | 0.76 (0.49) | 0.66 (0.67) | 0.96 (0.64) | 0.29, 0.50 |
 | 1.5 mV, 120 Hz | 0.96 (0.45) | 0.81 (0.63) | 0.95 (0.67) | 0.33, 0.63 |
+| 1.5 mV, 120 Hz, seed 2 | 0.89 (0.50) | 0.78 (0.75) | 1.06 (0.65) | 0.23, 0.63 |
+| 1.5 mV, 120 Hz, seed 3 | 0.96 (0.55) | 0.81 (0.69) | 1.12 (0.69) | 0.31, 0.61 |
 | 1.5 mV, 100 Hz | 0.85 (0.52) | 0.69 (0.64) | 0.98 (0.62) | 0.29, 0.62 |
 
 (Before training, a cue changes nothing at pulse 1: with cap 1.0, B 0.58 after a cue to A against 0.55 with none.)
@@ -1147,8 +1149,8 @@ tests at the same pulse in brackets:
 - **One step works.** After a cue, the next element answers pulse 1, the one its delayed input arrives at, 1.2–2.1
   times as much as with no cue; with weak pulses (100–120 Hz) it's the assembly that answers most. It's learned,
   it's timed (pulse 1, not 2) and it's one-way (a cue to C changes nothing).
-- **The second step is faint.** C at pulse 2 after a cue to A is up by at most 0.18 spikes per cell (cap 1.5, 120 Hz),
-  and not at all in most settings. B's extra answer at pulse 1, about 0.3–0.5 spikes per cell, is a fraction of what
+- **The second step is faint.** C at pulse 2 after a cue to A is up by at most 0.18 spikes per cell (cap 1.5, 120 Hz;
+  0.03 and 0.12 on seeds 2 and 3), and not at all in most settings. The first step holds on all three seeds. B's extra answer at pulse 1, about 0.3–0.5 spikes per cell, is a fraction of what
   the 30 ms cue gives A (about 2), so it passes on only a fraction of the drive. A chain that keeps going needs each
   element to fire as hard as the cue made the first one: the pulse plus the delayed input would have to ignite the
   whole assembly, which is completion, the "recall is weak" issue once more.
