@@ -1,9 +1,12 @@
 // Engram in a recurrent E-I network, step 9 variant (sequences, clocked replay, denser assemblies): step9-clock.boo
 // with extra E->E connections within each assembly (A, B and C: exc 0-79, 80-159, 160-239), with probability 0.2 on
-// top of the random 0.1, of the same learned type (ee). An assembly cell then has about 24 partners in its assembly
-// instead of 8, as in clustered cortical wiring or CA3's recurrent collaterals, so that a partial ignition should
-// complete. The wiring knows the assemblies in advance: it stands for clustering that development or earlier learning
-// would build. Train with the clocked protocol as step9-clock.boo. See docs/notes.md, step 9b.
+// top of the random 0.1, so that an assembly cell has about 24 partners in its assembly instead of 8, as in clustered
+// cortical wiring or CA3's recurrent collaterals. The extra connections (ee_dense) learn as ee does but start at 0.05
+// mV and are capped at 0.3 mV, so a learned assembly's total recurrent drive is about 1.3 times step9-clock.boo's (16
+// x 0.3 on top of 8 x 1.8 mV): with the ee cap on them too (3 times the drive) the assemblies latch on at about 60 Hz
+// after any pulse, even before the sequence is trained. The wiring knows the assemblies in advance: it stands for
+// clustering that development or earlier learning would build. Train with the clocked protocol as step9-clock.boo.
+// See docs/notes.md, step 9b.
 //
 // The rest is step9-clock.boo:
 // Engram in a recurrent E-I network, step 9 variant (sequences, clocked replay): step9-replay.boo with a 100 ms
@@ -64,6 +67,8 @@ synapse_types=[
     // assembly's idle rate low enough not to bind to the next one (1.8 mV; see docs/notes.md, steps 4 and 5).
     (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=1.8)),
     // Sequence layer: starts at 0; learns order, not co-activity (see stdp_seq). Gated like ee.
+    // Denser assemblies: the extra connections within each one. Learn as ee, with a lower cap.
+    (name=ee_dense, weight=0.05, learning=stdp_ee, limits=(min=0, max=0.3)),
     (name=ee_seq, weight=0, learning=stdp_seq, limits=(min=0, max=1.5), delay=100 ms),
     (name=ei, weight=0.5),
     // Inhibitory plasticity toward the 5 Hz target (istdp below).
@@ -79,9 +84,9 @@ neurons=[(name=gate, type=gate, position=[250, 250, 600])],
 sets=[(name=A, members=exc-{0:79:1}), (name=B, members=exc-{80:159:1}), (name=C, members=exc-{160:239:1})],
 connections=[
     // Denser assemblies: extra learned E->E connections within each one.
-    (from=A, to=A, pattern=random, probability=0.2, type=ee),
-    (from=B, to=B, pattern=random, probability=0.2, type=ee),
-    (from=C, to=C, pattern=random, probability=0.2, type=ee),
+    (from=A, to=A, pattern=random, probability=0.2, type=ee_dense),
+    (from=B, to=B, pattern=random, probability=0.2, type=ee_dense),
+    (from=C, to=C, pattern=random, probability=0.2, type=ee_dense),
     (from=exc, to=exc, pattern=random, probability=0.1, type=ee),
     (from=exc, to=exc, pattern=random, probability=0.1, type=ee_seq),
     (from=exc, to=inh, pattern=random, probability=0.1, type=ei),
