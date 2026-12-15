@@ -8,9 +8,9 @@ Reads the tests from code/seq.json (written by make_inputs.py), or from the file
 from the cue's start: during the cue, then after it ends. A learned chain shows as the next assembly firing in the
 bins just after the cue, then the one after it; the previous ones should stay at background.
 
-Then the timing within the cue: each assembly's rate in 10 ms bins from the cue's start, and "when", the centre of
-mass (ms) of its rise above its own rate in the 500 ms before the cue. In order means A's centre comes first, then
-B's, then C's.
+Then the timing within the cue: each assembly's rate in 10 ms bins from the cue's start (to 150 ms, or
+SEQ_TIMING_MS), and "when", the centre of mass (ms) of its rise above its own rate in the 500 ms before the cue.
+In order means A's centre comes first, then B's, then C's.
 
 With partial cues (`cue_fraction` in the JSON), each assembly's uncued part is reported too, as "A-" and so on: how
 much of the assembly the cue recruits beyond the cells it drives.
@@ -78,7 +78,7 @@ def main():
 
 
     print("  timing (Hz, 10 ms bins from the cue's start; when: centre of the rise, ms)")
-    edges = np.arange(0, 160, 10) / 1000
+    edges = np.arange(0, int(os.environ.get("SEQ_TIMING_MS", 150)) + 10, 10) / 1000
     for block in blocks:
         for cued in [k for k in kinds if k]:
             ats = [t["at"] / 1000 for t in seq["tests"] if t["block"] == block and t["cued"] == cued]
