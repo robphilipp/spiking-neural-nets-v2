@@ -728,13 +728,13 @@ For bistable resonators: how hard it is to stop the steady firing. An input puls
     (
         "synapticCurrent",
         "half_activation",
-        r"Makes the current voltage-gated, like an NMDA receptor's magnesium block. A signal's charge is scaled by
+        r"Makes the current voltage-gated, like an NMDA receptor's magnesium block. While the current flows, what reaches the neuron is scaled by
 
 `1 / (1 + e^(−(u − half_activation) / slope))`
 
-- `u`: the receiving neuron's potential when the signal arrives, in mV
+- `u`: the receiving neuron's present potential, in mV
 
-so a neuron near rest gets little of it, and a depolarized one most. The gate is taken at the moment of arrival, an approximation of a gate that acts all the time.
+so a neuron near rest gets little of it, and a depolarized one most, and a neuron the current depolarizes lets more of it in: a threshold effect. The current itself decays whatever the potential. The gate is held between updates and taken again at each event at the neuron, and at least every 2 ms while the current could carry the neuron over threshold.
 
 **Values:** default: no gate, in mV.",
     ),

@@ -8,9 +8,12 @@
 //! `κ(t) = (e^(−t/τs) − e^(−t/τm)) / (1/τm − 1/τs)`, which peaks later and lower than a jump (for `τs` = 100 ms and
 //! `τm` = 20 ms, at about 40 ms and 0.13 q) and lasts about `τs`.
 //!
-//! A slow synapse may also be **voltage-gated**, as NMDA receptors are by magnesium: its charge is scaled by
-//! `1/(1 + e^(−(u − u½)/k))`, taken at the potential `u` when the signal arrives (an event-based approximation of a
-//! gate that really acts throughout). So it adds most to cells that are already depolarized.
+//! A slow synapse may also be **voltage-gated**, as NMDA receptors are by magnesium: its current flows into the
+//! membrane scaled by `1/(1 + e^(−(u − u½)/k))` at the present potential `u`, while the current itself (the open
+//! channels) decays regardless. So it adds most to cells that are already depolarized, and a cell it depolarizes
+//! lets more of it in: a threshold effect. The gate is held constant between updates and taken again from the
+//! potential at each one: every event at the neuron, and wake-ups at most [`GATE_REFRESH_MS`] apart while a gated
+//! current could still carry the neuron over threshold.
 //!
 //! **Adaptation** is the same kind of current, negative, triggered by the neuron's own spikes: each spike adds
 //! `−a/τa`. Firing steadily at rate `r` it holds the potential down by about `τm·r·a` (for `τm` = 20 ms, 50 Hz and
@@ -21,14 +24,28 @@
 
 use crate::units::decay;
 
-/// One slow current: its level `I` in mV/ms, decaying with `tau_ms`.
+/// One slow current: its level `I` in mV/ms, decaying with `tau_ms`, and its voltage gate, if any.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Current {
     /// Time constant in ms.
     pub tau_ms: f64,
-    /// Level in mV/ms.
+    /// Level in mV/ms, before the gate.
     pub level: f64,
+    /// Voltage gate on its flow into the membrane.
+    #[serde(default)]
+    pub gate: Option<VoltageGate>,
 }
+
+impl Current {
+    /// The gate's opening at potential `u_mv` (1 without a gate).
+    fn open(&self, u_mv: f64) -> f64 {
+        self.gate.map_or(1.0, |g| g.open(u_mv))
+    }
+}
+
+/// While a voltage-gated current could still carry a neuron over threshold, the neuron wakes at least this often
+/// (ms) to take the gate again.
+pub const GATE_REFRESH_MS: f64 = 2.0;
 
 /// A slow synapse's current (see the module documentation).
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -88,30 +105,34 @@ pub fn kernel_peak(tau_m: f64, tau_s: f64) -> f64 {
     kernel(tau_m, tau_s, t)
 }
 
-/// Adds charge `q` (mV) to the current with time constant `tau_ms`.
-pub fn add(currents: &mut Vec<Current>, tau_ms: f64, q: f64) {
-    match currents.iter_mut().find(|c| c.tau_ms == tau_ms) {
+/// Adds charge `q` (mV, before any gate) to the current with time constant `tau_ms` and gate `gate`.
+pub fn add(currents: &mut Vec<Current>, tau_ms: f64, q: f64, gate: Option<VoltageGate>) {
+    match currents.iter_mut().find(|c| c.tau_ms == tau_ms && c.gate == gate) {
         Some(c) => c.level += q / tau_ms,
         None => currents.push(Current {
             tau_ms,
             level: q / tau_ms,
+            gate,
         }),
     }
 }
 
-/// What the currents add to the potential over the next `dt` ms (into a membrane with `tau_m`), without changing
-/// them.
-pub fn contribution(currents: &[Current], tau_m: f64, dt: f64) -> f64 {
-    currents.iter().map(|c| c.level * kernel(tau_m, c.tau_ms, dt)).sum()
+/// What the currents add to the potential over the next `dt` ms (into a membrane with `tau_m`), with each gate held
+/// at its opening at potential `u_mv`, without changing them.
+pub fn contribution(currents: &[Current], tau_m: f64, dt: f64, u_mv: f64) -> f64 {
+    currents
+        .iter()
+        .map(|c| c.level * c.open(u_mv) * kernel(tau_m, c.tau_ms, dt))
+        .sum()
 }
 
-/// Advances the currents by `dt` ms and returns what they added to the potential meanwhile. Negligible ones are
-/// dropped.
-pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64) -> f64 {
+/// Advances the currents by `dt` ms from potential `u_mv` and returns what they added to the potential meanwhile
+/// (gates held at `u_mv`). Negligible ones are dropped.
+pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f64 {
     if currents.is_empty() || dt <= 0.0 {
         return 0.0;
     }
-    let added = contribution(currents, tau_m, dt);
+    let added = contribution(currents, tau_m, dt, u_mv);
     for c in currents.iter_mut() {
         c.level *= decay(dt, c.tau_ms);
     }
@@ -119,7 +140,12 @@ pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64) -> f64 {
     added
 }
 
-/// An upper bound on what the excitatory currents can still add to the potential.
+/// Whether a voltage-gated excitatory current is flowing.
+pub fn gated_excitation(currents: &[Current]) -> bool {
+    currents.iter().any(|c| c.gate.is_some() && c.level > 0.0)
+}
+
+/// An upper bound on what the excitatory currents can still add to the potential, whatever their gates do.
 pub fn excitatory_bound(currents: &[Current], tau_m: f64) -> f64 {
     currents
         .iter()
@@ -170,13 +196,13 @@ mod tests {
     #[test]
     fn advancing_in_steps_is_the_same_as_in_one() {
         let mut a = Vec::new();
-        add(&mut a, 100.0, 2.0);
-        add(&mut a, 5.0, -1.0);
+        add(&mut a, 100.0, 2.0, None);
+        add(&mut a, 5.0, -1.0, None);
         let mut b = a.clone();
-        let one = advance(&mut a, 20.0, 30.0);
+        let one = advance(&mut a, 20.0, 30.0, 0.0);
         // u0 = 0: the two-step potential is the first step's, decayed, plus the second step's.
-        let first = advance(&mut b, 20.0, 12.0);
-        let second = advance(&mut b, 20.0, 18.0);
+        let first = advance(&mut b, 20.0, 12.0, 0.0);
+        let second = advance(&mut b, 20.0, 18.0, 0.0);
         let two = first * decay(18.0, 20.0) + second;
         assert!((one - two).abs() < 1e-12, "{one} {two}");
         for (x, y) in a.iter().zip(&b) {
@@ -188,12 +214,12 @@ mod tests {
     #[test]
     fn the_bound_is_never_exceeded() {
         let mut c = Vec::new();
-        add(&mut c, 100.0, 5.0);
-        add(&mut c, 8.0, 2.0);
-        add(&mut c, 150.0, -3.0);
+        add(&mut c, 100.0, 5.0, None);
+        add(&mut c, 8.0, 2.0, None);
+        add(&mut c, 150.0, -3.0, None);
         let bound = excitatory_bound(&c, 20.0);
         for t in 0..1000 {
-            assert!(contribution(&c, 20.0, f64::from(t)) <= bound + 1e-12);
+            assert!(contribution(&c, 20.0, f64::from(t), 0.0) <= bound + 1e-12);
         }
     }
 
@@ -205,5 +231,36 @@ mod tests {
         };
         assert!((g.open(5.0) - 0.5).abs() < 1e-12);
         assert!(g.open(-10.0) < 0.001 && g.open(15.0) > 0.99);
+    }
+
+    #[test]
+    fn a_gated_current_follows_the_potential_it_raises() {
+        // Euler with the gate applied continuously, against the event-based update taken every 0.5 ms (as the
+        // refresh wake-ups and incoming events do): they agree closely, and both rise well above a gate frozen at
+        // the starting potential (about 17.6 mV against 5.3 at 60 ms).
+        let g = VoltageGate {
+            half_mv: 8.0,
+            slope_mv: 2.0,
+        };
+        let (tau_m, tau_s, u0, q) = (20.0, 100.0, 6.0, 150.0);
+        let steps = 400_000;
+        let h = 60.0 / f64::from(steps);
+        let (mut u, mut i) = (u0, q / tau_s);
+        for _ in 0..steps {
+            u += h * (-u / tau_m + i * g.open(u));
+            i -= h * i / tau_s;
+        }
+        let mut c = Vec::new();
+        add(&mut c, tau_s, q, Some(g));
+        let mut stepped = u0;
+        for _ in 0..120 {
+            stepped = stepped * decay(0.5, tau_m) + advance(&mut c, tau_m, 0.5, stepped);
+        }
+        let mut frozen = Vec::new();
+        add(&mut frozen, tau_s, q, Some(g));
+        let once = u0 * decay(60.0, tau_m) + advance(&mut frozen, tau_m, 60.0, u0);
+        assert!((stepped - u).abs() < 0.05 * u.abs(), "{stepped} {u}");
+        assert!(u > 2.0 * once, "{u} {once}");
+        assert!(gated_excitation(&c) && !gated_excitation(&[]));
     }
 }

@@ -570,7 +570,7 @@ impl Model<'_> {
         st.spikes += 1;
         st.last_fire = Some(now);
         if let Some(a) = self.neuron.adaptation {
-            currents::add(&mut st.currents, a.tau_ms, -a.amount_mv);
+            currents::add(&mut st.currents, a.tau_ms, -a.amount_mv, None);
         }
         self.neuron.intrinsic.on_spike(&mut st.b, &mut st.rate_hz);
         for (i, syn) in syns.iter_mut().enumerate() {
@@ -703,7 +703,7 @@ impl Model<'_> {
         }
         let f = |t: f64| {
             u * decay(t, tau_m)
-                + currents::contribution(&st.currents, tau_m, t)
+                + currents::contribution(&st.currents, tau_m, t, u)
                 + terms.iter().map(|(m, tau)| m * decay(t, *tau)).sum::<f64>()
         };
         let horizon = 5.0
@@ -712,9 +712,14 @@ impl Model<'_> {
                 .map(|c| c.tau_ms)
                 .chain(terms.iter().map(|(_, tau)| *tau))
                 .fold(tau_m, f64::max);
-        match crossing::first_crossing(f, target, horizon) {
-            Some(t) => Wakeup::In(duration_ms(t).max(SimDuration::NANOSECOND)),
-            None => Wakeup::Cancel,
+        // The scan holds each gate at its present opening; a gated current that raises the potential opens its gate
+        // further, so while one could carry the neuron over, look again soon.
+        let refresh = currents::gated_excitation(&st.currents).then_some(currents::GATE_REFRESH_MS);
+        match (crossing::first_crossing(f, target, horizon), refresh) {
+            (Some(t), Some(r)) => Wakeup::In(duration_ms(t.min(r)).max(SimDuration::NANOSECOND)),
+            (Some(t), None) => Wakeup::In(duration_ms(t).max(SimDuration::NANOSECOND)),
+            (None, Some(r)) => Wakeup::In(duration_ms(r)),
+            (None, None) => Wakeup::Cancel,
         }
     }
 
@@ -765,12 +770,11 @@ impl Model<'_> {
         let p = self.neuron;
         let now = event.now;
         let dt = self.elapse(st, now);
-        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt);
+        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
         let decayed =
             ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
-            let open = c.gate.map_or(1.0, |g| g.open(decayed));
-            currents::add(&mut st.currents, c.tau_ms, q * open);
+            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
         }
         let threshold = p.threshold_mv * event.fx.threshold;
         let direct = event.fx.direct_mv;
@@ -864,12 +868,11 @@ impl Model<'_> {
         };
         let now = event.now;
         let dt = self.elapse(st, now);
-        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt);
+        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
         let decayed =
             ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
-            let open = c.gate.map_or(1.0, |g| g.open(decayed));
-            currents::add(&mut st.currents, c.tau_ms, q * open);
+            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
         }
         st.u = (event.value.unwrap_or(0.0) + decayed)
             .max(p.min_potential_mv)

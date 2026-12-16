@@ -141,19 +141,19 @@ With the defaults, a rested synapse releases with $p = 1 - e^{-50} \approx 1$. `
 
 **Purpose:** a slow synapse, like an NMDA receptor: each signal injects a current with its own time course instead of a jump in the potential.
 
-**What it does:** a signal of weight $w$ (after short-term plasticity and modulation) adds $q/\tau_s$ to a current that then decays, and the potential follows
+**What it does:** a signal of weight $w$ (after short-term plasticity and modulation) adds $w/\tau_s$ to a current $I_s$ that then decays, and the potential follows
 
 $$
-\frac{du}{dt} = -\frac{u}{\tau_m} + I_s(t), \qquad I_s(t) \propto e^{-t/\tau_s},
+\frac{du}{dt} = -\frac{u}{\tau_m} + g(u)\,I_s(t), \qquad I_s(t) \propto e^{-t/\tau_s},
 \qquad
-q = w \cdot \frac{1}{1 + e^{-(u - u_{1/2})/k}}
+g(u) = \frac{1}{1 + e^{-(u - u_{1/2})/k}}
 $$
 
 - $\tau_s$: `time`; $\tau_m$: the neuron's `decay_time`
-- $u_{1/2}$: `half_activation`; $k$: `slope` (without `half_activation`, $q = w$)
-- $u$: the potential when the signal arrives
+- $u_{1/2}$: `half_activation`; $k$: `slope` (without `half_activation`, $g = 1$)
+- $u$: the present potential; $g$ is held between updates and taken again at each event at the neuron, and at least every 2 ms while the current could carry the neuron over threshold
 
-One signal raises the potential by $q\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $q$, spread over about $\tau_s$. Currents with the same time constant add up; crossings of the threshold between events are found and the neuron fires then. Integrators only.
+Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $w$, spread over about $\tau_s$. Currents with the same time constant and gate add up; crossings of the threshold between events are found and the neuron fires then. Integrators only.
 
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
