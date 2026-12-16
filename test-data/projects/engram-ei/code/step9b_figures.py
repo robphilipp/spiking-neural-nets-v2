@@ -12,6 +12,7 @@ the recording directory. The figures, written to docs/img (or DIR):
     timing=...    seq-slow-timing.png: A, B and C in 10 ms bins after a 30 ms cue to A and to B, without pulses.
                   LABEL names the network.
     pause=...     seq-pause.png: answers to each pulse after a cue to A, with a pause after the first pulse.
+    seeds=...     seq-combo.png: the handover by network, one dot per seed (repeat a LABEL for each seed).
 
 Colours as step89_figures.py: A blue, B orange, C green, the rest grey.
 """
@@ -200,12 +201,36 @@ def fig_pause(spec, out):
     fig.savefig(os.path.join(out, "seq-pause.png"), dpi=150)
 
 
+def fig_seeds(spec, out):
+    """B's answer to pulse 1 and C's to pulse 2 after a cue to A, over no cue: one dot per seed, by network."""
+    rs = runs(spec)
+    labels = list(dict.fromkeys(l for l, _ in rs))
+    fig, ax = plt.subplots(figsize=(8, 3.4))
+    for j, (g, k, name) in enumerate([("B", 0, "B on pulse 1"), ("C", 1, "C on pulse 2")]):
+        for i, lab in enumerate(labels):
+            vals = [r.pulses(g, "A")[k] / r.pulses(g, None)[k] for l, r in rs if l == lab]
+            x = i + (j - 0.5) * 0.3
+            jitter = (np.arange(len(vals)) - (len(vals) - 1) / 2) * 0.05
+            ax.plot(x + jitter, vals, "o", color=COL[g], ms=7, mec="white", mew=1.5,
+                    label=name if i == 0 else None)
+            ax.plot([x - 0.1, x + 0.1], [np.mean(vals)] * 2, color=INK, lw=1.5)
+    ax.axhline(1, color=MUTED, lw=1, ls=":")
+    ax.text(1.0, 1.0, "no cue", color=MUTED, transform=ax.get_yaxis_transform(), ha="right", va="bottom", fontsize=8)
+    ax.set_xticks(range(len(labels)), labels)
+    ax.set_ylabel("answer after a cue to A, × no cue")
+    ax.set_title("The handover by network: each dot a seed, bars the mean")
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "seq-combo.png"), dpi=150)
+
+
 def main():
     out = os.path.join(HERE, "..", "docs", "img")
     args = sys.argv[1:]
     if args[:1] == ["--out"]:
         out, args = args[1], args[2:]
-    figs = {"partial": fig_partial, "variants": fig_variants, "timing": fig_timing, "pause": fig_pause}
+    figs = {"partial": fig_partial, "variants": fig_variants, "timing": fig_timing, "pause": fig_pause,
+            "seeds": fig_seeds}
     for a in args:
         k, v = a.split("=", 1)
         figs[k](v, out)
