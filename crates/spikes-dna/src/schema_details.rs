@@ -88,6 +88,16 @@ Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one s
 
 **Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer).",
     ),
+    (
+        "network",
+        "wiring",
+        r"What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.
+
+- `by_position` (default): the connection's place in `connections` and the receiving neuron's place among all the neurons. Adding a neuron to `neurons`, a population above others or a connection above others renumbers the rest, so their synapses are drawn again: a different network.
+- `by_name`: the connection's senders, receivers (by name), pattern, `within` and `autapses`, and the receiving neuron's name. Adding neurons or connections leaves every other connection's synapses and weights as they were, so weights saved from a run still fit (see the CLI's `--load-weights`).
+
+**Note:** the seed (Run page, or `--seed`) still applies either way. Switching between the two builds a different network from the same seed. Changing a connection's senders, receivers or pattern draws that connection again under either setting; changing only its synapse settings doesn't change which synapses it makes.",
+    ),
     // ----- nodes -----
     (
         "node",

@@ -496,3 +496,45 @@ connections=[
         assert!(errors.iter().any(|e| e.message.contains(message)), "{text}: {errors:?}");
     }
 }
+
+/// `wiring` picks what seeds the connections' draws; connection keys follow names, not places in the lists.
+#[test]
+fn wiring_is_by_position_unless_by_name_and_connection_keys_follow_names() {
+    use spikes_dna::WiringSeed;
+    let net = |extra_neuron: &str, extra_connection: &str, wiring: &str| {
+        format!(
+            "({wiring}
+neurons=[{extra_neuron}(name=b, position=[0, 0, 0])],
+populations=[(name=p, count=4, line=(from=[0, 0, 0], to=[30 µm, 0, 0]))],
+connections=[
+    {extra_connection}
+    (from=p, to=b, pattern=all_to_all, weight=1),
+    (from=p, to=p, pattern=fan_in, count=2, weight=1),
+    (from=p, to=p, pattern=fan_in, count=2, weight=1),
+],
+)"
+        )
+    };
+    let plain = parse(&net("", "", "")).unwrap();
+    assert_eq!(plain.wiring, WiringSeed::ByPosition);
+    assert_eq!(
+        parse(&net("", "", "wiring=by_name,")).unwrap().wiring,
+        WiringSeed::ByName
+    );
+    let errors = parse(&net("", "", "wiring=by_chance,")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.to_string().contains("by_position, by_name")),
+        "{errors:?}"
+    );
+
+    // A neuron and a connection added above the others: their keys stay; the two identical connections differ.
+    let grown = parse(&net(
+        "(name=a, position=[0, 0, 0]), ",
+        "(from=a, to=p, pattern=all_to_all, weight=1),",
+        "",
+    ))
+    .unwrap();
+    let (keys, grown_keys) = (plain.connection_keys(), grown.connection_keys());
+    assert_eq!(keys, grown_keys[1..]);
+    assert_ne!(keys[1], keys[2]);
+}

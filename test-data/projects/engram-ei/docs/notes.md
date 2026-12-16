@@ -1442,9 +1442,24 @@ tests with no cue (×). Unless noted, a figure or number is seed 1 with 5 tests 
 
 `code/make_seq_tests.py` writes a short input file of tests alone: no encoding, no training, learning off throughout.
 Its `--load-weights` counterpart is any network with the same neurons and connections as the one that saved them. The
-neurons must be exactly the same, because a neuron's id depends on the whole set of neurons, and the random wiring
-depends on the ids. A network with one extra gate neuron, for example, is wired differently, and the weights are
-refused.
+step 9 runs used the first weights format, which kept each synapse by its neurons' runtime ids. A neuron's id depends on
+the whole set of neurons, and the random wiring depended on each neuron's place in the list. So the neurons had to be
+exactly the same: a network with one extra gate neuron was wired differently, and the weights were refused.
+
+That has since been fixed in the engine:
+
+- Weights files now name each synapse's neurons and its connection (format `SPKWTS02`).
+- `--load-weights` sets every synapse it finds by (receiving neuron, sending neuron, connection), leaves the rest at
+  their initial weights, and prints both counts.
+- A description can opt in to `wiring=by_name`. Each connection's random draws are then seeded by its senders,
+  receivers and pattern and by the receiving neuron's name, not by places in the lists, so adding neurons or
+  connections leaves every other synapse as it was. The default, `wiring=by_position`, wires as before, so every network
+  here and its recorded results are unchanged. The old weights files still load into exactly the networks that saved
+  them.
+
+A quick check: a `wiring=by_name` copy of `step9-clock-combo.boo`, trained for 2 s, then given a second gate neuron
+(listed first) and a connection from it to the inhibitory cells. All 284,204 trained synapses were set; only the 250
+new ones kept their initial weights. `code/seq_weights.py` reads both formats.
 
 A test run of `step9-clock.boo` with its own saved weights gives B 1.89× on the first pulse after a cue to A. The
 training run's own tests give 2.16×. The protocol works, but its numbers sit a little below the training runs'.

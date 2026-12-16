@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{NetworkDescription, Pattern, SynapseSpec, WeightSpec};
+use spikes_dna::{NetworkDescription, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
 use spikes_model::{NeuronParams, Receptor, Sign, Synapse, SynapseParams};
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
 use tempo_runtime::{ActorId, EdgeIdx, Jitter, RouteEdge, RouteId, SimDuration};
@@ -72,6 +72,9 @@ struct Wiring {
     min_delay: SimDuration,
 }
 
+/// A neuron's synapses as runs of (connection index, how many).
+type SynapseRuns = Box<[(u32, u32)]>;
+
 /// A built network: its neurons, findable by the names in the description.
 #[derive(Clone, Debug)]
 pub struct Network {
@@ -89,6 +92,11 @@ pub struct Network {
     names: Arc<spikes_dna::NeuronNames>,
     /// (actor ID, neuron index), by ID.
     indices: Arc<Vec<(ActorId, u32)>>,
+    /// Each connection's key ([`spikes_dna::NetworkDescription::connection_keys`]).
+    connection_keys: Arc<[u64]>,
+    /// Each neuron's synapses (built ones; those added during a run follow) as runs of (connection, how many), in
+    /// the order they are stored.
+    synapse_runs: Arc<Vec<SynapseRuns>>,
 }
 
 impl Network {
@@ -107,6 +115,25 @@ impl Network {
     pub fn name(&self, id: ActorId) -> Option<std::borrow::Cow<'_, str>> {
         self.names.name(self.index(id)?)
     }
+
+    /// The key of the connection that made each of neuron `index`'s first `count` synapses
+    /// ([`spikes_dna::NetworkDescription::connection_keys`]); [`Self::ADDED_DURING_RUN`] for synapses past the built
+    /// ones.
+    pub fn synapse_connections(&self, index: u32, count: usize) -> Vec<u64> {
+        let mut keys = Vec::with_capacity(count);
+        if let Some(runs) = self.synapse_runs.get(index as usize) {
+            for &(c, n) in runs.iter() {
+                let key = self.connection_keys[c as usize];
+                keys.extend(std::iter::repeat_n(key, n as usize));
+            }
+        }
+        keys.resize(count, Self::ADDED_DURING_RUN);
+        keys.truncate(count);
+        keys
+    }
+
+    /// The connection key of synapses added during a run.
+    pub const ADDED_DURING_RUN: u64 = u64::MAX;
 
     /// Every neuron's name, by index.
     pub fn names(&self) -> &Arc<spikes_dna::NeuronNames> {
@@ -536,6 +563,13 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     // random patterns): the same connections whichever node makes them.
     let mut chosen: Vec<u32> = Vec::new();
     let mut candidates: Vec<u32> = Vec::new();
+    let connection_keys: Arc<[u64]> = description.connection_keys().into();
+    // `wiring=by_name`: seeded by the connection's key and the receiver's name, not by their places in the lists.
+    let name_seeds: Vec<u64> = match description.wiring {
+        WiringSeed::ByPosition => Vec::new(),
+        WiringSeed::ByName => description.neurons.iter().map(|d| StableHash::of(&d.id())).collect(),
+    };
+    let mut synapse_runs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
     for (c, (connection, &params)) in description.connections.iter().zip(&connection_params).enumerate() {
         let spec = &connection.synapse;
         // Random patterns pick from an ascending pool; the others take the senders in the order written.
@@ -553,7 +587,11 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             if !local[to] {
                 continue; // made by its own node
             }
-            let mut rng = Xoshiro256PlusPlus::seed_from_u64(mix(options.seed, c as u64, u64::from(post)));
+            let stream = match description.wiring {
+                WiringSeed::ByPosition => mix(options.seed, c as u64, u64::from(post)),
+                WiringSeed::ByName => mix(options.seed, connection_keys[c], name_seeds[to]),
+            };
+            let mut rng = Xoshiro256PlusPlus::seed_from_u64(stream);
             chosen.clear();
             match connection.pattern {
                 Pattern::AllToAll => chosen.extend(connection.from.iter().copied().filter(|&f| {
@@ -586,6 +624,9 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
                     choose(from, post, connection.autapses, pick, &mut rng, &mut picked);
                     chosen.extend(picked);
                 }
+            }
+            if !chosen.is_empty() {
+                synapse_runs[to].push((c as u32, chosen.len() as u32));
             }
             for &from in &chosen {
                 let from = from as usize;
@@ -644,5 +685,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         names: Arc::new(names),
         indices: Arc::new(indices),
         neurons,
+        connection_keys,
+        synapse_runs: Arc::new(synapse_runs.into_iter().map(Vec::into_boxed_slice).collect()),
     }
 }

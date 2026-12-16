@@ -150,6 +150,9 @@ const EXPONENTIAL_RULES: &[&str] = &["stdp_hard", "stdp_soft"];
 /// The connection patterns.
 pub const PATTERNS: &[&str] = &["all_to_all", "one_to_one", "fan_in", "random"];
 
+/// What seeds the connections' random draws.
+pub const WIRINGS: &[&str] = &["by_position", "by_name"];
+
 /// Every record type.
 pub static RECORDS: &[RecordSchema] = &[
     RecordSchema {
@@ -205,6 +208,13 @@ pub static RECORDS: &[RecordSchema] = &[
                 "Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases.",
                 Value::List { record: "modulator" },
             ),
+            key(
+                "wiring",
+                "What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding \
+                 neurons or connections leaves the rest as they were).",
+                Value::Choice { values: WIRINGS },
+            )
+            .default("by_position"),
         ],
     },
     RecordSchema {

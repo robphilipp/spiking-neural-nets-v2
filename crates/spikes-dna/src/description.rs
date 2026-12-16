@@ -33,6 +33,21 @@ pub struct NetworkDescription {
     pub stickiness: BTreeMap<String, Stickiness>,
     /// Neuromodulators (`modulators`), in definition order: receptors and releases refer to them by index.
     pub modulators: Vec<ModulatorDescription>,
+    /// What seeds each receiving neuron's random draws (`wiring`).
+    #[serde(default)]
+    pub wiring: WiringSeed,
+}
+
+/// What seeds the random draws (weights, random patterns) of each connection onto each receiving neuron (`wiring`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WiringSeed {
+    /// The connection's place in the list and the receiver's place among the neurons (`by_position`): adding a
+    /// neuron or a connection above others changes their draws.
+    #[default]
+    ByPosition,
+    /// The connection's senders, receivers and pattern, and the receiver's name (`by_name`): adding neurons or
+    /// connections leaves the others' draws as they were.
+    ByName,
 }
 
 /// A neuromodulator: how it spreads from a release and how fast it is cleared.
@@ -220,6 +235,48 @@ pub struct SetDescription {
 }
 
 impl NetworkDescription {
+    /// Each connection's key: a hash of its senders' and receivers' names (in order), its pattern, distance limit and
+    /// autapses, and of how many connections above it have the same, so it doesn't depend on where the connection
+    /// or its neurons are in the lists. Saved weights find their synapses with it, and `wiring=by_name` seeds with it.
+    pub fn connection_keys(&self) -> Vec<u64> {
+        let names = self.neurons.names();
+        let mut seen: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        self.connections
+            .iter()
+            .map(|c| {
+                let mut h = StableHash::new();
+                for (list, tag) in [(&c.from, b'f'), (&c.to, b't')] {
+                    h.bytes(&[tag]);
+                    for &i in list {
+                        h.bytes(names.name(i).as_deref().unwrap_or("").as_bytes());
+                        h.bytes(&[0]);
+                    }
+                }
+                match c.pattern {
+                    Pattern::AllToAll => h.bytes(b"a"),
+                    Pattern::OneToOne => h.bytes(b"o"),
+                    Pattern::FanIn(k) => {
+                        h.bytes(b"k");
+                        h.bytes(&k.to_le_bytes());
+                    }
+                    Pattern::Random(p) => {
+                        h.bytes(b"r");
+                        h.bytes(&p.to_bits().to_le_bytes());
+                    }
+                }
+                h.bytes(&c.within_um.map_or(u64::MAX, f64::to_bits).to_le_bytes());
+                h.bytes(&[u8::from(c.autapses)]);
+                let base = h.finish();
+                let n = seen.entry(base).or_insert(0);
+                let mut h = StableHash::new();
+                h.bytes(&base.to_le_bytes());
+                h.bytes(&n.to_le_bytes());
+                *n += 1;
+                h.finish()
+            })
+            .collect()
+    }
+
     /// The neuron with this name (for many lookups, use [`crate::Neurons::names`]).
     pub fn neuron(&self, id: &str) -> Option<crate::NeuronView<'_>> {
         let i = self.neurons.names().index(id)?;
@@ -254,3 +311,39 @@ impl NetworkDescription {
 
 /// What `release=()` with nothing set means (v1's release model).
 pub const DEFAULT_RELEASE: Release = Release::V1_DEFAULT;
+
+/// FNV-1a, 64 bits: a hash that is the same on every machine and in every version (unlike the standard library's).
+#[derive(Clone, Copy, Debug)]
+pub struct StableHash(u64);
+
+impl StableHash {
+    /// An empty hash.
+    pub fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    /// Adds bytes.
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    /// The hash.
+    pub fn finish(self) -> u64 {
+        self.0
+    }
+
+    /// The hash of a string.
+    pub fn of(s: &str) -> u64 {
+        let mut h = Self::new();
+        h.bytes(s.as_bytes());
+        h.finish()
+    }
+}
+
+impl Default for StableHash {
+    fn default() -> Self {
+        Self::new()
+    }
+}

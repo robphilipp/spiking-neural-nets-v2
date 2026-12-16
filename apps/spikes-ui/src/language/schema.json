@@ -92,6 +92,19 @@
           "record": "modulator"
         },
         "details": "**Neuromodulator:** a chemical, such as dopamine, acetylcholine, serotonin or noradrenaline, that a few neurons release to many others at once, and that changes how those neurons behave (their excitability, or how they learn) rather than making them fire directly.\n\nNeuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).\n\n**Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer)."
+      },
+      {
+        "key": "wiring",
+        "doc": "What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were).",
+        "value": {
+          "type": "choice",
+          "values": [
+            "by_position",
+            "by_name"
+          ]
+        },
+        "default": "by_position",
+        "details": "What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.\n\n- `by_position` (default): the connection's place in `connections` and the receiving neuron's place among all the neurons. Adding a neuron to `neurons`, a population above others or a connection above others renumbers the rest, so their synapses are drawn again: a different network.\n- `by_name`: the connection's senders, receivers (by name), pattern, `within` and `autapses`, and the receiving neuron's name. Adding neurons or connections leaves every other connection's synapses and weights as they were, so weights saved from a run still fit (see the CLI's `--load-weights`).\n\n**Note:** the seed (Run page, or `--seed`) still applies either way. Switching between the two builds a different network from the same seed. Changing a connection's senders, receivers or pattern draws that connection again under either setting; changing only its synapse settings doesn't change which synapses it makes."
       }
     ]
   },

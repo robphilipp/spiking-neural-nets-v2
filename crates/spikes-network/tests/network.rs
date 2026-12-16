@@ -230,3 +230,61 @@ fn a_parsed_network_gives_identical_results_on_any_number_of_shards() {
         assert_eq!(run_line_sensor(shards), (spikes.clone(), weights), "{shards} shards");
     }
 }
+
+/// Every synapse as (receiver, sender, weight), by name.
+fn synapses_by_name(rt: &Runtime, net: &Network) -> std::collections::BTreeSet<(String, String, u32)> {
+    let mut all = std::collections::BTreeSet::new();
+    for n in &net.neurons {
+        let actor = rt.actor::<spikes_network::NeuronActor>(n.id()).unwrap();
+        for (s, &from) in actor.synapses.iter().zip(&actor.pre) {
+            let post = net.name(n.id()).unwrap().to_string();
+            all.insert((post, net.name(from).unwrap().to_string(), s.weight.to_bits()));
+        }
+    }
+    all
+}
+
+/// With `wiring=by_name`, a neuron and a connection added above the others leave every other synapse and its
+/// random weight as it was; by position (the default), the rest are drawn again.
+#[test]
+fn wiring_by_name_keeps_the_rest_when_the_network_grows() {
+    let net = |wiring: &str, extra: bool| {
+        let (neuron, connection) = if extra {
+            (
+                "(name=gate, position=[0, 0, 0]),",
+                "(from=gate, to=p, pattern=all_to_all, weight=7),",
+            )
+        } else {
+            ("", "")
+        };
+        let text = format!(
+            "({wiring}
+neurons=[{neuron}(name=out, position=[0, 0, 0])],
+populations=[(name=p, count=40, line=(from=[0, 0, 0], to=[400 µm, 0, 0]))],
+connections=[
+    {connection}
+    (from=p, to=p, pattern=random, probability=0.2, weight=uniform(0.5, 1.5)),
+    (from=p, to=out, pattern=fan_in, count=10, weight=uniform(0, 1)),
+],
+)"
+        );
+        let mut rt = runtime(1);
+        let built = build(
+            &mut rt,
+            &spikes_dna::parse(&text).unwrap(),
+            &BuildOptions {
+                seed: 5,
+                ..BuildOptions::default()
+            },
+        );
+        synapses_by_name(&rt, &built)
+    };
+    let (plain, grown) = (net("wiring=by_name,", false), net("wiring=by_name,", true));
+    let added: Vec<_> = grown.difference(&plain).collect();
+    assert!(plain.is_subset(&grown));
+    assert_eq!(added.len(), 40);
+    assert!(added.iter().all(|(_, pre, _)| pre == "gate"));
+
+    let (plain, grown) = (net("", false), net("", true));
+    assert!(plain.difference(&grown).count() > plain.len() / 2);
+}

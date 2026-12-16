@@ -28,6 +28,7 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `learning_rules` | list of [learningRule](reference-synapses.md#record-learningrule) | – | Learning rules, referred to by synapses' `learning`. |
 | `stickiness` | list of [stickiness](reference-synapses.md#record-stickiness) | – | Weight-stickiness functions, referred to by synapses' `stickiness`. |
 | `modulators` | list of [modulator](reference-neuron-settings.md#record-modulator) | – | Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases. |
+| `wiring` | `by_position`, `by_name` | `by_position` | What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were). |
 
 ## Record: node
 

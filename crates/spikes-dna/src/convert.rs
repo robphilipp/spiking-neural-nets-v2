@@ -12,7 +12,7 @@ use spikes_model::{
 use crate::Neurons;
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    PopulationDescription, SetDescription, SynapseSpec, WeightSpec,
+    PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
 };
 use crate::schema;
 use crate::syntax::{Field, Node, ParseError, Span, Value};
@@ -434,6 +434,13 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         return Err(errors.0);
     };
     top.check_keys(&schema::keys("network", None), &mut errors);
+    let wiring = match top
+        .word("wiring", Some("by_position"), schema::WIRINGS, &mut errors)
+        .as_str()
+    {
+        "by_name" => WiringSeed::ByName,
+        _ => WiringSeed::ByPosition,
+    };
     if top.get("neurons").is_none() && top.get("populations").is_none() {
         errors.add(
             top.span,
@@ -702,6 +709,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
 
     if errors.0.is_empty() {
         Ok(NetworkDescription {
+            wiring,
             nodes,
             neurons,
             populations,

@@ -99,9 +99,11 @@ struct RunArgs {
     /// Record the membrane potential of matching neurons on every update. Repeatable.
     #[arg(long, value_name = "PREFIX")]
     observe: Vec<String>,
-    /// Before the run, set every synapse's weight from this file (written by `--save-weights`). The network must be
-    /// built from a description with the same neurons and connections, with the same seed; the run starts at time
-    /// zero, at rest. So a network can be trained in one run and tested in others.
+    /// Before the run, set synapses' weights from this file (written by `--save-weights`), matched by receiving
+    /// neuron, sending neuron and connection; the rest keep their initial weights, and the counts of both are
+    /// printed. Use the same seed. With `wiring=by_name` in the description, added neurons or connections leave the
+    /// other synapses as they were. The run starts at time zero, at rest, so a network can be trained in one run and
+    /// tested in others.
     #[arg(long, value_name = "FILE")]
     load_weights: Option<PathBuf>,
     /// After the run, write every synapse's weight to this file (for `--load-weights`).
@@ -321,11 +323,18 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     }
     if let Some(path) = &args.load_weights {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let set = session
+        let loaded = session
             .load_weights(&bytes)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        if !args.quiet {
-            println!("weights {}: {set} synapses set", path.display());
+        // Unmatched synapses are worth knowing about even when quiet: the network differs from the saved one.
+        if !args.quiet || loaded.unmatched + loaded.unsaved > 0 {
+            println!(
+                "weights {}: {} synapses set, {} saved ones not in this network, {} here not saved (initial weights)",
+                path.display(),
+                loaded.set,
+                loaded.unmatched,
+                loaded.unsaved
+            );
         }
     }
 

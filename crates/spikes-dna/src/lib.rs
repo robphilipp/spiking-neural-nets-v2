@@ -20,7 +20,7 @@ pub mod units;
 
 pub use description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    PopulationDescription, SetDescription, SynapseSpec, WeightSpec,
+    PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,
 };
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};

@@ -207,7 +207,11 @@ fn weights_carry_learning_into_a_fresh_run() {
     // Into a fresh build of the same network: the weights are the learned ones, the clock and state at rest.
     let tested = engine.create("tested", NET).unwrap();
     build(&tested, 9);
-    assert!(tested.load_weights(&learned).unwrap() > 0);
+    let loaded = tested.load_weights(&learned).unwrap();
+    assert!(
+        loaded.set > 0 && loaded.unmatched == 0 && loaded.unsaved == 0,
+        "{loaded:?}"
+    );
     assert_eq!(tested.save_weights().unwrap(), learned);
     assert_eq!(tested.sim_time(), SimTime::ZERO);
     assert!(neurons(&tested).iter().all(|n| n.spikes == 0));
@@ -218,4 +222,82 @@ fn weights_carry_learning_into_a_fresh_run() {
     let err = other.load_weights(&learned).unwrap_err();
     assert!(err.to_string().contains("don't fit"), "{err}");
     assert!(other.load_weights(b"nonsense").is_err());
+}
+
+/// `NET` with a neuron added above the populations and a connection added above the others.
+fn grown(net: &str) -> String {
+    net.replacen(
+        "populations=[",
+        "neurons=[(name=gate, position=[0 µm, 0 µm, 0 µm])],\npopulations=[",
+        1,
+    )
+    .replacen(
+        "connections=[",
+        "connections=[\n    (from=gate, to=inh, pattern=all_to_all, type=fixed, weight=1),",
+        1,
+    )
+}
+
+/// The weights file of a network built from `net` with seed 9 and trained for 300 ms.
+fn trained_weights(engine: &Engine, net: &str) -> Vec<u8> {
+    let trained = engine.create("trained", net).unwrap();
+    trained
+        .build(BuildSettings {
+            seed: 9,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    trained
+        .add_input(InputSpec::Poisson {
+            targets: (0..120).collect(),
+            rate_hz: 3_000.0,
+            mv: 12.0,
+            duration: Some(SimDuration::from_millis(300)),
+        })
+        .unwrap();
+    run_for(&trained, SimDuration::from_millis(300));
+    trained.save_weights().unwrap()
+}
+
+/// With `wiring=by_name`, adding a neuron and a connection leaves every other synapse as it was: the trained
+/// weights all find their synapses, and only the new connection's keep their initial weights.
+#[test]
+fn weights_fit_a_grown_network_wired_by_name() {
+    let engine = Engine::new();
+    let net = NET.replacen("(\n", "(\nwiring=by_name,\n", 1);
+    let learned = trained_weights(&engine, &net);
+
+    let tested = engine.create("tested", grown(&net)).unwrap();
+    tested
+        .build(BuildSettings {
+            seed: 9,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    let loaded = tested.load_weights(&learned).unwrap();
+    assert_eq!(loaded.unmatched, 0, "{loaded:?}");
+    assert_eq!(
+        loaded.unsaved, 30,
+        "only the gate's synapses onto inh are new: {loaded:?}"
+    );
+    assert!(loaded.set > 1000, "{loaded:?}");
+}
+
+/// Wired by position (the default), the grown network is wired anew: the synapses it still has by chance are set,
+/// and the counts say how much didn't match.
+#[test]
+fn weights_partly_fit_a_grown_network_wired_by_position() {
+    let engine = Engine::new();
+    let learned = trained_weights(&engine, NET);
+
+    let tested = engine.create("tested", grown(NET)).unwrap();
+    tested
+        .build(BuildSettings {
+            seed: 9,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    let loaded = tested.load_weights(&learned).unwrap();
+    assert!(loaded.set > 0, "{loaded:?}");
+    assert!(loaded.unmatched > 0 && loaded.unsaved > 30, "{loaded:?}");
 }

@@ -1,5 +1,6 @@
 //! One network: its description, the built runtime, and the run thread.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -1368,10 +1369,11 @@ impl Session {
             .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))
     }
 
-    /// Every synapse's weight, to carry what a run learned into another run of the same network
+    /// Every synapse's weight, to carry what a run learned into another run of the network
     /// ([`Self::load_weights`]). Unlike [`Self::save`], it keeps only the weights: the other run starts at time zero,
-    /// at rest, with inputs of its own, so training and testing can be separate runs. Allowed when ready (built, or
-    /// stopped), in one process.
+    /// at rest, with inputs of its own, so training and testing can be separate runs. Synapses are saved by their
+    /// neurons' names and their connection, so the weights still fit a network with neurons or connections added.
+    /// Allowed when ready (built, or stopped), in one process.
     ///
     /// # Errors
     /// While running, before a build, on a cluster, or for a replay.
@@ -1391,12 +1393,31 @@ impl Session {
             });
         };
         let net = built.net.as_ref().expect("a built network");
+        let names: Vec<String> = (0..net.neurons.len() as u32)
+            .map(|i| net.name_of(i).map(|n| n.into_owned()).unwrap_or_default())
+            .collect();
+        let mut rows = Vec::with_capacity(usize::try_from(net.synapse_count).unwrap_or(0));
+        let mut connections: Vec<u64> = Vec::new();
+        let mut connection_index: HashMap<u64, u32> = HashMap::new();
+        for (i, neuron) in (0u32..).zip(&net.neurons) {
+            let Some(actor) = built.rt.actor::<NeuronActor>(neuron.id()) else {
+                continue;
+            };
+            let keys = net.synapse_connections(i, actor.synapses.len());
+            for ((synapse, &from), key) in actor.synapses.iter().zip(&actor.pre).zip(keys) {
+                let Some(pre) = net.index(from) else { continue };
+                let c = *connection_index.entry(key).or_insert_with(|| {
+                    connections.push(key);
+                    connections.len() as u32 - 1
+                });
+                rows.push((i, pre, c, synapse.weight));
+            }
+        }
         let saved = SavedWeights {
             seed: inner.settings.seed,
-            rows: spikes_record::synapse_rows(&built.rt, net)
-                .into_iter()
-                .map(|r| (r.post, r.synapse, r.pre, r.weight))
-                .collect(),
+            names,
+            connections,
+            rows,
         };
         drop(inner);
         let mut bytes = WEIGHTS_MAGIC.to_vec();
@@ -1404,25 +1425,32 @@ impl Session {
         Ok(bytes)
     }
 
-    /// Sets every synapse's weight from [`Self::save_weights`]'s bytes, before a run. The network must be built
-    /// from a description with the same neurons and connections and the same seed (other settings, such as
-    /// modulators or learning rules, may differ). Returns how many weights were set.
+    /// Sets synapses' weights from [`Self::save_weights`]'s bytes, before a run. Each saved synapse sets the synapse
+    /// here with the same receiving neuron, sending neuron and connection (by name, and by the connection's
+    /// senders, receivers and pattern: [`spikes_dna::NetworkDescription::connection_keys`]); the rest keep their
+    /// initial weights, and the result counts both kinds. The network must be built with the same seed: with
+    /// `wiring=by_name`, adding neurons or connections leaves the others' synapses as they were, so all of theirs
+    /// match; with `wiring=by_position` (the default) it rewires the rest. Other settings, such as modulators or
+    /// learning rules, may differ. Files from before names were saved (`SPKWTS01`) need exactly the same network.
     ///
     /// # Errors
-    /// If the bytes aren't saved weights, or don't fit this network's synapses; unless ready; on a cluster; for a
-    /// replay.
-    pub fn load_weights(&self, bytes: &[u8]) -> Result<usize, SessionError> {
+    /// If the bytes aren't saved weights, were saved with another seed, or none of them fit; unless ready; on a
+    /// cluster; for a replay.
+    pub fn load_weights(&self, bytes: &[u8]) -> Result<WeightsLoaded, SessionError> {
         self.not_replay("load weights into")?;
         if self.coordinator().is_some() {
             return Err(SessionError::Invalid(
                 "weights can be loaded only into a run in one process".into(),
             ));
         }
-        let body = bytes
-            .strip_prefix(WEIGHTS_MAGIC.as_slice())
-            .ok_or_else(|| SessionError::Invalid("not a weights file".into()))?;
-        let saved: SavedWeights = postcard::from_bytes(body)
-            .map_err(|e| SessionError::Invalid(format!("the weights file is damaged: {e}")))?;
+        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the weights file is damaged: {e}"));
+        let saved = if let Some(body) = bytes.strip_prefix(WEIGHTS_MAGIC.as_slice()) {
+            Ok(postcard::from_bytes::<SavedWeights>(body).map_err(damaged)?)
+        } else if let Some(body) = bytes.strip_prefix(WEIGHTS_MAGIC_BY_ID.as_slice()) {
+            Err(postcard::from_bytes::<SavedWeightsById>(body).map_err(damaged)?)
+        } else {
+            return Err(SessionError::Invalid("not a weights file".into()));
+        };
         let mut inner = self.inner();
         let state = state_of(&inner);
         let seed = inner.settings.seed;
@@ -1432,48 +1460,73 @@ impl Session {
                 action: "load weights",
             });
         };
+        let saved_seed = match &saved {
+            Ok(s) => s.seed,
+            Err(s) => s.seed,
+        };
         let misfit = |why: String| {
             SessionError::Invalid(format!(
                 "these weights don't fit this network ({why}): build it from the same description and seed \
-                 (they were saved with seed {}, this run has {seed})",
-                saved.seed
+                 (they were saved with seed {saved_seed}, this run has {seed})"
             ))
         };
         let net = built.net.as_ref().expect("a built network");
-        let here = spikes_record::synapse_rows(&built.rt, net);
-        if here.len() != saved.rows.len() {
-            return Err(misfit(format!(
-                "{} synapses saved, {} here",
-                saved.rows.len(),
-                here.len()
-            )));
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(by_id) => return load_weights_by_id(&mut built.rt, net, &by_id, misfit),
+        };
+        if saved.seed != seed {
+            return Err(misfit("another seed wires another network".into()));
         }
-        if let Some(r) = here
-            .iter()
-            .zip(&saved.rows)
-            .find(|(r, s)| (r.post, r.synapse, r.pre) != (s.0, s.1, s.2))
-        {
-            return Err(misfit(format!(
-                "synapse {} of neuron {} differs",
-                r.0.synapse, r.0.post
-            )));
+        // Saved weights by (receiver, sender, connection, which of their synapses), in this network's indices.
+        let here: Vec<Option<u32>> = saved.names.iter().map(|n| net.names().index(n)).collect();
+        let mut weights: HashMap<(u32, u32, u64, u32), f32> = HashMap::with_capacity(saved.rows.len());
+        let mut nth: HashMap<(u32, u32, u64), u32> = HashMap::new();
+        let mut absent = 0;
+        for &(post, pre, c, w) in &saved.rows {
+            let (Some(Some(post)), Some(Some(pre)), Some(&key)) = (
+                here.get(post as usize),
+                here.get(pre as usize),
+                saved.connections.get(c as usize),
+            ) else {
+                absent += 1;
+                continue;
+            };
+            let k = nth.entry((*post, *pre, key)).or_insert(0);
+            weights.insert((*post, *pre, key, *k), w);
+            *k += 1;
         }
-        let mut set = 0;
-        let mut rows = saved.rows.iter().peekable();
-        while let Some(&&(post, _, _, _)) = rows.peek() {
-            let actor = built
-                .rt
-                .actor_mut::<NeuronActor>(tempo_runtime::ActorId::from_raw(post))
-                .ok_or_else(|| misfit(format!("no neuron {post}")))?;
-            while let Some(&&(p, i, _, w)) = rows.peek()
-                && p == post
-            {
-                actor.synapses[i as usize].weight = w;
-                set += 1;
-                rows.next();
+        let mut loaded = WeightsLoaded::default();
+        for (i, neuron) in (0u32..).zip(&net.neurons) {
+            let Some(actor) = built.rt.actor_mut::<NeuronActor>(neuron.id()) else {
+                continue;
+            };
+            let keys = net.synapse_connections(i, actor.synapses.len());
+            nth.clear();
+            for ((synapse, &from), key) in actor.synapses.iter_mut().zip(&actor.pre).zip(keys) {
+                let Some(pre) = net.index(from) else {
+                    loaded.unsaved += 1;
+                    continue;
+                };
+                let k = nth.entry((i, pre, key)).or_insert(0);
+                match weights.remove(&(i, pre, key, *k)) {
+                    Some(w) => {
+                        synapse.weight = w;
+                        loaded.set += 1;
+                    }
+                    None => loaded.unsaved += 1,
+                }
+                *k += 1;
             }
         }
-        Ok(set)
+        loaded.unmatched = absent + weights.len();
+        if loaded.set == 0 && !saved.rows.is_empty() {
+            return Err(misfit(format!(
+                "none of the {} saved synapses is in this network",
+                saved.rows.len()
+            )));
+        }
+        Ok(loaded)
     }
 
     /// Saves the run so far: the description, how it was built, the inputs added and every neuron's, synapse's and
@@ -2384,16 +2437,91 @@ struct SavedRun {
     snapshot: tempo_runtime::Snapshot,
 }
 
-/// Saved weights (see [`Session::save_weights`]): `(post, synapse, pre, weight)` per synapse, in the order the
-/// network lists them.
+/// Saved weights (see [`Session::save_weights`]): every neuron's name, by index, the connections' keys, and
+/// `(post, pre, connection, weight)` per synapse (indices into `names` and `connections`), in the order the network
+/// stores them.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedWeights {
+    seed: u64,
+    names: Vec<String>,
+    connections: Vec<u64>,
+    rows: Vec<(u32, u32, u32, f32)>,
+}
+
+/// A weights file's first bytes (with the format's version).
+const WEIGHTS_MAGIC: &[u8; 8] = b"SPKWTS02";
+
+/// Weights saved by actor ID (the first format): `(post, synapse, pre, weight)` per synapse, in the order the
+/// network lists them. They fit only exactly the same network.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedWeightsById {
     seed: u64,
     rows: Vec<(u64, u32, u64, f32)>,
 }
 
-/// A weights file's first bytes (with the format's version).
-const WEIGHTS_MAGIC: &[u8; 8] = b"SPKWTS01";
+/// The first format's first bytes.
+const WEIGHTS_MAGIC_BY_ID: &[u8; 8] = b"SPKWTS01";
+
+/// What [`Session::load_weights`] did.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct WeightsLoaded {
+    /// Synapses whose weight was set.
+    pub set: usize,
+    /// Saved synapses with no match here (their neurons or connection are gone, or changed).
+    pub unmatched: usize,
+    /// Synapses here with no saved weight (new neurons or connections): they keep their initial weights.
+    pub unsaved: usize,
+}
+
+/// Loads weights saved by actor ID: the same synapses, in the same order, or nothing.
+fn load_weights_by_id(
+    rt: &mut Runtime,
+    net: &Network,
+    saved: &SavedWeightsById,
+    misfit: impl Fn(String) -> SessionError,
+) -> Result<WeightsLoaded, SessionError> {
+    let misfit = |why: String| {
+        misfit(format!(
+            "{why}; an older weights file, by neuron ID, fits only the very same network"
+        ))
+    };
+    let here = spikes_record::synapse_rows(rt, net);
+    if here.len() != saved.rows.len() {
+        return Err(misfit(format!(
+            "{} synapses saved, {} here",
+            saved.rows.len(),
+            here.len()
+        )));
+    }
+    if let Some(r) = here
+        .iter()
+        .zip(&saved.rows)
+        .find(|(r, s)| (r.post, r.synapse, r.pre) != (s.0, s.1, s.2))
+    {
+        return Err(misfit(format!(
+            "synapse {} of neuron {} differs",
+            r.0.synapse, r.0.post
+        )));
+    }
+    let mut set = 0;
+    let mut rows = saved.rows.iter().peekable();
+    while let Some(&&(post, _, _, _)) = rows.peek() {
+        let actor = rt
+            .actor_mut::<NeuronActor>(tempo_runtime::ActorId::from_raw(post))
+            .ok_or_else(|| misfit(format!("no neuron {post}")))?;
+        while let Some(&&(p, i, _, w)) = rows.peek()
+            && p == post
+        {
+            actor.synapses[i as usize].weight = w;
+            set += 1;
+            rows.next();
+        }
+    }
+    Ok(WeightsLoaded {
+        set,
+        ..WeightsLoaded::default()
+    })
+}
 
 /// A saved run's first bytes (with the format's version).
 const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE1";
