@@ -90,8 +90,9 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   [Step 9b](#step-9b-completion-amplification-timing-competition-interruption).
 - **Step 9c: denser assemblies and more inhibition add up.** Together on the clocked chain, they give the best replay
   so far: after a 30 ms cue to A, B answers the next pulse 3.4–4.0× more and C the one after 1.7–2.0× more (seeds
-  1–3). The slow current doesn't combine with them. NMDA-like assemblies (the voltage gate now acts throughout) were
-  too weak as tried, and an interrupted sequence still doesn't resume, with or without short-term facilitation. See
+  1–3). The slow current doesn't combine with them: trained with the elements back to back, its sequence layer
+  learns a weak A→B and a skip link from A to C. NMDA-like assemblies (the voltage gate now acts throughout) don't
+  complete, and an interrupted sequence still doesn't resume, with or without short-term facilitation. See
   [Step 9c](#step-9c-putting-the-pieces-together).
 
 ## The network at a glance
@@ -1779,10 +1780,42 @@ Within a cue, the B→C step is strong and comes in order. During a 100 ms cue t
 centre about 15 ms behind B's (seed 1). With a 30 ms cue and no pulses, C goes from 23 to 36 Hz during the cue and
 stays at 24, 17 and 12 Hz in the 30 ms after it.
 
-A→B stays weak in every slow-current network: B goes from about 5 Hz to 9 Hz during a cue to A. One possible cause is
+A→B stays weak in every slow-current network: B goes from about 5 Hz to 9 Hz during a cue to A. A first guess was
 the training: when the elements are shown back to back, A is the first element of each sequence, so it starts from rest
 and fires less at the A–B boundary than B does at the B–C one. The
-sequence layer's weights would tell, and these runs didn't record them.
+learned weights show what actually happens.
+
+**The learned weights.** `code/seq_weights.py` reads a saved weights file and splits each cell's E→E synapses into
+their connections. Each connection's synapses onto a cell are one run, ascending in the sender's index, and the
+connections come in the order the description lists them. Mean weights (mV) between the assemblies, seed 1:
+
+| Network | Sequence layer A→B | B→C | A→C | Assembly layer (`ee`) A→B | B→C | A→C |
+| --- | --- | --- | --- | --- | --- | --- |
+| `step9-clock-combo.boo` | 1.18 | 0.78 | 0.04 | 0.26 | 0.21 | 0.33 |
+| `step9-slow.boo` | 0.43 | 0.94 | 0.26 | 0.49 | 0.90 | 0.45 |
+| `step9-combo.boo` | 0.76 | 1.32 | 0.52 | 0.54 | 1.16 | 0.46 |
+| `step9-combo-split.boo` | 0.66–0.71 | 1.40–1.41 | 0.44–0.46 | 0.21–0.22 | 0.21–0.22 | 0.20 |
+
+The clocked chain learns a clean chain: A→B strongest, and no skip link. Trained with the elements back to back, the
+slow-current networks learn three problems:
+- **a weaker A→B than B→C;**
+- **a skip link from A straight to C;**
+- **links between neighbouring assemblies in the assembly layer itself:** B→C reaches 0.9–1.2, so C gets input from
+  every direction. This is why C answers every pulse.
+
+`variants/step9-combo-split.boo` gates the two layers apart, as `step9-split.boo` did in step 9. The assembly layer
+learns only in encoding and the sequence layer only in training (`seq-replay` with `SEQ_SPLIT=1`). That removes the
+assembly layer's links (0.2, the starting weight), and C stops answering every pulse (0.52–0.59 spikes per cell with
+no cue, against 0.83–0.93). The sequence layer's imbalance and skip link stay, though, and so the handover stays weak:
+
+| Seed | B on pulse 1 | C on pulse 2 | C on pulse 1 after a cue to B |
+| --- | --- | --- | --- |
+| 1 | 1.28× | 1.17× | 1.45× |
+| 2 | 1.42× | 0.94× | 1.38× |
+| 3 | 1.01× | 0.90× | 1.20× |
+
+So learning with back-to-back elements makes a poor chain, whatever the synapse does with the signal. The delay line
+learns a clean one because it sees each pair, A then B, as one clear "before".
 
 ### NMDA-like assemblies: too weak as tried
 
@@ -1804,7 +1837,10 @@ The handover falls back to that of extra inhibition alone (B 2.44×, C 1.35×, s
 Even with no gate it completes less than the plain combination (0.16), so the gate isn't the main problem. The
 connections are too weak. A slow current spreads the same charge over about 100 ms: its peak effect per spike is
 about 0.13 of a jump of the same charge, and the cue lasts 30 ms. The gate is what should make a larger charge safe,
-since it barely flows at rest. A version capped at 3 mV and half open at 4 mV is being trained.
+since it barely flows at rest. With a larger charge the gate doesn't make completion either. A version capped at 3 mV and half open
+at 4 mV (seed 1) hands over a little better than at 1 mV: B 2.93×, C 1.44×. But a half cue still completes only
+0.06, with B on pulse 1 at 1.57×. The uncued cells don't depolarize enough to open their gates, so the gate keeps the
+current out of exactly the cells that completion needs.
 
 ### Interruption: facilitation doesn't carry it
 
@@ -1824,20 +1860,31 @@ et al. 2008). It changes only the synapses' parameters, so the saved weights loa
 None of them makes B come back. As step 8 found, background firing (4–5 Hz) keeps every synapse well facilitated.
 A burst adds little that lasts, so B's synapses end up barely different from anyone else's.
 
+Nor does a slower sequence layer. Giving the trained sequence layer a 150 ms or 300 ms current, so that B's delayed
+message to C would outlast the pause, takes the handover away even without a pause: B answers 0.53 against 0.38. The
+weights were learned as jumps, and spread over 150 ms they are far too weak. That would need training with the
+current in place.
+
 ### What it adds up to
 
 - **The best chain** comes from denser assemblies plus more inhibition, on the clocked delay line. After a 30 ms cue
   to A, B answers 3.4–4.0× more, then C 1.7–2.0× more, on every seed. It still relies on the 100 ms delay.
 - **The slow current times the steps realistically**, but it doesn't combine with the other two. Its A→B step stays
   weak, and C wins the pulses.
-- **Completion stays the weak point.** Neither denser connections nor NMDA-like ones, as tried, make an assembly
-  complete from part of itself. NMDA-like connections need more charge than these caps allow.
+- **Completion stays the weak point.** Neither denser connections nor NMDA-like ones (1 or 3 mV) make an assembly
+  complete from part of itself. A voltage gate keeps the current out of the cells that are still near rest, which
+  are exactly the ones that completion needs.
+- **Back-to-back training makes a poor chain.** A→B ends up weaker than B→C, with a skip link from A to C. Gating
+  the layers apart removes the assembly layer's links, but not these.
 - **An interrupted sequence still doesn't resume.** Neither the step 8 fast layer nor short-term facilitation keeps
   the last element primed over a 300 ms pause.
 
 Next:
-- NMDA-like assemblies with a larger cap (under way);
-- a closer look at the slow-current networks' A→B link;
+- train the slow current with a gap between the elements and a learning window to match (a slow STDP window of
+  about 100 ms, as in behavioural-timescale plasticity), so that each pair is one clear "before", as on the delay
+  line;
+- for completion, inhibition that briefly lets go of an assembly once part of it fires (disinhibition), rather than
+  more excitation;
 - for interruption, a trace that background firing doesn't erase. For example, short-term facilitation only on the
   sequence layer, which is silent at rest, or a fast layer opened only by each pulse.
 
@@ -1894,7 +1941,7 @@ python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense 
 | `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
 | `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo`, `variants/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
 | `variants/step9-clock-gain.boo`, `variants/step9-dense.boo`, `variants/step9-slow.boo`, `variants/step9-pools.boo`, `variants/step9-anti.boo`, `variants/step9-inh.boo`, `variants/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
-| `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay, and with NMDA-like (gated, slow) connections within each assembly |
+| `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-combo-split.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -1910,6 +1957,7 @@ python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense 
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py`, `code/wm_stats.py`, `code/seq_stats.py` | The analyses |
 | `code/step89_figures.py` | Draws the step 8 and 9 figures in `docs/img/` (`wm-forget`, `seq-*`) from recordings; see [How the figures were made](#how-the-figures-were-made) |
 | `code/make_seq_tests.py` | Writes test-only input files for networks with loaded weights (`--load-weights`), step 9b |
+| `code/seq_weights.py` | Mean learned E→E weights between the assemblies, per connection, from a saved weights file (step 9c) |
 | `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
