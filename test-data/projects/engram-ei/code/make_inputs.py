@@ -490,7 +490,8 @@ def write_wm_json(name, trials, end_ms, assemblies=WM):
 # a replay), with learning on; then the same test again. Does a cue to A now drive B and C, and not the other way?
 # Compressed, most spike pairs in training cross from one element to the next in order; with 200 ms elements
 # (SEQ_STEP_MS=200 SEQ_REPS=20 SEQ_EVERY_MS=1500) they are mostly within an element and the order is hard to learn.
-SEQ = WM3
+SEQ_SIZE = int(os.environ.get("SEQ_SIZE", 80))           # cells per assembly (step 9e's larger assemblies: 120)
+SEQ = WM3 if SEQ_SIZE == 80 else {n: range(k * SEQ_SIZE, (k + 1) * SEQ_SIZE) for k, n in enumerate("ABC")}
 SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 30))      # each element of a training presentation
 SEQ_REPS = int(os.environ.get("SEQ_REPS", 100))           # training presentations
 SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
