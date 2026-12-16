@@ -11,7 +11,8 @@ Recall is modelled as **burst-and-terminate**: a cue triggers a short burst in t
 memory is kept in the synapses, not in ongoing activity. Persistent (attractor) recall is a possible follow-on.
 
 The ideas behind the design (why each part is needed, the two kinds of recall, and the synchrony measure) are in
-[background.md](background.md). The inhibitory plasticity rule, `istdp`, has its own page: [istdp.md](istdp.md).
+[background.md](background.md). The inhibitory plasticity rule, `istdp`, has its own page: [istdp.md](istdp.md). How realistic each change
+is, step by step: [realism.md](realism.md).
 
 Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
 [The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
@@ -2101,6 +2102,7 @@ python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,..
 | `code/step9d_figures.py` | Prints the step 9d table and draws `seq-disinh` |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
+| `docs/realism.md` | How biologically realistic each change is, steps 1–9d |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
 
 ## How it was measured
