@@ -9,7 +9,8 @@ SPEC lists recordings as comma-separated LABEL:JSON:RUN entries, as in step9b_fi
                  rest; completion, (uncued - rest) / (cued - rest); and the answers of B to pulse 1 and C to pulse 2
                  after a cue to A, over no cue. Works for full cues too (no uncued part).
     disinh=...   seq-disinh.png, for half cues: left, the rates during the cue to A by network; middle, completion;
-                 right, B's answer to pulse 1 over no cue. Dots are seeds, bars the means.
+                 right, B's answer to pulse 1 (spikes per neuron) after a cue to A and with no cue. Dots are
+                 seeds, bars the means.
 """
 import os
 import sys
@@ -27,7 +28,8 @@ def measures(r):
     if "A-" in r.groups:
         m["A-"] = r.cue_rate("A-", "A")
         m["completion"] = (m["A-"] - m["rest"]) / (m["A+"] - m["rest"])
-    m["B1"] = r.pulses("B", "A")[0] / r.pulses("B", None)[0]
+    m["B1a"], m["B1n"] = r.pulses("B", "A")[0], r.pulses("B", None)[0]
+    m["B1"] = m["B1a"] / m["B1n"]
     m["C2"] = r.pulses("C", "A")[1] / r.pulses("C", None)[1]
     return m
 
@@ -75,21 +77,29 @@ def fig_disinh(spec, out):
     ax1.set_ylabel("rate during the 30 ms cue to A (Hz)")
     ax1.set_title("Who fires during a cue to half of A")
     ax1.legend(loc="upper left", ncol=5, fontsize=7.5, bbox_to_anchor=(0, -0.16))
-    # Middle: completion. Right: the handover.
-    for ax, key, col, title, ylabel in [
-            (ax2, "completion", COL["A"], "Completion", "(uncued − rest) / (cued − rest)"),
-            (ax3, "B1", COL["B"], "The handover", "B on pulse 1, × no cue")]:
-        for i, lab in enumerate(labels):
-            vals = [m[key] for m in per[lab]]
-            dots(ax, i, vals, col)
-            ax.plot([i - 0.2, i + 0.2], [np.mean(vals)] * 2, color=INK, lw=1.5)
-        ax.set_xticks(range(len(labels)), labels, rotation=30, ha="right", fontsize=8)
-        ax.set_title(title)
-        ax.set_ylabel(ylabel)
+    # Middle: completion.
+    for i, lab in enumerate(labels):
+        vals = [m["completion"] for m in per[lab]]
+        dots(ax2, i, vals, COL["A"])
+        ax2.plot([i - 0.2, i + 0.2], [np.mean(vals)] * 2, color=INK, lw=1.5)
+    ax2.set_xticks(range(len(labels)), labels, rotation=30, ha="right", fontsize=8)
+    ax2.set_title("Completion")
+    ax2.set_ylabel("(uncued − rest) / (cued − rest)")
     ax2.axhline(0, color=MUTED, lw=1, ls=":")
-    ax3.axhline(1, color=MUTED, lw=1, ls=":")
     ax2.set_ylim(min(-0.05, ax2.get_ylim()[0]), None)
-    ax3.set_ylim(0.8, None)
+    # Right: the handover, B's answer to pulse 1 after a cue to A and with no cue, in spikes per neuron.
+    for i, lab in enumerate(labels):
+        for key, col, dx in [("B1a", COL["B"], -0.15), ("B1n", COL["rest"], 0.15)]:
+            vals = [m[key] for m in per[lab]]
+            dots(ax3, i + dx, vals, col)
+            ax3.plot([i + dx - 0.1, i + dx + 0.1], [np.mean(vals)] * 2, color=INK, lw=1.5)
+    ax3.plot([], [], "o", color=COL["B"], label="after a cue to A")
+    ax3.plot([], [], "o", color=COL["rest"], label="no cue")
+    ax3.legend(fontsize=7.5, frameon=False, loc="upper right")
+    ax3.set_xticks(range(len(labels)), labels, rotation=30, ha="right", fontsize=8)
+    ax3.set_title("The handover")
+    ax3.set_ylabel("B on pulse 1 (spikes per neuron)")
+    ax3.set_ylim(0, None)
     fig.tight_layout()
     fig.savefig(os.path.join(out, "seq-disinh.png"), dpi=150)
 

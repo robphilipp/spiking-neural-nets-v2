@@ -22,7 +22,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 8: working memory](#step-8-working-memory) · [Step 9: sequences](#step-9-sequences) ·
 [Steps 8 and 9: write-up](#steps-8-and-9-write-up) ·
 [Step 9b: completion, amplification, timing, competition, interruption](#step-9b-completion-amplification-timing-competition-interruption) ·
-[Step 9c: putting the pieces together](#step-9c-putting-the-pieces-together) · [Open issues](#open-issues) · [Files](#files) ·
+[Step 9c: putting the pieces together](#step-9c-putting-the-pieces-together) ·
+[Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -94,6 +95,13 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   learns a weak A→B and a skip link from A to C. NMDA-like assemblies (the voltage gate now acts throughout) don't
   complete, and an interrupted sequence still doesn't resume, with or without short-term facilitation. See
   [Step 9c](#step-9c-putting-the-pieces-together).
+- **Step 9d: disinhibition gates but doesn't complete.** VIP-like cells that silence inhibition when an assembly
+  starts to fire raise completion only when they release shared inhibition, and then B and C ignite too. Released
+  per assembly (an "inhibitory engram" for each, trained in), the release is selective but brings the uncued half
+  only back to where it was without the engram (completion 0.00 against 0.16, seeds 1–3). The chain gets cleaner,
+  though: with the rest held down, B's answer to the pulse after a cue to A rises 5.0–9.2× over no cue (3.9–4.5×
+  without). The engine now wires networks by name (`wiring=by_name`), so a trained network can grow and keep its
+  weights. See [Step 9d](#step-9d-completion-through-disinhibition).
 
 ## The network at a glance
 
@@ -1899,7 +1907,7 @@ Next:
   about 100 ms, as in behavioural-timescale plasticity), so that each pair is one clear "before", as on the delay
   line;
 - for completion, inhibition that briefly lets go of an assembly once part of it fires (disinhibition), rather than
-  more excitation;
+  more excitation (tried in [Step 9d](#step-9d-completion-through-disinhibition));
 - for interruption, a trace that background firing doesn't erase. For example, short-term facilitation only on the
   sequence layer, which is silent at rest, or a fast layer opened only by each pulse.
 
@@ -1910,6 +1918,121 @@ As in step 9b: training runs of `step9-clock.boo`, `step9-inh.boo`, `step9-clock
 
 ```
 python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense + inhibition":JSON:RUN1,...
+```
+
+## Step 9d: completion through disinhibition
+
+Step 9c's best network, `step9-clock-combo.boo`, completes poorly: a cue to half of A brings in little of the other
+half. Step 9c's next step was inhibition that briefly lets go of an assembly once part of it fires. In cortex that is
+the job of VIP interneurons, which inhibit the SST and PV cells that hold pyramidal cells down (disinhibition).
+Step 9d tries it.
+
+### First, wiring by name
+
+Adding cells to a network used to rewire all of it. The engine seeded each receiving cell's random connections from
+its position in the network, so new populations shifted every later seed, and saved weights no longer fit. The
+engine now has `wiring=by_name`, which seeds the connections from the populations' names, and the weights file
+matches synapses by name. A network wired by name can grow and keep the weights it learned: `spikes run
+--load-weights` sets the synapses it finds and leaves the new ones at their initial weights.
+
+`variants/step9-byname.boo` is `step9-clock-combo.boo` wired by name, retrained on seeds 1–3. It behaves like the
+original:
+
+| Seeds 1–3 | Completion, half cue | Completion, quarter cue | B on pulse 1, full cue | C on pulse 2, full cue |
+| --- | --- | --- | --- | --- |
+| `step9-clock-combo.boo` (step 9c) | 0.16 (seed 1) | 0.04 (seed 1) | 3.4–4.0× (training runs) | 1.7–2.0× (training runs) |
+| `step9-byname.boo` | 0.14–0.20 | 0.03–0.09 | 3.9–4.5× | 1.5–2.6× |
+
+Completion is (uncued − rest) / (cued − rest), the rates during the cue: 0 when the uncued half does no better than
+the rest of the network, 1 when it fires as much as the cued half.
+
+### Prototypes: global disinhibition isn't selective
+
+The prototypes were built on step 9c's seed 1 weights, with the new cells added after the old ones so the weights
+still fit. Each assembly drove its own group of disinhibitory cells (`dis`), which inhibited the network's shared
+inhibitory cells.
+
+- **Global disinhibition completes A, and B and C with it.** With the dis→inh weight at 2 mV, completion rose from
+  0.16 to 0.46. But during the cue B rose from 4 to 32 Hz and C from 4.5 to 52 Hz, about as much as the uncued half
+  of A (10 to 41 Hz). At 1 mV completion was 0.26, and B and C still rose about threefold. Shared inhibition, once
+  released, frees everything it holds down. It acts like step 9b's replay gain.
+- **Disinhibition must switch itself off.** The first dis cells, driven by all of an assembly, fired at 150–250 Hz
+  from the background alone, and a spontaneous burst latched: dis silenced the inhibition, which let the assembly
+  fire, which drove dis. Depressing synapses onto the dis cells (Tsodyks–Markram, use 0.5, recovery 400 ms) and
+  adaptation in the dis cells (3 mV, 100 ms) fixed it. Dis then answers only the onset of a burst, for 20–40 ms.
+- **Selective release needs inhibition that belongs to one assembly.** Each assembly got its own inhibitory cells
+  (`inhA`, `inhB`, `inhC`: 20 each, driven by the whole network, inhibiting only their assembly), and its dis cells
+  inhibited only those. With feedback-only `inhX` (driven only by X, silent at rest), there was nothing to release:
+  completion 0.04. With tonic `inhX`, the release was selective (B and C at about 1 Hz during a cue to A). But on
+  untrained weights the extra inhibition held the assemblies down, and releasing it brought the uncued half only
+  back to where it was without it.
+
+So the per-assembly inhibition had to be there during training, for `istdp` to rebalance the shared inhibition
+around it, before it could be tested.
+
+### The inhibitory engram, trained
+
+`variants/step9-disinh.boo` is `step9-byname.boo` plus, for each assembly X:
+- `inhX`: 20 inhibitory cells driven by the exc cells (as `inh`), inhibiting only X (probability 0.3, 4 mV, fixed:
+  `istdp` acts only on the shared inhibition);
+- `disX`: 15 dis cells driven by X through depressing synapses, with adaptation, inhibiting `inhX` (probability 0.5,
+  12 mV).
+
+It was trained from scratch on the clocked protocol (seeds 1–3), with background on the new inhibitory cells. The
+control, `engram`, loads the same trained weights into the network without the dis cells (possible now that weights
+match by name). Both were tested with the same cues as `step9-byname.boo`.
+
+![Step 9d: rates during a half cue, completion and the handover, by network](img/seq-disinh.png)
+
+*Figure 13. Test runs with a 30 ms cue to half of A, seeds 1–3. Left: each group's rate during the cue. Middle:
+completion. Right: B's answer to the first pulse after the cue (orange) and with no cue (grey), in spikes per cell.
+"by name" is `step9-byname.boo`; "engram" is `step9-disinh.boo`'s weights without the dis cells; "engram + dis" is
+`step9-disinh.boo`. Dots are seeds, bars and lines the means.*
+
+- **The mechanism works as designed.** During a half cue to A, `disA` fires at about 130 Hz for 20 ms, `inhA` falls
+  from about 20 Hz to nothing for 30 ms, and `inhB` and `inhC` don't change (seed 1, 10 ms bins). Dis then adapts
+  and A's inhibition returns.
+- **Completion doesn't improve.** It is 0.00 (−0.03 to 0.02) against 0.16 for `step9-byname.boo`, and −0.03 against
+  0.06 for quarter cues. The trained engram holds the assemblies down: they idle at about 1 Hz (4 Hz without it), and
+  without dis the cued half reaches only 28 Hz (48 Hz without the engram) and the uncued half 1.2 Hz (11 Hz). Dis
+  lifts them back, to 41 and 3.6 Hz, but not past the network without the engram. Releasing the inhibition that
+  training added only undoes it.
+- **The background gets quieter, so the chain gets cleaner.** B and C fire at 1–2 Hz during a half cue to A (3–7 Hz in
+  `step9-byname.boo`). After a full cue to A, B answers the first pulse with 1.2–1.6 spikes per cell, almost as many
+  as in `step9-byname.boo` (1.5–1.8), but with no cue only 0.15–0.25 (0.36–0.45). So the handover ratio doubles,
+  5.0–9.2× against 3.9–4.5×, and C's rises to 1.2–4.9× (1.5–2.6×). After a half cue it holds less consistently (1.7–8.7×
+  against 1.8–2.3×). Without dis, the engram kills the handover (0.3–0.5 spikes per cell after a full cue).
+
+### What it adds up to
+
+- **Disinhibition is a gate, not an amplifier.** It removes inhibition; it doesn't add excitation. Released
+  globally, it frees everything. Released per assembly, it frees only inhibition that the assembly owns, and
+  training leaves the assembly balanced with that inhibition in place, so releasing it lifts the assembly back
+  toward that balance, not past it. Either way the uncued half can't go
+  past what its excitation from the cued half gives it, and in these networks that is small. Completion needs
+  stronger connections within each assembly, not less inhibition.
+- **A per-assembly inhibitory engram makes a cleaner chain.** Inhibition matched to each assembly, released by that
+  assembly's own onset, keeps the other assemblies quiet and lets the cued one through: the handover's ratio over
+  background roughly doubles.
+- **Wiring by name** lets a trained network grow: the control here is the trained network with cells taken out.
+
+Next:
+- for completion, stronger assemblies that don't latch: allocation by excitability (step 6), which recruits cells
+  that are already connected, or larger assemblies with the same cap;
+- keep the inhibitory engram and its dis cells: they could carry the interrupted sequence too, if the next
+  element's inhibition were released by the previous one.
+
+### How the step 9d figures were made
+
+Training runs of `step9-byname.boo` and `step9-disinh.boo` (seeds 1–3) on the clocked inputs, saving the weights
+(`--save-weights`), then test runs (`--load-weights`) on the inputs from `make_seq_tests.py` for full, half and
+quarter cues. `step9-disinh.boo` needs background on `inhA`, `inhB` and `inhC` too: in the test and training input
+files, give the inhibitory background the prefix `inh` rather than `inh-`. The control is `step9-disinh.boo` without
+the `dis` population, its connections and synapse types, loading `step9-disinh.boo`'s weights. Then:
+
+```
+python3 code/step9d_figures.py table="by name:JSON:RUN1,by name:JSON:RUN2,...,engram:JSON:RUN1,..."
+python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,...,engram + dis:JSON:RUN1,..."
 ```
 
 ## Open issues
@@ -1957,6 +2080,7 @@ python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense 
 | `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo`, `variants/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
 | `variants/step9-clock-gain.boo`, `variants/step9-dense.boo`, `variants/step9-slow.boo`, `variants/step9-pools.boo`, `variants/step9-anti.boo`, `variants/step9-inh.boo`, `variants/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
 | `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-combo-split.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
+| `variants/step9-byname.boo`, `variants/step9-disinh.boo` | Step 9d: `step9-clock-combo.boo` wired by name, and the same with an inhibitory engram (`inhA`–`inhC`) and VIP-like disinhibitory cells (`disA`–`disC`) per assembly |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -1974,6 +2098,7 @@ python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense 
 | `code/make_seq_tests.py` | Writes test-only input files for networks with loaded weights (`--load-weights`), step 9b |
 | `code/seq_weights.py` | Mean learned E→E weights between the assemblies, per connection, from a saved weights file (step 9c) |
 | `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
+| `code/step9d_figures.py` | Prints the step 9d table and draws `seq-disinh` |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
