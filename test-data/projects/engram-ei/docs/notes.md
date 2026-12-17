@@ -24,7 +24,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Steps 8 and 9: write-up](#steps-8-and-9-write-up) ·
 [Step 9b: completion, amplification, timing, competition, interruption](#step-9b-completion-amplification-timing-competition-interruption) ·
 [Step 9c: putting the pieces together](#step-9c-putting-the-pieces-together) ·
-[Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) · [Open issues](#open-issues) · [Files](#files) ·
+[Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) ·
+[Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -103,6 +104,13 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   though: with the rest held down, B's answer to the pulse after a cue to A rises 5.0–9.2× over no cue (3.9–4.5×
   without). The engine now wires networks by name (`wiring=by_name`), so a trained network can grow and keep its
   weights. See [Step 9d](#step-9d-completion-through-disinhibition).
+- **Step 9e: more partners complete; a relay bridges a pause; a slow window loses order.** Assemblies of 120 cells,
+  or twice the connection probability within each, nearly triple completion (0.48 and 0.43 against 0.16 for half
+  cues, seeds 1–3) without latching or waking B and C, and the handover improves with them. Each element's dis cells
+  releasing the next one's inhibition through a slow (GABA-B-like) synapse lets C remember a cue to A across a
+  300 ms pause (1.5–1.9× its answer with no cue, against 0.8–1.0×), but the relay is wired by hand and keeps C open
+  rather than timing it. A 100 ms STDP window, trained with the elements 100 ms apart, learns A→C as strongly as A→B
+  and hardly B→C. See [Step 9e](#step-9e-stronger-assemblies-a-relay-a-slow-window).
 
 ## The network at a glance
 
@@ -2023,6 +2031,8 @@ Next:
 - keep the inhibitory engram and its dis cells: they could carry the interrupted sequence too, if the next
   element's inhibition were released by the previous one.
 
+Both were tried in [Step 9e](#step-9e-stronger-assemblies-a-relay-a-slow-window).
+
 ### How the step 9d figures were made
 
 Training runs of `step9-byname.boo` and `step9-disinh.boo` (seeds 1–3) on the clocked inputs, saving the weights
@@ -2034,6 +2044,147 @@ the `dis` population, its connections and synapse types, loading `step9-disinh.b
 ```
 python3 code/step9d_figures.py table="by name:JSON:RUN1,by name:JSON:RUN2,...,engram:JSON:RUN1,..."
 python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,...,engram + dis:JSON:RUN1,..."
+```
+
+## Step 9e: stronger assemblies, a relay, a slow window
+
+Step 9d left three directions:
+1. completion through more excitation within each assembly;
+2. an interrupted sequence carried by the inhibitory engram, the previous element releasing the next one's inhibition;
+3. order learned over realistic intervals, with a plasticity window as long as the gap between elements.
+
+Step 9e tries one change for each.
+
+### 1. Larger and denser assemblies complete
+
+Step 9d's conclusion was that completion is limited by excitation, not inhibition. The numbers, from
+`seq_weights.py` on `step9-byname.boo`'s seed 1 weights:
+- each cell of A has about 8 partners in A on `ee` (mean 1.16 mV) and 16 on `ee_dense` (mean 0.25 mV, capped at 0.3);
+- so one volley from the cued half gives an uncued cell about 6 mV, and the whole 30 ms cue (about 1.5 spikes per
+  cued cell) about 9 mV;
+- that is a few times short of what brings a cell from rest to threshold within the cue.
+
+The cap on each synapse stops the weights from making up the difference: raising it made assemblies latch (step 9b).
+More partners can, at the same cap. Two variants of `step9-byname.boo`, each retrained from scratch:
+- `variants/step9-big.boo`: assemblies of 120 cells instead of 80 (A = exc 0–119, B = 120–239, C = 240–359), trained
+  and tested on inputs made with `SEQ_SIZE=120`;
+- `variants/step9-denser.boo`: `ee_dense` with probability 0.4 instead of 0.2, so about 32 partners in A.
+
+Both add about half again as much input per volley (estimated 10 and 8.6 mV). Neither latched.
+
+| Seeds 1–3 | Completion, half cue | Completion, quarter cue | B on pulse 1, full cue | C on pulse 2, full cue | B, C during a half cue to A (Hz) |
+| --- | --- | --- | --- | --- | --- |
+| `step9-byname.boo` (80 cells, p = 0.2) | 0.14–0.20 (0.16) | 0.03–0.09 (0.06) | 3.9–4.5× | 1.5–2.6× | 3.4, 6.8 |
+| `step9-big.boo` (120 cells) | 0.41–0.57 (0.48) | 0.16–0.31 (0.26) | 5.2–6.6× | 2.2–3.2× | 3.7, 5.9 |
+| `step9-denser.boo` (p = 0.4) | 0.41–0.46 (0.43) | 0.16–0.18 (0.17) | 4.9–5.5× | 2.0–2.9× | 3.8, 7.1 |
+
+(Means in brackets. B on pulse 1 and C on pulse 2 are their answers after a cue to A over their answers with no cue.)
+
+- **Completion roughly triples.** On every seed, half-cue completion is 0.41–0.57 against 0.14–0.20,
+  and quarter-cue 0.16–0.31 against 0.03–0.09. The uncued half of A fires at 29–36 Hz during the cue, against 11 Hz.
+  It stays selective: B and C fire no more than in `step9-byname.boo`. In `step9-big.boo` a half cue is 60 cells
+  rather than 40, so part of its gain is a bigger cue. But a quarter cue to it, 30 cells, still completes better than
+  a half cue of 40 to `step9-byname.boo` (0.26 against 0.16). `step9-denser.boo` cues the same 40 cells and gains as
+  much.
+- **The handover holds or improves.** A stronger A also drives B harder: after a full cue, B's answer to pulse 1
+  over no cue is 5.2–6.6× (120 cells) and 4.9–5.5× (denser), against 3.9–4.5×. After a half cue it is 4.2–5.1× and
+  2.7–3.9×, against 1.8–2.3×: a completed A hands over almost as well as a fully cued one.
+- **The cost is size.** The larger assemblies use 360 of the 1000 exc cells for three elements; the denser ones twice
+  as many synapses within each assembly. Neither changes the rule that learns them.
+
+### 2. A relay carries the sequence over a pause
+
+In step 9b's pause test the sequence is cued to A, B answers the first pulse, then the pulses stop for 300 ms. The
+question is whether C answers the first pulse after the pause more after a cue to A than with no cue. In every network
+so far it didn't: the trace of B is gone by then.
+
+`variants/step9-relay.boo` is `step9-disinh.boo` plus a relay: each element's dis cells inhibit the *next*
+element's inhibitory engram (`disA` → `inhB`, `disB` → `inhC`) through a slow inhibitory synapse (300 ms, like
+GABA-B), probability 0.5, 12 mV. So when A starts, B's inhibition is lowered for a few hundred ms, and when B starts,
+C's. The order is wired by hand, not learned, and the network is test-only: it loads `step9-disinh.boo`'s trained
+weights (seeds 1–3), the relay synapses being new.
+
+| C on the first pulse after the pause (spikes per cell) | Seed 1 | Seed 2 | Seed 3 |
+| --- | --- | --- | --- |
+| `step9-disinh.boo`, cue to A / no cue | 0.22 / 0.23 | 0.13 / 0.16 | 0.24 / 0.31 |
+| `step9-relay.boo`, cue to A / no cue | 0.68 / 0.35 | 0.65 / 0.37 | 0.88 / 0.58 |
+
+- **C remembers the cue across the pause:** 1.5–1.9× its answer with no cue, against 0.8–1.0× without the relay
+  (and 1.0× for `step9-byname.boo`, seed 1).
+- **It does it by staying open, not by timing.** After a cue to A, C answers every pulse more, from the first (0.62
+  against 0.44, seed 1) to the last, about a second later. The relay lowers C's inhibition for as long as the slow
+  synapse lasts, and B's onset renews it. It carries "C is next" over the gap, but not "C comes after B".
+- **The relay raises the background.** With no cue C answers more (0.35–0.58 against 0.16–0.31), because spontaneous
+  bursts of B release C too. Stronger relays (30 and 60 mV, seed 1) raise it further and don't help the ratio
+  (1.7–1.8×).
+- **The full-cue chain gets cleaner on two seeds of three.** B's answer to pulse 1 over no cue: 13.8× and 12.6× with
+  the relay against 9.2× and 7.7× without (seeds 1, 2), but 3.6× against 5.0× on seed 3.
+
+### 3. A slow plasticity window learns skips, not order
+
+The sequence layer so far learns with a 20 ms STDP window: the elements of a sequence had to be presented 20–30 ms
+apart (or the 100 ms delay or slow current had to bring them together). Real sequences unfold over hundreds of ms,
+and plasticity on that timescale exists (behavioural-timescale plasticity in CA1, eligibility traces). 
+`variants/step9-slowgap.boo` is `step9-combo.boo` (slow sequence current) with a 100 ms window for both potentiation
+and depression, trained (seed 1) with the elements 100 ms apart, onset to onset (30 ms cue, 70 ms gap).
+
+It learns the wrong thing. The sequence layer's mean weights (seed 1):
+
+| | A→B | B→C | A→C |
+| --- | --- | --- | --- |
+| `step9-clock-combo.boo` (20 ms window) | 1.18 | 0.78 | 0.04 |
+| `step9-slowgap.boo` (100 ms window) | 1.34 | 0.14 | 1.30 |
+
+- **A window as long as the spacing can't tell the next element from the one after it.** A→C (200 ms apart) is
+  learned as strongly as A→B. A cue to A then drives B and C together: 40–50 ms after the cue onset both fire at
+  14 Hz in the same 10 ms bin, and B's answer to pulse 1 is 0.98× its answer with no cue.
+- **B→C is hardly learned.** Likely a consequence: once A→C is strong, C fires with B during training, and C-before-B
+  pairs depress B→C.
+
+A slow window needs something else to keep order: a window much shorter on the depression side, or a trace that
+decays within one element, so that the most recent element wins.
+
+![Step 9e: completion by assembly, C after a pause with and without the relay, and the sequence layer's weights](img/seq-9e.png)
+
+*Figure 14. Left: completion during a 30 ms cue to half (dark) or a quarter (light) of A, for `step9-byname.boo`,
+the 120-cell assemblies and the denser ones, seeds 1–3. Middle: C's answer to the first pulse after a 300 ms pause,
+after a cue to A (green) and with no cue (grey), for `step9-disinh.boo` and `step9-relay.boo`, seeds 1–3. Right: the
+sequence layer's mean weights after training with a 20 ms window (`step9-clock-combo.boo`) and a 100 ms window
+(`step9-slowgap.boo`), seed 1. Dots are seeds, lines the means.*
+
+### What it adds up to
+
+- **Completion needed more partners, not more inhibition or larger weights.** The per-synapse cap that keeps assemblies from latching also caps
+  what each partner can give, so completion grows with the number of partners. Half again as many partners, either
+  way, nearly triples completion, with no latching and no loss of selectivity. Engrams in cortex and hippocampus involve
+  thousands of cells, and pyramidal cells that share inputs connect more often than the 0.1–0.2 of neighbours at
+  large, so more partners per cell is the realistic direction.
+- **The inhibitory engram can carry a sequence over a pause**, if each element releases the next one's inhibition for
+  a few hundred ms. That is a working-memory-like trace in the inhibition rather than in the exc cells. It is wired by
+  hand here; learning it would need plasticity on the dis→inh synapses with the same order rule as the sequence layer.
+- **Order at realistic spacing needs an asymmetric or short-lived trace.** A long symmetric window learns everything
+  that happened within it.
+
+Next:
+- combine the larger assemblies with the inhibitory engram and relay, and check that completion and the pause survive
+  together;
+- learn the relay: `stdp_seq`-like plasticity on dis→inh(next);
+- a slow window with a short depression side, or an eligibility trace reset by each new element.
+
+### How the step 9e figures were made
+
+Training runs (245 s, seeds as given) of `step9-big.boo` on clocked inputs made with `SEQ_SIZE=120`,
+`step9-denser.boo` on the usual clocked inputs, and `step9-slowgap.boo` on clocked inputs with `SEQ_GAP_MS=70`,
+saving the weights; then test runs on `make_seq_tests.py` inputs (with `SEQ_SIZE=120` for the large assemblies). The
+relay runs load `step9-disinh.boo`'s weights into `step9-relay.boo`, on the pause test (`SEQ_PAUSE_AFTER=1
+SEQ_PAUSE_MS=300`) with the inhibitory background prefix `inh`. Then:
+
+```
+python3 code/step9e_figures.py table="120 cells:JSON:RUN1,...,p = 0.4:JSON:RUN1,..."
+python3 code/step9e_figures.py completion="by name/half:JSON:RUN,...,120 cells/quarter:JSON:RUN,..." \
+    relay="disinhibition:PAUSE_JSON:RUN,...,+ relay:PAUSE_JSON:RUN,..." \
+    weights="20 ms window:WEIGHTS:RECORD_DIR,100 ms window:WEIGHTS"
+python3 code/seq_weights.py WEIGHTS
 ```
 
 ## Open issues
@@ -2082,6 +2233,7 @@ python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,..
 | `variants/step9-clock-gain.boo`, `variants/step9-dense.boo`, `variants/step9-slow.boo`, `variants/step9-pools.boo`, `variants/step9-anti.boo`, `variants/step9-inh.boo`, `variants/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
 | `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-combo-split.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
 | `variants/step9-byname.boo`, `variants/step9-disinh.boo` | Step 9d: `step9-clock-combo.boo` wired by name, and the same with an inhibitory engram (`inhA`–`inhC`) and VIP-like disinhibitory cells (`disA`–`disC`) per assembly |
+| `variants/step9-big.boo`, `variants/step9-denser.boo`, `variants/step9-relay.boo`, `variants/step9-slowgap.boo` | Step 9e: `step9-byname.boo` with 120-cell assemblies (inputs with `SEQ_SIZE=120`) and with twice the `ee_dense` probability; `step9-disinh.boo` plus a hand-wired slow relay from each element's dis cells to the next one's inhibition (test runs only); `step9-combo.boo` with a 100 ms STDP window on the sequence layer (inputs with `SEQ_GAP_MS=70`) |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -2100,9 +2252,10 @@ python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,..
 | `code/seq_weights.py` | Mean learned E→E weights between the assemblies, per connection, from a saved weights file (step 9c) |
 | `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
 | `code/step9d_figures.py` | Prints the step 9d table and draws `seq-disinh` |
+| `code/step9e_figures.py` | Prints the step 9e tables and draws `seq-9e` |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
-| `docs/realism.md` | How biologically realistic each change is, steps 1–9d |
+| `docs/realism.md` | How biologically realistic each change is, steps 1–9e |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
 
 ## How it was measured

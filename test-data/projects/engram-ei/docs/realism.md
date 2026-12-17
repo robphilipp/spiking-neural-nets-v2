@@ -1,6 +1,6 @@
 # How biologically realistic is the model?
 
-Every change made in this project, steps 1–9d, with how realistic it is. Back to the [notes](notes.md).
+Every change made in this project, steps 1–9e, with how realistic it is. Back to the [notes](notes.md).
 
 Each change gets one of three ratings:
 - **Realistic:** a well-established mechanism, used at about the right size and timescale.
@@ -65,6 +65,16 @@ wipes.
 | Each assembly's own inhibitory cells ("inhibitory engram") | Plausible concept, hand-built | Inhibitory engrams matched to excitatory ones are proposed (Barron et al. 2017). Here they are wired by hand with fixed weights; in that theory they would form through inhibitory plasticity. |
 | Global disinhibition onto all inh cells | Realistic | VIP effects are often broad, and that is exactly why it wasn't selective. |
 
+## Stronger assemblies, a relay, a slow window (step 9e)
+
+| Change | Rating | Why |
+| --- | --- | --- |
+| Larger assemblies (120 cells instead of 80) | Realistic | Engrams involve thousands of cells; 80 of 1,000 was already small. |
+| Denser connections within each assembly (probability 0.4 instead of 0.2) | Realistic | Pyramidal cells that share inputs or were co-active connect more often than neighbours at large. Here the extra connections are wired in from the start rather than grown. |
+| Each element's switch cells inhibiting the next element's inhibitory engram (the relay) | Shortcut | The order is wired by hand, not learned. A learned version would need order-sensitive plasticity on those synapses. |
+| A slow, GABA-B-like inhibitory synapse on the relay (300 ms) | Realistic | GABA-B currents last hundreds of ms. Which cells use it this way here is invented. |
+| A 100 ms STDP window on the sequence layer | Plausible | Plasticity over seconds (behavioural-timescale plasticity in CA1) and eligibility traces exist. A symmetric 100 ms window for both potentiation and depression is a simplification, and it failed: it learned skips, not order. |
+
 ## Engine and tooling, not biology
 
 `wiring=by_name`, saved and partly loaded weights, test-only protocols and the voltage gate's implementation are
@@ -76,8 +86,9 @@ engineering only. They change no claim about biology.
   excitability, adaptation, short-term plasticity, the NMDA-like current, clustered assemblies and the VIP motif.
 - **The shortcuts are mainly control and timing devices:** the 100 ms delay and the clock pulses; the separate
   synapse layers, for working memory and for sequences; the global wipe and clear pulse; the single gate neuron;
-  and the hand-wired assembly-specific inhibition.
-- **The two biggest** are the 100 ms delay, which a slow current trained with gaps could replace, and the
+  the hand-wired assembly-specific inhibition; and the hand-wired relay between elements.
+- **The two biggest** are the 100 ms delay, which a slow current trained with gaps could replace (a symmetric slow
+  window alone doesn't: step 9e), and the
   working-memory wipe, where a realistic version would let the fast trace fade on its own or be overwritten by the
   next cue.
 
