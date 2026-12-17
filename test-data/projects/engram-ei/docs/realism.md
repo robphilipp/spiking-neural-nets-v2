@@ -1,6 +1,6 @@
 # How biologically realistic is the model?
 
-Every change made in this project, steps 1–9e, with how realistic it is. Back to the [notes](notes.md).
+Every change made in this project, steps 1–9f, with how realistic it is. Back to the [notes](notes.md).
 
 Each change gets one of three ratings:
 - **Realistic:** a well-established mechanism, used at about the right size and timescale.
@@ -74,6 +74,14 @@ wipes.
 | Each element's switch cells inhibiting the next element's inhibitory engram (the relay) | Shortcut | The order is wired by hand, not learned. A learned version would need order-sensitive plasticity on those synapses. |
 | A slow, GABA-B-like inhibitory synapse on the relay (300 ms) | Realistic | GABA-B currents last hundreds of ms. Which cells use it this way here is invented. |
 | A 100 ms STDP window on the sequence layer | Plausible | Plasticity over seconds (behavioural-timescale plasticity in CA1) and eligibility traces exist. A symmetric 100 ms window for both potentiation and depression is a simplification, and it failed: it learned skips, not order. |
+
+## Combining, and learning the relay (step 9f)
+
+| Change | Rating | Why |
+| --- | --- | --- |
+| Larger assemblies together with the inhibitory engram | As its parts | Realistic size; the engram is still hand-wired (plausible concept). |
+| A relay learned onto the switch cells (exc → VIP-like cells, plastic, with the sequence layer's delay and rule) | Plausible connection, shortcut timing | Pyramidal input to VIP cells exists and could be plastic, but the order is learned through the 100 ms delay, the same shortcut as the sequence layer. It didn't work. |
+| Each switch releasing its own assembly's inhibition slowly (GABA-B-like) | Plausible | GABA-B currents are slow; slow release of an assembly's own inhibition is invented. |
 
 ## Engine and tooling, not biology
 

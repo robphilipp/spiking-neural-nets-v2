@@ -25,7 +25,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 9b: completion, amplification, timing, competition, interruption](#step-9b-completion-amplification-timing-competition-interruption) ·
 [Step 9c: putting the pieces together](#step-9c-putting-the-pieces-together) ·
 [Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) ·
-[Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) · [Open issues](#open-issues) · [Files](#files) ·
+[Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) ·
+[Step 9f: larger assemblies with the inhibitory engram, and a learned relay](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -111,6 +112,13 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   300 ms pause (1.5–1.9× its answer with no cue, against 0.8–1.0×), but the relay is wired by hand and keeps C open
   rather than timing it. A 100 ms STDP window, trained with the elements 100 ms apart, learns A→C as strongly as A→B
   and hardly B→C. See [Step 9e](#step-9e-stronger-assemblies-a-relay-a-slow-window).
+- **Step 9f: the pieces combine; the relay can't yet be learned.** 120-cell assemblies with the inhibitory engram
+  complete at 0.33 for half cues (twice step 9d's 0.16, two-thirds of step 9e's 0.48) and give the cleanest chain
+  so far: C answers pulse 2 after a half cue at 5–7× its background. The hand-wired relay still carries C over a pause
+  at that size (C after a cue to A at 0.9–1.0 spikes per cell, against 0.1–0.3 without), though with five trials the
+  ratios are noisy. A relay learned onto the switch cells with the sequence layer's rule learns A → disB weakly and
+  B → disC not at all, and learning faster learns everything. See
+  [Step 9f](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay).
 
 ## The network at a glance
 
@@ -2171,6 +2179,8 @@ Next:
 - learn the relay: `stdp_seq`-like plasticity on dis→inh(next);
 - a slow window with a short depression side, or an eligibility trace reset by each new element.
 
+The first two were tried in [Step 9f](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay).
+
 ### How the step 9e figures were made
 
 Training runs (245 s, seeds as given) of `step9-big.boo` on clocked inputs made with `SEQ_SIZE=120`,
@@ -2185,6 +2195,110 @@ python3 code/step9e_figures.py completion="by name/half:JSON:RUN,...,120 cells/q
     relay="disinhibition:PAUSE_JSON:RUN,...,+ relay:PAUSE_JSON:RUN,..." \
     weights="20 ms window:WEIGHTS:RECORD_DIR,100 ms window:WEIGHTS"
 python3 code/seq_weights.py WEIGHTS
+```
+
+## Step 9f: larger assemblies with the inhibitory engram, and a learned relay
+
+Step 9e's next steps:
+1. combine the larger assemblies with the inhibitory engram and the relay, and check that completion and the pause
+   survive together;
+2. learn the relay's order instead of wiring it by hand.
+
+### 1. Larger assemblies with the inhibitory engram and relay
+
+`variants/step9-big-disinh.boo` is `step9-disinh.boo` with 120-cell assemblies (as `step9-big.boo`), trained from
+scratch (seeds 1–3) on the clocked inputs made with `SEQ_SIZE=120`, inhibitory background prefix `inh`.
+`variants/step9-big-relay.boo` adds step 9e's hand-wired relay (disA → inhB, disB → inhC, slow, 12 mV), test-only on
+the same weights.
+
+| Seeds 1–3 | Completion, half cue | Completion, quarter cue | B on pulse 1, half cue | C on pulse 2, half cue | B, C on pulse 1/2, full cue |
+| --- | --- | --- | --- | --- | --- |
+| `step9-byname.boo` (step 9d) | 0.14–0.20 (0.16) | 0.03–0.09 (0.06) | 1.8–2.3× | 0.9–1.5× | 3.9–4.5×, 1.5–2.6× |
+| `step9-big.boo` (step 9e) | 0.41–0.57 (0.48) | 0.16–0.31 (0.26) | 4.2–5.1× | 2.0–2.3× | 5.2–6.6×, 2.2–3.2× |
+| `step9-big-disinh.boo` | 0.25–0.42 (0.33) | 0.10–0.14 (0.12) | 3.7–13.5× | 5.1–7.1× | 3.8–7.5×, 2.4–10.1× |
+| `step9-big-relay.boo` | | | | | 9.4–23.5×, 3.4–4.2× |
+
+- **Completion survives, reduced.** With the engram, half-cue completion is 0.33 (0.25–0.42), about two-thirds of
+  `step9-big.boo`'s and twice `step9-byname.boo`'s. As in step 9d, the engram holds the assemblies down and its
+  release only partly lifts them; the larger assembly's extra partners still show. Quarter cues lose more (0.12).
+- **The chain is much cleaner.** With the rest held down, B and C answer the pulses after a half cue far above their
+  no-cue answers: C on pulse 2 at 5.1–7.1×, against 2.0–2.3× without the engram. A completed A now carries the
+  sequence two elements on.
+- **The relay still works at this size, less reliably.** C's answer to the first pulse after the 300 ms pause, after
+  a cue to A over no cue: 1.6×, 2.7× and 0.8× with the relay (seeds 1–3), against 0.1×, 0.6× and 0.8× without. After a
+  cue to A, C answers 0.9–1.0 spikes per cell with the relay and 0.1–0.3 without, on every seed; the ratio falls on
+  seed 3 because C answers the no-cue pulse strongly too (1.2). With five trials per condition, C's no-cue answers
+  vary from 0.3 to 1.2 between seeds, so these ratios are rough.
+- **The relay sharpens the full-cue handover** (B on pulse 1: 9.4–23.5× against 3.8–7.5×), as in step 9e.
+
+### 2. A learned relay
+
+`variants/step9-relay-learned.boo` is `step9-disinh.boo` (80-cell assemblies) with the relay's order learned:
+- every exc cell reaches every assembly's switch cells through `dis_seq`: weight 0 to start, the sequence layer's
+  100 ms delay, learning with its rule (`stdp_seq`, 20 ms windows), gated like the exc cells. A's delayed spikes reach
+  disB just before B fires during training, so A → disB should grow, and B → disC;
+- each switch also releases its own assembly's inhibition slowly (disX → inhX, 300 ms, 12 mV), so that a switch fired
+  by the previous element holds its assembly open through a pause.
+
+Trained from scratch (seeds 1–3) and tested on the same inputs as `step9-disinh.boo`; the control ("learned off")
+loads the trained weights without `dis_seq`.
+
+- **The order is learned, but weakly.** The mean learned weight is 0.24–0.35 mV for A → disB, 0.06–0.07 for
+  B → disC and 0.035 for every other pair (cap 1.5). So only A → disB grows, to about a sixth of the cap, and B → disC
+  hardly at all. The switches fire only at the onset of a burst, for 20–40 ms, through depressing synapses and with
+  adaptation, so each training episode gives few pairings. B → disC learns least, as B → C does in the sequence
+  layer.
+- **It doesn't carry the sequence.** C's answer after the pause, over no cue: 1.8×, 0.8× and 0.8× (seeds 1–3); the
+  control without `dis_seq` gives 2.3×, 2.2× and 1.0×. The full-cue handover gets worse: B on pulse 1 at 3.8–5.4×
+  against 5.0–9.2× for `step9-disinh.boo`, and half-cue completion falls to 0.07–0.16. The slow self-release, trained
+  in, raises the background (B fires 1.5 Hz during a cue to A, 1.0 Hz in `step9-disinh.boo`).
+
+- **Learning faster doesn't fix it.** With `dis_seq` learning four times faster (a copy of `stdp_seq` with
+  potentiation 0.2 and depression 0.3, seed 1), B → disC grows to 0.20 mV, but every other pair grows with it, to
+  0.155 (A → disB 0.27): the faster rule learns the background's chance pairings as well as the order. B and C fire
+  more during a cue to A (3.5 and 7.5 Hz), C's answer after the pause is 1.0× its no-cue answer, and B's handover
+  4.8×.
+
+![Step 9f: completion with the engram, the relay at 120 cells, and the learned weights onto the switches](img/seq-9f.png)
+
+*Figure 15. Left: completion during a 30 ms cue to half (dark) or a quarter (light) of A for `step9-byname.boo`,
+`step9-big.boo` and `step9-big-disinh.boo`, seeds 1–3. Middle: C's answer to the first pulse after a 300 ms pause,
+after a cue to A (green) and with no cue (grey), for `step9-big-disinh.boo` and `step9-big-relay.boo`, seeds 1–3.
+Right: the learned exc → switch weights of `step9-relay-learned.boo` (seeds 1–3), and with four times faster
+learning (seed 1): A → disB, B → disC and the mean of all other pairs. Dots are seeds, lines the means.*
+
+### What it adds up to
+
+- **Larger assemblies and the inhibitory engram combine.** Completion stays about twice step 9d's, and the chain is
+  the cleanest so far: C answers pulse 2 after a half cue at 5–7× its background. That is the best network for the
+  sequence tasks: `step9-big-disinh.boo`.
+- **A hand-wired relay can carry the sequence over a pause at that size too,** but the effect is noisy with five
+  trials.
+- **Learning the relay needs more than the sequence layer's rule.** Cells that fire only at an onset give STDP too
+  little to learn from. At the slow rate the relay learns the first link
+  and not the second; at a faster rate it learns everything. The sequence layer gets around this because exc cells
+  fire through the whole element.
+
+Next:
+- more trials per pause condition, so the relay's effect can be told from noise;
+- a relay learned onto cells that fire for the whole element (for example a small group of exc cells per assembly
+  that drives its switch), rather than onto the switches themselves;
+- the next element's identity carried by the sequence layer itself, as now, with only the timing (hold through a
+  pause) supplied by slow inhibition.
+
+### How the step 9f figures were made
+
+Training runs (245 s, seeds 1–3) of `step9-big-disinh.boo` on clocked inputs made with `SEQ_SIZE=120`, and of
+`step9-relay-learned.boo` on the usual clocked inputs, both with the inhibitory background prefix `inh`, saving the
+weights; then test runs on `make_seq_tests.py` inputs (full, half, quarter and pause, the last with
+`SEQ_PAUSE_AFTER=1 SEQ_PAUSE_MS=300`), `step9-big-relay.boo` on `step9-big-disinh.boo`'s weights, and the control on
+`step9-relay-learned.boo`'s weights without the `dis_seq` connections and synapse type. Then:
+
+```
+python3 code/step9e_figures.py table="big + engram:JSON:RUN1,..."
+python3 code/step9e_figures.py completion="by name/half:JSON:RUN,...,big + engram/quarter:JSON:RUN,..." \
+    relay="engram:PAUSE_JSON:RUN,...,+ relay:PAUSE_JSON:RUN,..." \
+    switch="seed 1:WEIGHTS,seed 2:WEIGHTS,seed 3:WEIGHTS,4× faster:WEIGHTS" name=seq-9f
 ```
 
 ## Open issues
@@ -2234,6 +2348,7 @@ python3 code/seq_weights.py WEIGHTS
 | `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-combo-split.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
 | `variants/step9-byname.boo`, `variants/step9-disinh.boo` | Step 9d: `step9-clock-combo.boo` wired by name, and the same with an inhibitory engram (`inhA`–`inhC`) and VIP-like disinhibitory cells (`disA`–`disC`) per assembly |
 | `variants/step9-big.boo`, `variants/step9-denser.boo`, `variants/step9-relay.boo`, `variants/step9-slowgap.boo` | Step 9e: `step9-byname.boo` with 120-cell assemblies (inputs with `SEQ_SIZE=120`) and with twice the `ee_dense` probability; `step9-disinh.boo` plus a hand-wired slow relay from each element's dis cells to the next one's inhibition (test runs only); `step9-combo.boo` with a 100 ms STDP window on the sequence layer (inputs with `SEQ_GAP_MS=70`) |
+| `variants/step9-big-disinh.boo`, `variants/step9-big-relay.boo`, `variants/step9-relay-learned.boo` | Step 9f: `step9-disinh.boo` with 120-cell assemblies, the same with the hand-wired relay (test runs only), and `step9-disinh.boo` with a relay learned onto the switch cells (`dis_seq`) and a slow self-release |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
@@ -2252,10 +2367,10 @@ python3 code/seq_weights.py WEIGHTS
 | `code/seq_weights.py` | Mean learned E→E weights between the assemblies, per connection, from a saved weights file (step 9c) |
 | `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
 | `code/step9d_figures.py` | Prints the step 9d table and draws `seq-disinh` |
-| `code/step9e_figures.py` | Prints the step 9e tables and draws `seq-9e` |
+| `code/step9e_figures.py` | Prints the step 9e and 9f tables and draws `seq-9e` and `seq-9f` |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
-| `docs/realism.md` | How biologically realistic each change is, steps 1–9e |
+| `docs/realism.md` | How biologically realistic each change is, steps 1–9f |
 | `docs/istdp.md` | The inhibitory plasticity rule, `istdp`: how it works and how it helps this network |
 
 ## How it was measured
