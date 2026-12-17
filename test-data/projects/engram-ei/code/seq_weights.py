@@ -39,32 +39,37 @@ def load(path):
         rows.append((post,syn,pre,w,None))
     t=ipc.open_file(sys.argv[2]+'/neurons.arrow').read_all().to_pydict()
     return rows,t
-rows,t=load(sys.argv[1])
-if t is None:   # names in the file; neurons are their own names, and positions come from the names' order
-    order=sorted({r[0] for r in rows}|{r[2] for r in rows},key=lambda n:(n.split('-')[0],int(n.split('-')[1]) if n.split('-')[-1].isdigit() else -1))
-    name={n:n for n in order}; pos={n:i for i,n in enumerate(order)}
-else:
-    name=dict(zip(t['neuron'],t['name'])); pos={n:i for i,n in enumerate(t['neuron'])}
-def asm(nid):
-    n=name.get(nid,'')
-    if not n.startswith('exc-'): return None
-    k=int(n[4:]); return 'A' if k<80 else 'B' if k<160 else 'C' if k<240 else 'r'
-from collections import defaultdict
-per=defaultdict(list)
-for post,syn,pre,w,c in rows:
-    if asm(post) and asm(pre): per[post].append((syn,pos[pre],pre,w,c))
-groups=defaultdict(lambda: defaultdict(list)); ngroups=defaultdict(int)   # group index from the end (0 = last = ee_seq) -> (from,to) -> weights
-for post,l in per.items():
-    l.sort(); g=[[l[0]]]
-    for a,b in zip(l,l[1:]):
-        new=b[4]!=a[4] if b[4] is not None else b[1]<a[1]   # another connection: named, or the ascending run restarts
-        (g.append([b]) if new else g[-1].append(b))
-    for k,grp in enumerate(reversed(g)):
-        for _,_,pre,w,_ in grp: groups[k][(asm(pre),asm(post))].append(w)
-    ngroups[len(g)]+=1
-print("groups per cell:",dict(ngroups))
-for k in sorted(groups):
-    print(f"group {k} from the end:")
-    for pair in [('A','A'),('A','B'),('B','C'),('B','A'),('C','B'),('A','C'),('r','A'),('r','B'),('r','C')]:
-        w=groups[k].get(pair,[])
-        if w: print(f"   {pair[0]}->{pair[1]}  n={len(w):5d} mean {np.mean(w):.3f}  >=1.4 mV {np.mean(np.array(w)>1.4):.2f}")
+def main():
+    rows,t=load(sys.argv[1])
+    if t is None:   # names in the file; neurons are their own names, and positions come from the names' order
+        order=sorted({r[0] for r in rows}|{r[2] for r in rows},key=lambda n:(n.split('-')[0],int(n.split('-')[1]) if n.split('-')[-1].isdigit() else -1))
+        name={n:n for n in order}; pos={n:i for i,n in enumerate(order)}
+    else:
+        name=dict(zip(t['neuron'],t['name'])); pos={n:i for i,n in enumerate(t['neuron'])}
+    def asm(nid):
+        n=name.get(nid,'')
+        if not n.startswith('exc-'): return None
+        k=int(n[4:]); return 'A' if k<80 else 'B' if k<160 else 'C' if k<240 else 'r'
+    from collections import defaultdict
+    per=defaultdict(list)
+    for post,syn,pre,w,c in rows:
+        if asm(post) and asm(pre): per[post].append((syn,pos[pre],pre,w,c))
+    groups=defaultdict(lambda: defaultdict(list)); ngroups=defaultdict(int)   # group index from the end (0 = last = ee_seq) -> (from,to) -> weights
+    for post,l in per.items():
+        l.sort(); g=[[l[0]]]
+        for a,b in zip(l,l[1:]):
+            new=b[4]!=a[4] if b[4] is not None else b[1]<a[1]   # another connection: named, or the ascending run restarts
+            (g.append([b]) if new else g[-1].append(b))
+        for k,grp in enumerate(reversed(g)):
+            for _,_,pre,w,_ in grp: groups[k][(asm(pre),asm(post))].append(w)
+        ngroups[len(g)]+=1
+    print("groups per cell:",dict(ngroups))
+    for k in sorted(groups):
+        print(f"group {k} from the end:")
+        for pair in [('A','A'),('A','B'),('B','C'),('B','A'),('C','B'),('A','C'),('r','A'),('r','B'),('r','C')]:
+            w=groups[k].get(pair,[])
+            if w: print(f"   {pair[0]}->{pair[1]}  n={len(w):5d} mean {np.mean(w):.3f}  >=1.4 mV {np.mean(np.array(w)>1.4):.2f}")
+
+
+if __name__ == "__main__":
+    main()

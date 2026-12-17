@@ -2,6 +2,7 @@
 
     python step9e_figures.py [--out DIR] table=SPEC
     python step9e_figures.py [--out DIR] completion=SPEC relay=SPEC weights=WSPEC
+    python step9e_figures.py [--out DIR] completion=SPEC relay=SPEC switch=WSPEC name=seq-9f
 
 SPEC lists recordings as comma-separated LABEL:JSON:RUN entries, as in step9b_figures.py (repeat a label for each
 seed). table= prints step9d_figures.py's table. The other three together draw seq-9e.png:
@@ -12,6 +13,9 @@ seed). table= prints step9d_figures.py's table. The other three together draw se
                     the pause (spikes per neuron), after a cue to A and with no cue.
     weights=...     LABEL:WEIGHTS[:RECORD_DIR] entries, saved weights files read with seq_weights.py (RECORD_DIR for
                     an old SPKWTS01 file): the sequence layer's mean A->B, B->C and A->C weights.
+    switch=...      LABEL:WEIGHTS entries, in place of weights= (step 9f, step9-relay-learned.boo): the learned
+                    exc -> switch (dis_seq) weights, A->disB, B->disC and the mean of all the others.
+    name=...        the figure's file name, without .png (default seq-9e).
 """
 import os
 import re
@@ -34,6 +38,23 @@ def seq_layer(wts, record=None):
     group0 = text.split("group 0 from the end:")[1].split("group 1")[0]
     w = dict((m[0] + m[1], float(m[2])) for m in re.findall(r"(\w)->(\w)\s+n=\s*\d+ mean ([\d.]+)", group0))
     return [w["AB"], w["BC"], w["AC"]]
+
+
+def switch_layer(wts):
+    """Mean learned exc -> dis weight (the connection that also comes from outside the assembly): A->disB, B->disC,
+    and every other pair (the rest of the exc cells included)."""
+    from collections import defaultdict
+    from seq_weights import load
+    rows, _ = load(wts)
+    asm = lambda n: "ABC"[int(n[4:]) // 80] if int(n[4:]) < 240 else "r"
+    per = defaultdict(list)
+    for post, _, pre, w, c in rows:
+        if post.startswith("dis") and pre.startswith("exc-"):
+            per[(c, asm(pre), post[3])].append(w)
+    learned = {c for c, a, _ in per if a == "r"}
+    pick = lambda f: np.mean([w for (c, a, x), ws in per.items() if c in learned and f(a, x) for w in ws])
+    return [pick(lambda a, x: (a, x) == ("A", "B")), pick(lambda a, x: (a, x) == ("B", "C")),
+            pick(lambda a, x: (a, x) not in (("A", "B"), ("B", "C")))]
 
 
 def fig_9e(specs, out):
@@ -72,23 +93,24 @@ def fig_9e(specs, out):
     ax2.set_ylim(0, None)
     ax2.set_title("C after a 300 ms pause")
     ax2.set_ylabel("C on the next pulse (spikes per neuron)")
-    # Right: the sequence layer's weights.
-    entries = [e.split(":") for e in specs["weights"].split(",")]
-    pairs = ["A→B", "B→C", "A→C"]
+    # Right: the sequence layer's weights, or the learned weights onto the switches.
+    switch = "switch" in specs
+    entries = [e.split(":") for e in specs["switch" if switch else "weights"].split(",")]
+    pairs = ["A→disB", "B→disC", "others"] if switch else ["A→B", "B→C", "A→C"]
     w = 0.8 / len(entries)
     top = 0
     for k, (lab, *paths) in enumerate(entries):
-        vals = seq_layer(*paths)
+        vals = switch_layer(*paths) if switch else seq_layer(*paths)
         top = max(top, max(vals))
         xs = np.arange(3) + (k - (len(entries) - 1) / 2) * w
-        ax3.bar(xs, vals, w * 0.92, color=[COL["B"], COL["A"]][k % 2], label=lab)
+        ax3.bar(xs, vals, w * 0.92, color=[COL["B"], COL["A"], COL["C"], COL["rest"]][k % 4], label=lab)
     ax3.set_xticks(range(3), pairs)
     ax3.set_ylim(0, top * 1.3)
     ax3.set_ylabel("mean weight (mV)")
-    ax3.set_title("What the sequence layer learned")
+    ax3.set_title("What the switches learned" if switch else "What the sequence layer learned")
     ax3.legend(fontsize=7.5, frameon=False, loc="upper right")
     fig.tight_layout()
-    fig.savefig(os.path.join(out, "seq-9e.png"), dpi=150)
+    fig.savefig(os.path.join(out, specs.get("name", "seq-9e") + ".png"), dpi=150)
 
 
 def main():
@@ -99,7 +121,7 @@ def main():
     specs = dict(a.split("=", 1) for a in args)
     if "table" in specs:
         table(specs["table"], out)
-    if {"completion", "relay", "weights"} <= specs.keys():
+    if {"completion", "relay"} <= specs.keys() and ({"weights", "switch"} & specs.keys()):
         fig_9e(specs, out)
 
 
