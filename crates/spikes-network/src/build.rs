@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{NetworkDescription, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
-use spikes_model::{NeuronParams, Receptor, Sign, Synapse, SynapseParams};
+use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, Synapse, SynapseParams};
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
 use tempo_runtime::{ActorId, EdgeIdx, Jitter, RouteEdge, RouteId, SimDuration};
 
@@ -27,6 +27,10 @@ pub struct BuildOptions {
     pub jitter: Jitter,
     /// Report every weight change from learning as an event.
     pub record_weights: bool,
+    /// Build with plasticity off: no STDP (any rule), three-factor learning, synaptic normalization, intrinsic
+    /// plasticity or homeostasis, whatever the description says. Weight decay and noise stay: they are part of
+    /// what the synapse is, not learning. For testing a trained network without changing it.
+    pub freeze_plasticity: bool,
     /// On a cluster: which node each node name of the description is (`main` is 0). Neurons pinned to a node
     /// (`node=`) run there; without names (or on one node) pins are ignored.
     pub nodes: HashMap<String, u32>,
@@ -39,6 +43,7 @@ impl Default for BuildOptions {
             min_delay: SimDuration::ZERO,
             jitter: Jitter::None,
             record_weights: true,
+            freeze_plasticity: false,
             nodes: HashMap::new(),
         }
     }
@@ -337,8 +342,8 @@ fn choose(pool: &[u32], post: u32, autapses: bool, pick: Pick, rng: &mut Xoshiro
 }
 
 /// The model's synapse parameters for a synapse spec.
-fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription) -> SynapseParams {
-    SynapseParams {
+fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: bool) -> SynapseParams {
+    let params = SynapseParams {
         decay: spec.decay,
         limit: spec.limit,
         stickiness: description.stickiness[&spec.stickiness],
@@ -354,7 +359,34 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription) -> Synap
         normalize: spec.normalize,
         current: spec.current,
         short_term: spec.short_term,
+    };
+    if frozen {
+        SynapseParams {
+            learning: LearningRule::None,
+            normalize: false,
+            ..params
+        }
+    } else {
+        params
     }
+}
+
+/// A neuron's parameters, receptors and release; with plasticity frozen, without intrinsic plasticity,
+/// homeostasis or three-factor learning.
+fn neuron_params(
+    d: &spikes_dna::NeuronView<'_>,
+    frozen: bool,
+) -> (NeuronParams, Vec<Receptor>, Option<(u16, f64)>) {
+    let mut params = d.params().clone();
+    let mut receptors = d.receptors().to_vec();
+    if frozen {
+        params.intrinsic.learning_mv = 0.0;
+        params.intrinsic.homeostasis = None;
+        for r in &mut receptors {
+            r.three_factor = None;
+        }
+    }
+    (params, receptors, d.release())
 }
 
 /// A uniform grid over some neurons' positions, for finding those within a radius.
@@ -430,7 +462,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
                 inhibitory: d.inhibitory(),
             });
             (
-                population_table.insert((d.params().clone(), d.receptors().to_vec(), d.release())),
+                population_table.insert(neuron_params(&d, options.freeze_plasticity)),
                 kinds.len() as u32 - 1,
             )
         });
@@ -445,7 +477,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     let connection_params: Vec<u16> = description
         .connections
         .iter()
-        .map(|c| table(synapse_params(&c.synapse, description)))
+        .map(|c| table(synapse_params(&c.synapse, description, options.freeze_plasticity)))
         .collect();
     let new_params: HashMap<String, u16> = description
         .learning
@@ -453,7 +485,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         .map(|name| {
             let mut plain = SynapseSpec::plain(1.0);
             plain.learning.clone_from(name);
-            (name.clone(), table(synapse_params(&plain, description)))
+            (name.clone(), table(synapse_params(&plain, description, options.freeze_plasticity)))
         })
         .collect();
     // Each modulator: whether any receptor uses it for a direct potential, and integrates it over time

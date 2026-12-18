@@ -216,6 +216,29 @@ fn weights_carry_learning_into_a_fresh_run() {
     assert_eq!(tested.sim_time(), SimTime::ZERO);
     assert!(neurons(&tested).iter().all(|n| n.spikes == 0));
 
+    // With plasticity frozen, a test run leaves the loaded weights as they were (here without weight decay, which
+    // freezing leaves alone).
+    let frozen = engine.create("frozen", NET.replace("decay=(time=1500 ms), ", "")).unwrap();
+    frozen
+        .build(BuildSettings {
+            seed: 9,
+            freeze_plasticity: true,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    frozen.load_weights(&learned).unwrap();
+    frozen
+        .add_input(InputSpec::Poisson {
+            targets: (0..120).collect(),
+            rate_hz: 3_000.0,
+            mv: 12.0,
+            duration: Some(SimDuration::from_millis(300)),
+        })
+        .unwrap();
+    run_for(&frozen, SimDuration::from_millis(300));
+    assert!(neurons(&frozen).iter().any(|n| n.spikes > 0), "the test run was active");
+    assert_eq!(frozen.save_weights().unwrap(), learned, "nothing learned");
+
     // Another seed wires another network: refused.
     let other = engine.create("other", NET).unwrap();
     build(&other, 10);

@@ -942,6 +942,8 @@ fn handle(
                 min_delay: SimDuration::from_nanos(min_delay_ns),
                 jitter: jitter.into(),
                 record_weights,
+                // Not carried to cluster members (Session::build refuses it on a cluster).
+                freeze_plasticity: false,
             };
             s.build_member(settings, setup)?;
             *session = Some(s);

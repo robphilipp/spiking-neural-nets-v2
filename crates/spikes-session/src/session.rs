@@ -88,6 +88,8 @@ pub struct BuildSettings {
     pub jitter: Jitter,
     /// Report every learning weight change.
     pub record_weights: bool,
+    /// Build with plasticity off (see [`BuildOptions::freeze_plasticity`]), to test a trained network.
+    pub freeze_plasticity: bool,
 }
 
 impl Default for BuildSettings {
@@ -99,6 +101,7 @@ impl Default for BuildSettings {
             min_delay: DEFAULT_MIN_DELAY,
             jitter: options.jitter,
             record_weights: true,
+            freeze_plasticity: false,
         }
     }
 }
@@ -550,6 +553,11 @@ impl Session {
         if let Some(data) = inner.replay.clone() {
             return Ok(self.build_replay(&mut inner, &data, settings, SimTime::ZERO));
         }
+        if settings.freeze_plasticity && !inner.nodes.is_empty() {
+            return Err(SessionError::Invalid(
+                "plasticity can be frozen only for a run in one process".into(),
+            ));
+        }
         if let Some(old) = inner.cluster.take() {
             old.close();
         }
@@ -778,6 +786,7 @@ impl Session {
             min_delay: settings.min_delay,
             jitter: settings.jitter,
             record_weights: settings.record_weights,
+            freeze_plasticity: settings.freeze_plasticity,
             nodes: node.map(|n| n.node_names.clone()).unwrap_or_default(),
         };
         let net = spikes_network::build(&mut rt, &inner.description, &options);
@@ -1370,7 +1379,8 @@ impl Session {
     }
 
     /// Every synapse's weight, to carry what a run learned into another run of the network
-    /// ([`Self::load_weights`]). Unlike [`Self::save`], it keeps only the weights: the other run starts at time zero,
+    /// ([`Self::load_weights`]). Unlike [`Self::save`], it keeps only what was learned (weights, the synapses'
+    /// equilibria, and neurons' intrinsic and homeostatic shifts): the other run starts at time zero,
     /// at rest, with inputs of its own, so training and testing can be separate runs. Synapses are saved by their
     /// neurons' names and their connection, so the weights still fit a network with neurons or connections added.
     /// Allowed when ready (built, or stopped), in one process.
@@ -1399,6 +1409,7 @@ impl Session {
         let mut rows = Vec::with_capacity(usize::try_from(net.synapse_count).unwrap_or(0));
         let mut connections: Vec<u64> = Vec::new();
         let mut connection_index: HashMap<u64, u32> = HashMap::new();
+        let mut intrinsic = Vec::new();
         for (i, neuron) in (0u32..).zip(&net.neurons) {
             let Some(actor) = built.rt.actor::<NeuronActor>(neuron.id()) else {
                 continue;
@@ -1410,7 +1421,10 @@ impl Session {
                     connections.push(key);
                     connections.len() as u32 - 1
                 });
-                rows.push((i, pre, c, synapse.weight));
+                rows.push((i, pre, c, synapse.weight, synapse.equilibrium));
+            }
+            if actor.state.b != 0.0 || actor.state.h != 0.0 {
+                intrinsic.push((i, actor.state.b, actor.state.h));
             }
         }
         let saved = SavedWeights {
@@ -1418,6 +1432,7 @@ impl Session {
             names,
             connections,
             rows,
+            intrinsic,
         };
         drop(inner);
         let mut bytes = WEIGHTS_MAGIC.to_vec();
@@ -1432,6 +1447,9 @@ impl Session {
     /// `wiring=by_name`, adding neurons or connections leaves the others' synapses as they were, so all of theirs
     /// match; with `wiring=by_position` (the default) it rewires the rest. Other settings, such as modulators or
     /// learning rules, may differ. Files from before names were saved (`SPKWTS01`) need exactly the same network.
+    /// The synapses' equilibria and the neurons' intrinsic and homeostatic shifts come along (files from before
+    /// they were saved, `SPKWTS02`, leave them as built). Weights outside this network's limits are counted in
+    /// [`WeightsLoaded::clamped`]: they are clamped at their first update.
     ///
     /// # Errors
     /// If the bytes aren't saved weights, were saved with another seed, or none of them fit; unless ready; on a
@@ -1446,6 +1464,8 @@ impl Session {
         let damaged = |e: postcard::Error| SessionError::Invalid(format!("the weights file is damaged: {e}"));
         let saved = if let Some(body) = bytes.strip_prefix(WEIGHTS_MAGIC.as_slice()) {
             Ok(postcard::from_bytes::<SavedWeights>(body).map_err(damaged)?)
+        } else if let Some(body) = bytes.strip_prefix(WEIGHTS_MAGIC_V2.as_slice()) {
+            Ok(postcard::from_bytes::<SavedWeightsV2>(body).map_err(damaged)?.into())
         } else if let Some(body) = bytes.strip_prefix(WEIGHTS_MAGIC_BY_ID.as_slice()) {
             Err(postcard::from_bytes::<SavedWeightsById>(body).map_err(damaged)?)
         } else {
@@ -1480,10 +1500,10 @@ impl Session {
         }
         // Saved weights by (receiver, sender, connection, which of their synapses), in this network's indices.
         let here: Vec<Option<u32>> = saved.names.iter().map(|n| net.names().index(n)).collect();
-        let mut weights: HashMap<(u32, u32, u64, u32), f32> = HashMap::with_capacity(saved.rows.len());
+        let mut weights: HashMap<(u32, u32, u64, u32), (f32, f32)> = HashMap::with_capacity(saved.rows.len());
         let mut nth: HashMap<(u32, u32, u64), u32> = HashMap::new();
         let mut absent = 0;
-        for &(post, pre, c, w) in &saved.rows {
+        for &(post, pre, c, w, eq) in &saved.rows {
             let (Some(Some(post)), Some(Some(pre)), Some(&key)) = (
                 here.get(post as usize),
                 here.get(pre as usize),
@@ -1493,15 +1513,26 @@ impl Session {
                 continue;
             };
             let k = nth.entry((*post, *pre, key)).or_insert(0);
-            weights.insert((*post, *pre, key, *k), w);
+            weights.insert((*post, *pre, key, *k), (w, eq));
             *k += 1;
         }
+        let intrinsic: HashMap<u32, (f64, f64)> = saved
+            .intrinsic
+            .iter()
+            .filter_map(|&(i, b, h)| Some((here.get(i as usize).copied().flatten()?, (b, h))))
+            .collect();
         let mut loaded = WeightsLoaded::default();
         for (i, neuron) in (0u32..).zip(&net.neurons) {
             let Some(actor) = built.rt.actor_mut::<NeuronActor>(neuron.id()) else {
                 continue;
             };
+            if let Some(&(b, h)) = intrinsic.get(&i) {
+                actor.state.b = b;
+                actor.state.h = h;
+                loaded.intrinsic += 1;
+            }
             let keys = net.synapse_connections(i, actor.synapses.len());
+            let params = Arc::clone(&actor.params);
             nth.clear();
             for ((synapse, &from), key) in actor.synapses.iter_mut().zip(&actor.pre).zip(keys) {
                 let Some(pre) = net.index(from) else {
@@ -1510,8 +1541,17 @@ impl Session {
                 };
                 let k = nth.entry((i, pre, key)).or_insert(0);
                 match weights.remove(&(i, pre, key, *k)) {
-                    Some(w) => {
+                    Some((w, eq)) => {
+                        // Outside this network's limits, the weight is clamped at its first update: say so.
+                        let limit = params.synapses[usize::from(synapse.params)].limit;
+                        if limit.apply(f64::from(w)) != f64::from(w) {
+                            loaded.clamped += 1;
+                        }
                         synapse.weight = w;
+                        // (Files from before equilibria were saved keep this network's.)
+                        if !eq.is_nan() {
+                            synapse.equilibrium = eq;
+                        }
                         loaded.set += 1;
                     }
                     None => loaded.unsaved += 1,
@@ -1622,6 +1662,8 @@ impl Session {
             min_delay: saved.min_delay,
             jitter: saved.jitter,
             record_weights: saved.record_weights,
+            // A saved run continues as it was described: plastic.
+            freeze_plasticity: false,
         })?;
         for (spec, start) in &saved.inputs {
             self.add_input_at(spec.clone(), Some(*start))?;
@@ -2437,19 +2479,43 @@ struct SavedRun {
     snapshot: tempo_runtime::Snapshot,
 }
 
-/// Saved weights (see [`Session::save_weights`]): every neuron's name, by index, the connections' keys, and
-/// `(post, pre, connection, weight)` per synapse (indices into `names` and `connections`), in the order the network
-/// stores them.
+/// Saved weights (see [`Session::save_weights`]): every neuron's name, by index, the connections' keys,
+/// `(post, pre, connection, weight, equilibrium)` per synapse (indices into `names` and `connections`), in the order
+/// the network stores them, and `(neuron, b, h)` for neurons whose intrinsic or homeostatic shift isn't zero.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedWeights {
+    seed: u64,
+    names: Vec<String>,
+    connections: Vec<u64>,
+    rows: Vec<(u32, u32, u32, f32, f32)>,
+    intrinsic: Vec<(u32, f64, f64)>,
+}
+
+/// A weights file's first bytes (with the format's version).
+const WEIGHTS_MAGIC: &[u8; 8] = b"SPKWTS03";
+
+/// The second format: weights only (the equilibria stay this network's; NaN below marks them missing).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedWeightsV2 {
     seed: u64,
     names: Vec<String>,
     connections: Vec<u64>,
     rows: Vec<(u32, u32, u32, f32)>,
 }
 
-/// A weights file's first bytes (with the format's version).
-const WEIGHTS_MAGIC: &[u8; 8] = b"SPKWTS02";
+const WEIGHTS_MAGIC_V2: &[u8; 8] = b"SPKWTS02";
+
+impl From<SavedWeightsV2> for SavedWeights {
+    fn from(v2: SavedWeightsV2) -> Self {
+        Self {
+            seed: v2.seed,
+            names: v2.names,
+            connections: v2.connections,
+            rows: v2.rows.into_iter().map(|(post, pre, c, w)| (post, pre, c, w, f32::NAN)).collect(),
+            intrinsic: Vec::new(),
+        }
+    }
+}
 
 /// Weights saved by actor ID (the first format): `(post, synapse, pre, weight)` per synapse, in the order the
 /// network lists them. They fit only exactly the same network.
@@ -2471,6 +2537,10 @@ pub struct WeightsLoaded {
     pub unmatched: usize,
     /// Synapses here with no saved weight (new neurons or connections): they keep their initial weights.
     pub unsaved: usize,
+    /// Of those set, the ones outside this network's limits: they are clamped at their first update.
+    pub clamped: usize,
+    /// Neurons whose intrinsic and homeostatic shifts were set.
+    pub intrinsic: usize,
 }
 
 /// Loads weights saved by actor ID: the same synapses, in the same order, or nothing.

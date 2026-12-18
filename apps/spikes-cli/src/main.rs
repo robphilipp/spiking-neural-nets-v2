@@ -106,7 +106,13 @@ struct RunArgs {
     /// tested in others.
     #[arg(long, value_name = "FILE")]
     load_weights: Option<PathBuf>,
-    /// After the run, write every synapse's weight to this file (for `--load-weights`).
+    /// Build with plasticity off: no STDP (any rule, istdp included), three-factor learning, synaptic normalization,
+    /// intrinsic plasticity or homeostasis. Weight decay and noise stay. For testing a trained network
+    /// (`--load-weights`) without changing it.
+    #[arg(long)]
+    freeze_plasticity: bool,
+    /// After the run, write every synapse's weight and equilibrium, and every neuron's intrinsic and homeostatic
+    /// shift, to this file (for `--load-weights`).
     #[arg(long, value_name = "FILE")]
     save_weights: Option<PathBuf>,
     /// Don't print progress.
@@ -262,6 +268,7 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
         shards: args.shards,
         min_delay: args.min_delay.unwrap_or(spikes_session::DEFAULT_MIN_DELAY),
         record_weights: !args.no_weights,
+        freeze_plasticity: args.freeze_plasticity,
         ..BuildSettings::default()
     })?;
     if !args.quiet {
@@ -335,6 +342,15 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
                 loaded.unmatched,
                 loaded.unsaved
             );
+        }
+        if loaded.clamped > 0 {
+            eprintln!(
+                "warning: {} loaded weights are outside this network's limits and will be clamped",
+                loaded.clamped
+            );
+        }
+        if !args.quiet && loaded.intrinsic > 0 {
+            println!("{} neurons' intrinsic and homeostatic shifts set", loaded.intrinsic);
         }
     }
 
