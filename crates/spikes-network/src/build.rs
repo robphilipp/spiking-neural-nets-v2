@@ -259,8 +259,9 @@ fn expected_work(description: &NetworkDescription) -> Vec<u64> {
     work
 }
 
+/// A weight is a magnitude (the sign comes from the synapse), so a draw below zero is zero.
 fn draw(spec: WeightSpec, rng: &mut Xoshiro256PlusPlus) -> f64 {
-    match spec {
+    let w = match spec {
         WeightSpec::Fixed(w) => w,
         WeightSpec::Uniform { low, high } => low + (high - low) * rng.random::<f64>(),
         WeightSpec::Normal { mean, sd } => {
@@ -269,7 +270,8 @@ fn draw(spec: WeightSpec, rng: &mut Xoshiro256PlusPlus) -> f64 {
             let u2: f64 = rng.random();
             mean + sd * (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
         }
-    }
+    };
+    w.max(0.0)
 }
 
 /// A seed for one connection's synapses onto one receiving neuron.
@@ -315,6 +317,8 @@ fn choose(pool: &[u32], post: u32, autapses: bool, pick: Pick, rng: &mut Xoshiro
             out.sort_unstable();
         }
         Pick::Probability(p) if p >= 1.0 => out.extend((0..len).map(at)),
+        // `ln(1 − 0)` is 0: the skips below would all be 0 and pick everyone.
+        Pick::Probability(p) if p <= 0.0 => {}
         Pick::Probability(p) => {
             // Geometric skips: O(chosen), not O(pool).
             let log_q = (1.0 - p).ln();
@@ -687,5 +691,28 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         neurons,
         connection_keys,
         synapse_runs: Arc::new(synapse_runs.into_iter().map(Vec::into_boxed_slice).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probability_zero_picks_no_one_and_one_picks_everyone() {
+        let pool: Vec<u32> = (0..50).collect();
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
+        let mut out = Vec::new();
+        choose(&pool, 7, false, Pick::Probability(0.0), &mut rng, &mut out);
+        assert!(out.is_empty(), "p = 0 picked {}", out.len());
+        choose(&pool, 7, false, Pick::Probability(1.0), &mut rng, &mut out);
+        assert_eq!(out.len(), 49, "p = 1 picks everyone but the receiver");
+    }
+
+    #[test]
+    fn weights_are_never_negative() {
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(2);
+        let spec = WeightSpec::Normal { mean: 0.1, sd: 1.0 };
+        assert!((0..1000).all(|_| draw(spec, &mut rng) >= 0.0));
     }
 }

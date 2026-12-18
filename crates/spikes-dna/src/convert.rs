@@ -1384,6 +1384,13 @@ fn synapse_spec(
                     format!("the lower bound {lower} is above the upper bound {upper}"),
                 );
             }
+            if lower < 0.0 {
+                errors.add(
+                    l.span,
+                    "a weight is a magnitude (the synapse's sign makes it excitatory or inhibitory), so 'min' can't be \
+                     below 0",
+                );
+            }
             WeightLimit::Bounded { lower, upper }
         }
     };

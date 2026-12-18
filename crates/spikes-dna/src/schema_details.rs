@@ -233,7 +233,7 @@ With the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory 
 
 Where the potential goes after a spike, and (for integrators) the lowest it can go.
 
-**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here.
+**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.
 
 Resonators reset here after a spike, but their ringing isn't limited by it.",
     ),
@@ -281,13 +281,19 @@ After τ, about 37% of the potential remains; after 3τ, about 5%.
 
 Random jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.
 
-The noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets
+The noise is an Ornstein–Uhlenbeck process: the potential is kicked at random and the leak pulls it back, so the
+spread doesn't grow without limit. Over a long quiet spell it settles at `σ × √(τ / 2 ms)`, where `τ` is the
+`membrane_decay`. At each event the potential gets
 
-`σ × √(Δ / 1 ms) × N(0, 1)`
+`σ × √((τ / 2) × (1 − e^(−2Δ/τ)) / 1 ms) × N(0, 1)`
 
 - `σ`: this setting
 - `Δ`: milliseconds since the neuron's previous event
+- `τ`: the membrane decay time constant in ms
 - `N(0, 1)`: a standard normal random number
+
+This is the exact solution, so the result doesn't depend on how often the neuron has events. For short gaps it is
+close to `σ × √(Δ / 1 ms) × N(0, 1)`. Resonators, which have no simple leak, use that random-walk form at every gap.
 
 **Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.
 
@@ -363,7 +369,9 @@ The neuron estimates its own rate `r` and moves its excitability shift `b` (adde
 - `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)
 - `strength`, `target_rate`: settings of this record
 
-within `min_shift` and `max_shift`.
+within `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together
+with the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at
+events.
 
 **Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.
 
@@ -1101,13 +1109,15 @@ With large `C × V`, `p` is close to 1; as `V` runs out, `p` falls toward 0.
         "weight_noise",
         r"Random drift of the weight over time. At each use, the weight changes by
 
-`σ × √(Δ / 1 ms) × N(0, 1)`
+`σ × √(Δ_eff / 1 ms) × N(0, 1)`
 
 - `σ`: this setting
 - `Δ`: the time since the synapse was last used
 - `N(0, 1)`: a standard normal random number (from the Run page's seed)
 
-before any decay, and is then clamped to the `limits`.
+Without `decay`, `Δ_eff = Δ`, a random walk. With `decay`, the noise is an Ornstein–Uhlenbeck process about the
+equilibrium: `Δ_eff = (τ / 2) × (1 − e^(−2Δ/τ))`, so over a long spell the spread settles at `σ × √(τ / 2 ms)`.
+The noise is added after the decay, and the weight is then clamped to the `limits`.
 
 **Tip:** without `decay` or `limits`, the weight wanders without bound.
 
@@ -1175,7 +1185,7 @@ With `half_activation` it is also voltage-gated, so it adds most to neurons that
         "min",
         r"The lowest the weight can go.
 
-**Values:** required; not above `max`.
+**Values:** required; not above `max`, and not below 0: a weight is a magnitude, and the synapse's sign makes it excitatory or inhibitory.
 
 **Note:** a starting weight below it is raised to it the first time the synapse is used.",
     ),
@@ -1358,7 +1368,7 @@ For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synaps
 
 For `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.
 
-**Values:** required; in weight units, so choose it relative to your weights.",
+**Values:** required; in weight units, so choose it relative to your weights. A negative value makes late spikes strengthen the synapse instead: the change then heads for `max`, so `max` stops it (and `stdp_soft` scales it by `max − w`).",
     ),
     (
         "learningRule",
@@ -1384,7 +1394,7 @@ For `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synap
 
 For `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.
 
-**Values:** required; in weight units.",
+**Values:** required; in weight units. A negative value (anti-Hebbian) makes well-timed spikes weaken the synapse: the change then heads for `min`, so `min` stops it (and `stdp_soft` scales it by `w − min`).",
     ),
     (
         "learningRule",

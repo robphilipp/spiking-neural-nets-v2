@@ -9,7 +9,7 @@ use tempo_core::SimTime;
 
 use crate::currents::SynapticCurrent;
 use crate::stdp::LearningRule;
-use crate::units::{decay, since_ms, uniform, wiener};
+use crate::units::{decay, ou_noise, since_ms, uniform};
 
 /// Excitatory or inhibitory: a property of the synapse, so one neuron can have both kinds (decision 13).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -52,10 +52,11 @@ impl WeightDecay {
     }
 }
 
-/// Bounds on a weight (`WLF`).
+/// Bounds on a weight (`WLF`). A weight is a magnitude, its sign the synapse's [`Sign`] (Dale's law), so it never
+/// goes below zero, bounded or not.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WeightLimit {
-    /// No bounds (`fnc=unb`).
+    /// No bounds (`fnc=unb`) other than zero below.
     Unbounded,
     /// Clamp to `[lower, upper]` (`fnc=bnd`).
     Bounded {
@@ -70,16 +71,17 @@ impl WeightLimit {
     /// The weight clamped to the bounds.
     pub fn apply(self, w: f64) -> f64 {
         match self {
-            Self::Unbounded => w,
-            Self::Bounded { lower, upper } => w.clamp(lower, upper),
+            Self::Unbounded => w.max(0.0),
+            Self::Bounded { lower, upper } => w.clamp(lower.max(0.0), upper.max(0.0)),
         }
     }
 
-    /// `(lower, upper)`, infinite when unbounded.
+    /// `(lower, upper)`, infinite when unbounded (for the learning rules' soft limits; [`Self::apply`] still stops
+    /// an unbounded weight at zero).
     pub fn bounds(self) -> (f64, f64) {
         match self {
             Self::Unbounded => (f64::NEG_INFINITY, f64::INFINITY),
-            Self::Bounded { lower, upper } => (lower, upper),
+            Self::Bounded { lower, upper } => (lower.max(0.0), upper.max(0.0)),
         }
     }
 }
@@ -267,15 +269,17 @@ impl Synapse {
         if dt <= 0.0 {
             return;
         }
-        // Weight: w ← w_eq + (w + noise − w_eq)·d, then bounded (paper eq. for w(t), without the learning term).
+        // Weight: w ← w_eq + (w − w_eq)·d + noise, then bounded (paper eq. for w(t), without the learning term).
         // Without decay or noise that is just w, bounded: skip the arithmetic (and stickiness's exp).
         if matches!(p.decay, WeightDecay::None) && p.weight_noise == 0.0 {
             self.weight = p.limit.apply(f64::from(self.weight)) as f32;
         } else {
             let factor = p.stickiness.adjust(p.decay.factor(dt + extra_ms), dt);
-            let noise = wiener(p.weight_noise, dt, rng);
+            // Exact Ornstein–Uhlenbeck noise about the equilibrium, relaxing at the same (effective) rate as the
+            // weight: without decay it is a random walk, with it the spread saturates at σ·√(τ/2).
+            let noise = ou_noise(p.weight_noise, dt, factor, rng);
             let eq = f64::from(self.equilibrium);
-            let w = eq + (f64::from(self.weight) + noise - eq) * factor;
+            let w = eq + (f64::from(self.weight) - eq) * factor + noise;
             self.weight = p.limit.apply(w) as f32;
         }
         // Release sums decay with their own time constants.
@@ -360,6 +364,16 @@ mod tests {
 
     fn at_ms(ms: u64) -> SimTime {
         SimTime::from_start(SimDuration::from_millis(ms))
+    }
+
+    #[test]
+    fn a_weight_never_changes_sign() {
+        // Dale's law: the sign is the synapse's, so a weight is a magnitude, bounded or not.
+        assert_eq!(WeightLimit::Unbounded.apply(-1.0), 0.0);
+        assert_eq!(WeightLimit::Unbounded.apply(7.0), 7.0);
+        let bounded = WeightLimit::Bounded { lower: 0.5, upper: 2.0 };
+        assert_eq!(bounded.apply(-1.0), 0.5);
+        assert_eq!(bounded.apply(3.0), 2.0);
     }
 
     #[test]

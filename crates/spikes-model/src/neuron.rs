@@ -27,7 +27,7 @@ use crate::currents::{self, Adaptation, Current, SynapticCurrent};
 use crate::intrinsic::IntrinsicParams;
 use crate::modulation::{Effects, Modulators, NoModulators, Receptor, ThreeFactor};
 use crate::synapse::{Synapse, SynapseParams, WeightDecay};
-use crate::units::{decay, duration_ms, since_ms, wiener};
+use crate::units::{decay, duration_ms, ou_noise, since_ms, wiener};
 
 /// Sub-threshold resonance: a damped oscillation at `frequency_hz` with amplitude time constant `damping_ms`.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -579,12 +579,13 @@ impl Model<'_> {
             }
             self.catch_up(syn, i as u32, now, rng, changes);
             let params = &self.synapses[usize::from(syn.params)];
-            let (_, upper) = params.limit.bounds();
+            let (lower, upper) = params.limit.bounds();
             let dw = params.learning.potentiation(
                 f64::from(syn.trace[0]),
                 f64::from(syn.trace[1]),
                 syn.count,
                 f64::from(syn.weight),
+                lower,
                 upper,
             );
             syn.reset_traces();
@@ -666,10 +667,10 @@ impl Model<'_> {
         };
         let syn = &mut syns[index as usize];
         let params = &self.synapses[usize::from(syn.params)];
-        let (lower, _) = params.limit.bounds();
+        let (lower, upper) = params.limit.bounds();
         let weight = f64::from(syn.weight);
         let dw = match st.last_fire {
-            Some(fired) => params.learning.depression(since_ms(event.now, fired), weight, lower),
+            Some(fired) => params.learning.depression(since_ms(event.now, fired), weight, lower, upper),
             None => params.learning.depression_before_any_spike(weight, lower),
         };
         self.learn(syn, index, dw, &event.fx, changes);
@@ -771,8 +772,9 @@ impl Model<'_> {
         let now = event.now;
         let dt = self.elapse(st, now);
         let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
-        let decayed =
-            ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
+        let d = decay(dt, p.decay_ms);
+        // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
+        let decayed = (st.u * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
             currents::add(&mut st.currents, c.tau_ms, q, c.gate);
         }
@@ -832,7 +834,7 @@ impl Model<'_> {
                 let wakeup = match self.refractory_end(st) {
                     Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
                         let rest = end.saturating_duration_since(now);
-                        match self.predict_crossing(st, st.u, now, threshold - st.b - direct) {
+                        match self.predict_crossing(st, st.u, now, threshold - st.b) {
                             Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
                             other => other,
                         }
@@ -869,8 +871,9 @@ impl Model<'_> {
         let now = event.now;
         let dt = self.elapse(st, now);
         let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
-        let decayed =
-            ((st.u + wiener(p.noise_mv, dt, rng)) * decay(dt, p.decay_ms) + from_currents).max(p.min_potential_mv);
+        let d = decay(dt, p.decay_ms);
+        // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
+        let decayed = (st.u * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
             currents::add(&mut st.currents, c.tau_ms, q, c.gate);
         }

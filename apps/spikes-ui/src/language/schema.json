@@ -267,14 +267,14 @@
       },
       {
         "key": "membrane_noise",
-        "doc": "Membrane noise: a Wiener process of this magnitude per √ms.",
+        "doc": "Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms.",
         "value": {
           "type": "quantity",
           "quantity": "potential",
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise is an Ornstein–Uhlenbeck process: the potential is kicked at random and the leak pulls it back, so the\nspread doesn't grow without limit. Over a long quiet spell it settles at `σ × √(τ / 2 ms)`, where `τ` is the\n`membrane_decay`. At each event the potential gets\n\n`σ × √((τ / 2) × (1 − e^(−2Δ/τ)) / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `τ`: the membrane decay time constant in ms\n- `N(0, 1)`: a standard normal random number\n\nThis is the exact solution, so the result doesn't depend on how often the neuron has events. For short gaps it is\nclose to `σ × √(Δ / 1 ms) × N(0, 1)`. Resonators, which have no simple leak, use that random-walk form at every gap.\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -314,7 +314,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -520,14 +520,14 @@
       },
       {
         "key": "membrane_noise",
-        "doc": "Membrane noise: a Wiener process of this magnitude per √ms.",
+        "doc": "Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms.",
         "value": {
           "type": "quantity",
           "quantity": "potential",
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise is an Ornstein–Uhlenbeck process: the potential is kicked at random and the leak pulls it back, so the\nspread doesn't grow without limit. Over a long quiet spell it settles at `σ × √(τ / 2 ms)`, where `τ` is the\n`membrane_decay`. At each event the potential gets\n\n`σ × √((τ / 2) × (1 − e^(−2Δ/τ)) / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `τ`: the membrane decay time constant in ms\n- `N(0, 1)`: a standard normal random number\n\nThis is the exact solution, so the result doesn't depend on how often the neuron has events. For short gaps it is\nclose to `σ × √(Δ / 1 ms) × N(0, 1)`. Resonators, which have no simple leak, use that random-walk form at every gap.\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -567,7 +567,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -791,14 +791,14 @@
       },
       {
         "key": "membrane_noise",
-        "doc": "Membrane noise: a Wiener process of this magnitude per √ms.",
+        "doc": "Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms.",
         "value": {
           "type": "quantity",
           "quantity": "potential",
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise is an Ornstein–Uhlenbeck process: the potential is kicked at random and the leak pulls it back, so the\nspread doesn't grow without limit. Over a long quiet spell it settles at `σ × √(τ / 2 ms)`, where `τ` is the\n`membrane_decay`. At each event the potential gets\n\n`σ × √((τ / 2) × (1 − e^(−2Δ/τ)) / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `τ`: the membrane decay time constant in ms\n- `N(0, 1)`: a standard normal random number\n\nThis is the exact solution, so the result doesn't depend on how often the neuron has events. For short gaps it is\nclose to `σ × √(Δ / 1 ms) × N(0, 1)`. Resonators, which have no simple leak, use that random-walk form at every gap.\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -838,7 +838,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -1114,14 +1114,14 @@
       },
       {
         "key": "membrane_noise",
-        "doc": "Membrane noise: a Wiener process of this magnitude per √ms.",
+        "doc": "Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms.",
         "value": {
           "type": "quantity",
           "quantity": "potential",
           "unit": "mV"
         },
         "default": "0.1 mV",
-        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise grows with the time since the neuron's last event, like a random walk. At each event the potential gets\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `N(0, 1)`: a standard normal random number\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
+        "details": "**Membrane noise:** random fluctuation of a neuron's membrane potential. In real neurons it comes from ion channels opening and closing at random, and from background synaptic input.\n\nRandom jitter in the potential, so identical neurons don't behave identically and firing isn't perfectly regular.\n\nThe noise is an Ornstein–Uhlenbeck process: the potential is kicked at random and the leak pulls it back, so the\nspread doesn't grow without limit. Over a long quiet spell it settles at `σ × √(τ / 2 ms)`, where `τ` is the\n`membrane_decay`. At each event the potential gets\n\n`σ × √((τ / 2) × (1 − e^(−2Δ/τ)) / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: milliseconds since the neuron's previous event\n- `τ`: the membrane decay time constant in ms\n- `N(0, 1)`: a standard normal random number\n\nThis is the exact solution, so the result doesn't depend on how often the neuron has events. For short gaps it is\nclose to `σ × √(Δ / 1 ms) × N(0, 1)`. Resonators, which have no simple leak, use that random-walk form at every gap.\n\n**Note:** noise is added only when something happens to the neuron, so it can't make a quiet integrator fire by itself. The random numbers come from the Run page's seed.\n\n**Values:** 0 turns it off."
       },
       {
         "key": "spike_potential",
@@ -1161,7 +1161,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -1835,7 +1835,7 @@
           "type": "number"
         },
         "default": "0",
-        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nbefore any decay, and is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
+        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ_eff / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nWithout `decay`, `Δ_eff = Δ`, a random walk. With `decay`, the noise is an Ornstein–Uhlenbeck process about the\nequilibrium: `Δ_eff = (τ / 2) × (1 − e^(−2Δ/τ))`, so over a long spell the spread settles at `σ × √(τ / 2 ms)`.\nThe noise is added after the decay, and the weight is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
       },
       {
         "key": "normalize",
@@ -1979,7 +1979,7 @@
           "type": "number"
         },
         "default": "0",
-        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nbefore any decay, and is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
+        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ_eff / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nWithout `decay`, `Δ_eff = Δ`, a random walk. With `decay`, the noise is an Ornstein–Uhlenbeck process about the\nequilibrium: `Δ_eff = (τ / 2) × (1 − e^(−2Δ/τ))`, so over a long spell the spread settles at `σ × √(τ / 2 ms)`.\nThe noise is added after the decay, and the weight is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
       },
       {
         "key": "normalize",
@@ -2038,7 +2038,7 @@
           "type": "number"
         },
         "required": true,
-        "details": "The lowest the weight can go.\n\n**Values:** required; not above `max`.\n\n**Note:** a starting weight below it is raised to it the first time the synapse is used."
+        "details": "The lowest the weight can go.\n\n**Values:** required; not above `max`, and not below 0: a weight is a magnitude, and the synapse's sign makes it excitatory or inhibitory.\n\n**Note:** a starting weight below it is raised to it the first time the synapse is used."
       },
       {
         "key": "max",
@@ -2362,7 +2362,7 @@
           "type": "number"
         },
         "default": "0",
-        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nbefore any decay, and is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
+        "details": "Random drift of the weight over time. At each use, the weight changes by\n\n`σ × √(Δ_eff / 1 ms) × N(0, 1)`\n\n- `σ`: this setting\n- `Δ`: the time since the synapse was last used\n- `N(0, 1)`: a standard normal random number (from the Run page's seed)\n\nWithout `decay`, `Δ_eff = Δ`, a random walk. With `decay`, the noise is an Ornstein–Uhlenbeck process about the\nequilibrium: `Δ_eff = (τ / 2) × (1 − e^(−2Δ/τ))`, so over a long spell the spread settles at `σ × √(τ / 2 ms)`.\nThe noise is added after the decay, and the weight is then clamped to the `limits`.\n\n**Tip:** without `decay` or `limits`, the weight wanders without bound.\n\n**Values:** default 0, no noise."
       },
       {
         "key": "normalize",
@@ -2433,7 +2433,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by\n\n`−depression × e^(−Δ/depression_time)`\n\n- `Δ`: the time between the receiver's last spike and this spike's arrival\n- `depression`, `depression_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.\n\n**Values:** required; in weight units, so choose it relative to your weights."
+        "details": "**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by\n\n`−depression × e^(−Δ/depression_time)`\n\n- `Δ`: the time between the receiver's last spike and this spike's arrival\n- `depression`, `depression_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.\n\n**Values:** required; in weight units, so choose it relative to your weights. A negative value makes late spikes strengthen the synapse instead: the change then heads for `max`, so `max` stops it (and `stdp_soft` scales it by `max − w`)."
       },
       {
         "key": "depression_time",
@@ -2461,7 +2461,7 @@
           "stdp_hard",
           "stdp_soft"
         ],
-        "details": "**Potentiation:** long-term potentiation, or LTP, strengthens a synapse when a presynaptic neuron (the sender) fires shortly before a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by\n\n`potentiation × Σ e^(−d/potentiation_time)`\n\n- `Σ`: a sum over every spike that came through this synapse since the receiver's previous spike\n- `d`: for each of those spikes, how long before the receiver's new spike it arrived (so recent inputs count most)\n- `potentiation`, `potentiation_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.\n\n**Values:** required; in weight units."
+        "details": "**Potentiation:** long-term potentiation, or LTP, strengthens a synapse when a presynaptic neuron (the sender) fires shortly before a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by\n\n`potentiation × Σ e^(−d/potentiation_time)`\n\n- `Σ`: a sum over every spike that came through this synapse since the receiver's previous spike\n- `d`: for each of those spikes, how long before the receiver's new spike it arrived (so recent inputs count most)\n- `potentiation`, `potentiation_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.\n\n**Values:** required; in weight units. A negative value (anti-Hebbian) makes well-timed spikes weaken the synapse: the change then heads for `min`, so `min` stops it (and `stdp_soft` scales it by `w − min`)."
       },
       {
         "key": "potentiation_time",

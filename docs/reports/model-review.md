@@ -135,3 +135,19 @@ Step 7 (`variants/step7-normalize.boo`, ungated) already meets most of this: thr
 Phases 0–2 can be done without retuning the project. Phase 3 is the decision point: it makes the existing results
 non-reproducible on the new engine (keep the current engine behaviour available, e.g. as the default with the new
 models opt-in, so the notebook still runs).
+
+## Status
+
+**Phase 0 (engine bugs): done.**
+- S1: `probability=0` wires no one (`build.rs`, test).
+- S2: a weight is a magnitude. Learning, decay and noise never take it below 0; a drawn weight below 0 is 0; `min` below 0 is an error.
+- S6: hard and soft bounds gate by the direction of the change. A negative amplitude heads for `min` and stops there; `stdp_soft` scales it by `w − min`.
+- N3, S15: membrane noise (integrators) and weight noise are exact Ornstein–Uhlenbeck. The variance no longer depends on how often events come: it is `σ²·Δ` for short gaps and saturates at `σ²τ/2`. Resonators keep the random-walk form. Stickiness keeps its v1 meaning.
+- N7: homeostasis and the fade of `b` are integrated exactly together (one kernel for any `τ_b`, `τ_r`, equal or infinite). The bounds are applied at events.
+- N10: the post-spike wake-up no longer counts a direct-potential modulator twice.
+- N4: documented (the floor acts at events). The opt-in membrane of phase 3 removes the need for a floor.
+- S17: already validated (a rule index of 64 or more, and too many targeted receptors, are errors).
+
+One change reaches engram-ei after all: neurons there have the default noise of 0.1 mV/√ms. After a quiet spell
+of more than about a membrane time constant, the noise a neuron gets is now smaller (at most `0.1·√(τ/2)` instead
+of growing with the gap). Spike-level results shift slightly. The re-runs of phase 1 use the fixed engine.

@@ -54,6 +54,26 @@ pub fn wiener<R: Rng + ?Sized>(sigma: f64, dt_ms: f64, rng: &mut R) -> f64 {
     }
 }
 
+/// Ornstein–Uhlenbeck noise gathered over `dt_ms` by a quantity that relaxes by the factor `d` over the same
+/// interval: the exact solution of `dx = −λx dt + sigma dW` (with `λ = −ln d / dt`, held over the interval) adds
+/// a normal sample of variance `sigma² · dt · (1 − d²) / (−2 ln d)`. With no relaxation (`d = 1`) that is the
+/// Wiener increment, `sigma² · dt`; when relaxation is fast it saturates at the stationary `sigma² / (2λ)`, so
+/// the variance no longer grows with the time between events. Add it after relaxing: `x·d + ou_noise(…)`.
+/// Draws nothing when `sigma` is zero.
+pub fn ou_noise<R: Rng + ?Sized>(sigma: f64, dt_ms: f64, d: f64, rng: &mut R) -> f64 {
+    if sigma == 0.0 || dt_ms <= 0.0 {
+        return 0.0;
+    }
+    let ln_d = d.ln();
+    // (1 − d²)/(−2 ln d) → 1 as d → 1; the series keeps it accurate there.
+    let scale = if ln_d > -1e-6 {
+        1.0 + ln_d
+    } else {
+        (1.0 - d * d) / (-2.0 * ln_d)
+    };
+    sigma * (dt_ms * scale.max(0.0)).sqrt() * standard_normal(rng)
+}
+
 /// The Heaviside step: 1 for positive values, 0 otherwise (as in v1).
 pub fn heaviside(x: f64) -> f64 {
     if x > 0.0 { 1.0 } else { 0.0 }
@@ -63,6 +83,23 @@ pub fn heaviside(x: f64) -> f64 {
 mod tests {
     use super::*;
     use rand_core::SeedableRng;
+
+    #[test]
+    fn ou_noise_is_wiener_without_relaxation_and_saturates_with_it() {
+        let var = |d: f64, dt: f64| {
+            let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(7);
+            let n = 200_000;
+            (0..n).map(|_| ou_noise(1.0, dt, d, &mut rng).powi(2)).sum::<f64>() / n as f64
+        };
+        assert!((var(1.0, 4.0) - 4.0).abs() < 0.1, "Wiener: σ²·dt");
+        // τ = 10 ms over 1000 ms: stationary σ²τ/2 = 5, not σ²·dt = 1000.
+        assert!((var(decay(1000.0, 10.0), 1000.0) - 5.0).abs() < 0.1);
+        // Over 1 ms (τ = 10): σ²τ/2·(1 − e^(−0.2)).
+        let expect = 5.0 * (1.0 - (-0.2f64).exp());
+        assert!((var(decay(1.0, 10.0), 1.0) - expect).abs() < 0.01);
+        assert!((var(1.0 - 1e-9, 1.0) - 1.0).abs() < 0.02, "continuous near d = 1");
+        assert_eq!(var(0.0, 1.0), 0.0, "instant relaxation leaves nothing");
+    }
 
     #[test]
     fn conversions() {

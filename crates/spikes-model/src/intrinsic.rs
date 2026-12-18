@@ -55,16 +55,22 @@ impl IntrinsicParams {
         if dt_ms <= 0.0 {
             return;
         }
-        // (Zero stays zero: skip the exp when intrinsic plasticity hasn't moved `b`.)
-        if *b != 0.0 {
-            *b *= decay(dt_ms, self.decay_ms);
-        }
-        if let Some(h) = &self.homeostasis {
-            let window_s = h.window_ms / 1e3;
-            let integral = h.target_hz * dt_ms / 1e3 - *rate_hz * window_s * (1.0 - decay(dt_ms, h.window_ms));
-            *b = (*b + h.strength * integral).clamp(h.min_mv, h.max_mv);
-            *rate_hz *= decay(dt_ms, h.window_ms);
-        }
+        let db = decay(dt_ms, self.decay_ms);
+        let Some(h) = &self.homeostasis else {
+            // (Zero stays zero: skip the exp when intrinsic plasticity hasn't moved `b`.)
+            if *b != 0.0 {
+                *b *= db;
+            }
+            return;
+        };
+        // Exact solution of db/dt = −b/τ_b + κ·(r* − r(t)), with r(t) = r₀·e^(−t/τ_r) decaying between spikes:
+        //   b(Δ) = b₀·e^(−Δ/τ_b) + κ·r*·∫₀^Δ e^(−(Δ−s)/τ_b) ds − κ·r₀·∫₀^Δ e^(−s/τ_r)·e^(−(Δ−s)/τ_b) ds.
+        // (κ is in mV per Hz·s, times in ms: hence the 1e-3.) The bounds are applied at events.
+        let dr = decay(dt_ms, h.window_ms);
+        let target = h.target_hz * kernel(dt_ms, self.decay_ms, f64::INFINITY);
+        let estimate = *rate_hz * kernel(dt_ms, self.decay_ms, h.window_ms);
+        *b = (*b * db + h.strength * 1e-3 * (target - estimate)).clamp(h.min_mv, h.max_mv);
+        *rate_hz *= dr;
     }
 
     /// Updates `b` and the rate estimate for a spike.
@@ -76,6 +82,19 @@ impl IntrinsicParams {
             *rate_hz += 1e3 / h.window_ms;
             *b = b.clamp(h.min_mv, h.max_mv);
         }
+    }
+}
+
+/// `∫₀^Δ e^(−s/τ_r)·e^(−(Δ−s)/τ_b) ds` in ms, for time constants that may be infinite (no decay) or equal.
+fn kernel(dt_ms: f64, tau_b: f64, tau_r: f64) -> f64 {
+    let rate = |tau: f64| if tau.is_finite() && tau > 0.0 { 1.0 / tau } else { 0.0 };
+    let (kb, kr) = (rate(tau_b), rate(tau_r));
+    let k = kb - kr;
+    if (k * dt_ms).abs() < 1e-6 {
+        // Equal rates (or both zero): Δ·e^(−Δ/τ), with the first-order correction.
+        dt_ms * (-kr * dt_ms).exp() * (1.0 - 0.5 * k * dt_ms)
+    } else {
+        ((-kr * dt_ms).exp() - (-kb * dt_ms).exp()) / k
     }
 }
 
@@ -155,5 +174,40 @@ mod tests {
             p.advance(&mut b2, &mut r2, 100.0);
         }
         assert!((b1 - b2).abs() < 1e-12 && (r1 - r2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn homeostasis_with_decay_is_exact_across_splits_and_matches_fine_steps() {
+        // With a finite τ_b the old update (decay, then add the undecayed integral) depended on the step size.
+        for tau_b in [500.0, 1_000.0] {
+            let p = IntrinsicParams {
+                decay_ms: tau_b,
+                ..homeostatic()
+            };
+            let (mut b1, mut r1) = (0.3, 25.0);
+            p.advance(&mut b1, &mut r1, 700.0);
+            let (mut b2, mut r2) = (0.3, 25.0);
+            for _ in 0..7 {
+                p.advance(&mut b2, &mut r2, 100.0);
+            }
+            assert!((b1 - b2).abs() < 1e-12 && (r1 - r2).abs() < 1e-12, "τ_b = {tau_b}");
+            // Euler with 1 µs steps.
+            let h = p.homeostasis.unwrap();
+            let (mut b, mut r, step) = (0.3f64, 25.0f64, 1e-3);
+            for _ in 0..700_000 {
+                b += step * (-b / tau_b + h.strength * 1e-3 * (h.target_hz - r));
+                r -= step * r / h.window_ms;
+            }
+            assert!((b1 - b.clamp(h.min_mv, h.max_mv)).abs() < 1e-5, "τ_b = {tau_b}: {b1} vs {b}");
+        }
+    }
+
+    #[test]
+    fn kernel_is_continuous_where_the_time_constants_meet() {
+        let near = kernel(300.0, 1_000.0, 1_000.0 * (1.0 + 1e-9));
+        let at = kernel(300.0, 1_000.0, 1_000.0);
+        let apart = kernel(300.0, 1_000.0, 1_001.0);
+        assert!((near - at).abs() < 1e-7 && (apart - at).abs() < 0.1, "{near} {at} {apart}");
+        assert!((kernel(300.0, f64::INFINITY, f64::INFINITY) - 300.0).abs() < 1e-12);
     }
 }

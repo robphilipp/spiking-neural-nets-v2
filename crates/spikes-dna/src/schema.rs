@@ -276,7 +276,7 @@ pub static RECORDS: &[RecordSchema] = &[
             key("rise_time", "How long a crossing input takes to make the spike.", MS).default("2 ms"),
             key(
                 "membrane_noise",
-                "Membrane noise: a Wiener process of this magnitude per √ms.",
+                "Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms.",
                 MV,
             )
             .default("0.1 mV"),

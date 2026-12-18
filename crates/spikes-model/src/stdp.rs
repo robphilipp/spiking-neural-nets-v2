@@ -163,12 +163,13 @@ impl LearningRule {
     }
 
     /// Potentiation when the post-synaptic neuron fires, from the synapse's traces (see the module docs).
-    /// `t0`, `t1` are the traces at the spike time, `count` the number of signals since the previous spike.
-    pub fn potentiation(&self, t0: f64, t1: f64, count: u32, weight: f64, max: f64) -> f64 {
+    /// `t0`, `t1` are the traces at the spike time, `count` the number of signals since the previous spike. A change
+    /// stops at the bound it moves toward (so a negative amplitude, which weakens the synapse, stops at `min`).
+    pub fn potentiation(&self, t0: f64, t1: f64, count: u32, weight: f64, min: f64, max: f64) -> f64 {
         match self {
             Self::None => 0.0,
-            Self::HardLimit(p) => heaviside(max - weight) * p.excitation_amplitude * t0,
-            Self::SoftLimit(p) => soft_room(max - weight) * p.excitation_amplitude * t0,
+            Self::HardLimit(p) => hard_gate(p.excitation_amplitude * t0, weight, min, max),
+            Self::SoftLimit(p) => soft_gate(p.excitation_amplitude * t0, weight, min, max),
             Self::Alpha(a) => {
                 let tau = a.time_constant_ms;
                 let t_zero = a.zero_offset_ms;
@@ -179,20 +180,27 @@ impl LearningRule {
                     + beta * f64::from(count);
                 (a.learning_rate * heaviside(max - weight) * sum.max(beta * f64::from(count))).max(0.0)
             }
-            Self::Inhibitory(p) => heaviside(max - weight) * p.learning_rate * t0,
+            Self::Inhibitory(p) => hard_gate(p.learning_rate * t0, weight, min, max),
         }
     }
 
-    /// Depression when a signal arrives `delta_ms` after the post-synaptic neuron's last spike.
-    pub fn depression(&self, delta_ms: f64, weight: f64, min: f64) -> f64 {
+    /// Depression when a signal arrives `delta_ms` after the post-synaptic neuron's last spike. As for
+    /// potentiation, a change stops at the bound it moves toward.
+    pub fn depression(&self, delta_ms: f64, weight: f64, min: f64, max: f64) -> f64 {
         match self {
             Self::None => 0.0,
-            Self::HardLimit(p) => {
-                -heaviside(weight - min) * p.inhibition_amplitude * (-delta_ms / p.inhibition_period_ms).exp()
-            }
-            Self::SoftLimit(p) => {
-                -soft_room(weight - min) * p.inhibition_amplitude * (-delta_ms / p.inhibition_period_ms).exp()
-            }
+            Self::HardLimit(p) => hard_gate(
+                -p.inhibition_amplitude * (-delta_ms / p.inhibition_period_ms).exp(),
+                weight,
+                min,
+                max,
+            ),
+            Self::SoftLimit(p) => soft_gate(
+                -p.inhibition_amplitude * (-delta_ms / p.inhibition_period_ms).exp(),
+                weight,
+                min,
+                max,
+            ),
             Self::Alpha(a) => {
                 (a.learning_rate * heaviside(weight - min) * a.alpha(delta_ms) * (-delta_ms / a.time_constant_ms).exp())
                     .min(0.0)
@@ -204,6 +212,24 @@ impl LearningRule {
                 if dw < 0.0 { heaviside(weight - min) * dw } else { dw }
             }
         }
+    }
+}
+
+/// A hard-limited change: none if the weight is already at the bound the change moves toward.
+fn hard_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    if dw > 0.0 {
+        heaviside(max - weight) * dw
+    } else {
+        heaviside(weight - min) * dw
+    }
+}
+
+/// A soft-limited change: scaled by the room left before the bound it moves toward.
+fn soft_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    if dw > 0.0 {
+        soft_room(max - weight) * dw
+    } else {
+        soft_room(weight - min) * dw
     }
 }
 
@@ -231,20 +257,42 @@ mod tests {
         let rule = LearningRule::HardLimit(exp_rule());
         // One signal 5 ms before the spike: T0 = e^(-5/10).
         let t0 = (-0.5f64).exp();
-        assert!((rule.potentiation(t0, 0.0, 1, 1.0, 5.0) - 0.015 * t0).abs() < 1e-15);
-        assert_eq!(rule.potentiation(t0, 0.0, 1, 5.0, 5.0), 0.0, "at the upper bound");
-        let dep = rule.depression(5.0, 1.0, 0.0);
+        assert!((rule.potentiation(t0, 0.0, 1, 1.0, 0.0, 5.0) - 0.015 * t0).abs() < 1e-15);
+        assert_eq!(rule.potentiation(t0, 0.0, 1, 5.0, 0.0, 5.0), 0.0, "at the upper bound");
+        let dep = rule.depression(5.0, 1.0, 0.0, f64::INFINITY);
         assert!((dep + 0.035 * (-0.5f64).exp()).abs() < 1e-15);
-        assert_eq!(rule.depression(5.0, 0.0, 0.0), 0.0, "at the lower bound");
+        assert_eq!(rule.depression(5.0, 0.0, 0.0, f64::INFINITY), 0.0, "at the lower bound");
+    }
+
+    #[test]
+    fn a_change_stops_only_at_the_bound_it_moves_toward() {
+        // A negative "potentiation" weakens the synapse: it stops at the lower bound, not the upper one.
+        let anti = LearningRule::HardLimit(ExponentialStdp {
+            inhibition_amplitude: -0.1,
+            inhibition_period_ms: 10.0,
+            excitation_amplitude: -0.2,
+            excitation_period_ms: 10.0,
+        });
+        assert_eq!(anti.potentiation(1.0, 0.0, 1, 3.0, 0.0, 3.0), -0.2, "at the upper bound, it can still fall");
+        assert_eq!(anti.potentiation(1.0, 0.0, 1, 0.0, 0.0, 3.0), 0.0, "at the lower bound, it can't");
+        assert!((anti.depression(0.0, 0.0, 0.0, 3.0) - 0.1).abs() < 1e-15, "a negative depression strengthens");
+        assert_eq!(anti.depression(0.0, 3.0, 0.0, 3.0), 0.0, "but not past the upper bound");
+        let soft = LearningRule::SoftLimit(ExponentialStdp {
+            inhibition_amplitude: 0.1,
+            inhibition_period_ms: 10.0,
+            excitation_amplitude: -0.2,
+            excitation_period_ms: 10.0,
+        });
+        assert!((soft.potentiation(1.0, 0.0, 1, 2.0, 0.0, 3.0) + 0.4).abs() < 1e-15, "scaled by the room to 0");
     }
 
     #[test]
     fn soft_limit_scales_with_room_to_the_bound() {
         let rule = LearningRule::SoftLimit(exp_rule());
-        assert!((rule.potentiation(1.0, 0.0, 1, 4.0, 5.0) - 0.015).abs() < 1e-15);
-        assert!((rule.potentiation(1.0, 0.0, 1, 3.0, 5.0) - 0.03).abs() < 1e-15);
-        assert!((rule.depression(0.0, 2.0, 0.0) + 0.07).abs() < 1e-15);
-        assert_eq!(rule.potentiation(1.0, 0.0, 1, 3.0, f64::INFINITY), 0.015);
+        assert!((rule.potentiation(1.0, 0.0, 1, 4.0, 0.0, 5.0) - 0.015).abs() < 1e-15);
+        assert!((rule.potentiation(1.0, 0.0, 1, 3.0, 0.0, 5.0) - 0.03).abs() < 1e-15);
+        assert!((rule.depression(0.0, 2.0, 0.0, f64::INFINITY) + 0.07).abs() < 1e-15);
+        assert_eq!(rule.potentiation(1.0, 0.0, 1, 3.0, f64::NEG_INFINITY, f64::INFINITY), 0.015);
     }
 
     #[test]
@@ -270,7 +318,7 @@ mod tests {
         let t0: f64 = ds.iter().map(|d| (-d / tau).exp()).sum();
         let t1: f64 = ds.iter().map(|d| d * (-d / tau).exp()).sum();
         let direct: f64 = ds.iter().map(|d| (a.learning_rate * a.alpha(-d)).max(0.0)).sum();
-        let traced = rule.potentiation(t0, t1, ds.len() as u32, 1.0, 5.0);
+        let traced = rule.potentiation(t0, t1, ds.len() as u32, 1.0, 0.0, 5.0);
         assert!((traced - direct).abs() < 1e-12, "{traced} vs {direct}");
     }
 
@@ -284,12 +332,12 @@ mod tests {
         // r0·τ = 0.1, so α = 0.2/1.1.
         assert!((p.offset() - 0.2 / 1.1).abs() < 1e-15);
         let rule = LearningRule::Inhibitory(p);
-        assert!((rule.potentiation(2.0, 0.0, 2, 1.0, 5.0) - 0.2).abs() < 1e-15);
-        assert_eq!(rule.potentiation(2.0, 0.0, 2, 5.0, 5.0), 0.0, "at the upper bound");
+        assert!((rule.potentiation(2.0, 0.0, 2, 1.0, 0.0, 5.0) - 0.2).abs() < 1e-15);
+        assert_eq!(rule.potentiation(2.0, 0.0, 2, 5.0, 0.0, 5.0), 0.0, "at the upper bound");
         // Right after the receiver fired: strengthens; long after: weakens by η·α.
-        assert!((rule.depression(0.0, 1.0, 0.0) - 0.1 * (1.0 - p.offset())).abs() < 1e-15);
-        assert!((rule.depression(1e6, 1.0, 0.0) + 0.1 * p.offset()).abs() < 1e-15);
-        assert_eq!(rule.depression(1e6, 0.0, 0.0), 0.0, "at the lower bound");
+        assert!((rule.depression(0.0, 1.0, 0.0, f64::INFINITY) - 0.1 * (1.0 - p.offset())).abs() < 1e-15);
+        assert!((rule.depression(1e6, 1.0, 0.0, f64::INFINITY) + 0.1 * p.offset()).abs() < 1e-15);
+        assert_eq!(rule.depression(1e6, 0.0, 0.0, f64::INFINITY), 0.0, "at the lower bound");
         assert!((rule.depression_before_any_spike(1.0, 0.0) + 0.1 * p.offset()).abs() < 1e-15);
         assert!(rule.ignores_modulation());
         assert!(!LearningRule::HardLimit(exp_rule()).ignores_modulation());
@@ -320,13 +368,13 @@ mod tests {
             now = t;
             if t_pre <= t_post {
                 total += match last_post {
-                    Some(f) => rule.depression(now - f, 1.0, f64::NEG_INFINITY),
+                    Some(f) => rule.depression(now - f, 1.0, f64::NEG_INFINITY, f64::INFINITY),
                     None => rule.depression_before_any_spike(1.0, f64::NEG_INFINITY),
                 };
                 t0 += 1.0;
                 t_pre += next(pre_hz, &mut rng);
             } else {
-                total += rule.potentiation(t0, 0.0, 1, 1.0, f64::INFINITY);
+                total += rule.potentiation(t0, 0.0, 1, 1.0, f64::NEG_INFINITY, f64::INFINITY);
                 t0 = 0.0;
                 last_post = Some(now);
                 t_post += next(post_hz, &mut rng);

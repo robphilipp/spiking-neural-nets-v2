@@ -55,7 +55,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `resting_potential` | potential (mV) | `0 mV` | Minimum (resting) membrane potential. |
 | `decay_time` | time (ms) | `250 ms` | Membrane potential decay time constant. |
 | `rise_time` | time (ms) | `2 ms` | How long a crossing input takes to make the spike. |
-| `membrane_noise` | potential (mV) | `0.1 mV` | Membrane noise: a Wiener process of this magnitude per √ms. |
+| `membrane_noise` | potential (mV) | `0.1 mV` | Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms. |
 | `spike_potential` | potential (mV) | `1 mV` | Spike amplitude sent along outgoing connections (scaled by each synapse's weight). |
 | `conduction_speed` | speed (m/s) | `10 m/s` | Axon conduction speed: an outgoing connection's delay is its synaptic delay plus distance / speed. |
 | `intrinsic_plasticity` | record: [intrinsicPlasticity](#record-intrinsicplasticity) | – | Intrinsic plasticity: the threshold shifts with each spike. |
