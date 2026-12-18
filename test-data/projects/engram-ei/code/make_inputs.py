@@ -500,7 +500,7 @@ SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 500))   # from one presentatio
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
 SEQ_CUE_FRACTION = float(os.environ.get("SEQ_CUE_FRACTION", 1))   # below 1: cue only the first part of the assembly
 SEQ_TEST_EVERY_MS = 3000
-SEQ_TESTS = 5                                             # each assembly is cued this many times per test block
+SEQ_TESTS = int(os.environ.get("SEQ_TESTS", 5))   # each assembly is cued this many times per test block
 SEQ_DRIVE = {"max_hz": 400, "mv": 2.5}
 
 
