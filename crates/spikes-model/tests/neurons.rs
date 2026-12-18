@@ -611,3 +611,32 @@ fn adaptation_slows_firing_under_steady_drive() {
     assert_eq!(interval(&plain, 0), interval(&plain, plain.len() - 2));
     assert!(interval(&adapted, adapted.len() - 2) > interval(&adapted, 0));
 }
+
+#[test]
+fn threshold_adaptation_raises_the_threshold_and_the_wakeup_follows_its_decay() {
+    // No leak: a 12 mV potential stays put. The spike at 0 raises the threshold by 5 mV, decaying with 50 ms; at
+    // 30 ms the rise is 5·e^(−0.6) ≈ 2.74 mV, so 12 < 12.74 and it doesn't fire, but it will once the rise is
+    // below 2 mV: 50·ln(5/2) = 45.8 ms after the spike.
+    let params = NeuronParams {
+        decay_ms: f64::INFINITY,
+        rise_ms: 0.0,
+        base_refractoriness: 0.0,
+        threshold_adaptation: Some(spikes_model::Adaptation {
+            amount_mv: 5.0,
+            tau_ms: 50.0,
+        }),
+        ..NeuronParams::monostable_integrator(10.0)
+    };
+    let mut rig = Rig::new(params);
+    assert!(rig.external(0.0, 20.0).spike.is_some());
+    assert!((rig.state.theta - 5.0).abs() < 1e-12);
+    let out = rig.external(30.0, 12.0);
+    assert!(out.spike.is_none());
+    let Wakeup::In(delay) = out.wakeup else {
+        panic!("expected a predicted crossing, got {:?}", out.wakeup);
+    };
+    let at = 30.0 + delay.as_millis_f64();
+    assert!((at - 50.0 * 2.5f64.ln()).abs() < 1e-3, "{at}");
+    assert!(rig.wakeup(ms(at)).spike.is_some());
+    assert!((rig.state.theta - 7.0).abs() < 1e-3, "2 mV left, plus 5");
+}

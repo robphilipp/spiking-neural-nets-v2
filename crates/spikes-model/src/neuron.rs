@@ -123,6 +123,10 @@ pub struct NeuronParams {
     /// Spike-triggered adaptation current (integrators only; see [`crate::currents`]).
     #[serde(default)]
     pub adaptation: Option<Adaptation>,
+    /// Spike-triggered threshold adaptation: each spike raises the threshold by `amount_mv`, which decays back
+    /// with `tau_ms` (exact between events).
+    #[serde(default)]
+    pub threshold_adaptation: Option<Adaptation>,
 }
 
 impl NeuronParams {
@@ -140,6 +144,7 @@ impl NeuronParams {
             spike_mv: 1.0,
             intrinsic: IntrinsicParams::OFF,
             adaptation: None,
+            threshold_adaptation: None,
         }
     }
 }
@@ -160,7 +165,7 @@ pub struct NeuronState {
     pub u: f64,
     /// Resonators: the real part of the oscillator state, in mV.
     pub x: f64,
-    /// Intrinsic-plasticity offset in mV.
+    /// LTP-IE offset in mV (intrinsic plasticity).
     pub b: f64,
     /// Firing-rate estimate in Hz (for homeostasis).
     pub rate_hz: f64,
@@ -177,6 +182,12 @@ pub struct NeuronState {
     /// Integrators: slow synaptic and adaptation currents (see [`crate::currents`]), as of `last_event`.
     #[serde(default)]
     pub currents: Vec<Current>,
+    /// Homeostatic offset in mV.
+    #[serde(default)]
+    pub h: f64,
+    /// Threshold adaptation in mV (raises the threshold), as of `last_event`.
+    #[serde(default)]
+    pub theta: f64,
 }
 
 impl NeuronState {
@@ -193,7 +204,15 @@ impl NeuronState {
             angle: 0.0,
             spikes: 0,
             currents: Vec::new(),
+            h: 0.0,
+            theta: 0.0,
         }
+    }
+
+    /// The total excitability offset in mV, added to the potential when it's compared with the threshold:
+    /// LTP-IE and homeostasis raise it, threshold adaptation lowers it.
+    pub fn excitability(&self) -> f64 {
+        self.b + self.h - self.theta
     }
 }
 
@@ -457,7 +476,12 @@ impl Model<'_> {
     /// Advances intrinsic plasticity to `now` and returns the time since the last update in ms.
     fn elapse(&self, st: &mut NeuronState, now: SimTime) -> f64 {
         let dt = since_ms(now, st.last_event);
-        self.neuron.intrinsic.advance(&mut st.b, &mut st.rate_hz, dt);
+        self.neuron.intrinsic.advance(&mut st.b, &mut st.h, &mut st.rate_hz, dt);
+        if st.theta != 0.0
+            && let Some(a) = &self.neuron.threshold_adaptation
+        {
+            st.theta *= decay(dt, a.tau_ms);
+        }
         st.last_event = now;
         dt
     }
@@ -573,7 +597,10 @@ impl Model<'_> {
         if let Some(a) = self.neuron.adaptation {
             currents::add(&mut st.currents, a.tau_ms, -a.amount_mv, None);
         }
-        self.neuron.intrinsic.on_spike(&mut st.b, &mut st.rate_hz);
+        self.neuron.intrinsic.on_spike(&mut st.b, &mut st.h, &mut st.rate_hz);
+        if let Some(a) = &self.neuron.threshold_adaptation {
+            st.theta += a.amount_mv;
+        }
         for (i, syn) in syns.iter_mut().enumerate() {
             if syn.count == 0 {
                 continue;
@@ -677,15 +704,11 @@ impl Model<'_> {
         self.learn(syn, index, dw, &event.fx, changes);
     }
 
-    /// For an integrator below threshold: when will its slow currents and direct-potential modulators carry it to
-    /// `target`? Without currents, see [`Self::predict_direct_crossing`]. With them the potential is
-    /// `u·e^(−t/τm) + Σ I·κ(t) + Σ m·e^(−t/τ)`: a bound rules most cases out cheaply, and the rest are scanned.
-    fn predict_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
-        if st.currents.is_empty() {
-            return self.predict_direct_crossing(u, now, target);
-        }
-        let tau_m = self.neuron.decay_ms;
-        let terms: Vec<(f64, f64)> = self
+    /// What moves an integrator toward or away from its threshold between events, besides its own potential and
+    /// currents, as (mV now, time constant in ms): direct-potential modulators, and threshold adaptation as it
+    /// fades (a negative term).
+    fn moving_terms(&self, st: &NeuronState, now: SimTime) -> Vec<(f64, f64)> {
+        let mut terms: Vec<(f64, f64)> = self
             .receptors
             .iter()
             .filter(|r| r.direct_mv != 0.0)
@@ -697,6 +720,23 @@ impl Model<'_> {
             })
             .filter(|(m, _)| *m != 0.0)
             .collect();
+        if st.theta != 0.0
+            && let Some(a) = &self.neuron.threshold_adaptation
+        {
+            terms.push((-st.theta, a.tau_ms));
+        }
+        terms
+    }
+
+    /// For an integrator below threshold: when will its slow currents and direct-potential modulators carry it to
+    /// `target`? Without currents, see [`Self::predict_direct_crossing`]. With them the potential is
+    /// `u·e^(−t/τm) + Σ I·κ(t) + Σ m·e^(−t/τ)`: a bound rules most cases out cheaply, and the rest are scanned.
+    fn predict_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
+        if st.currents.is_empty() {
+            return self.predict_direct_crossing(st, u, now, target);
+        }
+        let tau_m = self.neuron.decay_ms;
+        let terms = self.moving_terms(st, now);
         let bound = u.max(0.0)
             + currents::excitatory_bound(&st.currents, tau_m)
             + terms.iter().map(|(m, _)| m.max(0.0)).sum::<f64>();
@@ -728,19 +768,8 @@ impl Model<'_> {
     /// For an integrator below threshold: when will direct-potential modulators carry `u + m(t)` to `target`?
     /// `u` decays with the membrane time constant and each modulator's contribution with its clearance time
     /// constant; future releases arrive as their own events, so they needn't be predicted.
-    fn predict_direct_crossing(&self, u: f64, now: SimTime, target: f64) -> Wakeup {
-        let terms: Vec<(f64, f64)> = self
-            .receptors
-            .iter()
-            .filter(|r| r.direct_mv != 0.0)
-            .map(|r| {
-                (
-                    r.direct_mv * self.modulators.level(r.modulator, now),
-                    self.modulators.clearance_ms(r.modulator),
-                )
-            })
-            .filter(|(m, _)| *m != 0.0)
-            .collect();
+    fn predict_direct_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
+        let terms = self.moving_terms(st, now);
         let crossing = match terms.as_slice() {
             [] => return Wakeup::Keep,
             [(m, tau_m)] => crossing::two_exponentials(u, self.neuron.decay_ms, *m, *tau_m, target),
@@ -801,18 +830,18 @@ impl Model<'_> {
         if bistable {
             updated = updated.min(threshold); // v1 caps a bistable neuron's potential at its threshold
         }
-        let effective = updated + eta + st.b + direct;
+        let effective = updated + eta + st.excitability() + direct;
         if effective < threshold {
             st.u = updated;
             self.depress(st, syns, event, changes);
             return Outcome {
-                wakeup: self.predict_crossing(st, updated, now, threshold - eta - st.b),
+                wakeup: self.predict_crossing(st, updated, now, threshold - eta - st.b - st.h),
                 ..Outcome::quiet((updated + eta).max(p.min_potential_mv))
             };
         }
 
         let rise = duration_ms(rise_delay_ms(
-            decayed + eta + st.b + direct,
+            decayed + eta + st.excitability() + direct,
             effective,
             threshold,
             p.rise_ms,
@@ -838,7 +867,7 @@ impl Model<'_> {
                 let wakeup = match self.refractory_end(st) {
                     Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
                         let rest = end.saturating_duration_since(now);
-                        match self.predict_crossing(st, st.u, now, threshold - st.b) {
+                        match self.predict_crossing(st, st.u, now, threshold - st.b - st.h) {
                             Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
                             other => other,
                         }
@@ -890,7 +919,7 @@ impl Model<'_> {
         }
         // A tonic spike.
         self.fire(st, syns, &event, rng, changes);
-        if st.u + st.b + event.fx.direct_mv < resting_threshold_mv * event.fx.threshold {
+        if st.u + st.excitability() + event.fx.direct_mv < resting_threshold_mv * event.fx.threshold {
             st.phase = Phase::Rest;
             Outcome {
                 transition: Some(Transition::Rested),
@@ -952,7 +981,7 @@ impl Model<'_> {
             st.u += value; // a pulse kicks the voltage-like component
         }
 
-        let target = p.threshold_mv * event.fx.threshold - eta - st.b - event.fx.direct_mv;
+        let target = p.threshold_mv * event.fx.threshold - eta - st.excitability() - event.fx.direct_mv;
         if st.u < target {
             self.depress(st, syns, event, changes);
             // Will the oscillation carry it over the threshold before the next input? (The refractoriness and

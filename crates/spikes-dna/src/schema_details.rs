@@ -372,7 +372,9 @@ The neuron keeps an excitability shift `b` that is added to its potential when i
 
 so each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).
 
-**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`.",
+With a `ceiling`, each spike adds `amplitude × (1 − b / ceiling)` instead, so `b` approaches the ceiling.
+
+**Note:** off unless `amplitude` is non-zero. `homeostasis` keeps its own shift, `h`; the neuron uses `b + h`.",
     ),
     (
         "neuronSettings",
@@ -381,12 +383,12 @@ so each increase is smaller than the last. Between spikes, `b` fades back toward
 
 Keeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.
 
-The neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by
+The neuron estimates its own rate `r` and moves its homeostatic shift `h` (added to the potential when it's compared with the threshold) by
 
-`db/dt = strength × (target_rate − r)`
+`dh/dt = strength × (target_rate − r)`
 
-- `b`: the excitability shift, in mV
-- `db/dt`: how fast `b` changes, in mV per second
+- `h`: the homeostatic shift, in mV, kept apart from intrinsic plasticity's `b`
+- `dh/dt`: how fast `h` changes, in mV per second
 - `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)
 - `strength`, `target_rate`: settings of this record
 
@@ -394,9 +396,52 @@ within `min_shift` and `max_shift`. Between events the engine uses the exact sol
 with the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at
 events.
 
-**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.
+**Note:** `h` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.
 
 **Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit.",
+    ),
+    (
+        "neuronSettings",
+        "threshold_adaptation",
+        r"**Threshold adaptation:** a neuron that keeps firing becomes harder to fire because its threshold rises with each spike and recovers once it stops, as sodium channels inactivate and slow potassium channels open.
+
+Each spike raises the threshold by `amount`; the rise fades with time constant `time`:
+
+`θ ← θ + amount` at each spike, `θ ← θ × e^(−Δ/time)` between events
+
+- `θ`: the rise of the threshold, in mV (the neuron fires when `u + b + h − θ` reaches the threshold)
+- `Δ`: the time since the neuron's previous event
+
+Firing steadily at rate `r`, the threshold sits about `time × r × amount` higher. The engine solves it exactly and includes the fading rise when it predicts the next crossing.
+
+Unlike `adaptation`, it leaves the potential alone: it changes when the neuron fires, not how input adds up.
+
+**Values:** default: none.",
+    ),
+    (
+        "thresholdAdaptation",
+        "amount",
+        r"How much each spike raises the threshold, in mV. A negative amount lowers it instead.
+
+**Values:** required.",
+    ),
+    (
+        "thresholdAdaptation",
+        "time",
+        r"How fast the raised threshold comes back down: the time constant of its decay.
+
+**Values:** required, above 0.",
+    ),
+    (
+        "intrinsicPlasticity",
+        "ceiling",
+        r"A soft bound on intrinsic plasticity, in mV. With it, each spike raises `b` by
+
+`amplitude × (1 − b / ceiling)`
+
+so increases shrink as `b` nears the ceiling, and `b` never passes it. Without it, the original rule `amplitude × e^(−(b + step))` applies, whose saturation depends on `b` in millivolts.
+
+**Values:** above 0. Default: none.",
     ),
     (
         "neuronSettings",

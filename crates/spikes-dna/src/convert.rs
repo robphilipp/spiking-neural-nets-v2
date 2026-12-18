@@ -1305,6 +1305,27 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
         }
         Some(Adaptation { amount_mv, tau_ms })
     });
+    let threshold_adaptation = rec
+        .record("threshold_adaptation", "threshold adaptation", errors)
+        .and_then(|a| {
+            a.check_keys(&schema::keys("thresholdAdaptation", None), errors);
+            let amount_mv = a.quantity("amount", Quantity::Potential, None, errors);
+            let tau_ms = a.quantity("time", Quantity::Time, None, errors);
+            if tau_ms.is_nan() || tau_ms <= 0.0 {
+                errors.add(a.span, "'threshold_adaptation' needs a 'time' above 0");
+                return None;
+            }
+            Some(Adaptation { amount_mv, tau_ms })
+        });
+    let ceiling_mv = intrinsic.as_ref().and_then(|r| {
+        r.get("ceiling")?;
+        let c = r.quantity("ceiling", Quantity::Potential, None, errors);
+        if c.is_nan() || c <= 0.0 {
+            errors.add(r.span, "'ceiling' must be above 0");
+            return None;
+        }
+        Some(c)
+    });
 
     let params = NeuronParams {
         kind,
@@ -1326,8 +1347,10 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
             learning_mv: ip("amplitude", Quantity::Potential, 0.0, errors),
             decay_ms: ip("decay_time", Quantity::Time, default::IP_DECAY_MS, errors),
             homeostasis,
+            ceiling_mv,
         },
         adaptation,
+        threshold_adaptation,
     };
 
     let receptors = match rec.get("receptors").map(|n| (&n.value, n.span)) {

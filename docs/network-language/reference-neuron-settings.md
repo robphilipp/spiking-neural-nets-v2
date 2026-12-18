@@ -4,7 +4,7 @@
 
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
-Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
+Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -61,6 +61,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `intrinsic_plasticity` | record: [intrinsicPlasticity](#record-intrinsicplasticity) | – | Intrinsic plasticity: the threshold shifts with each spike. |
 | `homeostasis` | record: [homeostasis](#record-homeostasis) | – | Homeostatic intrinsic plasticity: steer the firing rate toward a target. |
 | `adaptation` | record: [adaptation](#record-adaptation) | – | Integrators: a spike-triggered adaptation current that holds firing down and fades after it stops. |
+| `threshold_adaptation` | record: [thresholdAdaptation](#record-thresholdadaptation) | – | A spike-triggered rise of the threshold that fades after firing stops. |
 | `resonance` | record: [resonance](#record-resonance) | – | Resonator settings. *Only for `monostable_resonator`, `bistable_resonator`.* |
 | `receptors` | list of [receptor](#record-receptor) | – | Neuromodulator receptors: how modulators change this neuron. |
 | `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
@@ -92,6 +93,7 @@ The same decay applies to the shift built up by [homeostasis](#record-homeostasi
 | `step` | potential (mV) | `0 mV` | Offset $b_0$ in each spike's increment, $a\, e^{-(b + b_0)}$. |
 | `amplitude` | potential (mV) | `0 mV` | Excitability gained per spike (0: off). |
 | `decay_time` | time (ms) | `10 min` | Decay time constant between spikes. |
+| `ceiling` | potential (mV) | – | A soft bound $b_\text{max}$ on the excitability gained: each spike adds $a\,(1 - b/b_\text{max})$ instead of $a\, e^{-(b + b_0)}$. |
 
 ## Record: resonance
 
@@ -169,6 +171,28 @@ solved exactly between events. Firing steadily at rate $r$, it lowers the potent
 | --- | --- | --- | --- |
 | `amount` | potential (mV) | *required* | Charge per spike: the drop in potential if the current were instantaneous. |
 | `time` | time (ms) | *required* | Decay time constant of the current. |
+
+## Record: thresholdAdaptation
+
+*Written as `threshold_adaptation=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** spike-frequency adaptation through the threshold: a neuron that keeps firing needs more input to fire again, and recovers after it stops.
+
+**What it does:** the neuron fires when $u + b + h - \theta \ge \vartheta$, with
+
+$$
+\theta \leftarrow \theta + a \text{ at each spike}, \qquad \frac{d\theta}{dt} = -\frac{\theta}{\tau_\theta}
+$$
+
+- $\vartheta$: `threshold`; $u$: the membrane potential; $b$, $h$: the intrinsic and homeostatic shifts
+- $a$: `amount`; $\tau_\theta$: `time`
+
+solved exactly between events, and included when the next threshold crossing is predicted. Firing steadily at rate $r$, the threshold sits about $\tau_\theta\, r\, a$ higher. It leaves the potential alone.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `amount` | potential (mV) | *required* | Rise of the threshold per spike. |
+| `time` | time (ms) | *required* | Decay time constant of the rise. |
 
 ## Record: receptor
 

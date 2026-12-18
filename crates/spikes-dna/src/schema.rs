@@ -320,6 +320,13 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Record { record: "adaptation" },
             ),
             key(
+                "threshold_adaptation",
+                "A spike-triggered rise of the threshold that fades after firing stops.",
+                Value::Record {
+                    record: "thresholdAdaptation",
+                },
+            ),
+            key(
                 "resonance",
                 "Resonator settings.",
                 Value::Record { record: "resonance" },
@@ -525,6 +532,12 @@ pub static RECORDS: &[RecordSchema] = &[
             .default("0 mV"),
             key("amplitude", "Excitability gained per spike (0: off).", MV).default("0 mV"),
             key("decay_time", "Decay time constant between spikes.", MS).default("10 min"),
+            key(
+                "ceiling",
+                "A soft bound on the excitability gained: each spike adds amplitude·(1 − b/ceiling) instead of \
+                 amplitude·e^(−(b + b₀)).",
+                MV,
+            ),
         ],
     },
     RecordSchema {
@@ -562,6 +575,17 @@ pub static RECORDS: &[RecordSchema] = &[
             )
             .required(),
             key("time", "Decay time constant of the current.", MS).required(),
+        ],
+    },
+    RecordSchema {
+        name: "thresholdAdaptation",
+        doc: "Spike-triggered threshold adaptation: each spike raises the threshold by `amount`, and the rise decays \
+              over `time`. Firing steadily at rate r, the threshold sits about time × r × amount higher.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key("amount", "Rise of the threshold per spike.", MV).required(),
+            key("time", "Decay time constant of the rise.", MS).required(),
         ],
     },
     RecordSchema {

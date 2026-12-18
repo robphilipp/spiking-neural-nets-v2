@@ -225,6 +225,21 @@ $$
 solved exactly between events. Firing steadily at rate $r$, it lowers the potential by about $\tau_m\, r\, a$. Integrators only."#,
     ),
     (
+        "thresholdAdaptation",
+        r#"**Purpose:** spike-frequency adaptation through the threshold: a neuron that keeps firing needs more input to fire again, and recovers after it stops.
+
+**What it does:** the neuron fires when $u + b + h - \theta \ge \vartheta$, with
+
+$$
+\theta \leftarrow \theta + a \text{ at each spike}, \qquad \frac{d\theta}{dt} = -\frac{\theta}{\tau_\theta}
+$$
+
+- $\vartheta$: `threshold`; $u$: the membrane potential; $b$, $h$: the intrinsic and homeostatic shifts
+- $a$: `amount`; $\tau_\theta$: `time`
+
+solved exactly between events, and included when the next threshold crossing is predicted. Firing steadily at rate $r$, the threshold sits about $\tau_\theta\, r\, a$ higher. It leaves the potential alone."#,
+    ),
+    (
         "synapticCurrent",
         r#"**Purpose:** a slow synapse, like an NMDA receptor: each signal injects a current with its own time course instead of a jump in the potential.
 
@@ -495,6 +510,11 @@ pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
         "intrinsicPlasticity",
         "step",
         r"Offset $b_0$ in each spike's increment, $a\, e^{-(b + b_0)}$.",
+    ),
+    (
+        "intrinsicPlasticity",
+        "ceiling",
+        r"A soft bound $b_\text{max}$ on the excitability gained: each spike adds $a\,(1 - b/b_\text{max})$ instead of $a\, e^{-(b + b_0)}$.",
     ),
     (
         "receptor",

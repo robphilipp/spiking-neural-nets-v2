@@ -318,7 +318,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\nWith a `ceiling`, each spike adds `amplitude × (1 − b / ceiling)` instead, so `b` approaches the ceiling.\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` keeps its own shift, `h`; the neuron uses `b + h`."
       },
       {
         "key": "homeostasis",
@@ -327,7 +327,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its homeostatic shift `h` (added to the potential when it's compared with the threshold) by\n\n`dh/dt = strength × (target_rate − r)`\n\n- `h`: the homeostatic shift, in mV, kept apart from intrinsic plasticity's `b`\n- `dh/dt`: how fast `h` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** `h` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -337,6 +337,15 @@
           "record": "adaptation"
         },
         "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
+      },
+      {
+        "key": "threshold_adaptation",
+        "doc": "A spike-triggered rise of the threshold that fades after firing stops.",
+        "value": {
+          "type": "record",
+          "record": "thresholdAdaptation"
+        },
+        "details": "**Threshold adaptation:** a neuron that keeps firing becomes harder to fire because its threshold rises with each spike and recovers once it stops, as sodium channels inactivate and slow potassium channels open.\n\nEach spike raises the threshold by `amount`; the rise fades with time constant `time`:\n\n`θ ← θ + amount` at each spike, `θ ← θ × e^(−Δ/time)` between events\n\n- `θ`: the rise of the threshold, in mV (the neuron fires when `u + b + h − θ` reaches the threshold)\n- `Δ`: the time since the neuron's previous event\n\nFiring steadily at rate `r`, the threshold sits about `time × r × amount` higher. The engine solves it exactly and includes the fading rise when it predicts the next crossing.\n\nUnlike `adaptation`, it leaves the potential alone: it changes when the neuron fires, not how input adds up.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -571,7 +580,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\nWith a `ceiling`, each spike adds `amplitude × (1 − b / ceiling)` instead, so `b` approaches the ceiling.\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` keeps its own shift, `h`; the neuron uses `b + h`."
       },
       {
         "key": "homeostasis",
@@ -580,7 +589,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its homeostatic shift `h` (added to the potential when it's compared with the threshold) by\n\n`dh/dt = strength × (target_rate − r)`\n\n- `h`: the homeostatic shift, in mV, kept apart from intrinsic plasticity's `b`\n- `dh/dt`: how fast `h` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** `h` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -590,6 +599,15 @@
           "record": "adaptation"
         },
         "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
+      },
+      {
+        "key": "threshold_adaptation",
+        "doc": "A spike-triggered rise of the threshold that fades after firing stops.",
+        "value": {
+          "type": "record",
+          "record": "thresholdAdaptation"
+        },
+        "details": "**Threshold adaptation:** a neuron that keeps firing becomes harder to fire because its threshold rises with each spike and recovers once it stops, as sodium channels inactivate and slow potassium channels open.\n\nEach spike raises the threshold by `amount`; the rise fades with time constant `time`:\n\n`θ ← θ + amount` at each spike, `θ ← θ × e^(−Δ/time)` between events\n\n- `θ`: the rise of the threshold, in mV (the neuron fires when `u + b + h − θ` reaches the threshold)\n- `Δ`: the time since the neuron's previous event\n\nFiring steadily at rate `r`, the threshold sits about `time × r × amount` higher. The engine solves it exactly and includes the fading rise when it predicts the next crossing.\n\nUnlike `adaptation`, it leaves the potential alone: it changes when the neuron fires, not how input adds up.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -842,7 +860,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\nWith a `ceiling`, each spike adds `amplitude × (1 − b / ceiling)` instead, so `b` approaches the ceiling.\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` keeps its own shift, `h`; the neuron uses `b + h`."
       },
       {
         "key": "homeostasis",
@@ -851,7 +869,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its homeostatic shift `h` (added to the potential when it's compared with the threshold) by\n\n`dh/dt = strength × (target_rate − r)`\n\n- `h`: the homeostatic shift, in mV, kept apart from intrinsic plasticity's `b`\n- `dh/dt`: how fast `h` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** `h` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -861,6 +879,15 @@
           "record": "adaptation"
         },
         "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
+      },
+      {
+        "key": "threshold_adaptation",
+        "doc": "A spike-triggered rise of the threshold that fades after firing stops.",
+        "value": {
+          "type": "record",
+          "record": "thresholdAdaptation"
+        },
+        "details": "**Threshold adaptation:** a neuron that keeps firing becomes harder to fire because its threshold rises with each spike and recovers once it stops, as sodium channels inactivate and slow potassium channels open.\n\nEach spike raises the threshold by `amount`; the rise fades with time constant `time`:\n\n`θ ← θ + amount` at each spike, `θ ← θ × e^(−Δ/time)` between events\n\n- `θ`: the rise of the threshold, in mV (the neuron fires when `u + b + h − θ` reaches the threshold)\n- `Δ`: the time since the neuron's previous event\n\nFiring steadily at rate `r`, the threshold sits about `time × r × amount` higher. The engine solves it exactly and includes the fading rise when it predicts the next crossing.\n\nUnlike `adaptation`, it leaves the potential alone: it changes when the neuron fires, not how input adds up.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -1165,7 +1192,7 @@
           "type": "record",
           "record": "intrinsicPlasticity"
         },
-        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` adjusts the same `b`."
+        "details": "**Intrinsic plasticity:** a lasting change in a neuron's own excitability (how readily it fires for a given input), as opposed to synaptic plasticity, which changes the strength of its connections.\n\nLets a neuron become easier to fire the more it fires: a simple form of learning within the neuron itself (long-term potentiation of intrinsic excitability).\n\nThe neuron keeps an excitability shift `b` that is added to its potential when it's compared with the threshold, so a positive `b` works like a lower threshold. At each spike\n\n`b ← b + amplitude × e^(−(b + step))`\n\n- `b`: the excitability shift, in mV (0 to start with)\n- `amplitude`, `step`: settings of this record\n- `←`: “becomes”: the new `b` is computed from the old one\n\nso each increase is smaller than the last. Between spikes, `b` fades back toward 0 with `decay_time` (10 minutes by default).\n\nWith a `ceiling`, each spike adds `amplitude × (1 − b / ceiling)` instead, so `b` approaches the ceiling.\n\n**Note:** off unless `amplitude` is non-zero. `homeostasis` keeps its own shift, `h`; the neuron uses `b + h`."
       },
       {
         "key": "homeostasis",
@@ -1174,7 +1201,7 @@
           "type": "record",
           "record": "homeostasis"
         },
-        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its excitability shift `b` (added to the potential when it's compared with the threshold) by\n\n`db/dt = strength × (target_rate − r)`\n\n- `b`: the excitability shift, in mV\n- `db/dt`: how fast `b` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** the same `b` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
+        "details": "**Homeostatic plasticity:** slow adjustments a neuron makes to keep its activity within a working range, counteracting changes, such as learning, that would otherwise drive it to fire too much or too little.\n\nKeeps the neuron's firing rate near a target by adjusting its excitability: a neuron that fires too little becomes easier to fire, and one that fires too much becomes harder to fire. Useful to stop learning networks from going silent or running away.\n\nThe neuron estimates its own rate `r` and moves its homeostatic shift `h` (added to the potential when it's compared with the threshold) by\n\n`dh/dt = strength × (target_rate − r)`\n\n- `h`: the homeostatic shift, in mV, kept apart from intrinsic plasticity's `b`\n- `dh/dt`: how fast `h` changes, in mV per second\n- `r`: the neuron's current estimate of its own firing rate, in Hz (see `window`)\n- `strength`, `target_rate`: settings of this record\n\nwithin `min_shift` and `max_shift`. Between events the engine uses the exact solution of this equation together\nwith the fade below, so the result doesn't depend on how often the neuron has events. The bounds are applied at\nevents.\n\n**Note:** `h` also fades with `intrinsic_plasticity.decay_time` (10 minutes by default), even without `intrinsic_plasticity`. A neuron that never gets any input still can't fire, however excitable it becomes.\n\n**Tip:** set `max_shift`, or a long-silent neuron's excitability grows without limit."
       },
       {
         "key": "adaptation",
@@ -1184,6 +1211,15 @@
           "record": "adaptation"
         },
         "details": "**Spike-frequency adaptation:** a neuron that keeps firing becomes harder to drive, and recovers once it stops, as pyramidal cells do through slow potassium currents.\n\nEach spike adds a negative current that decays over `time`. The potential follows\n\n`du/dt = −u / decay_time + I(t)`, with `I` dropping by `amount / time` at each spike and decaying as `e^(−t / time)`\n\n- `u`: the membrane potential, in mV\n- `I`: the adaptation current, in mV per ms\n\nFiring steadily at rate `r`, it holds the potential down by about `decay_time × r × amount` (20 ms × 50 Hz × 1 mV = 1 mV). Unlike `homeostasis`, it acts through the potential, so it also delays the next spike rather than only shifting the threshold.\n\n**Only for** integrators.\n\n**Values:** default: none."
+      },
+      {
+        "key": "threshold_adaptation",
+        "doc": "A spike-triggered rise of the threshold that fades after firing stops.",
+        "value": {
+          "type": "record",
+          "record": "thresholdAdaptation"
+        },
+        "details": "**Threshold adaptation:** a neuron that keeps firing becomes harder to fire because its threshold rises with each spike and recovers once it stops, as sodium channels inactivate and slow potassium channels open.\n\nEach spike raises the threshold by `amount`; the rise fades with time constant `time`:\n\n`θ ← θ + amount` at each spike, `θ ← θ × e^(−Δ/time)` between events\n\n- `θ`: the rise of the threshold, in mV (the neuron fires when `u + b + h − θ` reaches the threshold)\n- `Δ`: the time since the neuron's previous event\n\nFiring steadily at rate `r`, the threshold sits about `time × r × amount` higher. The engine solves it exactly and includes the fading rise when it predicts the next crossing.\n\nUnlike `adaptation`, it leaves the potential alone: it changes when the neuron fires, not how input adds up.\n\n**Values:** default: none."
       },
       {
         "key": "resonance",
@@ -1493,6 +1529,16 @@
         },
         "default": "10 min",
         "details": "How long gained excitability lasts. Between spikes, `b` fades back toward 0:\n\n`b ← b × e^(−Δ/τ)`\n\n- `b`: the excitability shift\n- `Δ`: the time since the neuron's previous event\n- `τ`: this setting, `decay_time`\n\nThe default, 10 minutes, makes it long-lasting.\n\n**Note:** it also applies to the shift built up by `homeostasis`."
+      },
+      {
+        "key": "ceiling",
+        "doc": "A soft bound on the excitability gained: each spike adds amplitude·(1 − b/ceiling) instead of amplitude·e^(−(b + b₀)).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "A soft bound on intrinsic plasticity, in mV. With it, each spike raises `b` by\n\n`amplitude × (1 − b / ceiling)`\n\nso increases shrink as `b` nears the ceiling, and `b` never passes it. Without it, the original rule `amplitude × e^(−(b + step))` applies, whose saturation depends on `b` in millivolts.\n\n**Values:** above 0. Default: none."
       }
     ]
   },
@@ -1569,6 +1615,34 @@
         },
         "required": true,
         "details": "How long the adaptation current lasts: its decay time constant. Longer adapts to slower changes in rate, and takes longer to recover.\n\n**Values:** required, above 0, in ms."
+      }
+    ]
+  },
+  {
+    "name": "thresholdAdaptation",
+    "doc": "Spike-triggered threshold adaptation: each spike raises the threshold by `amount`, and the rise decays over `time`. Firing steadily at rate r, the threshold sits about time × r × amount higher.",
+    "keys": [
+      {
+        "key": "amount",
+        "doc": "Rise of the threshold per spike.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "required": true,
+        "details": "How much each spike raises the threshold, in mV. A negative amount lowers it instead.\n\n**Values:** required."
+      },
+      {
+        "key": "time",
+        "doc": "Decay time constant of the rise.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How fast the raised threshold comes back down: the time constant of its decay.\n\n**Values:** required, above 0."
       }
     ]
   },

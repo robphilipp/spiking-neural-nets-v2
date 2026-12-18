@@ -1,13 +1,12 @@
-//! Intrinsic plasticity: an excitability offset `b` (mV) added to the membrane potential when testing against the
-//! threshold.
+//! Intrinsic plasticity: excitability offsets (mV) added to the membrane potential when testing against the
+//! threshold. Two mechanisms, each with its own state:
 //!
-//! - **LTP-IE** (as in v1): each spike raises `b` by `η·exp(−(b + b₀))`; between spikes `b` decays with time
-//!   constant `τ_b`.
-//! - **Homeostasis** (new, optional): the neuron keeps a firing-rate estimate `r(t)` (an exponential trace of its
-//!   spikes with window `τ_r`) and `b` is pushed toward the value that keeps `r` at a target: sustained firing
-//!   above the target lowers excitability, inactivity raises it. `db/dt = κ·(r* − r(t))`, integrated exactly
-//!   between events (no ticks):
-//!   `∫₀^Δ (r* − r₀·e^(−s/τ_r)) ds = r*·Δ − r₀·τ_r·(1 − e^(−Δ/τ_r))`.
+//! - **LTP-IE** (as in v1), offset `b`: each spike raises `b` by `η·exp(−(b + b₀))` (v1), or by `η·(1 − b/b_max)`
+//!   with a `ceiling` (a soft bound in mV); between spikes `b` decays with time constant `τ_b`.
+//! - **Homeostasis** (optional), offset `h`: the neuron keeps a firing-rate estimate `r(t)` (an exponential trace
+//!   of its spikes with window `τ_r`) and `h` is pushed toward the value that keeps `r` at a target: sustained
+//!   firing above the target lowers excitability, inactivity raises it. `dh/dt = −h/τ_b + κ·(r* − r(t))`,
+//!   integrated exactly between events (no ticks).
 
 use crate::units::decay;
 
@@ -22,6 +21,9 @@ pub struct IntrinsicParams {
     pub decay_ms: f64,
     /// Homeostatic regulation; `None` keeps v1's LTP-IE only.
     pub homeostasis: Option<Homeostasis>,
+    /// LTP-IE soft bound `b_max` in mV: each spike adds `η·(1 − b/b_max)` instead of v1's `η·exp(−(b + b₀))`.
+    #[serde(default)]
+    pub ceiling_mv: Option<f64>,
 }
 
 impl IntrinsicParams {
@@ -31,6 +33,7 @@ impl IntrinsicParams {
         learning_mv: 0.0,
         decay_ms: f64::INFINITY,
         homeostasis: None,
+        ceiling_mv: None,
     };
 }
 
@@ -50,37 +53,40 @@ pub struct Homeostasis {
 }
 
 impl IntrinsicParams {
-    /// Advances `b` and the rate estimate over `dt_ms` without spikes.
-    pub fn advance(&self, b: &mut f64, rate_hz: &mut f64, dt_ms: f64) {
+    /// Advances the LTP-IE offset `b`, the homeostatic offset `h` and the rate estimate over `dt_ms` without
+    /// spikes.
+    pub fn advance(&self, b: &mut f64, h: &mut f64, rate_hz: &mut f64, dt_ms: f64) {
         if dt_ms <= 0.0 {
             return;
         }
         let db = decay(dt_ms, self.decay_ms);
-        let Some(h) = &self.homeostasis else {
-            // (Zero stays zero: skip the exp when intrinsic plasticity hasn't moved `b`.)
-            if *b != 0.0 {
-                *b *= db;
-            }
+        // (Zero stays zero: skip the exp when LTP-IE hasn't moved `b`.)
+        if *b != 0.0 {
+            *b *= db;
+        }
+        let Some(p) = &self.homeostasis else {
             return;
         };
-        // Exact solution of db/dt = −b/τ_b + κ·(r* − r(t)), with r(t) = r₀·e^(−t/τ_r) decaying between spikes:
-        //   b(Δ) = b₀·e^(−Δ/τ_b) + κ·r*·∫₀^Δ e^(−(Δ−s)/τ_b) ds − κ·r₀·∫₀^Δ e^(−s/τ_r)·e^(−(Δ−s)/τ_b) ds.
+        // Exact solution of dh/dt = −h/τ_b + κ·(r* − r(t)), with r(t) = r₀·e^(−t/τ_r) decaying between spikes:
+        //   h(Δ) = h₀·e^(−Δ/τ_b) + κ·r*·∫₀^Δ e^(−(Δ−s)/τ_b) ds − κ·r₀·∫₀^Δ e^(−s/τ_r)·e^(−(Δ−s)/τ_b) ds.
         // (κ is in mV per Hz·s, times in ms: hence the 1e-3.) The bounds are applied at events.
-        let dr = decay(dt_ms, h.window_ms);
-        let target = h.target_hz * kernel(dt_ms, self.decay_ms, f64::INFINITY);
-        let estimate = *rate_hz * kernel(dt_ms, self.decay_ms, h.window_ms);
-        *b = (*b * db + h.strength * 1e-3 * (target - estimate)).clamp(h.min_mv, h.max_mv);
-        *rate_hz *= dr;
+        let target = p.target_hz * kernel(dt_ms, self.decay_ms, f64::INFINITY);
+        let estimate = *rate_hz * kernel(dt_ms, self.decay_ms, p.window_ms);
+        *h = (*h * db + p.strength * 1e-3 * (target - estimate)).clamp(p.min_mv, p.max_mv);
+        *rate_hz *= decay(dt_ms, p.window_ms);
     }
 
-    /// Updates `b` and the rate estimate for a spike.
-    pub fn on_spike(&self, b: &mut f64, rate_hz: &mut f64) {
+    /// Updates `b`, `h` and the rate estimate for a spike.
+    pub fn on_spike(&self, b: &mut f64, h: &mut f64, rate_hz: &mut f64) {
         if self.learning_mv != 0.0 {
-            *b += self.learning_mv * (-(*b + self.base_mv)).exp();
+            *b += match self.ceiling_mv {
+                Some(max) if max > 0.0 => self.learning_mv * (1.0 - *b / max),
+                _ => self.learning_mv * (-(*b + self.base_mv)).exp(),
+            };
         }
-        if let Some(h) = &self.homeostasis {
-            *rate_hz += 1e3 / h.window_ms;
-            *b = b.clamp(h.min_mv, h.max_mv);
+        if let Some(p) = &self.homeostasis {
+            *rate_hz += 1e3 / p.window_ms;
+            *h = h.clamp(p.min_mv, p.max_mv);
         }
     }
 }
@@ -109,12 +115,13 @@ mod tests {
             learning_mv: 0.01,
             decay_ms: 1_000.0,
             homeostasis: None,
+            ceiling_mv: None,
         };
         let (mut b, mut r) = (0.2, 0.0);
-        p.on_spike(&mut b, &mut r);
+        p.on_spike(&mut b, &mut 0.0, &mut r);
         assert!((b - (0.2 + 0.01 * (-0.7f64).exp())).abs() < 1e-15);
         let before = b;
-        p.advance(&mut b, &mut r, 1_000.0);
+        p.advance(&mut b, &mut 0.0, &mut r, 1_000.0);
         assert!((b - before * (-1.0f64).exp()).abs() < 1e-15);
     }
 
@@ -123,6 +130,7 @@ mod tests {
             base_mv: 0.0,
             learning_mv: 0.0,
             decay_ms: f64::INFINITY,
+            ceiling_mv: None,
             homeostasis: Some(Homeostasis {
                 target_hz: 10.0,
                 strength: 0.5,
@@ -141,8 +149,8 @@ mod tests {
         let step = 1e3 / hz;
         let mut t = 0.0;
         while t < seconds * 1e3 {
-            p.advance(&mut b, &mut r, step);
-            p.on_spike(&mut b, &mut r);
+            p.advance(&mut 0.0, &mut b, &mut r, step);
+            p.on_spike(&mut 0.0, &mut b, &mut r);
             t += step;
         }
         b
@@ -158,9 +166,9 @@ mod tests {
         );
         // Silence: b rises at κ·r* per second until it hits the bound.
         let (mut b, mut r) = (0.0, 0.0);
-        p.advance(&mut b, &mut r, 400.0);
+        p.advance(&mut 0.0, &mut b, &mut r, 400.0);
         assert!((b - 0.5 * 10.0 * 0.4).abs() < 1e-12);
-        p.advance(&mut b, &mut r, 10_000.0);
+        p.advance(&mut 0.0, &mut b, &mut r, 10_000.0);
         assert_eq!(b, 5.0, "clamped at the upper bound");
     }
 
@@ -168,10 +176,10 @@ mod tests {
     fn homeostasis_integration_is_exact_across_splits() {
         let p = homeostatic();
         let (mut b1, mut r1) = (0.3, 25.0);
-        p.advance(&mut b1, &mut r1, 700.0);
+        p.advance(&mut 0.0, &mut b1, &mut r1, 700.0);
         let (mut b2, mut r2) = (0.3, 25.0);
         for _ in 0..7 {
-            p.advance(&mut b2, &mut r2, 100.0);
+            p.advance(&mut 0.0, &mut b2, &mut r2, 100.0);
         }
         assert!((b1 - b2).abs() < 1e-12 && (r1 - r2).abs() < 1e-12);
     }
@@ -185,10 +193,10 @@ mod tests {
                 ..homeostatic()
             };
             let (mut b1, mut r1) = (0.3, 25.0);
-            p.advance(&mut b1, &mut r1, 700.0);
+            p.advance(&mut 0.0, &mut b1, &mut r1, 700.0);
             let (mut b2, mut r2) = (0.3, 25.0);
             for _ in 0..7 {
-                p.advance(&mut b2, &mut r2, 100.0);
+                p.advance(&mut 0.0, &mut b2, &mut r2, 100.0);
             }
             assert!((b1 - b2).abs() < 1e-12 && (r1 - r2).abs() < 1e-12, "τ_b = {tau_b}");
             // Euler with 1 µs steps.
@@ -209,5 +217,22 @@ mod tests {
         let apart = kernel(300.0, 1_000.0, 1_001.0);
         assert!((near - at).abs() < 1e-7 && (apart - at).abs() < 0.1, "{near} {at} {apart}");
         assert!((kernel(300.0, f64::INFINITY, f64::INFINITY) - 300.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ltp_ie_with_a_ceiling_saturates_there_and_leaves_homeostasis_alone() {
+        let p = IntrinsicParams {
+            ceiling_mv: Some(2.0),
+            learning_mv: 0.5,
+            ..homeostatic()
+        };
+        let (mut b, mut h, mut r) = (0.0, 0.0, 0.0);
+        p.on_spike(&mut b, &mut h, &mut r);
+        assert_eq!(b, 0.5);
+        for _ in 0..200 {
+            p.on_spike(&mut b, &mut h, &mut r);
+        }
+        assert!((b - 2.0).abs() < 1e-9, "{b}");
+        assert_eq!(h, 0.0, "separate state");
     }
 }

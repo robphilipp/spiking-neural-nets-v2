@@ -52,21 +52,26 @@ pub fn two_exponentials(u0: f64, tau_u: f64, m0: f64, tau_m: f64, c: f64) -> Opt
     } else {
         None
     };
-    match turning {
-        Some(t_star) if f(t_star) >= c => Some(bisect(&f, 0.0, t_star, c)),
-        Some(t_star) if c < 0.0 => {
-            // A minimum below c, then f returns toward 0 > c: find where it climbs back up through c.
-            let mut hi = t_star.max(1.0);
-            while f(hi) < c {
-                hi *= 2.0;
-                if hi > 1e15 {
-                    return None;
-                }
-            }
-            Some(bisect(&f, t_star, hi, c))
-        }
-        _ => None,
+    if let Some(t_star) = turning
+        && f(t_star) >= c
+    {
+        return Some(bisect(&f, 0.0, t_star, c));
     }
+    // Past any turning point f is monotonic, toward its limit: 0 from a decaying term, the term itself from one that
+    // doesn't decay (an infinite time constant). It reaches c only if the limit is above c.
+    let limit = |a: f64, tau: f64| if tau.is_finite() && tau > 0.0 { 0.0 } else { a };
+    if limit(u0, tau_u) + limit(m0, tau_m) <= c {
+        return None;
+    }
+    let start = turning.unwrap_or(0.0);
+    let mut hi = start.max(1.0);
+    while f(hi) < c {
+        hi *= 2.0;
+        if hi > 1e15 {
+            return None;
+        }
+    }
+    Some(bisect(&f, start, hi, c))
 }
 
 /// The first `t` in `(0, horizon]` with `f(t) ≥ c`, for a smooth `f` without fast wiggles (e.g. a sum of a few

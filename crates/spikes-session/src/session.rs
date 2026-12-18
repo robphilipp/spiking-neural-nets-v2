@@ -2400,7 +2400,7 @@ fn snapshot(actor: &NeuronActor, network: &NetworkInfo) -> NeuronSnapshot {
     let st = &actor.state;
     NeuronSnapshot {
         membrane_mv: st.u,
-        intrinsic_mv: st.b,
+        intrinsic_mv: st.b + st.h,
         rate_hz: st.rate_hz,
         last_event: st.last_event,
         last_spike: st.last_fire,
