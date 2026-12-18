@@ -170,3 +170,29 @@ gets is now bounded by `0.1·√(τ/2)` instead of growing with the gap.
 - S12: `--freeze-plasticity` builds a test run with no learning of any kind (decay and noise stay). Weights files
   carry equilibria and intrinsic and homeostatic shifts, and loading warns about weights outside the limits.
 - N13 (the bistable cap at threshold) is left as v1 behaviour, as documented.
+
+**Phase 3 (engine models): done, all opt-in.** Every new model is off unless a description asks for it, so
+existing networks, the engram-ei notebook included, run as before.
+- N1, P17: `leak_reversal`, `reset_potential` (with `resting_potential` as a floor only), and
+  `excitatory_reversal` / `inhibitory_reversal`: each synaptic jump is scaled by its driving force,
+  `w·(E − V)/(E − E_L)`, the exact effect of a brief conductance pulse, never past `E`. A slow (`current`) synapse
+  takes the driving force at arrival.
+- P18, S14: synaptic kinetics are `current=(time=…)` (exact exponential currents, already in the engine); a few ms
+  gives AMPA or GABA-A time courses.
+- N12: `current=(…, magnesium=1)` is the Jahr–Stevens Mg²⁺ block (slope about 16 mV), for real potentials.
+- S3, S16: `rule=stdp_mu` (Gütig et al. 2003), with changes scaled by the fraction of the range left, to the
+  power μ, so units no longer matter.
+- S4, P3: the other rules are documented as nearest-neighbour. `rule=stdp_triplet` is the all-to-all triplet rule
+  (Pfister & Gerstner 2006), with optional sliding depression toward a target rate (`homeostatic_rate`). With
+  `triplet_potentiation=0` it is all-to-all pair STDP.
+- S8: `normalization=(mode=multiplicative, target=…, time=…)`; synapses with the same settings form a group.
+- N9, S5: a plasticity schedule set by the protocol (`Session::set_plasticity_schedule`, CLI
+  `--plasticity 0s:1,60s:0`), a pure function of time, instead of a gate neuron; `--freeze-plasticity` for whole
+  test runs.
+
+`test-data/examples/cortical-ei.boo` puts these together: the step-1 network with cortical defaults, real potentials,
+conductance-like synapses, triplet E→E learning with sliding depression and multiplicative normalization, and
+iSTDP. Over 60 s of Poisson background (seed 1) it stays asynchronous and irregular with learning on: exc 5.5 Hz in
+every 10 s window (CV 0.88, χ 0.055), inh 2.7 Hz. E→E weights spread unimodally around their start (0.30 → 0.30 ±
+0.08, 0.6 % at 0, maximum 1.2 against a safety limit of 3), and I→E weights settle near 2.9. No cap is an operating
+point.
