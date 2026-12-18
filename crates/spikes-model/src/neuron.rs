@@ -127,6 +127,20 @@ pub struct NeuronParams {
     /// with `tau_ms` (exact between events).
     #[serde(default)]
     pub threshold_adaptation: Option<Adaptation>,
+    /// Integrators: the leak reversal `E_L` in mV, the potential the membrane relaxes to. `None` is v1's: 0 mV,
+    /// with a neuron starting at its floor.
+    #[serde(default)]
+    pub leak_mv: Option<f64>,
+    /// The potential after a spike and during the refractory period, in mV. `None` is v1's: the floor.
+    #[serde(default)]
+    pub reset_mv: Option<f64>,
+    /// Integrators: reversal potentials `E_e` and `E_i` in mV. With one, a synaptic input of weight `w` (its jump
+    /// at the leak reversal) moves the potential by `w·(E − V)/(E − E_L)`, the exact effect of a brief conductance
+    /// pulse; `None` keeps current-based input.
+    #[serde(default)]
+    pub excitatory_reversal_mv: Option<f64>,
+    #[serde(default)]
+    pub inhibitory_reversal_mv: Option<f64>,
 }
 
 impl NeuronParams {
@@ -145,7 +159,41 @@ impl NeuronParams {
             intrinsic: IntrinsicParams::OFF,
             adaptation: None,
             threshold_adaptation: None,
+            leak_mv: None,
+            reset_mv: None,
+            excitatory_reversal_mv: None,
+            inhibitory_reversal_mv: None,
         }
+    }
+
+    /// The leak reversal in mV (0 unless set).
+    pub fn leak(&self) -> f64 {
+        self.leak_mv.unwrap_or(0.0)
+    }
+
+    /// The reset potential in mV (the floor unless set).
+    pub fn reset(&self) -> f64 {
+        self.reset_mv.unwrap_or(self.min_potential_mv)
+    }
+
+    /// The jump a synaptic input of signed weight `value` makes at potential `v`: `value` for current-based input,
+    /// `value·(E − v)/(E − E_L)` with a reversal potential `E`, never past `E`.
+    pub fn synaptic_jump(&self, value: f64, v: f64) -> f64 {
+        let reversal = if value >= 0.0 {
+            self.excitatory_reversal_mv
+        } else {
+            self.inhibitory_reversal_mv
+        };
+        let Some(e) = reversal else {
+            return value;
+        };
+        let span = e - self.leak();
+        if span == 0.0 || span.signum() != value.signum() {
+            // A reversal on the wrong side of the leak reversal can't be reached this way: leave the input alone.
+            return value;
+        }
+        // V⁺ = E + (V − E)·(1 − w/(E − E_L)); the fraction is at most 1 (a pulse can't carry V past E).
+        (e - v) * (value / span).min(1.0)
     }
 }
 
@@ -194,7 +242,7 @@ impl NeuronState {
     /// A neuron at rest at time zero.
     pub fn at_rest(p: &NeuronParams) -> Self {
         Self {
-            u: p.min_potential_mv,
+            u: p.leak_mv.map_or(p.min_potential_mv, |l| l.max(p.min_potential_mv)),
             x: 0.0,
             b: 0.0,
             rate_hz: 0.0,
@@ -735,6 +783,9 @@ impl Model<'_> {
         if st.currents.is_empty() {
             return self.predict_direct_crossing(st, u, now, target);
         }
+        // Relative to the leak reversal, the potential decays toward 0 (the gates still see the real potential).
+        let (v, leak) = (u, self.neuron.leak());
+        let (u, target) = (u - leak, target - leak);
         let tau_m = self.neuron.decay_ms;
         let terms = self.moving_terms(st, now);
         let bound = u.max(0.0)
@@ -745,7 +796,7 @@ impl Model<'_> {
         }
         let f = |t: f64| {
             u * decay(t, tau_m)
-                + currents::contribution(&st.currents, tau_m, t, u)
+                + currents::contribution(&st.currents, tau_m, t, v)
                 + terms.iter().map(|(m, tau)| m * decay(t, *tau)).sum::<f64>()
         };
         let horizon = 5.0
@@ -769,6 +820,8 @@ impl Model<'_> {
     /// `u` decays with the membrane time constant and each modulator's contribution with its clearance time
     /// constant; future releases arrive as their own events, so they needn't be predicted.
     fn predict_direct_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
+        let leak = self.neuron.leak();
+        let (u, target) = (u - leak, target - leak);
         let terms = self.moving_terms(st, now);
         let crossing = match terms.as_slice() {
             [] => return Wakeup::Keep,
@@ -804,16 +857,23 @@ impl Model<'_> {
         let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
         let d = decay(dt, p.decay_ms);
         // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
-        let decayed = (st.u * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
+        let leak = p.leak();
+        let decayed =
+            (leak + (st.u - leak) * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
-            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
+            // With a reversal potential, the driving force is taken at arrival and held for the current's course.
+            currents::add(&mut st.currents, c.tau_ms, p.synaptic_jump(q, decayed), c.gate);
         }
+        let event = Event {
+            value: event.value.map(|v| if event.synapse.is_some() { p.synaptic_jump(v, decayed) } else { v }),
+            ..event
+        };
         let threshold = p.threshold_mv * event.fx.threshold;
         let direct = event.fx.direct_mv;
         let Some(eta) = self.refractoriness(st, now) else {
-            // Absolute refractory period: the potential is held at its minimum and input is lost (v1). A direct
-            // modulator may still push it over when the period ends, so look again then.
-            st.u = p.min_potential_mv;
+            // Absolute refractory period: the potential is held at the reset potential and input is lost (v1). A
+            // direct modulator may still push it over when the period ends, so look again then.
+            st.u = p.reset();
             self.depress(st, syns, event, changes);
             let driven = direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0);
             let wakeup = match self.refractory_end(st) {
@@ -862,7 +922,7 @@ impl Model<'_> {
                 }
             }
             _ => {
-                st.u = p.min_potential_mv;
+                st.u = p.reset();
                 // Slow excitatory currents may carry it over again once the refractory period ends.
                 let wakeup = match self.refractory_end(st) {
                     Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
@@ -906,10 +966,17 @@ impl Model<'_> {
         let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
         let d = decay(dt, p.decay_ms);
         // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
-        let decayed = (st.u * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
+        let leak = p.leak();
+        let decayed =
+            (leak + (st.u - leak) * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
-            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
+            // With a reversal potential, the driving force is taken at arrival and held for the current's course.
+            currents::add(&mut st.currents, c.tau_ms, p.synaptic_jump(q, decayed), c.gate);
         }
+        let event = Event {
+            value: event.value.map(|v| if event.synapse.is_some() { p.synaptic_jump(v, decayed) } else { v }),
+            ..event
+        };
         st.u = (event.value.unwrap_or(0.0) + decayed)
             .max(p.min_potential_mv)
             .min(p.threshold_mv * event.fx.threshold);
@@ -1015,7 +1082,7 @@ impl Model<'_> {
             }
             _ => {
                 st.x = 0.0;
-                st.u = p.min_potential_mv;
+                st.u = p.reset();
                 Outcome {
                     wakeup: Wakeup::Cancel,
                     ..Outcome::spike(SimDuration::ZERO, st.u)

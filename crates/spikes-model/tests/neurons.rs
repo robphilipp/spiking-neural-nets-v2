@@ -640,3 +640,54 @@ fn threshold_adaptation_raises_the_threshold_and_the_wakeup_follows_its_decay() 
     assert!(rig.wakeup(ms(at)).spike.is_some());
     assert!((rig.state.theta - 7.0).abs() < 1e-3, "2 mV left, plus 5");
 }
+
+/// A cortical-style membrane: rest at −65 mV, threshold −50 mV, reset −70 mV, floor −90 mV, reversals 0 and −70 mV.
+fn conductance_like() -> NeuronParams {
+    NeuronParams {
+        decay_ms: 20.0,
+        refractory_ms: 2.0,
+        base_refractoriness: 0.0,
+        rise_ms: 0.0,
+        min_potential_mv: -90.0,
+        leak_mv: Some(-65.0),
+        reset_mv: Some(-70.0),
+        excitatory_reversal_mv: Some(0.0),
+        inhibitory_reversal_mv: Some(-70.0),
+        ..NeuronParams::monostable_integrator(-50.0)
+    }
+}
+
+#[test]
+fn the_membrane_relaxes_to_its_leak_reversal_and_resets_to_its_reset_potential() {
+    let mut rig = Rig::new(conductance_like());
+    assert_eq!(rig.state.u, -65.0, "starts at rest");
+    // An external 10 mV (not synaptic: no driving force) at 0, then 20 ms later it has relaxed by e^(−1).
+    rig.external(0.0, 10.0);
+    let out = rig.external(20.0, 0.0);
+    assert!((out.membrane_mv - (-65.0 + 10.0 * (-1.0f64).exp())).abs() < 1e-9, "{}", out.membrane_mv);
+    // Over threshold: a spike, then the reset potential.
+    assert!(rig.external(30.0, 20.0).spike.is_some());
+    assert_eq!(rig.state.u, -70.0);
+}
+
+#[test]
+fn reversal_potentials_scale_synaptic_input_by_the_driving_force() {
+    let p = conductance_like();
+    // At rest, a synaptic input moves the potential by its weight.
+    assert_eq!(p.synaptic_jump(10.0, -65.0), 10.0);
+    assert_eq!(p.synaptic_jump(-4.0, -65.0), -4.0);
+    // Excitation shrinks toward E_e = 0: at −32.5 mV, half the driving force.
+    assert!((p.synaptic_jump(10.0, -32.5) - 5.0).abs() < 1e-12);
+    // Inhibition does nothing at E_i, and depolarizes below it (shunting, reversed).
+    assert_eq!(p.synaptic_jump(-4.0, -70.0), 0.0);
+    assert!(p.synaptic_jump(-4.0, -80.0) > 0.0);
+    // A pulse can't carry the potential past the reversal.
+    assert_eq!(p.synaptic_jump(-20.0, -65.0), -5.0);
+    // Through a synapse, at rest, the jump is the weight; at the inhibitory reversal, inhibition is lost.
+    let mut rig = Rig::new(p);
+    rig.synapses = vec![Synapse::new(4.0, 4.0, Sign::Inhibitory, 0)];
+    let out = rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!((out.membrane_mv - (-69.0)).abs() < 1e-9, "{}", out.membrane_mv);
+    let out = rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!((out.membrane_mv - (-69.0 - 1.0 * 4.0 / 5.0)).abs() < 1e-9, "{}", out.membrane_mv);
+}

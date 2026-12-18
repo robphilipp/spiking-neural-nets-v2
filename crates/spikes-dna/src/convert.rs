@@ -1327,6 +1327,27 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
         Some(c)
     });
 
+    let opt_mv = |key: &str, errors: &mut Errors| {
+        rec.get(key)?;
+        Some(rec.quantity(key, Quantity::Potential, None, errors))
+    };
+    let floor_mv = q("resting_potential", Quantity::Potential, 0.0, errors);
+    let leak_mv = opt_mv("leak_reversal", errors);
+    let reset_mv = opt_mv("reset_potential", errors);
+    if let Some(reset) = reset_mv
+        && reset < floor_mv
+    {
+        errors.add(rec.span, "'reset_potential' can't be below 'resting_potential' (the floor)");
+    }
+    let leak = leak_mv.unwrap_or(0.0);
+    let excitatory_reversal_mv = opt_mv("excitatory_reversal", errors);
+    if excitatory_reversal_mv.is_some_and(|e| e <= leak) {
+        errors.add(rec.span, "'excitatory_reversal' must be above the leak reversal");
+    }
+    let inhibitory_reversal_mv = opt_mv("inhibitory_reversal", errors);
+    if inhibitory_reversal_mv.is_some_and(|e| e >= leak) {
+        errors.add(rec.span, "'inhibitory_reversal' must be below the leak reversal");
+    }
     let params = NeuronParams {
         kind,
         threshold_mv,
@@ -1337,7 +1358,7 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
             refs.defaults.base_refractoriness,
             errors,
         ),
-        min_potential_mv: q("resting_potential", Quantity::Potential, 0.0, errors),
+        min_potential_mv: floor_mv,
         decay_ms: q("decay_time", Quantity::Time, refs.defaults.decay_ms, errors),
         rise_ms: q("rise_time", Quantity::Time, refs.defaults.rise_ms, errors),
         noise_mv: q("membrane_noise", Quantity::Potential, refs.defaults.noise_mv, errors),
@@ -1351,6 +1372,10 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
         },
         adaptation,
         threshold_adaptation,
+        leak_mv,
+        reset_mv,
+        excitatory_reversal_mv,
+        inhibitory_reversal_mv,
     };
 
     let receptors = match rec.get("receptors").map(|n| (&n.value, n.span)) {

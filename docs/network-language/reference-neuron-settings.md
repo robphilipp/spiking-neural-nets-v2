@@ -15,32 +15,35 @@ Every setting of a neuron, and the records within them: intrinsic plasticity, re
 **What it does:** `dynamics` picks the kind of neuron, and with it which other keys apply (a key marked *Only for* is ignored for other dynamics). A neuron fires when its tested potential reaches its threshold:
 
 $$
-u + \eta + b + m\,c \;\ge\; \theta \cdot g_\theta
+u + \eta + b + h - \vartheta_a + m\,c \;\ge\; \theta \cdot g_\theta
 $$
 
 - $u$: the membrane potential (mV)
 - $\eta$: relative refractoriness, $\eta(s) = -\eta_0 / s$, where $\eta_0$ is `relative_refractoriness` and $s$ the ms since the refractory period ended
-- $b$: the excitability shift from `intrinsic_plasticity` and `homeostasis` (mV)
+- $b$, $h$: the excitability shifts from `intrinsic_plasticity` and `homeostasis` (mV)
+- $\vartheta_a$: the threshold rise from `threshold_adaptation` (mV)
 - $m\,c$: direct excitation from modulators: a receptor's `direct_potential` $m$ times the concentration $c$, summed over receptors
 - $\theta$: `threshold` (`tonic_on_threshold` for a bistable integrator)
 - $g_\theta$: the receptors' threshold gain, $\max(0, 1 + \alpha_\theta c)$ multiplied over receptors; 1 without modulators
 
-An integrator's potential leaks toward 0 between inputs, with noise, and never falls below its resting potential; an arriving spike adds its value:
+An integrator's potential leaks toward its leak reversal $E_L$ between inputs, with Ornstein–Uhlenbeck noise, and never falls below its resting potential; an arriving spike adds its value:
 
 $$
-u(t + \Delta) = \max\!\Big(u_\text{rest},\; \big(u(t) + \sigma \sqrt{\Delta / 1\,\text{ms}}\;\xi\big)\, e^{-\Delta/\tau_m}\Big),
+u(t + \Delta) = \max\!\Big(u_\text{rest},\; E_L + \big(u(t) - E_L\big)\, e^{-\Delta/\tau_m} + \sigma \sqrt{\tfrac{\tau_m}{2}\big(1 - e^{-2\Delta/\tau_m}\big) / 1\,\text{ms}}\;\xi\Big),
 \qquad
-u \leftarrow \max\!\big(u_\text{rest},\; u + s\, w\, V_\text{spike}\, g\big)
+u \leftarrow \max\!\big(u_\text{rest},\; u + J\big), \quad J = s\, w\, V_\text{spike}\, g
 $$
+
+With a reversal potential $E$ for the input's sign (`excitatory_reversal`, `inhibitory_reversal`), the jump is scaled by the driving force, the exact effect of a brief conductance pulse: $J \cdot (E - u)/(E - E_L)$, never past $E$.
 
 - $\Delta$: the time since the neuron's previous event
-- $u_\text{rest}$: `resting_potential`; $\tau_m$: `decay_time`; $\sigma$: `membrane_noise`
+- $u_\text{rest}$: `resting_potential`, the floor; $E_L$: `leak_reversal` (0 unless given); $\tau_m$: `decay_time`; $\sigma$: `membrane_noise`
 - $\xi$: a standard normal random number
 - $s$: $+1$ for an excitatory synapse, $-1$ for an inhibitory one; $w$: the synapse's weight
 - $V_\text{spike}$: the *sender's* `spike_potential`
 - $g$: the receiver's excitatory or inhibitory gain from its receptors, $\max(0, 1 + \alpha c)$; 1 without modulators
 
-After an integrator crosses the threshold, the spike leaves after $\tau_\text{rise}\,(\min(\theta, u_\text{after}) - u_\text{before})/\theta$, where $\tau_\text{rise}$ is `rise_time` and $u_\text{before}$, $u_\text{after}$ are the tested potentials just before and after the input. The potential then resets to $u_\text{rest}$ and inputs are lost for `refractory_period`. Resonators follow [resonance](#record-resonance) instead of the leak.
+After an integrator crosses the threshold, the spike leaves after $\tau_\text{rise}\,(\min(\theta, u_\text{after}) - u_\text{before})/\theta$, where $\tau_\text{rise}$ is `rise_time` and $u_\text{before}$, $u_\text{after}$ are the tested potentials just before and after the input. The potential then resets to `reset_potential` ($u_\text{rest}$ unless given) and inputs are lost for `refractory_period`. Resonators follow [resonance](#record-resonance) instead of the leak.
 
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
@@ -53,6 +56,10 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `refractory_period` | time (ms) | `20 ms` | Absolute refractory period after a spike: input is lost and the potential held at rest. |
 | `relative_refractoriness` | flux (µWb) | `0.08 µWb` | Relative refractoriness after the absolute period: a kernel of this area (mV·ms) lowering the potential, decaying with time since the spike. |
 | `resting_potential` | potential (mV) | `0 mV` | Minimum (resting) membrane potential. |
+| `leak_reversal` | potential (mV) | – | The potential the membrane relaxes to (default: 0 mV, starting at the resting potential). *Only for `monostable_integrator`, `bistable_integrator`.* |
+| `reset_potential` | potential (mV) | – | The potential after a spike and during the refractory period (default: the resting potential). |
+| `excitatory_reversal` | potential (mV) | – | Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like). *Only for `monostable_integrator`, `bistable_integrator`.* |
+| `inhibitory_reversal` | potential (mV) | – | Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below. *Only for `monostable_integrator`, `bistable_integrator`.* |
 | `decay_time` | time (ms) | `250 ms` | Membrane potential decay time constant. |
 | `rise_time` | time (ms) | `2 ms` | How long a crossing input takes to make the spike. |
 | `membrane_noise` | potential (mV) | `0.1 mV` | Membrane noise: an Ornstein–Uhlenbeck process of this magnitude per √ms. |

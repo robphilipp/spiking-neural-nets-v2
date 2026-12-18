@@ -249,12 +249,60 @@ With the default 0.08 µWb, firing needs 0.08 mV more 1 ms after the refractory 
     ),
     (
         "neuronSettings",
+        "leak_reversal",
+        r"**Leak reversal potential:** the potential the membrane relaxes to without input, set by the ion channels that are always open.
+
+Integrators relax toward this value with `decay_time`. A new neuron starts here (or at `resting_potential`, if that is higher).
+
+Without it, integrators relax toward 0 mV and start at `resting_potential`, as in the original simulator. To model a cortical neuron, give a leak reversal, a threshold above it and a `resting_potential` well below it, so that `resting_potential` is only a safety floor: for example `leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-70 mV, resting_potential=-90 mV`.
+
+**Only for** integrators. **Values:** default: none (0 mV).",
+    ),
+    (
+        "neuronSettings",
+        "reset_potential",
+        r"**Reset potential:** where the membrane potential goes right after a spike.
+
+After a spike, and during the `refractory_period`, the potential is held here.
+
+**Values:** not below `resting_potential`. Default: `resting_potential`.",
+    ),
+    (
+        "neuronSettings",
+        "excitatory_reversal",
+        r"**Excitatory reversal potential:** the potential at which excitatory (glutamate) receptor channels pass no net current, about 0 mV.
+
+Makes excitatory input conductance-like: an input that raises the potential by `w` at the leak reversal raises it by
+
+`w × (E − u) / (E − E_L)`
+
+at potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inputs shrink as the potential nears `E`, and never carry it past `E`. This is the exact effect of a brief conductance pulse. A slow (`current`) synapse takes the driving force when the signal arrives and keeps it for the current's course.
+
+Weights keep their meaning: the jump at rest.
+
+**Only for** integrators. **Values:** above the leak reversal. Default: none (current-based input).",
+    ),
+    (
+        "neuronSettings",
+        "inhibitory_reversal",
+        r"**Inhibitory reversal potential:** the potential at which inhibitory (GABA-A) receptor channels pass no net current, about −70 mV.
+
+Makes inhibitory input conductance-like: an input that lowers the potential by `w` at the leak reversal changes it by
+
+`−w × (E − u) / (E − E_L)`
+
+at potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inhibition fades as the potential nears `E`, does nothing at `E`, and pushes the potential up below it, as shunting inhibition does. A pulse never carries the potential past `E`.
+
+**Only for** integrators. **Values:** below the leak reversal. Default: none (current-based input).",
+    ),
+    (
+        "neuronSettings",
         "resting_potential",
         r"**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.
 
 Where the potential goes after a spike, and (for integrators) the lowest it can go.
 
-**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.
+**Note:** unless `leak_reversal` is given, integrators leak toward **0 mV**, not toward this value, and reset here (unless `reset_potential` is given). With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.
 
 Resonators reset here after a spike, but their ringing isn't limited by it.",
     ),

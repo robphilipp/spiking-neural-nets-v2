@@ -142,6 +142,7 @@ pub const DYNAMICS: &[&str] = &[
 ];
 const INTEGRATORS_AND_RESONATORS: &[&str] = &["monostable_integrator", "monostable_resonator", "bistable_resonator"];
 const RESONATORS: &[&str] = &["monostable_resonator", "bistable_resonator"];
+const INTEGRATORS: &[&str] = &["monostable_integrator", "bistable_integrator"];
 
 /// The learning rules.
 pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha", "istdp"];
@@ -282,6 +283,29 @@ pub static RECORDS: &[RecordSchema] = &[
             )
             .default("0.08 µWb"),
             key("resting_potential", "Minimum (resting) membrane potential.", MV).default("0 mV"),
+            key(
+                "leak_reversal",
+                "The potential the membrane relaxes to (default: 0 mV, starting at the resting potential).",
+                MV,
+            )
+            .only(INTEGRATORS),
+            key(
+                "reset_potential",
+                "The potential after a spike and during the refractory period (default: the resting potential).",
+                MV,
+            ),
+            key(
+                "excitatory_reversal",
+                "Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like).",
+                MV,
+            )
+            .only(INTEGRATORS),
+            key(
+                "inhibitory_reversal",
+                "Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below.",
+                MV,
+            )
+            .only(INTEGRATORS),
             key("decay_time", "Membrane potential decay time constant.", MS).default("250 ms"),
             key("rise_time", "How long a crossing input takes to make the spike.", MS).default("2 ms"),
             key(

@@ -254,7 +254,59 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** unless `leak_reversal` is given, integrators leak toward **0 mV**, not toward this value, and reset here (unless `reset_potential` is given). With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+      },
+      {
+        "key": "leak_reversal",
+        "doc": "The potential the membrane relaxes to (default: 0 mV, starting at the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Leak reversal potential:** the potential the membrane relaxes to without input, set by the ion channels that are always open.\n\nIntegrators relax toward this value with `decay_time`. A new neuron starts here (or at `resting_potential`, if that is higher).\n\nWithout it, integrators relax toward 0 mV and start at `resting_potential`, as in the original simulator. To model a cortical neuron, give a leak reversal, a threshold above it and a `resting_potential` well below it, so that `resting_potential` is only a safety floor: for example `leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-70 mV, resting_potential=-90 mV`.\n\n**Only for** integrators. **Values:** default: none (0 mV)."
+      },
+      {
+        "key": "reset_potential",
+        "doc": "The potential after a spike and during the refractory period (default: the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+      },
+      {
+        "key": "excitatory_reversal",
+        "doc": "Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Excitatory reversal potential:** the potential at which excitatory (glutamate) receptor channels pass no net current, about 0 mV.\n\nMakes excitatory input conductance-like: an input that raises the potential by `w` at the leak reversal raises it by\n\n`w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inputs shrink as the potential nears `E`, and never carry it past `E`. This is the exact effect of a brief conductance pulse. A slow (`current`) synapse takes the driving force when the signal arrives and keeps it for the current's course.\n\nWeights keep their meaning: the jump at rest.\n\n**Only for** integrators. **Values:** above the leak reversal. Default: none (current-based input)."
+      },
+      {
+        "key": "inhibitory_reversal",
+        "doc": "Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Inhibitory reversal potential:** the potential at which inhibitory (GABA-A) receptor channels pass no net current, about −70 mV.\n\nMakes inhibitory input conductance-like: an input that lowers the potential by `w` at the leak reversal changes it by\n\n`−w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inhibition fades as the potential nears `E`, does nothing at `E`, and pushes the potential up below it, as shunting inhibition does. A pulse never carries the potential past `E`.\n\n**Only for** integrators. **Values:** below the leak reversal. Default: none (current-based input)."
       },
       {
         "key": "decay_time",
@@ -516,7 +568,59 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** unless `leak_reversal` is given, integrators leak toward **0 mV**, not toward this value, and reset here (unless `reset_potential` is given). With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+      },
+      {
+        "key": "leak_reversal",
+        "doc": "The potential the membrane relaxes to (default: 0 mV, starting at the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Leak reversal potential:** the potential the membrane relaxes to without input, set by the ion channels that are always open.\n\nIntegrators relax toward this value with `decay_time`. A new neuron starts here (or at `resting_potential`, if that is higher).\n\nWithout it, integrators relax toward 0 mV and start at `resting_potential`, as in the original simulator. To model a cortical neuron, give a leak reversal, a threshold above it and a `resting_potential` well below it, so that `resting_potential` is only a safety floor: for example `leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-70 mV, resting_potential=-90 mV`.\n\n**Only for** integrators. **Values:** default: none (0 mV)."
+      },
+      {
+        "key": "reset_potential",
+        "doc": "The potential after a spike and during the refractory period (default: the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+      },
+      {
+        "key": "excitatory_reversal",
+        "doc": "Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Excitatory reversal potential:** the potential at which excitatory (glutamate) receptor channels pass no net current, about 0 mV.\n\nMakes excitatory input conductance-like: an input that raises the potential by `w` at the leak reversal raises it by\n\n`w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inputs shrink as the potential nears `E`, and never carry it past `E`. This is the exact effect of a brief conductance pulse. A slow (`current`) synapse takes the driving force when the signal arrives and keeps it for the current's course.\n\nWeights keep their meaning: the jump at rest.\n\n**Only for** integrators. **Values:** above the leak reversal. Default: none (current-based input)."
+      },
+      {
+        "key": "inhibitory_reversal",
+        "doc": "Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Inhibitory reversal potential:** the potential at which inhibitory (GABA-A) receptor channels pass no net current, about −70 mV.\n\nMakes inhibitory input conductance-like: an input that lowers the potential by `w` at the leak reversal changes it by\n\n`−w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inhibition fades as the potential nears `E`, does nothing at `E`, and pushes the potential up below it, as shunting inhibition does. A pulse never carries the potential past `E`.\n\n**Only for** integrators. **Values:** below the leak reversal. Default: none (current-based input)."
       },
       {
         "key": "decay_time",
@@ -796,7 +900,59 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** unless `leak_reversal` is given, integrators leak toward **0 mV**, not toward this value, and reset here (unless `reset_potential` is given). With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+      },
+      {
+        "key": "leak_reversal",
+        "doc": "The potential the membrane relaxes to (default: 0 mV, starting at the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Leak reversal potential:** the potential the membrane relaxes to without input, set by the ion channels that are always open.\n\nIntegrators relax toward this value with `decay_time`. A new neuron starts here (or at `resting_potential`, if that is higher).\n\nWithout it, integrators relax toward 0 mV and start at `resting_potential`, as in the original simulator. To model a cortical neuron, give a leak reversal, a threshold above it and a `resting_potential` well below it, so that `resting_potential` is only a safety floor: for example `leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-70 mV, resting_potential=-90 mV`.\n\n**Only for** integrators. **Values:** default: none (0 mV)."
+      },
+      {
+        "key": "reset_potential",
+        "doc": "The potential after a spike and during the refractory period (default: the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+      },
+      {
+        "key": "excitatory_reversal",
+        "doc": "Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Excitatory reversal potential:** the potential at which excitatory (glutamate) receptor channels pass no net current, about 0 mV.\n\nMakes excitatory input conductance-like: an input that raises the potential by `w` at the leak reversal raises it by\n\n`w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inputs shrink as the potential nears `E`, and never carry it past `E`. This is the exact effect of a brief conductance pulse. A slow (`current`) synapse takes the driving force when the signal arrives and keeps it for the current's course.\n\nWeights keep their meaning: the jump at rest.\n\n**Only for** integrators. **Values:** above the leak reversal. Default: none (current-based input)."
+      },
+      {
+        "key": "inhibitory_reversal",
+        "doc": "Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Inhibitory reversal potential:** the potential at which inhibitory (GABA-A) receptor channels pass no net current, about −70 mV.\n\nMakes inhibitory input conductance-like: an input that lowers the potential by `w` at the leak reversal changes it by\n\n`−w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inhibition fades as the potential nears `E`, does nothing at `E`, and pushes the potential up below it, as shunting inhibition does. A pulse never carries the potential past `E`.\n\n**Only for** integrators. **Values:** below the leak reversal. Default: none (current-based input)."
       },
       {
         "key": "decay_time",
@@ -1128,7 +1284,59 @@
           "unit": "mV"
         },
         "default": "0 mV",
-        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** integrators leak toward **0 mV**, not toward this value. With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+        "details": "**Resting potential:** the membrane potential of a neuron that isn't receiving input: the level its potential settles back to.\n\nWhere the potential goes after a spike, and (for integrators) the lowest it can go.\n\n**Note:** unless `leak_reversal` is given, integrators leak toward **0 mV**, not toward this value, and reset here (unless `reset_potential` is given). With a negative resting potential, inhibition can pull the neuron below 0 down to this floor, so it then needs extra input to recover. With a positive one, the potential never drops below it. During the refractory period an integrator is held here. The floor is applied when something happens to the neuron (an input, a wake-up), not continuously, so with slow `current` synapses or modulators the potential can dip below it between events.\n\nResonators reset here after a spike, but their ringing isn't limited by it."
+      },
+      {
+        "key": "leak_reversal",
+        "doc": "The potential the membrane relaxes to (default: 0 mV, starting at the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Leak reversal potential:** the potential the membrane relaxes to without input, set by the ion channels that are always open.\n\nIntegrators relax toward this value with `decay_time`. A new neuron starts here (or at `resting_potential`, if that is higher).\n\nWithout it, integrators relax toward 0 mV and start at `resting_potential`, as in the original simulator. To model a cortical neuron, give a leak reversal, a threshold above it and a `resting_potential` well below it, so that `resting_potential` is only a safety floor: for example `leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-70 mV, resting_potential=-90 mV`.\n\n**Only for** integrators. **Values:** default: none (0 mV)."
+      },
+      {
+        "key": "reset_potential",
+        "doc": "The potential after a spike and during the refractory period (default: the resting potential).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+      },
+      {
+        "key": "excitatory_reversal",
+        "doc": "Excitatory reversal potential: excitatory inputs shrink as the potential nears it (conductance-like).",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Excitatory reversal potential:** the potential at which excitatory (glutamate) receptor channels pass no net current, about 0 mV.\n\nMakes excitatory input conductance-like: an input that raises the potential by `w` at the leak reversal raises it by\n\n`w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inputs shrink as the potential nears `E`, and never carry it past `E`. This is the exact effect of a brief conductance pulse. A slow (`current`) synapse takes the driving force when the signal arrives and keeps it for the current's course.\n\nWeights keep their meaning: the jump at rest.\n\n**Only for** integrators. **Values:** above the leak reversal. Default: none (current-based input)."
+      },
+      {
+        "key": "inhibitory_reversal",
+        "doc": "Inhibitory reversal potential: inhibitory inputs shrink as the potential nears it, and reverse below.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "only": [
+          "monostable_integrator",
+          "bistable_integrator"
+        ],
+        "details": "**Inhibitory reversal potential:** the potential at which inhibitory (GABA-A) receptor channels pass no net current, about −70 mV.\n\nMakes inhibitory input conductance-like: an input that lowers the potential by `w` at the leak reversal changes it by\n\n`−w × (E − u) / (E − E_L)`\n\nat potential `u`, where `E` is this setting and `E_L` the `leak_reversal`. Inhibition fades as the potential nears `E`, does nothing at `E`, and pushes the potential up below it, as shunting inhibition does. A pulse never carries the potential past `E`.\n\n**Only for** integrators. **Values:** below the leak reversal. Default: none (current-based input)."
       },
       {
         "key": "decay_time",
