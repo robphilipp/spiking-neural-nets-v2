@@ -16,6 +16,27 @@ pub static DETAILS: &[(&str, &str, &str)] = &[
     // ----- the network -----
     (
         "network",
+        "defaults",
+        r"Which values neurons get for the settings they leave out.
+
+| Setting | `v1` | `cortical` |
+| --- | --- | --- |
+| `decay_time` | 250 ms | 20 ms |
+| `refractory_period` | 20 ms | 2 ms |
+| `relative_refractoriness` | 0.08 | 0 (none) |
+| `rise_time` | 2 ms | 0 (none) |
+| `membrane_noise` | 0.1 mV | 0 (none) |
+
+`v1` keeps the original simulator's defaults, so older descriptions run as they always have. `cortical` uses
+time scales closer to cortical neurons and leaves out the mechanisms you didn't ask for: there is no hidden noise,
+rise delay or refractoriness kernel, so what a description says is what the neurons do.
+
+**Tip:** for a new network, use `defaults=cortical` and give anything else you need explicitly.
+
+**Values:** `v1` (default) or `cortical`. Every other default is the same in both.",
+    ),
+    (
+        "network",
         "nodes",
         r"The other machines this network can run on, by name. Naming them here lets you pin neurons, populations and sets to them with `node=` (for example, keep the sensor neurons on the machine the sensors are attached to).
 

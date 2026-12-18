@@ -152,6 +152,7 @@ pub const PATTERNS: &[&str] = &["all_to_all", "one_to_one", "fan_in", "random"];
 
 /// What seeds the connections' random draws.
 pub const WIRINGS: &[&str] = &["by_position", "by_name"];
+pub const DEFAULTS: &[&str] = &["v1", "cortical"];
 
 /// Every record type.
 pub static RECORDS: &[RecordSchema] = &[
@@ -215,6 +216,15 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Choice { values: WIRINGS },
             )
             .default("by_position"),
+            key(
+                "defaults",
+                "Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay \
+                 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), \
+                 or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, \
+                 no relative refractoriness, no rise time, no noise). Settings a file gives are used either way.",
+                Value::Choice { values: DEFAULTS },
+            )
+            .default("v1"),
         ],
     },
     RecordSchema {

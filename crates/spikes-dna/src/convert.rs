@@ -441,6 +441,10 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         "by_name" => WiringSeed::ByName,
         _ => WiringSeed::ByPosition,
     };
+    let neuron_defaults = match top.word("defaults", Some("v1"), schema::DEFAULTS, &mut errors).as_str() {
+        "cortical" => NeuronDefaults::CORTICAL,
+        _ => NeuronDefaults::V1,
+    };
     if top.get("neurons").is_none() && top.get("populations").is_none() {
         errors.add(
             top.span,
@@ -516,6 +520,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     let refs = Refs {
         modulators: &modulator_index,
         rules: &rule_index,
+        defaults: neuron_defaults,
     };
 
     // Neurons: types, then listed neurons, then populations.
@@ -1164,6 +1169,35 @@ mod default {
     pub const IP_DECAY_MS: f64 = 600_000.0; // 10 min
 }
 
+/// The defaults that differ between `defaults=v1` and `defaults=cortical`.
+#[derive(Copy, Clone)]
+struct NeuronDefaults {
+    refractory_ms: f64,
+    base_refractoriness: f64,
+    decay_ms: f64,
+    rise_ms: f64,
+    noise_mv: f64,
+}
+
+impl NeuronDefaults {
+    /// The original simulator's.
+    const V1: Self = Self {
+        refractory_ms: default::REFRACTORY_MS,
+        base_refractoriness: default::BASE_REFRACTORINESS,
+        decay_ms: default::DECAY_MS,
+        rise_ms: default::RISE_MS,
+        noise_mv: default::NOISE_MV,
+    };
+    /// Cortical time scales, and nothing implicit: no refractoriness kernel, rise delay or noise.
+    const CORTICAL: Self = Self {
+        refractory_ms: 2.0,
+        base_refractoriness: 0.0,
+        decay_ms: 20.0,
+        rise_ms: 0.0,
+        noise_mv: 0.0,
+    };
+}
+
 /// A neuron's settings (a type's merged with its own), without its name, position or node.
 /// What a neuron's settings can refer to by name.
 struct Refs<'a> {
@@ -1171,6 +1205,8 @@ struct Refs<'a> {
     modulators: &'a HashMap<String, u16>,
     /// Learning-rule indices.
     rules: &'a HashMap<String, u16>,
+    /// Defaults for settings a neuron leaves out (`defaults=`).
+    defaults: NeuronDefaults,
 }
 
 fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Option<NeuronDescription> {
@@ -1273,17 +1309,17 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
     let params = NeuronParams {
         kind,
         threshold_mv,
-        refractory_ms: q("refractory_period", Quantity::Time, default::REFRACTORY_MS, errors),
+        refractory_ms: q("refractory_period", Quantity::Time, refs.defaults.refractory_ms, errors),
         base_refractoriness: q(
             "relative_refractoriness",
             Quantity::Flux,
-            default::BASE_REFRACTORINESS,
+            refs.defaults.base_refractoriness,
             errors,
         ),
         min_potential_mv: q("resting_potential", Quantity::Potential, 0.0, errors),
-        decay_ms: q("decay_time", Quantity::Time, default::DECAY_MS, errors),
-        rise_ms: q("rise_time", Quantity::Time, default::RISE_MS, errors),
-        noise_mv: q("membrane_noise", Quantity::Potential, default::NOISE_MV, errors),
+        decay_ms: q("decay_time", Quantity::Time, refs.defaults.decay_ms, errors),
+        rise_ms: q("rise_time", Quantity::Time, refs.defaults.rise_ms, errors),
+        noise_mv: q("membrane_noise", Quantity::Potential, refs.defaults.noise_mv, errors),
         spike_mv: q("spike_potential", Quantity::Potential, default::SPIKE_MV, errors),
         intrinsic: IntrinsicParams {
             base_mv: ip("step", Quantity::Potential, 0.0, errors),

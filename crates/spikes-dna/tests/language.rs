@@ -538,3 +538,25 @@ connections=[
     assert_eq!(keys, grown_keys[1..]);
     assert_ne!(keys[1], keys[2]);
 }
+
+#[test]
+fn defaults_choose_what_neurons_get_for_settings_they_leave_out() {
+    let net = |defaults: &str| {
+        format!(
+            "({defaults}
+neuron_types=[(name=t, membrane_noise=0.3 mV)],
+neurons=[(name=a, position=[0, 0, 0]), (name=b, type=t, position=[1 µm, 0, 0])],
+)"
+        )
+    };
+    let v1 = parse(&net("")).unwrap();
+    let a = v1.neuron("a").unwrap().params();
+    assert_eq!((a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv), (250.0, 20.0, 2.0, 0.1));
+    assert_eq!(a.base_refractoriness, 0.08);
+    let cortical = parse(&net("defaults=cortical,")).unwrap();
+    let a = cortical.neuron("a").unwrap().params();
+    assert_eq!((a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv), (20.0, 2.0, 0.0, 0.0));
+    assert_eq!(a.base_refractoriness, 0.0);
+    assert_eq!(cortical.neuron("b").unwrap().params().noise_mv, 0.3, "a setting given is kept");
+    assert!(parse(&net("defaults=v3,")).is_err());
+}

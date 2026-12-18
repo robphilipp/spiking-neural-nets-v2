@@ -105,6 +105,19 @@
         },
         "default": "by_position",
         "details": "What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.\n\n- `by_position` (default): the connection's place in `connections` and the receiving neuron's place among all the neurons. Adding a neuron to `neurons`, a population above others or a connection above others renumbers the rest, so their synapses are drawn again: a different network.\n- `by_name`: the connection's senders, receivers (by name), pattern, `within` and `autapses`, and the receiving neuron's name. Adding neurons or connections leaves every other connection's synapses and weights as they were, so weights saved from a run still fit (see the CLI's `--load-weights`).\n\n**Note:** the seed (Run page, or `--seed`) still applies either way. Switching between the two builds a different network from the same seed. Changing a connection's senders, receivers or pattern draws that connection again under either setting; changing only its synapse settings doesn't change which synapses it makes."
+      },
+      {
+        "key": "defaults",
+        "doc": "Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, no relative refractoriness, no rise time, no noise). Settings a file gives are used either way.",
+        "value": {
+          "type": "choice",
+          "values": [
+            "v1",
+            "cortical"
+          ]
+        },
+        "default": "v1",
+        "details": "Which values neurons get for the settings they leave out.\n\n| Setting | `v1` | `cortical` |\n| --- | --- | --- |\n| `decay_time` | 250 ms | 20 ms |\n| `refractory_period` | 20 ms | 2 ms |\n| `relative_refractoriness` | 0.08 | 0 (none) |\n| `rise_time` | 2 ms | 0 (none) |\n| `membrane_noise` | 0.1 mV | 0 (none) |\n\n`v1` keeps the original simulator's defaults, so older descriptions run as they always have. `cortical` uses\ntime scales closer to cortical neurons and leaves out the mechanisms you didn't ask for: there is no hidden noise,\nrise delay or refractoriness kernel, so what a description says is what the neurons do.\n\n**Tip:** for a new network, use `defaults=cortical` and give anything else you need explicitly.\n\n**Values:** `v1` (default) or `cortical`. Every other default is the same in both."
       }
     ]
   },
