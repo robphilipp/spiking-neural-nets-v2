@@ -1543,8 +1543,9 @@ impl Session {
                 match weights.remove(&(i, pre, key, *k)) {
                     Some((w, eq)) => {
                         // Outside this network's limits, the weight is clamped at its first update: say so.
+                        // (Compared as saved, in f32: a weight at a bound of 0.3 is saved as 0.30000001.)
                         let limit = params.synapses[usize::from(synapse.params)].limit;
-                        if limit.apply(f64::from(w)) != f64::from(w) {
+                        if limit.apply(f64::from(w)) as f32 != w {
                             loaded.clamped += 1;
                         }
                         synapse.weight = w;

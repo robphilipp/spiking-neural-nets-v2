@@ -18,9 +18,11 @@ def varint(b,i):
         x=b[i]; i+=1; r|=(x&0x7f)<<s; s+=7
         if x<0x80: return r,i
 def load(path):
-    """(post, synapse, pre, weight) per synapse; SPKWTS02 also gives each synapse's connection (else None)."""
+    """(post, synapse, pre, weight) per synapse; SPKWTS02 and 03 also give each synapse's connection (else None).
+    SPKWTS03 also saves each synapse's equilibrium and the neurons' intrinsic shifts, which this skips."""
     b=open(path,'rb').read(); i=8
-    if b[:8]==b'SPKWTS02':
+    if b[:8] in (b'SPKWTS02',b'SPKWTS03'):
+        v3=b[:8]==b'SPKWTS03'
         seed,i=varint(b,i); n,i=varint(b,i); names=[]
         for _ in range(n):
             k,i=varint(b,i); names.append(b[i:i+k].decode()); i+=k
@@ -28,7 +30,7 @@ def load(path):
         for _ in range(n): _,i=varint(b,i)
         n,i=varint(b,i); rows=[]; syn={}
         for _ in range(n):
-            post,i=varint(b,i); pre,i=varint(b,i); c,i=varint(b,i); w=struct.unpack('<f',b[i:i+4])[0]; i+=4
+            post,i=varint(b,i); pre,i=varint(b,i); c,i=varint(b,i); w=struct.unpack('<f',b[i:i+4])[0]; i+=8 if v3 else 4
             k=syn.get(post,0); syn[post]=k+1
             rows.append((names[post],k,names[pre],w,c))
         return rows,None

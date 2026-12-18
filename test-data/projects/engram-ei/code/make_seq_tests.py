@@ -49,6 +49,8 @@ def main():
     for name, cells in mi.SEQ.items():
         part = cells[:round(len(cells) * mi.SEQ_CUE_FRACTION)]
         at = [t for n, t in tests if n == name]
+        if not at:
+            continue   # never cued (SEQ_KINDS)
         parts.append(f'''
 [[source]]
 name = "cue-{name}"
