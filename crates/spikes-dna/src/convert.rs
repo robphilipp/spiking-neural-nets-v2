@@ -1499,10 +1499,23 @@ fn synapse_spec(
             errors.add(c.span, "a synaptic 'current' needs a 'time' above 0");
             return None;
         }
-        let gate = c.get("half_activation").is_some().then(|| VoltageGate {
-            half_mv: c.quantity("half_activation", Quantity::Potential, None, errors),
-            slope_mv: c.quantity("slope", Quantity::Potential, Some(2.0), errors),
-        });
+        let gate = if c.get("magnesium").is_some() {
+            if c.get("half_activation").is_some() || c.get("slope").is_some() {
+                errors.add(c.span, "give 'magnesium' or 'half_activation' and 'slope', not both");
+                return None;
+            }
+            let mg = c.quantity("magnesium", Quantity::Dimensionless, None, errors);
+            if !(mg > 0.0) {
+                errors.add(c.span, "'magnesium' must be above 0 (mM)");
+                return None;
+            }
+            Some(VoltageGate::magnesium_block(mg))
+        } else {
+            c.get("half_activation").is_some().then(|| VoltageGate {
+                half_mv: c.quantity("half_activation", Quantity::Potential, None, errors),
+                slope_mv: c.quantity("slope", Quantity::Potential, Some(2.0), errors),
+            })
+        };
         if gate.is_some_and(|g| g.slope_mv.is_nan() || g.slope_mv <= 0.0) {
             errors.add(c.span, "the voltage gate's 'slope' must be above 0 mV");
             return None;

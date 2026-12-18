@@ -808,6 +808,13 @@ pub static RECORDS: &[RecordSchema] = &[
                 MV,
             ),
             key("slope", "Voltage gate: how sharply it opens.", MV).default("2 mV"),
+            key(
+                "magnesium",
+                "Voltage gate from the NMDA receptor's Mg²⁺ block (Jahr & Stevens 1990) at this concentration in mM, \
+                 for neurons with real potentials (`leak_reversal`): 1/(1 + [Mg]/3.57·e^(−0.062·u)). Instead of \
+                 `half_activation` and `slope`.",
+                Value::Number,
+            ),
         ],
     },
     RecordSchema {

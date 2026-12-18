@@ -160,6 +160,7 @@ Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\
 | `time` | time (ms) | *required* | Decay time constant of the current (about 100 ms for NMDA). |
 | `half_activation` | potential (mV) | – | Voltage gate: the potential at which it is half open (default: no gate). |
 | `slope` | potential (mV) | `2 mV` | Voltage gate: how sharply it opens. |
+| `magnesium` | number | – | Voltage gate from the NMDA receptor's Mg²⁺ block (Jahr & Stevens 1990) at this concentration in mM, for neurons with real potentials (`leak_reversal`): $1/(1 + [\text{Mg}]/3.57\, e^{-0.062\,u})$. Instead of `half_activation` and `slope`. |
 
 ## Record: shortTerm
 

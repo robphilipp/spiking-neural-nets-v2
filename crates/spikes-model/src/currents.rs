@@ -66,6 +66,15 @@ pub struct VoltageGate {
 }
 
 impl VoltageGate {
+    /// The NMDA receptor's Mg²⁺ block (Jahr & Stevens 1990), `1/(1 + [Mg]/3.57 mM · e^(−0.062 u))` with `u` in mV:
+    /// a sigmoid with slope 1/0.062 ≈ 16.1 mV, half open at `ln([Mg]/3.57)/0.062` (−20.5 mV at 1 mM).
+    pub fn magnesium_block(mg_mm: f64) -> Self {
+        Self {
+            half_mv: (mg_mm / 3.57).ln() / 0.062,
+            slope_mv: 1.0 / 0.062,
+        }
+    }
+
     /// The gate's opening at potential `u_mv`, in `(0, 1)`.
     pub fn open(self, u_mv: f64) -> f64 {
         1.0 / (1.0 + (-(u_mv - self.half_mv) / self.slope_mv).exp())
@@ -262,5 +271,14 @@ mod tests {
         assert!((stepped - u).abs() < 0.05 * u.abs(), "{stepped} {u}");
         assert!(u > 2.0 * once, "{u} {once}");
         assert!(gated_excitation(&c) && !gated_excitation(&[]));
+    }
+
+    #[test]
+    fn the_magnesium_block_is_jahr_and_stevens() {
+        let g = VoltageGate::magnesium_block(1.0);
+        for u in [-80.0, -65.0, -40.0, -20.0, 0.0, 20.0] {
+            let js = 1.0 / (1.0 + (1.0 / 3.57) * (-0.062f64 * u).exp());
+            assert!((g.open(u) - js).abs() < 1e-12, "{u}");
+        }
     }
 }

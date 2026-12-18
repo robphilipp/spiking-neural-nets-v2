@@ -510,6 +510,11 @@ Nothing runs on a clock: each release is computed exactly where and when it's ne
 /// Typeset versions of the one-line key summaries that contain a formula: `(record, key, summary)`.
 pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
     (
+        "synapticCurrent",
+        "magnesium",
+        r"Voltage gate from the NMDA receptor's Mg²⁺ block (Jahr & Stevens 1990) at this concentration in mM, for neurons with real potentials (`leak_reversal`): $1/(1 + [\text{Mg}]/3.57\, e^{-0.062\,u})$. Instead of `half_activation` and `slope`.",
+    ),
+    (
         "intrinsicPlasticity",
         "step",
         r"Offset $b_0$ in each spike's increment, $a\, e^{-(b + b_0)}$.",

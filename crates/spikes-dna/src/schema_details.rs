@@ -875,7 +875,20 @@ so a neuron near rest gets little of it, and a depolarized one most, and a neuro
         "slope",
         r"How sharply the voltage gate opens around `half_activation`: over about 4 × slope it goes from 12% to 88% open.
 
-**Values:** default 2 mV; above 0.",
+**Values:** default 2 mV; above 0. The default is much steeper than the real magnesium block (about 16 mV): see `magnesium`.",
+    ),
+    (
+        "synapticCurrent",
+        "magnesium",
+        r"Gates the current by the NMDA receptor's magnesium block as measured (Jahr & Stevens 1990), at this extracellular Mg²⁺ concentration in mM:
+
+`1 / (1 + [Mg] / 3.57 × e^(−0.062 × u))`
+
+- `u`: the membrane potential in mV
+
+It is a sigmoid half open at `ln([Mg] / 3.57) / 0.062` (−20.5 mV at 1 mM) with a slope of about 16 mV. The potentials are real ones, so use it with neurons that have a `leak_reversal` near −65 mV; with the original 0 mV rest the channel would be open from the start.
+
+**Values:** above 0; 1 to 2 mM is physiological. Not with `half_activation` or `slope`. Default: none.",
     ),
     // ----- short-term plasticity -----
     (
