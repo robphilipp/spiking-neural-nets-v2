@@ -152,3 +152,21 @@ None of this changes engram-ei: every neuron type there sets `membrane_noise=0 m
 no `min` is negative, and no rule has a negative amplitude below its start. Sample networks with the default
 noise of 0.1 mV/√ms do change: after a quiet spell longer than about a membrane time constant, the noise a neuron
 gets is now bounded by `0.1·√(τ/2)` instead of growing with the gap.
+
+**Phase 2 (engine special cases): done.**
+- S9: no rule ignores neuromodulation. A receptor without `rules` acts on every rule, `istdp` included, and
+  three-factor learning respects `rules` too. The engram-ei networks now name their E→E rules in the gating
+  receptor (`rules=stdp_ee` or `rules=[stdp_seq, stdp_ee]`), which keeps `istdp` ungated as before: same behaviour,
+  now stated in the network.
+- S7: the input that makes a neuron fire is depressed for the previous spike like any other input, then potentiated
+  at the new spike. This changes learning slightly wherever a neuron fires soon after a previous spike.
+- N5, S13, N6, N16: `defaults=cortical` (top-level key) gives a 20 ms membrane, a 2 ms refractory period, and no
+  refractoriness kernel, rise delay or noise unless asked for. `defaults=v1`, the default, keeps the original values
+  so older networks reproduce. An exponential relative-refractoriness kernel is `threshold_adaptation` with a short
+  time.
+- N2, N8: `threshold_adaptation=(amount, time)` is a spike-triggered threshold rise, solved exactly and included in
+  the crossing prediction. Homeostasis keeps its own shift `h`, apart from LTP-IE's `b`. LTP-IE takes an optional
+  `ceiling`, a soft bound in mV. engram-ei still uses homeostasis as adaptation; switching it is a retune (phase 4).
+- S12: `--freeze-plasticity` builds a test run with no learning of any kind (decay and noise stay). Weights files
+  carry equilibria and intrinsic and homeostatic shifts, and loading warns about weights outside the limits.
+- N13 (the bistable cap at threshold) is left as v1 behaviour, as documented.
