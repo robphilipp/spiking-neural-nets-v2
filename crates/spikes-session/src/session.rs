@@ -1569,6 +1569,48 @@ impl Session {
         Ok(loaded)
     }
 
+    /// Sets the run's plasticity schedule: from each time on (simulated time from the start), every STDP change is
+    /// scaled by its gain (1 before the first; 0 freezes synaptic learning, as with a receptor that gates every
+    /// rule). It belongs to the experiment's protocol, not to the network, so the network needs no gate neuron for
+    /// it. Replaces any earlier schedule. Allowed when ready, in one process.
+    ///
+    /// # Errors
+    /// Unless ready; on a cluster; for a replay; if a gain is negative or not finite.
+    pub fn set_plasticity_schedule(&self, mut schedule: Vec<(SimTime, f64)>) -> Result<(), SessionError> {
+        self.not_replay("schedule plasticity in")?;
+        if self.coordinator().is_some() {
+            return Err(SessionError::Invalid(
+                "a plasticity schedule can be set only for a run in one process".into(),
+            ));
+        }
+        if schedule.iter().any(|&(_, g)| !(g.is_finite() && g >= 0.0)) {
+            return Err(SessionError::Invalid("plasticity gains must be 0 or more".into()));
+        }
+        schedule.sort_by_key(|&(t, _)| t);
+        let mut inner = self.inner();
+        let state = state_of(&inner);
+        let Stage::Ready(built) = &mut inner.phase else {
+            return Err(SessionError::State {
+                state,
+                action: "set a plasticity schedule",
+            });
+        };
+        let net = built.net.as_ref().expect("a built network");
+        let mut shared: Option<Arc<spikes_network::NetworkParams>> = None;
+        for neuron in &net.neurons {
+            let Some(actor) = built.rt.actor_mut::<NeuronActor>(neuron.id()) else {
+                continue;
+            };
+            let params = shared.get_or_insert_with(|| {
+                let mut p = (*actor.params).clone();
+                p.plasticity_schedule.clone_from(&schedule);
+                Arc::new(p)
+            });
+            actor.params = Arc::clone(params);
+        }
+        Ok(())
+    }
+
     /// Saves the run so far: the description, how it was built, the inputs added and every neuron's, synapse's and
     /// pending event's state (on a cluster, every node's). Allowed when ready (built, or stopped), or paused (in one
     /// process: the run stays paused); [`Self::load_saved`] continues from it, also on another number of shards or

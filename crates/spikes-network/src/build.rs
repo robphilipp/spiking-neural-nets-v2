@@ -529,6 +529,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         modulators,
         synapses: synapse_table.items,
         record_weights: options.record_weights,
+        plasticity_schedule: Vec::new(),
     });
 
     // Neurons, placed so that nearby neurons share a partition, and partitions get equal work: a neuron's work is

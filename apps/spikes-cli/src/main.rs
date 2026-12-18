@@ -111,6 +111,10 @@ struct RunArgs {
     /// (`--load-weights`) without changing it.
     #[arg(long)]
     freeze_plasticity: bool,
+    /// A plasticity schedule `TIME:GAIN,...`, e.g. `0s:1,60s:0,90s:1`: from each time on, every STDP change is
+    /// scaled by the gain (1 before the first). The protocol switches learning, not a gate neuron.
+    #[arg(long, value_name = "TIME:GAIN,...", value_parser = parse_schedule)]
+    plasticity: Option<Vec<(SimDuration, f64)>>,
     /// After the run, write every synapse's weight and equilibrium, and every neuron's intrinsic and homeostatic
     /// shift, to this file (for `--load-weights`).
     #[arg(long, value_name = "FILE")]
@@ -167,6 +171,21 @@ fn check(files: &[PathBuf]) -> Result<ExitCode> {
         }
     }
     Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+fn parse_schedule(s: &str) -> std::result::Result<Vec<(SimDuration, f64)>, String> {
+    s.split(',')
+        .map(|step| {
+            let (time, gain) = step
+                .split_once(':')
+                .ok_or_else(|| format!("'{step}' isn't TIME:GAIN, like 60s:0"))?;
+            let gain: f64 = gain
+                .trim()
+                .parse()
+                .map_err(|_| format!("'{gain}' isn't a gain"))?;
+            Ok((parse_duration(time)?, gain))
+        })
+        .collect()
 }
 
 fn parse_duration(s: &str) -> std::result::Result<SimDuration, String> {
@@ -327,6 +346,14 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     }
     for prefix in &args.observe {
         session.observe(&matching(&session, prefix)?, true)?;
+    }
+    if let Some(schedule) = &args.plasticity {
+        session.set_plasticity_schedule(
+            schedule
+                .iter()
+                .map(|&(t, g)| (tempo_runtime::SimTime::from_start(t), g))
+                .collect(),
+        )?;
     }
     if let Some(path) = &args.load_weights {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

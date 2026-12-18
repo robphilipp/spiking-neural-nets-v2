@@ -373,6 +373,9 @@ pub struct Model<'a> {
     pub receptors: &'a [Receptor],
     /// Modulator concentrations at the neuron.
     pub modulators: &'a dyn Modulators,
+    /// The run's plasticity schedule: from each time on, every STDP change is scaled by its gain (1 before the
+    /// first). Set by the experimenter's protocol, not by the network.
+    pub schedule: &'a [(SimTime, f64)],
 }
 
 impl std::fmt::Debug for Model<'_> {
@@ -392,7 +395,28 @@ impl<'a> Model<'a> {
             synapses,
             receptors: &[],
             modulators: &NoModulators,
+            schedule: &[],
         }
+    }
+
+    /// The same model with a plasticity schedule (sorted by time).
+    pub fn with_schedule(self, schedule: &'a [(SimTime, f64)]) -> Self {
+        Self { schedule, ..self }
+    }
+
+    /// The scheduled plasticity gain at `now`.
+    pub fn scheduled_gain(&self, now: SimTime) -> f64 {
+        match self.schedule.partition_point(|&(t, _)| t <= now) {
+            0 => 1.0,
+            i => self.schedule[i - 1].1,
+        }
+    }
+
+    /// Neuromodulator effects at `now`, with the scheduled plasticity gain.
+    fn effects(&self, now: SimTime) -> Effects {
+        let mut fx = Effects::at(self.receptors, self.modulators, now);
+        fx.plasticity *= self.scheduled_gain(now);
+        fx
     }
 
     /// The same model with receptors and modulator concentrations.
@@ -416,7 +440,7 @@ impl Model<'_> {
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
-        let fx = Effects::at(self.receptors, self.modulators, now);
+        let fx = self.effects(now);
         let (value, synapse, current) = match input {
             Input::External { mv } => (mv, None, None),
             Input::Synaptic { synapse, mv } => {
@@ -480,7 +504,7 @@ impl Model<'_> {
             now,
             value: None,
             synapse: None,
-            fx: Effects::at(self.receptors, self.modulators, now),
+            fx: self.effects(now),
             current: None,
         };
         match (self.neuron.kind, st.phase) {
@@ -512,7 +536,7 @@ impl Model<'_> {
             now,
             value: None,
             synapse: None,
-            fx: Effects::at(self.receptors, self.modulators, now),
+            fx: self.effects(now),
             current: None,
         };
         match (self.neuron.kind, st.phase) {

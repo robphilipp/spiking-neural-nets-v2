@@ -12,7 +12,7 @@ use crate::messages::{Event, NeuronMsg, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorKind, release};
 
 /// Parameters shared by every neuron in a network: population and synapse tables, and recording options.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct NetworkParams {
     /// Neuron parameter sets, indexed by [`NeuronActor::population`].
     pub neurons: Vec<NeuronParams>,
@@ -26,6 +26,8 @@ pub struct NetworkParams {
     pub synapses: Vec<SynapseParams>,
     /// Emit an [`Event::Weight`] for every weight change from learning.
     pub record_weights: bool,
+    /// The run's plasticity schedule (see [`spikes_model::Model::schedule`]), sorted by time.
+    pub plasticity_schedule: Vec<(tempo_runtime::SimTime, f64)>,
 }
 
 /// A neuron.
@@ -96,7 +98,8 @@ impl NeuronActor {
             None => &NoModulators,
         };
         let model = Model::new(&self.params.neurons[population], &self.params.synapses)
-            .with_modulation(&self.params.receptors[population], modulators);
+            .with_modulation(&self.params.receptors[population], modulators)
+            .with_schedule(&self.params.plasticity_schedule);
         let (state, synapses, changes) = (&mut self.state, &mut self.synapses, &mut self.changes);
         let outcome = match what {
             Update::Input(input) => model.on_input(state, synapses, now, input, rng, changes),

@@ -324,3 +324,34 @@ fn weights_partly_fit_a_grown_network_wired_by_position() {
     assert!(loaded.set > 0, "{loaded:?}");
     assert!(loaded.unmatched > 0 && loaded.unsaved > 30, "{loaded:?}");
 }
+
+/// A plasticity schedule switches learning off and on in one run: with gain 0 nothing is learned, and once it goes
+/// back to 1 the weights change again.
+#[test]
+fn a_plasticity_schedule_switches_learning_in_a_run() {
+    let engine = Engine::new();
+    let net = NET.replace("decay=(time=1500 ms), ", "");
+    let run = |schedule: Vec<(SimTime, f64)>| {
+        let s = engine.create("scheduled", net.clone()).unwrap();
+        s.build(BuildSettings {
+            seed: 9,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+        let fresh = s.save_weights().unwrap();
+        s.set_plasticity_schedule(schedule).unwrap();
+        s.add_input(InputSpec::Poisson {
+            targets: (0..120).collect(),
+            rate_hz: 3_000.0,
+            mv: 12.0,
+            duration: None,
+        })
+        .unwrap();
+        run_for(&s, SimDuration::from_millis(300));
+        (fresh, s.save_weights().unwrap())
+    };
+    let (fresh, off) = run(vec![(SimTime::ZERO, 0.0)]);
+    assert_eq!(off, fresh, "gain 0: nothing learned");
+    let (fresh, later) = run(vec![(SimTime::ZERO, 0.0), (SimTime::from_start(ms(150)), 1.0)]);
+    assert_ne!(later, fresh, "learning resumes at 150 ms");
+}
