@@ -742,6 +742,13 @@ pub static RECORDS: &[RecordSchema] = &[
             )
             .default("false"),
             key(
+                "normalization",
+                "How normalization works: subtractive or multiplicative, to which total, how fast (turns it on).",
+                Value::Record {
+                    record: "normalization",
+                },
+            ),
+            key(
                 "current",
                 "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in \
                  the potential (integrators only).",
@@ -814,6 +821,34 @@ pub static RECORDS: &[RecordSchema] = &[
                  for neurons with real potentials (`leak_reversal`): 1/(1 + [Mg]/3.57·e^(−0.062·u)). Instead of \
                  `half_activation` and `slope`.",
                 Value::Number,
+            ),
+        ],
+    },
+    RecordSchema {
+        name: "normalization",
+        doc: "Synaptic normalization's settings: how the receiver brings the total weight of these synapses back to \
+              its target at each of its spikes.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "mode",
+                "`subtractive`: every weight shifts by the same amount; `multiplicative`: every weight scales by the \
+                 same factor.",
+                Value::Choice {
+                    values: &["subtractive", "multiplicative"],
+                },
+            )
+            .default("subtractive"),
+            key(
+                "target",
+                "The total weight to hold (default: the total of the equilibrium weights).",
+                Value::Number,
+            ),
+            key(
+                "time",
+                "Relax toward the target with this time constant instead of all at once.",
+                MS,
             ),
         ],
     },

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
     Adaptation, AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
-    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
+    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Normalization, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
     SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
 };
 
@@ -1587,6 +1587,21 @@ fn synapse_spec(
                 Sign::Excitatory
             }
         });
+    let normalization = rec.record("normalization", "normalization", errors).map(|n| {
+        n.check_keys(&schema::keys("normalization", None), errors);
+        let multiplicative =
+            n.word("mode", Some("subtractive"), &["subtractive", "multiplicative"], errors) == "multiplicative";
+        let target = n.get("target").map(|_| n.quantity("target", Quantity::Dimensionless, None, errors));
+        let time_ms = n.get("time").map(|_| n.quantity("time", Quantity::Time, None, errors));
+        if time_ms.is_some_and(|t| !(t > 0.0)) {
+            errors.add(n.span, "normalization's 'time' must be above 0");
+        }
+        Normalization {
+            multiplicative,
+            target,
+            time_ms,
+        }
+    });
     Some(SynapseSpec {
         weight,
         equilibrium: rec.weight("equilibrium", errors),
@@ -1598,7 +1613,8 @@ fn synapse_spec(
         limit,
         release,
         weight_noise: rec.quantity("weight_noise", Quantity::Dimensionless, Some(0.0), errors),
-        normalize: rec.boolean("normalize", false, errors),
+        normalize: rec.boolean("normalize", false, errors) || normalization.is_some(),
+        normalization: normalization.unwrap_or_default(),
         current,
         short_term,
     })

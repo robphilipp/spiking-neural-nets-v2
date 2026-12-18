@@ -357,6 +357,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: 
             .unwrap_or(u16::MAX),
         weight_noise: spec.weight_noise,
         normalize: spec.normalize,
+        normalization: spec.normalization,
         current: spec.current,
         short_term: spec.short_term,
     };

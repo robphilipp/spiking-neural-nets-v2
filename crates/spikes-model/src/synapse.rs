@@ -182,6 +182,9 @@ pub struct SynapseParams {
     /// equal amounts so that their total weight is back at the total of their equilibrium weights.
     #[serde(default)]
     pub normalize: bool,
+    /// How normalization works, with `normalize`. Synapses with the same settings are normalized together.
+    #[serde(default)]
+    pub normalization: Normalization,
     /// A slow synapse: its signals inject a current with this time course instead of a jump in the potential (see
     /// [`crate::currents`]). Integrators only.
     #[serde(default)]
@@ -203,10 +206,24 @@ impl SynapseParams {
             rule: 0,
             weight_noise: 0.0,
             normalize: false,
+            normalization: Normalization::default(),
             current: None,
             short_term: None,
         }
     }
+}
+
+/// How synaptic normalization holds a neuron's total weight. The default is v1's and Litwin-Kumar & Doiron's
+/// (2014): subtractive, to the total of the equilibrium weights, all at once at each receiver spike.
+#[derive(Copy, Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Normalization {
+    /// Scale the weights (`w ← w·target/total`) instead of shifting them all by the same amount.
+    pub multiplicative: bool,
+    /// The total to hold, in weight units; `None` is the total of the equilibrium weights.
+    pub target: Option<f64>,
+    /// Relax toward the target with this time constant in ms (at each receiver spike, a fraction
+    /// `1 − e^(−Δ/τ)` of the way, Δ since the previous spike) instead of all at once.
+    pub time_ms: Option<f64>,
 }
 
 /// One incoming synapse's state.

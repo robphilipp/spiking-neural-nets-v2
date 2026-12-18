@@ -2142,6 +2142,15 @@
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
       },
       {
+        "key": "normalization",
+        "doc": "How normalization works: subtractive or multiplicative, to which total, how fast (turns it on).",
+        "value": {
+          "type": "record",
+          "record": "normalization"
+        },
+        "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
+      },
+      {
         "key": "current",
         "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
         "value": {
@@ -2286,6 +2295,15 @@
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
       },
       {
+        "key": "normalization",
+        "doc": "How normalization works: subtractive or multiplicative, to which total, how fast (turns it on).",
+        "value": {
+          "type": "record",
+          "record": "normalization"
+        },
+        "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
+      },
+      {
         "key": "current",
         "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
         "value": {
@@ -2389,6 +2407,43 @@
           "type": "number"
         },
         "details": "Gates the current by the NMDA receptor's magnesium block as measured (Jahr & Stevens 1990), at this extracellular Mg²⁺ concentration in mM:\n\n`1 / (1 + [Mg] / 3.57 × e^(−0.062 × u))`\n\n- `u`: the membrane potential in mV\n\nIt is a sigmoid half open at `ln([Mg] / 3.57) / 0.062` (−20.5 mV at 1 mM) with a slope of about 16 mV. The potentials are real ones, so use it with neurons that have a `leak_reversal` near −65 mV; with the original 0 mV rest the channel would be open from the start.\n\n**Values:** above 0; 1 to 2 mM is physiological. Not with `half_activation` or `slope`. Default: none."
+      }
+    ]
+  },
+  {
+    "name": "normalization",
+    "doc": "Synaptic normalization's settings: how the receiver brings the total weight of these synapses back to its target at each of its spikes.",
+    "keys": [
+      {
+        "key": "mode",
+        "doc": "`subtractive`: every weight shifts by the same amount; `multiplicative`: every weight scales by the same factor.",
+        "value": {
+          "type": "choice",
+          "values": [
+            "subtractive",
+            "multiplicative"
+          ]
+        },
+        "default": "subtractive",
+        "details": "`subtractive`: `w ← w − (Σ w − T) / n`, the same shift for each synapse. `multiplicative`: `w ← w × T / Σ w`, the same factor for each. `T` is the target total; `n` the number of synapses. Either way, a weight stops at its `limits` and the others take up the rest.\n\n**Values:** `subtractive` (default) or `multiplicative`."
+      },
+      {
+        "key": "target",
+        "doc": "The total weight to hold (default: the total of the equilibrium weights).",
+        "value": {
+          "type": "number"
+        },
+        "details": "The total weight the receiver holds these synapses to, in weight units.\n\n**Values:** default: the total of the synapses' `equilibrium` weights (by default, their initial weights)."
+      },
+      {
+        "key": "time",
+        "doc": "Relax toward the target with this time constant instead of all at once.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "details": "How fast the total returns to the target. At each of the receiver's spikes, the total moves a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the receiver's previous spike. A short time is close to the default (restored at once); a long one lets learning move the total for a while.\n\n**Values:** above 0. Default: none (at once)."
       }
     ]
   },
@@ -2675,6 +2730,15 @@
         },
         "default": "false",
         "details": "**Synaptic normalization.** Each time the receiving neuron fires, it shifts the weights of all its incoming synapses that have `normalize=true` by the same amount, so that their total is back at the total of their `equilibrium` weights (by default, their initial weights):\n\n`w ← w − (Σ w − Σ w_eq) / n`\n\n- `n`: the number of those synapses\n- a weight that would cross its `limits` stops there, and the rest of the shift is shared among the others\n\nSo when learning strengthens some of a neuron's inputs, the others weaken to make room, and the neuron's total input can't grow: a group of neurons that learns to excite each other can't capture inputs without giving up others. Between spikes the total may drift (STDP depression happens as signals arrive); the next spike restores it.\n\n**Use it** on learning excitatory synapses, as in Litwin-Kumar & Doiron (2014). It ignores neuromodulation: it only undoes changes, so it does nothing while learning is gated off.\n\n**Values:** `true` or `false`. Default `false`."
+      },
+      {
+        "key": "normalization",
+        "doc": "How normalization works: subtractive or multiplicative, to which total, how fast (turns it on).",
+        "value": {
+          "type": "record",
+          "record": "normalization"
+        },
+        "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
       },
       {
         "key": "current",

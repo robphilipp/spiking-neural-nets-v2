@@ -724,3 +724,48 @@ fn the_triplet_rule_pairs_every_spike_and_keeps_its_traces() {
     let o1 = (-35.0f64 / 33.7).exp() + (-5.0f64 / 33.7).exp();
     assert!((delta(&down) + 0.03 * o1).abs() < 1e-6, "{down:?}");
 }
+
+#[test]
+fn multiplicative_normalization_scales_and_a_target_and_time_constant_are_honoured() {
+    // Multiplicative, to an explicit total of 3: weights 1, 0.5, 0.5 → total 2 (+ synapse 0's potentiation),
+    // scaled by the same factor.
+    let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+    let mut p = normalized_stdp();
+    p.normalization = spikes_model::Normalization {
+        multiplicative: true,
+        target: Some(3.0),
+        time_ms: None,
+    };
+    rig.synapse_params = vec![p.clone()];
+    rig.synapses = vec![
+        Synapse::new(1.0, 1.0, Sign::Excitatory, 0),
+        Synapse::new(0.5, 0.5, Sign::Excitatory, 0),
+        Synapse::new(0.5, 0.5, Sign::Excitatory, 0),
+    ];
+    potentiate_and_fire(&mut rig);
+    let dw = 0.2 * (-0.1f64).exp();
+    let factor = 3.0 / (2.0 + dw);
+    let w: Vec<f64> = rig.synapses.iter().map(|s| f64::from(s.weight)).collect();
+    assert!((w[0] - (1.0 + dw) * factor).abs() < 1e-5, "{w:?}");
+    assert!((w[1] - 0.5 * factor).abs() < 1e-5 && (w[2] - 0.5 * factor).abs() < 1e-5, "{w:?}");
+
+    // With a time constant: the first spike normalizes fully (no previous spike); 100 ms later, with τ = 100 ms,
+    // the total moves 1 − e^(−1) of the way back.
+    let mut rig = Rig::new(NeuronParams {
+        refractory_ms: 2.0,
+        ..NeuronParams::monostable_integrator(10.0)
+    });
+    p.normalization = spikes_model::Normalization {
+        multiplicative: false,
+        target: None,
+        time_ms: Some(100.0),
+    };
+    rig.synapse_params = vec![p];
+    rig.synapses = (0..4).map(|_| Synapse::new(0.5, 0.5, Sign::Excitatory, 0)).collect();
+    potentiate_and_fire(&mut rig);
+    assert!((normalized_total(&rig) - 2.0).abs() < 1e-5);
+    rig.input(101.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!(rig.input(102.0, Input::External { mv: 50.0 }).spike.is_some());
+    let excess = (normalized_total(&rig) - 2.0) / dw;
+    assert!((excess - (-1.0f64).exp()).abs() < 1e-4, "{excess}");
+}

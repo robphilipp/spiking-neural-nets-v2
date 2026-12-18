@@ -261,6 +261,25 @@ $$
 Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $w$, spread over about $\tau_s$. Currents with the same time constant and gate add up; crossings of the threshold between events are found and the neuron fires then. Integrators only."#,
     ),
     (
+        "normalization",
+        r#"**Purpose:** settings for synaptic normalization (`normalize`): how a neuron holds the total weight of a group of its incoming synapses.
+
+**What it does:** at each of the receiver's spikes, the total $W = \sum w$ of the synapses with these settings moves toward the target $T$:
+
+$$
+W' = W + (T - W)\,\big(1 - e^{-\Delta/\tau}\big),
+\qquad
+w \leftarrow w - \frac{W - W'}{n} \;\;\text{(subtractive)}
+\quad\text{or}\quad
+w \leftarrow w\,\frac{W'}{W} \;\;\text{(multiplicative)}
+$$
+
+- $T$: `target` (default: the total of the equilibrium weights); $\tau$: `time` (without it, $W' = T$)
+- $\Delta$: the time since the receiver's previous spike; $n$: the number of synapses in the group
+
+A weight that would cross its limits stops there, and the others take up the rest."#,
+    ),
+    (
         "shortTerm",
         r#"**Purpose:** deterministic short-term plasticity (Tsodyks & Markram): signals in quick succession facilitate or depress.
 

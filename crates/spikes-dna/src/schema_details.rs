@@ -1268,6 +1268,40 @@ So when learning strengthens some of a neuron's inputs, the others weaken to mak
     ),
     (
         "synapseSettings",
+        "normalization",
+        r"Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:
+
+- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.
+- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.
+- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.
+
+Synapses with the same settings are normalized together; synapses with different settings form separate groups.
+
+**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once).",
+    ),
+    (
+        "normalization",
+        "mode",
+        r"`subtractive`: `w ← w − (Σ w − T) / n`, the same shift for each synapse. `multiplicative`: `w ← w × T / Σ w`, the same factor for each. `T` is the target total; `n` the number of synapses. Either way, a weight stops at its `limits` and the others take up the rest.
+
+**Values:** `subtractive` (default) or `multiplicative`.",
+    ),
+    (
+        "normalization",
+        "target",
+        r"The total weight the receiver holds these synapses to, in weight units.
+
+**Values:** default: the total of the synapses' `equilibrium` weights (by default, their initial weights).",
+    ),
+    (
+        "normalization",
+        "time",
+        r"How fast the total returns to the target. At each of the receiver's spikes, the total moves a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the receiver's previous spike. A short time is close to the default (restored at once); a long one lets learning move the total for a while.
+
+**Values:** above 0. Default: none (at once).",
+    ),
+    (
+        "synapseSettings",
         "current",
         r"**A slow synapse**, like an NMDA receptor: instead of moving the potential at once, each signal injects a current that decays over `current.time`. The signal's weight `w` becomes a charge, so the total drive is the same as a fast synapse of the same weight, but it peaks later and lower and lasts about `time` (for 100 ms into a 20 ms membrane: about 0.13 w, 40 ms after the signal). Slow input from many signals adds up over a long window, so it can carry activity from one moment to the next.
 

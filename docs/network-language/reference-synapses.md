@@ -48,6 +48,7 @@ Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\
 | `release` | record: [release](#record-release) | – | Stochastic transmitter release (default: none; `release=()` for the standard model). |
 | `weight_noise` | number | `0` | Noise added to the weight at each signal. |
 | `normalize` | `true` or `false` | `false` | Synaptic normalization: the receiver holds the total weight of these synapses fixed. |
+| `normalization` | record: [normalization](#record-normalization) | – | How normalization works: subtractive or multiplicative, to which total, how fast (turns it on). |
 | `current` | record: [synapticCurrent](#record-synapticcurrent) | – | A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only). |
 | `short_term` | record: [shortTerm](#record-shortterm) | – | Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal. |
 
@@ -186,6 +187,33 @@ A signal at rest transmits $w$. Not with `release`.
 | `use` | number | *required* | Baseline use U, above 0 and at most 1: low U facilitates, high U depresses. |
 | `facilitation_time` | time (ms) | *required* | Facilitation time constant. |
 | `recovery_time` | time (ms) | *required* | Recovery (depression) time constant. |
+
+## Record: normalization
+
+*Written as `normalization=(…)` in [synapseSettings](#record-synapsesettings).*
+
+**Purpose:** settings for synaptic normalization (`normalize`): how a neuron holds the total weight of a group of its incoming synapses.
+
+**What it does:** at each of the receiver's spikes, the total $W = \sum w$ of the synapses with these settings moves toward the target $T$:
+
+$$
+W' = W + (T - W)\,\big(1 - e^{-\Delta/\tau}\big),
+\qquad
+w \leftarrow w - \frac{W - W'}{n} \;\;\text{(subtractive)}
+\quad\text{or}\quad
+w \leftarrow w\,\frac{W'}{W} \;\;\text{(multiplicative)}
+$$
+
+- $T$: `target` (default: the total of the equilibrium weights); $\tau$: `time` (without it, $W' = T$)
+- $\Delta$: the time since the receiver's previous spike; $n$: the number of synapses in the group
+
+A weight that would cross its limits stops there, and the others take up the rest.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | `subtractive`, `multiplicative` | `subtractive` | `subtractive`: every weight shifts by the same amount; `multiplicative`: every weight scales by the same factor. |
+| `target` | number | – | The total weight to hold (default: the total of the equilibrium weights). |
+| `time` | time (ms) | – | Relax toward the target with this time constant instead of all at once. |
 
 ## Record: connection
 

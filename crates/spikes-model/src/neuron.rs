@@ -647,6 +647,7 @@ impl Model<'_> {
         let now = event.now;
         // The triplet rules' postsynaptic traces just before this spike (they are kept as of the previous one).
         let before = self.post_traces(st, now);
+        let since_previous = st.last_fire.map(|f| since_ms(now, f));
         st.spikes += 1;
         st.last_fire = Some(now);
         if let Some(a) = self.neuron.adaptation {
@@ -695,7 +696,7 @@ impl Model<'_> {
                 .map(|(&b, rule)| rule.map_or(b, |t| t.spiked(b)))
                 .collect();
         }
-        self.normalize(syns, now, rng, changes);
+        self.normalize(syns, now, since_previous, rng, changes);
     }
 
     /// The triplet rules of this network's synapses, by learning-rule index (`None` for other rules).
@@ -733,30 +734,63 @@ impl Model<'_> {
             .collect()
     }
 
-    /// Synaptic normalization: shifts the weights of the normalized synapses by equal amounts so that their total
-    /// is back at the total of their equilibrium weights. A weight that reaches a limit stops there and the rest of
-    /// the shift goes to the others (a few rounds at most).
+    /// Synaptic normalization: brings the total weight of each group of normalized synapses (those with the same
+    /// [`Normalization`](crate::synapse::Normalization)) back to its target, by shifting them all by equal amounts
+    /// (subtractive) or scaling them (multiplicative). A weight that reaches a limit stops there and the rest goes to
+    /// the others (a few rounds at most). With a time constant, the total moves only part of the way.
+    /// `since_ms` is the time since the previous spike (`None` for the first).
     fn normalize<R: Rng + ?Sized>(
         &self,
         syns: &mut [Synapse],
         now: SimTime,
+        since_ms: Option<f64>,
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) {
-        if !self.synapses.iter().any(|p| p.normalize) {
-            return;
+        let mut groups: Vec<crate::synapse::Normalization> = Vec::new();
+        for p in self.synapses.iter().filter(|p| p.normalize) {
+            if !groups.contains(&p.normalization) {
+                groups.push(p.normalization);
+            }
         }
+        for g in groups {
+            self.normalize_group(g, syns, now, since_ms, rng, changes);
+        }
+    }
+
+    fn normalize_group<R: Rng + ?Sized>(
+        &self,
+        g: crate::synapse::Normalization,
+        syns: &mut [Synapse],
+        now: SimTime,
+        since_ms: Option<f64>,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) {
+        let member = |syn: &Synapse| {
+            let p = &self.synapses[usize::from(syn.params)];
+            p.normalize && p.normalization == g
+        };
         let mut before: Vec<(u32, f32)> = Vec::new();
-        let (mut total, mut target) = (0.0f64, 0.0f64);
+        let (mut total, mut equilibrium) = (0.0f64, 0.0f64);
         for (i, syn) in syns.iter_mut().enumerate() {
-            if !self.synapses[usize::from(syn.params)].normalize {
+            if !member(syn) {
                 continue;
             }
             self.catch_up(syn, i as u32, now, rng, changes);
             total += f64::from(syn.weight);
-            target += f64::from(syn.equilibrium);
+            equilibrium += f64::from(syn.equilibrium);
             before.push((i as u32, syn.weight));
         }
+        if before.is_empty() {
+            return;
+        }
+        let full = g.target.unwrap_or(equilibrium);
+        let fraction = match (g.time_ms, since_ms) {
+            (Some(tau), Some(dt)) => 1.0 - decay(dt, tau),
+            _ => 1.0,
+        };
+        let target = total + (full - total) * fraction;
         let tolerance = 1e-5 * target.abs().max(1e-6);
         let mut excess = total - target;
         for _ in 0..8 {
@@ -770,11 +804,17 @@ impl Model<'_> {
                 let w = f64::from(syn.weight);
                 if lowering { w > lower } else { w < upper }
             };
-            let n = before.iter().filter(|&&(i, _)| free(&syns[i as usize])).count();
-            if n == 0 {
+            let movable: f64 = before
+                .iter()
+                .map(|&(i, _)| &syns[i as usize])
+                .filter(|syn| free(syn))
+                .map(|syn| if g.multiplicative { f64::from(syn.weight) } else { 1.0 })
+                .sum();
+            if movable <= 0.0 {
                 break;
             }
-            let shift = excess / n as f64;
+            // Subtractive: the same shift for each; multiplicative: a shift in proportion to the weight.
+            let per_unit = excess / movable;
             for &(i, _) in &before {
                 let syn = &mut syns[i as usize];
                 if !free(syn) {
@@ -782,6 +822,7 @@ impl Model<'_> {
                 }
                 let limit = self.synapses[usize::from(syn.params)].limit;
                 let old = f64::from(syn.weight);
+                let shift = if g.multiplicative { per_unit * old } else { per_unit };
                 syn.weight = limit.apply(old - shift) as f32;
                 excess -= old - f64::from(syn.weight);
             }

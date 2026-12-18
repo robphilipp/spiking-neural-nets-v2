@@ -61,6 +61,7 @@ const PAGES: &[(&str, &str, &str, &[&str])] = &[
             "release",
             "synapticCurrent",
             "shortTerm",
+            "normalization",
             "connection",
             "learningRule",
             "stickiness",
