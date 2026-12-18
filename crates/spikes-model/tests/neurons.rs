@@ -691,3 +691,36 @@ fn reversal_potentials_scale_synaptic_input_by_the_driving_force() {
     let out = rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
     assert!((out.membrane_mv - (-69.0 - 1.0 * 4.0 / 5.0)).abs() < 1e-9, "{}", out.membrane_mv);
 }
+
+#[test]
+fn the_triplet_rule_pairs_every_spike_and_keeps_its_traces() {
+    let t = spikes_model::TripletStdp {
+        pair_potentiation: 0.01,
+        triplet_potentiation: 0.02,
+        depression: 0.03,
+        potentiation_ms: 16.8,
+        depression_ms: 33.7,
+        triplet_ms: 114.0,
+        sliding: None,
+    };
+    let mut rig = learning_rig();
+    rig.synapse_params[0].learning = LearningRule::Triplet(t);
+    rig.synapse_params[0].rule = 0;
+    let delta = |c: &WeightChange| f64::from(c.after - c.before);
+    // Pre at 0, post at 10: r₁ = e^(−10/16.8), o₂ = 0.
+    rig.input(0.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!(rig.external(10.0, 20.0).spike.is_some());
+    let up = rig.changes.pop().expect("potentiation");
+    assert!((delta(&up) - 0.01 * (-10.0f64 / 16.8).exp()).abs() < 1e-6, "{up:?}");
+    // Post again at 40: the same pre spike pairs again (all pairs), now with o₂ = e^(−30/114) from the first post.
+    assert!(rig.external(40.0, 20.0).spike.is_some());
+    let up = rig.changes.pop().expect("potentiation from the same pre spike");
+    let expect = (-40.0f64 / 16.8).exp() * (0.01 + 0.02 * (-30.0f64 / 114.0).exp());
+    assert!((delta(&up) - expect).abs() < 1e-6, "{up:?} vs {expect}");
+    // Pre at 45: depressed by both post spikes, o₁ = e^(−35/33.7) + e^(−5/33.7).
+    rig.changes.clear();
+    rig.input(45.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    let down = rig.changes.pop().expect("depression");
+    let o1 = (-35.0f64 / 33.7).exp() + (-5.0f64 / 33.7).exp();
+    assert!((delta(&down) + 0.03 * o1).abs() < 1e-6, "{down:?}");
+}

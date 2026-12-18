@@ -31,5 +31,5 @@ pub use modulation::{MAX_TARGETED_RECEPTORS, Modulators, NoModulators, Pulse, Re
 pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };
-pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule};
+pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule, PostTrace, TripletStdp};
 pub use synapse::{Release, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit};

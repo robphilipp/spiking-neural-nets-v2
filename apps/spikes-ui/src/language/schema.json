@@ -2712,18 +2712,20 @@
       },
       {
         "key": "rule",
-        "doc": "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate.",
+        "doc": "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate; `stdp_mu`: STDP with Gütig's μ soft bounds; `stdp_triplet`: the all-to-all triplet rule (Pfister & Gerstner 2006).",
         "value": {
           "type": "choice",
           "values": [
             "stdp_hard",
             "stdp_soft",
             "stdp_alpha",
-            "istdp"
+            "istdp",
+            "stdp_mu",
+            "stdp_triplet"
           ]
         },
         "required": true,
-        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). The three rules are variants of it.\n\nWhich spike-timing rule to use. The first three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came. A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). These rules are variants of it.\n\nWhich spike-timing rule to use. All but `istdp` follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came; only the receiver's most recent spike counts.\n\nThis is **nearest-neighbour** pairing: each spike pairs with the other neuron's spikes back to the previous one of its own. `stdp_triplet` pairs every spike with every other (all-to-all). A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n- `stdp_mu`: Gütig et al.'s (2003) **μ soft bounds**: each change is scaled by the room left before the limit it moves toward, as a fraction of the range between the limits, to the power `mu`. `mu=0` is `stdp_hard`; `mu=1` is multiplicative; values in between (0.02 to 0.1 in the paper) let weights spread out instead of piling up at the limits. Unlike `stdp_soft`, the scale doesn't depend on the units of the weights. Needs finite `limits` (without them it behaves like `stdp_hard`).\n- `stdp_triplet`: the **triplet rule** (Pfister & Gerstner 2006), all-to-all: potentiation grows with how much the receiver fired recently (`triplet_potentiation`, `triplet_time`), which captures the frequency dependence of real STDP. With `homeostatic_rate`, depression scales with the square of the receiver's recent rate over that rate, so a learning neuron settles near it (sliding threshold, as in Clopath et al. 2010). Changes stop at the `limits`.\n- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone."
       },
       {
         "key": "depression",
@@ -2734,7 +2736,9 @@
         "required": true,
         "only": [
           "stdp_hard",
-          "stdp_soft"
+          "stdp_soft",
+          "stdp_mu",
+          "stdp_triplet"
         ],
         "details": "**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired changes the weight by\n\n`−depression × e^(−Δ/depression_time)`\n\n- `Δ`: the time between the receiver's last spike and this spike's arrival\n- `depression`, `depression_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `w − min`: the weight's distance above its lower limit.\n\n**Values:** required; in weight units, so choose it relative to your weights. A negative value makes late spikes strengthen the synapse instead: the change then heads for `max`, so `max` stops it (and `stdp_soft` scales it by `max − w`)."
       },
@@ -2749,7 +2753,9 @@
         "required": true,
         "only": [
           "stdp_hard",
-          "stdp_soft"
+          "stdp_soft",
+          "stdp_mu",
+          "stdp_triplet"
         ],
         "details": "**Depression window:** how long after a postsynaptic spike a presynaptic spike can come and still cause long-term depression. Its time constant sets how quickly the effect falls off as the gap grows.\n\nFor `stdp_hard` and `stdp_soft`: how long after the receiver fires a spike still weakens the synapse (the window's time constant). Spikes arriving several times later than this barely matter.\n\n**Values:** required."
       },
@@ -2762,7 +2768,9 @@
         "required": true,
         "only": [
           "stdp_hard",
-          "stdp_soft"
+          "stdp_soft",
+          "stdp_mu",
+          "stdp_triplet"
         ],
         "details": "**Potentiation:** long-term potentiation, or LTP, strengthens a synapse when a presynaptic neuron (the sender) fires shortly before a postsynaptic neuron (the receiver).\n\nFor `stdp_hard` and `stdp_soft`: how much well-timed spikes strengthen the synapse. When the receiver fires, the weight changes by\n\n`potentiation × Σ e^(−d/potentiation_time)`\n\n- `Σ`: a sum over every spike that came through this synapse since the receiver's previous spike\n- `d`: for each of those spikes, how long before the receiver's new spike it arrived (so recent inputs count most)\n- `potentiation`, `potentiation_time`: settings of this rule\n\nFor `stdp_soft`, the change is also multiplied by `max − w`: the weight's distance below its upper limit.\n\n**Values:** required; in weight units. A negative value (anti-Hebbian) makes well-timed spikes weaken the synapse: the change then heads for `min`, so `min` stops it (and `stdp_soft` scales it by `w − min`)."
       },
@@ -2777,7 +2785,9 @@
         "required": true,
         "only": [
           "stdp_hard",
-          "stdp_soft"
+          "stdp_soft",
+          "stdp_mu",
+          "stdp_triplet"
         ],
         "details": "**Potentiation window:** how far before a postsynaptic spike a presynaptic spike can come and still cause long-term potentiation. Its time constant sets how quickly the effect falls off as the gap grows.\n\nFor `stdp_hard` and `stdp_soft`: how far before the receiver's spike an input still counts for strengthening (the window's time constant). Inputs much earlier than this barely count.\n\n**Values:** required."
       },
@@ -2834,6 +2844,71 @@
           "istdp"
         ],
         "details": "**Inhibitory plasticity:** the adjustment of inhibitory synapses, which in cortex helps keep excitation and inhibition in balance and holds neurons near a preferred firing rate.\n\nFor `istdp`: the receiver's target firing rate `r₀`. Inhibition onto a receiver that fires faster than this strengthens; onto one that fires slower, it weakens, until the receiver fires at about this rate (as far as the synapse's `limits` allow).\n\n**Note:** only the receiver's most recent spike counts in the timing window (Vogels et al. use a trace over all its spikes). The offset `α` is chosen so that the rule still balances at this rate; at very high rates or with a long `time` the two differ a little.\n\n**Values:** required."
+      },
+      {
+        "key": "mu",
+        "doc": "How soft the bounds are: 0 additive (hard bounds), 1 multiplicative; in between, the changes scale by the room left, as a fraction of the range, to this power.",
+        "value": {
+          "type": "number"
+        },
+        "required": true,
+        "only": [
+          "stdp_mu"
+        ],
+        "details": "For `stdp_mu`: how soft the bounds are. A change toward the upper limit is multiplied by\n\n`((max − w) / (max − min))^mu`\n\nand one toward the lower limit by `((w − min) / (max − min))^mu`.\n\n- `w`: the weight; `min`, `max`: the synapse's `limits`\n\n`mu=0` gives additive STDP with hard bounds: weights pile up at the limits. `mu=1` gives multiplicative STDP: weights settle in the middle and competition is weak. Small values (Gütig et al. use 0.02 to 0.1) keep competition while spreading the weights out.\n\n**Values:** required; 0 or more."
+      },
+      {
+        "key": "triplet_potentiation",
+        "doc": "Triplet potentiation amplitude A₃⁺: potentiation grows with the receiver's recent spikes.",
+        "value": {
+          "type": "number"
+        },
+        "default": "0",
+        "only": [
+          "stdp_triplet"
+        ],
+        "details": "For `stdp_triplet`: the triplet term A₃⁺. When the receiver fires, the weight changes by\n\n`r₁ × (potentiation + triplet_potentiation × o₂)`\n\n- `r₁`: the synapse's trace of its inputs, `Σ e^(−d/potentiation_time)` over all earlier inputs\n- `o₂`: the receiver's slow trace of its own earlier spikes, `Σ e^(−d/triplet_time)`, taken just before this spike\n\nand when an input arrives, by `−depression × o₁`, where `o₁ = Σ e^(−d/depression_time)` over all the receiver's earlier spikes. So potentiation grows with the receiver's rate: low rates give net depression, high rates net potentiation. With `triplet_potentiation=0` this is all-to-all pair STDP.\n\nThe minimal visual-cortex fit of Pfister & Gerstner (2006): `potentiation≈0`, `triplet_potentiation=6.5e-3`, `depression=7.1e-3`, `potentiation_time=16.8 ms`, `depression_time=33.7 ms`, `triplet_time=114 ms` (for weights between 0 and 1).\n\n**Values:** default 0."
+      },
+      {
+        "key": "triplet_time",
+        "doc": "Time constant of the receiver's slow trace for triplet potentiation.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "default": "114 ms",
+        "only": [
+          "stdp_triplet"
+        ],
+        "details": "For `stdp_triplet`: the time constant of the receiver's slow trace `o₂` (see `triplet_potentiation`).\n\n**Values:** default 114 ms."
+      },
+      {
+        "key": "homeostatic_rate",
+        "doc": "Sliding depression: depression scales with (rate/homeostatic_rate)², so the receiver settles near this rate (default: fixed depression).",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "only": [
+          "stdp_triplet"
+        ],
+        "details": "For `stdp_triplet`: turns on sliding depression. Depression is multiplied by\n\n`(ν̄ / homeostatic_rate)²`\n\n- `ν̄`: the receiver's firing rate averaged over `homeostatic_window`\n\nso a neuron firing above this rate depresses its inputs more, and one firing below it less, until learning holds it near this rate (a sliding threshold, as in the BCM theory and Clopath et al. 2010).\n\n**Values:** above 0. Default: none (fixed depression)."
+      },
+      {
+        "key": "homeostatic_window",
+        "doc": "Sliding depression: the window over which the receiver's rate is averaged.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "default": "1 s",
+        "only": [
+          "stdp_triplet"
+        ],
+        "details": "For `stdp_triplet` with `homeostatic_rate`: the time over which the receiver's rate is averaged. Long windows (seconds) are stable; short ones make depression follow every burst.\n\n**Values:** default 1 s."
       }
     ]
   },

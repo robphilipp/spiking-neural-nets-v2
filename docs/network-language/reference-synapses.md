@@ -221,7 +221,7 @@ less any pairs a neuron would make with itself (unless `self=true`) and any fart
 
 **Purpose:** spike-timing-dependent plasticity (STDP): a rule for how synapses that use it (`learning=<name>`) strengthen and weaken with the timing of spikes.
 
-**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts. Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
+**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts (nearest-neighbour pairing; `stdp_triplet` is all-to-all). Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
 
 `stdp_hard` and `stdp_soft`:
 
@@ -254,20 +254,45 @@ $$
 \alpha = \frac{2 r_0 \tau}{1 + r_0 \tau}
 $$
 
-It holds the receiver near $r_0$: above it inhibition grows, below it shrinks. Unlike the other rules, it ignores neuromodulation.
+It holds the receiver near $r_0$: above it inhibition grows, below it shrinks. Neuromodulation scales it like any rule.
+
+`stdp_mu` (Gütig et al. 2003) uses the exponential windows of `stdp_hard`, each change multiplied by the room left before the limit it moves toward, as a fraction of the range, to the power $\mu$ (`mu`):
+
+$$
+\Delta w^{+} \propto \Big(\frac{w_\text{max} - w}{w_\text{max} - w_\text{min}}\Big)^{\mu},
+\qquad
+\Delta w^{-} \propto \Big(\frac{w - w_\text{min}}{w_\text{max} - w_\text{min}}\Big)^{\mu}
+$$
+
+`stdp_triplet` (Pfister & Gerstner 2006), all-to-all, with traces $r_1 = \sum e^{-d/\tau_+}$ of the synapse's inputs and $o_1 = \sum e^{-d/\tau_-}$, $o_2 = \sum e^{-d/\tau_y}$ of the receiver's spikes:
+
+$$
+\Delta w_\text{receiver spike} = r_1 \big(A_2^+ + A_3^+\, o_2\big),
+\qquad
+\Delta w_\text{input} = -A_2^-\, o_1 \cdot \big(\bar\nu / \nu_0\big)^2
+$$
+
+- $A_2^+$: `potentiation`; $A_3^+$: `triplet_potentiation`; $A_2^-$: `depression`
+- $\tau_+$, $\tau_-$, $\tau_y$: `potentiation_time`, `depression_time`, `triplet_time`; $o_2$ is taken just before the spike
+- $\bar\nu$: the receiver's rate averaged over `homeostatic_window`; $\nu_0$: `homeostatic_rate` (without it, the factor is 1)
 
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | name | *required* | Its name, for synapses' `learning`. |
-| `rule` | `stdp_hard`, `stdp_soft`, `stdp_alpha`, `istdp` | *required* | `stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate. |
-| `depression` | number | *required* | Depression amplitude (post before pre). *Only for `stdp_hard`, `stdp_soft`.* |
-| `depression_time` | time (ms) | *required* | Depression time constant. *Only for `stdp_hard`, `stdp_soft`.* |
-| `potentiation` | number | *required* | Potentiation amplitude (pre before post). *Only for `stdp_hard`, `stdp_soft`.* |
-| `potentiation_time` | time (ms) | *required* | Potentiation time constant. *Only for `stdp_hard`, `stdp_soft`.* |
+| `rule` | `stdp_hard`, `stdp_soft`, `stdp_alpha`, `istdp`, `stdp_mu`, `stdp_triplet` | *required* | `stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate; `stdp_mu`: STDP with Gütig's μ soft bounds; `stdp_triplet`: the all-to-all triplet rule (Pfister & Gerstner 2006). |
+| `depression` | number | *required* | Depression amplitude (post before pre). *Only for `stdp_hard`, `stdp_soft`, `stdp_mu`, `stdp_triplet`.* |
+| `depression_time` | time (ms) | *required* | Depression time constant. *Only for `stdp_hard`, `stdp_soft`, `stdp_mu`, `stdp_triplet`.* |
+| `potentiation` | number | *required* | Potentiation amplitude (pre before post). *Only for `stdp_hard`, `stdp_soft`, `stdp_mu`, `stdp_triplet`.* |
+| `potentiation_time` | time (ms) | *required* | Potentiation time constant. *Only for `stdp_hard`, `stdp_soft`, `stdp_mu`, `stdp_triplet`.* |
 | `baseline` | number | *required* | Baseline. *Only for `stdp_alpha`.* |
 | `time` | time (ms) | *required* | Time constant of the timing window. *Only for `stdp_alpha`, `istdp`.* |
 | `rate` | number | *required* | Learning rate. *Only for `stdp_alpha`, `istdp`.* |
 | `target_rate` | frequency (Hz) | *required* | The receiver's target firing rate. *Only for `istdp`.* |
+| `mu` | number | *required* | How soft the bounds are: 0 additive (hard bounds), 1 multiplicative; in between, the changes scale by the room left, as a fraction of the range, to this power. *Only for `stdp_mu`.* |
+| `triplet_potentiation` | number | `0` | Triplet potentiation amplitude A₃⁺: potentiation grows with the receiver's recent spikes. *Only for `stdp_triplet`.* |
+| `triplet_time` | time (ms) | `114 ms` | Time constant of the receiver's slow trace for triplet potentiation. *Only for `stdp_triplet`.* |
+| `homeostatic_rate` | frequency (Hz) | – | Sliding depression: depression scales with (rate/homeostatic_rate)², so the receiver settles near this rate (default: fixed depression). *Only for `stdp_triplet`.* |
+| `homeostatic_window` | time (ms) | `1 s` | Sliding depression: the window over which the receiver's rate is averaged. *Only for `stdp_triplet`.* |
 
 ## Record: stickiness
 

@@ -433,7 +433,7 @@ less any pairs a neuron would make with itself (unless `self=true`) and any fart
         "learningRule",
         r#"**Purpose:** spike-timing-dependent plasticity (STDP): a rule for how synapses that use it (`learning=<name>`) strengthen and weaken with the timing of spikes.
 
-**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts. Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
+**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts (nearest-neighbour pairing; `stdp_triplet` is all-to-all). Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
 
 `stdp_hard` and `stdp_soft`:
 
@@ -466,7 +466,27 @@ $$
 \alpha = \frac{2 r_0 \tau}{1 + r_0 \tau}
 $$
 
-It holds the receiver near $r_0$: above it inhibition grows, below it shrinks. Unlike the other rules, it ignores neuromodulation."#,
+It holds the receiver near $r_0$: above it inhibition grows, below it shrinks. Neuromodulation scales it like any rule.
+
+`stdp_mu` (Gütig et al. 2003) uses the exponential windows of `stdp_hard`, each change multiplied by the room left before the limit it moves toward, as a fraction of the range, to the power $\mu$ (`mu`):
+
+$$
+\Delta w^{+} \propto \Big(\frac{w_\text{max} - w}{w_\text{max} - w_\text{min}}\Big)^{\mu},
+\qquad
+\Delta w^{-} \propto \Big(\frac{w - w_\text{min}}{w_\text{max} - w_\text{min}}\Big)^{\mu}
+$$
+
+`stdp_triplet` (Pfister & Gerstner 2006), all-to-all, with traces $r_1 = \sum e^{-d/\tau_+}$ of the synapse's inputs and $o_1 = \sum e^{-d/\tau_-}$, $o_2 = \sum e^{-d/\tau_y}$ of the receiver's spikes:
+
+$$
+\Delta w_\text{receiver spike} = r_1 \big(A_2^+ + A_3^+\, o_2\big),
+\qquad
+\Delta w_\text{input} = -A_2^-\, o_1 \cdot \big(\bar\nu / \nu_0\big)^2
+$$
+
+- $A_2^+$: `potentiation`; $A_3^+$: `triplet_potentiation`; $A_2^-$: `depression`
+- $\tau_+$, $\tau_-$, $\tau_y$: `potentiation_time`, `depression_time`, `triplet_time`; $o_2$ is taken just before the spike
+- $\bar\nu$: the receiver's rate averaged over `homeostatic_window`; $\nu_0$: `homeostatic_rate` (without it, the factor is 1)"#,
     ),
     (
         "stickiness",

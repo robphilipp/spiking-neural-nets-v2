@@ -25,6 +25,7 @@ use tempo_core::{SimDuration, SimTime};
 use crate::crossing;
 use crate::currents::{self, Adaptation, Current, SynapticCurrent};
 use crate::intrinsic::IntrinsicParams;
+use crate::stdp::LearningRule;
 use crate::modulation::{Effects, Modulators, NoModulators, Receptor, ThreeFactor};
 use crate::synapse::{Synapse, SynapseParams, WeightDecay};
 use crate::units::{decay, duration_ms, ou_noise, since_ms, wiener};
@@ -236,6 +237,9 @@ pub struct NeuronState {
     /// Threshold adaptation in mV (raises the threshold), as of `last_event`.
     #[serde(default)]
     pub theta: f64,
+    /// Postsynaptic traces for the triplet rule, by learning-rule index, as of the last spike.
+    #[serde(default)]
+    pub post: Vec<crate::stdp::PostTrace>,
 }
 
 impl NeuronState {
@@ -254,6 +258,7 @@ impl NeuronState {
             currents: Vec::new(),
             h: 0.0,
             theta: 0.0,
+            post: Vec::new(),
         }
     }
 
@@ -640,6 +645,8 @@ impl Model<'_> {
         changes: &mut Vec<WeightChange>,
     ) {
         let now = event.now;
+        // The triplet rules' postsynaptic traces just before this spike (they are kept as of the previous one).
+        let before = self.post_traces(st, now);
         st.spikes += 1;
         st.last_fire = Some(now);
         if let Some(a) = self.neuron.adaptation {
@@ -650,11 +657,25 @@ impl Model<'_> {
             st.theta += a.amount_mv;
         }
         for (i, syn) in syns.iter_mut().enumerate() {
+            let params = &self.synapses[usize::from(syn.params)];
+            if let LearningRule::Triplet(t) = &params.learning {
+                // All pairs count: every earlier signal, not only those since the previous spike, and the trace
+                // isn't cleared. (Its stored value only decays, so a negligible one stays negligible.)
+                if syn.trace[0] < 1e-6 {
+                    continue;
+                }
+                self.catch_up(syn, i as u32, now, rng, changes);
+                let (lower, upper) = params.limit.bounds();
+                let trace = before.get(usize::from(params.rule)).copied().unwrap_or_default();
+                let dw = t.potentiation(f64::from(syn.trace[0]), trace, f64::from(syn.weight), lower, upper);
+                syn.count = 0;
+                self.learn(syn, i as u32, dw, &event.fx, changes);
+                continue;
+            }
             if syn.count == 0 {
                 continue;
             }
             self.catch_up(syn, i as u32, now, rng, changes);
-            let params = &self.synapses[usize::from(syn.params)];
             let (lower, upper) = params.limit.bounds();
             let dw = params.learning.potentiation(
                 f64::from(syn.trace[0]),
@@ -667,7 +688,49 @@ impl Model<'_> {
             syn.reset_traces();
             self.learn(syn, i as u32, dw, &event.fx, changes);
         }
+        if !before.is_empty() {
+            st.post = before
+                .iter()
+                .zip(self.triplet_rules())
+                .map(|(&b, rule)| rule.map_or(b, |t| t.spiked(b)))
+                .collect();
+        }
         self.normalize(syns, now, rng, changes);
+    }
+
+    /// The triplet rules of this network's synapses, by learning-rule index (`None` for other rules).
+    fn triplet_rules(&self) -> Vec<Option<crate::stdp::TripletStdp>> {
+        let mut rules = Vec::new();
+        for p in self.synapses {
+            if let LearningRule::Triplet(t) = &p.learning {
+                let i = usize::from(p.rule);
+                if i == usize::from(u16::MAX) {
+                    continue;
+                }
+                if rules.len() <= i {
+                    rules.resize(i + 1, None);
+                }
+                rules[i] = Some(*t);
+            }
+        }
+        rules
+    }
+
+    /// The triplet rules' postsynaptic traces at `now`, by learning-rule index (empty without triplet rules).
+    fn post_traces(&self, st: &NeuronState, now: SimTime) -> Vec<crate::stdp::PostTrace> {
+        let rules = self.triplet_rules();
+        if rules.is_empty() {
+            return Vec::new();
+        }
+        let since = st.last_fire.map_or(0.0, |f| since_ms(now, f));
+        rules
+            .iter()
+            .enumerate()
+            .map(|(i, rule)| {
+                let stored = st.post.get(i).copied().unwrap_or_default();
+                rule.map_or(stored, |t| t.decayed(stored, since))
+            })
+            .collect()
     }
 
     /// Synaptic normalization: shifts the weights of the normalized synapses by equal amounts so that their total
@@ -745,6 +808,13 @@ impl Model<'_> {
         let params = &self.synapses[usize::from(syn.params)];
         let (lower, upper) = params.limit.bounds();
         let weight = f64::from(syn.weight);
+        if let LearningRule::Triplet(t) = &params.learning {
+            let traces = self.post_traces(st, event.now);
+            let now = traces.get(usize::from(params.rule)).copied().unwrap_or_default();
+            let dw = t.depression(now, weight, lower, upper);
+            self.learn(syn, index, dw, &event.fx, changes);
+            return;
+        }
         let dw = match st.last_fire {
             Some(fired) => params.learning.depression(since_ms(event.now, fired), weight, lower, upper),
             None => params.learning.depression_before_any_spike(weight, lower),

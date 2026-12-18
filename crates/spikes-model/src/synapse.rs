@@ -290,8 +290,9 @@ impl Synapse {
             self.facilitation *= decay(dt, s.facilitation_tau_ms) as f32;
             self.depletion *= decay(dt, s.recovery_tau_ms) as f32;
         }
-        // STDP traces: every signal is dt older. T1 = Σ d·e^(−d/τ) needs T0 before it decays.
-        if self.count > 0 {
+        // STDP traces: every signal is dt older. T1 = Σ d·e^(−d/τ) needs T0 before it decays. (The triplet rule
+        // keeps its trace across receiver spikes, after `count` is cleared.)
+        if self.count > 0 || self.trace[0] != 0.0 {
             let tau = p.learning.trace_time_constant_ms();
             let k = decay(dt, tau);
             let [t0, t1] = self.trace;

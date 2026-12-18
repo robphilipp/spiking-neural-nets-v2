@@ -145,8 +145,8 @@ const RESONATORS: &[&str] = &["monostable_resonator", "bistable_resonator"];
 const INTEGRATORS: &[&str] = &["monostable_integrator", "bistable_integrator"];
 
 /// The learning rules.
-pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha", "istdp"];
-const EXPONENTIAL_RULES: &[&str] = &["stdp_hard", "stdp_soft"];
+pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha", "istdp", "stdp_mu", "stdp_triplet"];
+const EXPONENTIAL_RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_mu", "stdp_triplet"];
 
 /// The connection patterns.
 pub const PATTERNS: &[&str] = &["all_to_all", "one_to_one", "fan_in", "random"];
@@ -887,7 +887,8 @@ pub static RECORDS: &[RecordSchema] = &[
             key(
                 "rule",
                 "`stdp_hard`: STDP with hard weight bounds; `stdp_soft`: STDP scaled by the distance to the bounds; \
-                 `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate.",
+                 `stdp_alpha`: alpha-function STDP; `istdp`: inhibitory STDP toward a target rate; `stdp_mu`: STDP with \
+                 Gütig's μ soft bounds; `stdp_triplet`: the all-to-all triplet rule (Pfister & Gerstner 2006).",
                 Value::Choice { values: RULES },
             )
             .required(),
@@ -919,6 +920,34 @@ pub static RECORDS: &[RecordSchema] = &[
             key("target_rate", "The receiver's target firing rate.", HZ)
                 .only(&["istdp"])
                 .required(),
+            key(
+                "mu",
+                "How soft the bounds are: 0 additive (hard bounds), 1 multiplicative; in between, the changes scale \
+                 by the room left, as a fraction of the range, to this power.",
+                Value::Number,
+            )
+            .only(&["stdp_mu"])
+            .required(),
+            key(
+                "triplet_potentiation",
+                "Triplet potentiation amplitude A₃⁺: potentiation grows with the receiver's recent spikes.",
+                Value::Number,
+            )
+            .only(&["stdp_triplet"])
+            .default("0"),
+            key("triplet_time", "Time constant of the receiver's slow trace for triplet potentiation.", MS)
+                .only(&["stdp_triplet"])
+                .default("114 ms"),
+            key(
+                "homeostatic_rate",
+                "Sliding depression: depression scales with (rate/homeostatic_rate)², so the receiver settles near this \
+                 rate (default: fixed depression).",
+                HZ,
+            )
+            .only(&["stdp_triplet"]),
+            key("homeostatic_window", "Sliding depression: the window over which the receiver's rate is averaged.", MS)
+                .only(&["stdp_triplet"])
+                .default("1 s"),
         ],
     },
     RecordSchema {

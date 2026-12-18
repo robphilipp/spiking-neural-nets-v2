@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use spikes_model::{
     Adaptation, AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
     MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
-    SynapticCurrent, ThreeFactor, VoltageGate, WeightDecay, WeightLimit,
+    SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
 };
 
 use crate::Neurons;
@@ -1016,6 +1016,37 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
             rec.quantity("time", Quantity::Time, None, errors),
             rec.quantity("rate", Quantity::Dimensionless, None, errors),
         )),
+        "stdp_mu" => {
+            let mu = rec.quantity("mu", Quantity::Dimensionless, None, errors);
+            if !(mu >= 0.0) {
+                errors.add(rec.span, "'mu' must be 0 or more");
+            }
+            LearningRule::Mu(exponential(errors), mu)
+        }
+        "stdp_triplet" => {
+            let e = exponential(errors);
+            let sliding = rec.get("homeostatic_rate").map(|_| {
+                (
+                    rec.quantity("homeostatic_rate", Quantity::Frequency, None, errors),
+                    rec.quantity("homeostatic_window", Quantity::Time, Some(1_000.0), errors),
+                )
+            });
+            let triplet_ms = rec.quantity("triplet_time", Quantity::Time, Some(114.0), errors);
+            if !(e.inhibition_period_ms > 0.0 && e.excitation_period_ms > 0.0 && triplet_ms > 0.0)
+                || sliding.is_some_and(|(r, w)| !(r > 0.0 && w > 0.0))
+            {
+                errors.add(rec.span, "the triplet rule's times and 'homeostatic_rate' must be above 0");
+            }
+            LearningRule::Triplet(TripletStdp {
+                pair_potentiation: e.excitation_amplitude,
+                triplet_potentiation: rec.quantity("triplet_potentiation", Quantity::Dimensionless, Some(0.0), errors),
+                depression: e.inhibition_amplitude,
+                potentiation_ms: e.excitation_period_ms,
+                depression_ms: e.inhibition_period_ms,
+                triplet_ms,
+                sliding,
+            })
+        }
         "istdp" => LearningRule::Inhibitory(InhibitoryStdp {
             learning_rate: rec.quantity("rate", Quantity::Dimensionless, None, errors),
             time_ms: rec.quantity("time", Quantity::Time, None, errors),

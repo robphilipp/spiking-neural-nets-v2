@@ -39,6 +39,86 @@ pub enum LearningRule {
     Alpha(AlphaStdp),
     /// Inhibitory STDP toward a target rate (`rule=istdp`, Vogels et al. 2011).
     Inhibitory(InhibitoryStdp),
+    /// The μ family of soft bounds (`rule=stdp_mu`, Gütig et al. 2003): each change is scaled by the room left
+    /// before the bound it moves toward, as a fraction of the range, to the power μ. μ = 0 is additive (hard bounds),
+    /// μ = 1 multiplicative; in between, weights spread without piling up at the bounds.
+    Mu(ExponentialStdp, f64),
+    /// The triplet rule (`rule=stdp_triplet`, Pfister & Gerstner 2006, minimal all-to-all form), optionally with
+    /// homeostatic sliding depression (Clopath et al. 2010; Zenke et al. 2013).
+    Triplet(TripletStdp),
+}
+
+/// The triplet rule. All spike pairs count (not only the nearest): at a presynaptic spike,
+/// `Δw = −A₂⁻·o₁`; at a postsynaptic spike, `Δw = r₁·(A₂⁺ + A₃⁺·o₂)`, where `r₁` is the synapse's presynaptic trace
+/// (time constant `τ₊`) and `o₁`, `o₂` the neuron's postsynaptic traces (`τ₋`, `τ_y`), each a sum of `e^(−d/τ)`
+/// over past spikes (`o₂` taken just before the spike). With `sliding`, `A₂⁻` is scaled by `(ν̄/ν₀)²`, where `ν̄`
+/// is the neuron's rate averaged over a window and `ν₀` the target: depression rises when the neuron fires faster
+/// than the target, holding it there. Changes stop at the bound they move toward.
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TripletStdp {
+    /// `A₂⁺`: pair potentiation.
+    pub pair_potentiation: f64,
+    /// `A₃⁺`: triplet potentiation.
+    pub triplet_potentiation: f64,
+    /// `A₂⁻`: pair depression.
+    pub depression: f64,
+    /// `τ₊` in ms.
+    pub potentiation_ms: f64,
+    /// `τ₋` in ms.
+    pub depression_ms: f64,
+    /// `τ_y` in ms.
+    pub triplet_ms: f64,
+    /// Sliding depression: (target rate `ν₀` in Hz, averaging window in ms).
+    pub sliding: Option<(f64, f64)>,
+}
+
+/// A neuron's postsynaptic traces for one triplet rule, as of its last spike.
+#[derive(Copy, Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PostTrace {
+    /// `o₁`, with time constant `τ₋`.
+    pub o1: f64,
+    /// `o₂`, with time constant `τ_y`.
+    pub o2: f64,
+    /// The averaged rate `ν̄` in Hz.
+    pub rate_hz: f64,
+}
+
+impl TripletStdp {
+    /// The traces `dt_ms` after they were `trace`.
+    pub fn decayed(&self, trace: PostTrace, dt_ms: f64) -> PostTrace {
+        PostTrace {
+            o1: trace.o1 * (-dt_ms / self.depression_ms).exp(),
+            o2: trace.o2 * (-dt_ms / self.triplet_ms).exp(),
+            rate_hz: self.sliding.map_or(0.0, |(_, w)| trace.rate_hz * (-dt_ms / w).exp()),
+        }
+    }
+
+    /// The traces just after a spike, from those just before.
+    pub fn spiked(&self, before: PostTrace) -> PostTrace {
+        PostTrace {
+            o1: before.o1 + 1.0,
+            o2: before.o2 + 1.0,
+            rate_hz: self.sliding.map_or(0.0, |(_, w)| before.rate_hz + 1e3 / w),
+        }
+    }
+
+    /// The change at a postsynaptic spike, from the presynaptic trace `r1` and the traces just before the spike.
+    pub fn potentiation(&self, r1: f64, before: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
+        hard_gate(
+            r1 * (self.pair_potentiation + self.triplet_potentiation * before.o2),
+            weight,
+            min,
+            max,
+        )
+    }
+
+    /// The change at a presynaptic spike, from the postsynaptic traces at that moment.
+    pub fn depression(&self, now: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
+        let scale = self
+            .sliding
+            .map_or(1.0, |(target, _)| if target > 0.0 { (now.rate_hz / target).powi(2) } else { 1.0 });
+        hard_gate(-self.depression * scale * now.o1, weight, min, max)
+    }
 }
 
 /// Inhibitory STDP (see the module docs).
@@ -135,7 +215,8 @@ impl LearningRule {
     pub fn trace_time_constant_ms(&self) -> f64 {
         match self {
             Self::None => f64::INFINITY,
-            Self::HardLimit(p) | Self::SoftLimit(p) => p.excitation_period_ms,
+            Self::HardLimit(p) | Self::SoftLimit(p) | Self::Mu(p, _) => p.excitation_period_ms,
+            Self::Triplet(t) => t.potentiation_ms,
             Self::Alpha(a) => a.time_constant_ms,
             Self::Inhibitory(p) => p.time_ms,
         }
@@ -163,6 +244,9 @@ impl LearningRule {
             Self::None => 0.0,
             Self::HardLimit(p) => hard_gate(p.excitation_amplitude * t0, weight, min, max),
             Self::SoftLimit(p) => soft_gate(p.excitation_amplitude * t0, weight, min, max),
+            Self::Mu(p, mu) => mu_gate(p.excitation_amplitude * t0, weight, min, max, *mu),
+            // Needs the neuron's traces: see `TripletStdp::potentiation`.
+            Self::Triplet(_) => 0.0,
             Self::Alpha(a) => {
                 let tau = a.time_constant_ms;
                 let t_zero = a.zero_offset_ms;
@@ -194,6 +278,15 @@ impl LearningRule {
                 min,
                 max,
             ),
+            Self::Mu(p, mu) => mu_gate(
+                -p.inhibition_amplitude * (-delta_ms / p.inhibition_period_ms).exp(),
+                weight,
+                min,
+                max,
+                *mu,
+            ),
+            // Needs the neuron's traces: see `TripletStdp::depression`.
+            Self::Triplet(_) => 0.0,
             Self::Alpha(a) => {
                 (a.learning_rate * heaviside(weight - min) * a.alpha(delta_ms) * (-delta_ms / a.time_constant_ms).exp())
                     .min(0.0)
@@ -224,6 +317,21 @@ fn soft_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
     } else {
         soft_room(weight - min) * dw
     }
+}
+
+/// A μ-limited change (Gütig et al. 2003): scaled by `((bound − w)/(max − min))^μ` for the bound it moves toward.
+/// Without finite bounds there is no range to scale by, so it is a hard-limited change.
+fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 {
+    let range = max - min;
+    if !range.is_finite() || range <= 0.0 {
+        return hard_gate(dw, weight, min, max);
+    }
+    let room = if dw > 0.0 { max - weight } else { weight - min };
+    let fraction = (room / range).clamp(0.0, 1.0);
+    if fraction == 0.0 {
+        return 0.0;
+    }
+    dw * fraction.powf(mu)
 }
 
 /// How much room a soft-limited weight has before its bound. With an infinite bound (an unbounded weight), the
@@ -389,5 +497,48 @@ mod tests {
         assert!(at.abs() < 0.002, "at the target: {at}");
         assert!(below < -0.005, "below the target: {below}");
         assert!(above > 0.005, "above the target: {above}");
+    }
+
+    #[test]
+    fn the_mu_rule_runs_from_additive_to_multiplicative() {
+        let rule = |mu| LearningRule::Mu(exp_rule(), mu);
+        let t0 = 1.0;
+        // Bounds [0, 4]; weight 1: room up 3/4, room down 1/4.
+        let up = |mu| rule(mu).potentiation(t0, 0.0, 1, 1.0, 0.0, 4.0);
+        let down = |mu| rule(mu).depression(0.0, 1.0, 0.0, 4.0);
+        let (a, b) = (exp_rule().excitation_amplitude, exp_rule().inhibition_amplitude);
+        assert!((up(0.0) - a).abs() < 1e-15 && (down(0.0) + b).abs() < 1e-15, "μ = 0: additive");
+        assert!((up(1.0) - a * 0.75).abs() < 1e-15 && (down(1.0) + b * 0.25).abs() < 1e-15, "μ = 1");
+        assert!((up(0.5) - a * 0.75f64.sqrt()).abs() < 1e-15);
+        assert_eq!(rule(0.5).potentiation(t0, 0.0, 1, 4.0, 0.0, 4.0), 0.0, "at the bound");
+        // The same weights in other units learn alike: the scale is the range, not millivolts.
+        let scaled = rule(1.0).potentiation(t0, 0.0, 1, 10.0, 0.0, 40.0);
+        assert!((scaled - a * 0.75).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_triplet_rule_matches_its_equations() {
+        let t = TripletStdp {
+            pair_potentiation: 0.001,
+            triplet_potentiation: 0.006,
+            depression: 0.007,
+            potentiation_ms: 16.8,
+            depression_ms: 33.7,
+            triplet_ms: 114.0,
+            sliding: None,
+        };
+        // A post spike 10 ms after a pre spike, with an earlier post spike 50 ms before.
+        let before = t.decayed(t.spiked(PostTrace::default()), 50.0);
+        let r1 = (-10.0f64 / 16.8).exp();
+        let dw = t.potentiation(r1, before, 1.0, 0.0, 10.0);
+        assert!((dw - r1 * (0.001 + 0.006 * (-50.0f64 / 114.0).exp())).abs() < 1e-15);
+        // A pre spike 5 ms after that post spike (and 55 ms after the first).
+        let now = t.decayed(t.spiked(before), 5.0);
+        let o1 = (-5.0f64 / 33.7).exp() + (-55.0f64 / 33.7).exp();
+        assert!((t.depression(now, 1.0, 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
+        // Sliding depression: at twice the target rate, four times as strong.
+        let s = TripletStdp { sliding: Some((5.0, 1_000.0)), ..t };
+        let fast = PostTrace { o1: 1.0, o2: 0.0, rate_hz: 10.0 };
+        assert!((s.depression(fast, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
     }
 }
