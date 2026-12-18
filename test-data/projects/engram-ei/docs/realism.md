@@ -2,6 +2,11 @@
 
 Every change made in this project, steps 1–9f, with how realistic it is. Back to the [notes](notes.md).
 
+These ratings are the project's own. The adversarial review
+([docs/reports/model-review.md](../../../../docs/reports/model-review.md)) disputes several: the learning gate, the
+weight caps, homeostasis as an "adaptation current", the NMDA-like gate's steepness, assembly-specific wiring as
+"realistic", and "mostly realistic" cellular mechanisms with a current-based membrane floored at its reset.
+
 Each change gets one of three ratings:
 - **Realistic:** a well-established mechanism, used at about the right size and timescale.
 - **Plausible:** it exists in the brain, but the way it's done here is simplified or not well established.

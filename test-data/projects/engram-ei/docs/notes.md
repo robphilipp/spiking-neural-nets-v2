@@ -14,6 +14,12 @@ The ideas behind the design (why each part is needed, the two kinds of recall, a
 [background.md](background.md). The inhibitory plasticity rule, `istdp`, has its own page: [istdp.md](istdp.md). How realistic each change
 is, step by step: [realism.md](realism.md).
 
+**Read with the review.** An adversarial review of the engine and of this project (2026-12-18,
+[docs/reports/model-review.md](../../../../docs/reports/model-review.md)) finds that the network's stability and most
+later functions rest on fixes tuned or timed by hand: the E→E caps, the learning gate timed to the teacher drive,
+parallel synapse sets, the delay matched to the clock, step 8's wipe, and wiring that knows the assemblies. It also
+finds many results tuned on one seed and ratio measures that favour the result. Claims below should be read with it.
+
 Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
 [The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
 [Step 2: learning one assembly](#step-2-learning-one-assembly) · [Step 3: rate control](#step-3-rate-control) ·
