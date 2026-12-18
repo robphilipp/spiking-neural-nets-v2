@@ -26,7 +26,7 @@ neuron_types=[
     (name=exc, threshold=10 mV, decay_time=20 ms, refractory_period=2 ms, resting_potential=-10 mV,
         membrane_noise=0 mV, conduction_speed=1 m/s,
         // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off while the gate is firing.
-        receptors=[(modulator=consolidate, plasticity_gain=-1)],
+        receptors=[(modulator=consolidate, plasticity_gain=-1, rules=stdp_ee)],
         // LTP-IE: each spike makes the cell a little easier to fire (b += 0.02 mV x e^-b), fading over 10 s.
         intrinsic_plasticity=(amplitude=0.02 mV, step=0 mV, decay_time=10 s)),
     // Inhibitory (fast-spiking, basket-like).
@@ -58,7 +58,7 @@ connections=[
     (from=inh, to=inh, pattern=random, probability=0.1, type=ii),
 ],
 learning_rules=[
-    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated.
+    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated (the receptor names only the E→E rules).
     (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
     (name=stdp_ee, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
 ],

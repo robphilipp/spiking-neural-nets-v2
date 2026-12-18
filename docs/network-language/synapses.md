@@ -75,7 +75,7 @@ shared among the others. One synapse can then only grow at the expense of the ot
 A synapse learns with `learning=<name>`, a rule defined in `learning_rules`. Without one it doesn't learn. In
 spike-timing-dependent plasticity (STDP), a synapse changes when its receiver fires (**potentiation**: the inputs
 that arrived since the receiver's previous spike strengthen it) and when an input arrives after the receiver fired
-without causing a new spike (**depression**). Only the receiver's most recent spike counts.
+(**depression**; an input that causes a new spike gets both). Only the receiver's most recent spike counts.
 
 Let $d_k$ be how long before the receiver's spike input $k$ arrived (for each input since the receiver's previous
 spike), and $\Delta$ the time from the receiver's last spike to an input's arrival.
@@ -135,4 +135,4 @@ $$
 Inhibition near a receiver spike, before or after, strengthens the synapse, and every input costs a little, so a
 receiver firing above $r_0$ gets more inhibition and one below gets less. For independent Poisson trains the mean
 change per input is $\eta \left( \frac{2x}{1+x} - \alpha \right)$ with $x = r_\text{post}\tau$, zero exactly at
-$r_0$. Unlike the other rules, `istdp` ignores neuromodulation.
+$r_0$. Neuromodulation scales it like any rule; a receptor that should leave it alone names the other rules in its `rules`.

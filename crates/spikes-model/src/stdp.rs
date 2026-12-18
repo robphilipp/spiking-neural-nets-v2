@@ -141,13 +141,6 @@ impl LearningRule {
         }
     }
 
-    /// `true` if neuromodulation leaves this rule alone: `plasticity_gain` doesn't scale it, and three-factor
-    /// learning doesn't turn its changes into eligibility. Inhibitory STDP is homeostatic, so it keeps running
-    /// while a gate switches the other rules off.
-    pub fn ignores_modulation(&self) -> bool {
-        matches!(self, Self::Inhibitory(_))
-    }
-
     /// The change for a signal that arrives at a receiver that has never fired: only inhibitory STDP's offset
     /// (`−η·α`); the other rules need a receiver spike.
     pub fn depression_before_any_spike(&self, weight: f64, min: f64) -> f64 {
@@ -339,8 +332,6 @@ mod tests {
         assert!((rule.depression(1e6, 1.0, 0.0, f64::INFINITY) + 0.1 * p.offset()).abs() < 1e-15);
         assert_eq!(rule.depression(1e6, 0.0, 0.0, f64::INFINITY), 0.0, "at the lower bound");
         assert!((rule.depression_before_any_spike(1.0, 0.0) + 0.1 * p.offset()).abs() < 1e-15);
-        assert!(rule.ignores_modulation());
-        assert!(!LearningRule::HardLimit(exp_rule()).ignores_modulation());
         assert_eq!(
             LearningRule::HardLimit(exp_rule()).depression_before_any_spike(1.0, 0.0),
             0.0

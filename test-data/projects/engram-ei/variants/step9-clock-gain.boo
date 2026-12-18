@@ -52,7 +52,7 @@ neuron_types=[
         homeostasis=(target_rate=5 Hz, strength=0.5, window=20 ms, min_shift=-5 mV, max_shift=0 mV),
         intrinsic_plasticity=(decay_time=150 ms),
         // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off while the gate is firing.
-        receptors=[(modulator=consolidate, plasticity_gain=-1, excitatory_gain=0.5)]),
+        receptors=[(modulator=consolidate, plasticity_gain=-1, excitatory_gain=0.5, rules=[stdp_seq, stdp_ee])]),
     // Inhibitory (fast-spiking, basket-like).
     (name=inh, inhibitory=true, threshold=10 mV, decay_time=10 ms, refractory_period=1 ms, resting_potential=-10 mV,
         membrane_noise=0 mV, conduction_speed=1 m/s),
@@ -88,7 +88,7 @@ learning_rules=[
     // Sequence learning: depression outweighs potentiation (both over 20 ms), so firing that isn't ordered weakens
     // the layer and only "pre just before post" (A's last spikes, then B's first) builds it up.
     (name=stdp_seq, rule=stdp_hard, potentiation=0.05, potentiation_time=20 ms, depression=0.075, depression_time=20 ms),
-    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated.
+    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated (the receptor names only the E→E rules).
     (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
     (name=stdp_ee, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
 ],

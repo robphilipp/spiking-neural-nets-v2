@@ -187,7 +187,7 @@ $$
 
 - $g_e$, $g_i$: multiply the neuron's excitatory and inhibitory synaptic input; $\alpha_e$, $\alpha_i$: `excitatory_gain`, `inhibitory_gain`
 - $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
-- $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all but `istdp`); $\alpha_\eta$: `plasticity_gain`
+- $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all); $\alpha_\eta$: `plasticity_gain`
 - $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
 - a decaying synapse relaxes toward its equilibrium at $1 + \alpha_\delta c$ times its usual rate (with `rules`, only synapses with those learning rules); $\alpha_\delta \ge 0$: `decay_gain`
 
@@ -206,7 +206,7 @@ $$
 | `inhibitory_gain` | number | `0` | Inhibitory input $\times\, (1 + \alpha_i c)$. |
 | `threshold_gain` | number | `0` | Threshold $\times\, (1 + \alpha_\theta c)$. |
 | `plasticity_gain` | number | `0` | STDP changes $\times\, (1 + \alpha_\eta c)$. |
-| `rules` | name of a learning rule, or a list of them | – | The learning rules $g_\eta$ and $\alpha_\delta$ apply to: a name or a list. Without it, every rule but `istdp` for $g_\eta$, and every decaying synapse for $\alpha_\delta$. |
+| `rules` | name of a learning rule, or a list of them | – | The learning rules $g_\eta$ and $\alpha_\delta$ apply to: a name or a list. Without it, every rule for $g_\eta$, and every decaying synapse for $\alpha_\delta$. |
 | `decay_gain` | number | `0` | Weight decay rate $\times\, (1 + \alpha_\delta c)$, with $\alpha_\delta \ge 0$. |
 | `eligibility_time` | time (ms) | – | Three-factor learning: eligibility trace time constant (with `learning_rate`). |
 | `learning_rate` | number | – | Three-factor learning: weight change per unit eligibility $\times$ concentration $\times$ second. |

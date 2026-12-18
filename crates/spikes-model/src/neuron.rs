@@ -463,9 +463,11 @@ impl Model<'_> {
     }
 
     /// The neuron's three-factor learning receptor, if any.
-    fn three_factor(&self) -> Option<(u16, ThreeFactor)> {
+    fn three_factor(&self, rule: u16) -> Option<(u16, ThreeFactor)> {
+        let bit = 1u64.checked_shl(u32::from(rule)).unwrap_or(0);
         self.receptors
             .iter()
+            .filter(|r| r.rules == 0 || r.rules & bit != 0)
             .find_map(|r| r.three_factor.map(|tf| (r.modulator, tf)))
     }
 
@@ -480,7 +482,7 @@ impl Model<'_> {
         changes: &mut Vec<WeightChange>,
     ) {
         let params = &self.synapses[usize::from(syn.params)];
-        if let Some((kind, tf)) = self.three_factor()
+        if let Some((kind, tf)) = self.three_factor(params.rule)
             && syn.eligibility != 0.0
         {
             let e0 = f64::from(syn.eligibility);
@@ -517,19 +519,18 @@ impl Model<'_> {
     }
 
     /// Applies an STDP change: to the eligibility trace for three-factor learning, otherwise to the weight
-    /// (scaled by the plasticity modulation). A rule that ignores modulation (inhibitory STDP) always changes the
-    /// weight directly, scaled only by receptors that name it.
+    /// (scaled by the plasticity modulation). Every rule is treated alike: a receptor with `rules` acts only on
+    /// those rules, one without acts on all.
     fn learn(&self, syn: &mut Synapse, index: u32, dw: f64, fx: &Effects, changes: &mut Vec<WeightChange>) {
         if dw == 0.0 {
             return;
         }
         let params = &self.synapses[usize::from(syn.params)];
-        let direct = params.learning.ignores_modulation();
-        if !direct && self.three_factor().is_some() {
+        if self.three_factor(params.rule).is_some() {
             syn.eligibility += dw as f32;
             return;
         }
-        let gain = fx.plasticity_for(params.rule, direct);
+        let gain = fx.plasticity_for(params.rule);
         let before = syn.weight;
         syn.weight = params.limit.apply(f64::from(before) + dw * gain) as f32;
         if syn.weight != before {
@@ -659,7 +660,7 @@ impl Model<'_> {
         }
     }
 
-    /// STDP depression for a signal that arrived after the last spike without causing a new one. Before the
+    /// STDP depression for a signal that arrived after the last spike, whether or not it causes a new one. Before the
     /// neuron's first spike only inhibitory STDP changes anything (its offset).
     fn depress(&self, st: &NeuronState, syns: &mut [Synapse], event: Event, changes: &mut Vec<WeightChange>) {
         let Some(index) = event.synapse else {
@@ -816,6 +817,9 @@ impl Model<'_> {
             threshold,
             p.rise_ms,
         ));
+        // The input that makes it fire came after the previous spike too: it is depressed like any other (the
+        // last straw isn't exempt), then potentiated with the rest at this spike.
+        self.depress(st, syns, event, changes);
         self.fire(st, syns, &event, rng, changes);
         match p.kind {
             NeuronKind::BistableIntegrator { tonic_rate_hz, .. } => {
@@ -963,6 +967,9 @@ impl Model<'_> {
             };
         }
 
+        // The input that makes it fire came after the previous spike too: it is depressed like any other (the
+        // last straw isn't exempt), then potentiated with the rest at this spike.
+        self.depress(st, syns, event, changes);
         self.fire(st, syns, &event, rng, changes);
         match p.kind {
             NeuronKind::BistableResonator { cycle_mv, .. } => {

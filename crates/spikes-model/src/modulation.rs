@@ -135,11 +135,11 @@ impl Effects {
         direct_mv: 0.0,
     };
 
-    /// The factor on the STDP changes of a synapse with learning rule `rule` (its index), which `ignores` modulation
-    /// unless a receptor names it.
-    pub(crate) fn plasticity_for(&self, rule: u16, ignores: bool) -> f64 {
+    /// The factor on the STDP changes of a synapse with learning rule `rule` (its index): the gain of the receptors
+    /// that name no rules, times that of each receptor that names this one.
+    pub(crate) fn plasticity_for(&self, rule: u16) -> f64 {
         let bit = 1u64.checked_shl(u32::from(rule)).unwrap_or(0);
-        let mut gain = if ignores { 1.0 } else { self.plasticity };
+        let mut gain = self.plasticity;
         for &(mask, g) in &self.targeted {
             if mask & bit != 0 {
                 gain *= g;
@@ -314,15 +314,15 @@ mod tests {
             },
             Receptor {
                 plasticity: 1.0,
-                rules: 0b1000, // rule 3, which otherwise ignores modulation
+                rules: 0b1000, // rule 3
                 ..Receptor::new(0)
             },
         ];
         let fx = Effects::at(&receptors, &Constant(1.0), SimTime::ZERO);
-        assert_eq!(fx.plasticity_for(1, false), 0.5);
-        assert_eq!(fx.plasticity_for(2, false), 0.0);
-        assert_eq!(fx.plasticity_for(3, true), 2.0);
-        assert_eq!(fx.plasticity_for(4, true), 1.0);
-        assert_eq!(Effects::NONE.plasticity_for(2, false), 1.0);
+        assert_eq!(fx.plasticity_for(1), 0.5);
+        assert_eq!(fx.plasticity_for(2), 0.0);
+        assert_eq!(fx.plasticity_for(3), 2.0 * fx.plasticity);
+        assert_eq!(fx.plasticity_for(4), fx.plasticity);
+        assert_eq!(Effects::NONE.plasticity_for(2), 1.0);
     }
 }

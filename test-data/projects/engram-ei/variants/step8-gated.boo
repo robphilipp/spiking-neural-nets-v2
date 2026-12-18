@@ -72,7 +72,7 @@ connections=[
 ],
 learning_rules=[
     (name=anti, rule=stdp_hard, potentiation=-0.15, potentiation_time=20 ms, depression=0.15, depression_time=20 ms),
-    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated.
+    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated (the receptor names only the E→E rules).
     (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
     (name=stdp_fast, rule=stdp_hard, potentiation=0.1, potentiation_time=20 ms, depression=0.025, depression_time=20 ms),
     (name=stdp_ee, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),

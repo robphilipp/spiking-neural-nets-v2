@@ -155,6 +155,20 @@ fn pre_before_post_potentiates_and_post_before_pre_depresses() {
 }
 
 #[test]
+fn the_input_that_makes_it_fire_is_depressed_too() {
+    // Nearest-neighbour pairing: a signal 25 ms after a spike pairs with that spike (depression), and with the
+    // spike it causes (potentiation). The last straw used to skip the first.
+    let mut rig = learning_rig();
+    assert!(rig.external(5.0, 20.0).spike.is_some());
+    rig.changes.clear();
+    assert!(rig.input(30.0, Input::Synaptic { synapse: 0, mv: 20.0 }).spike.is_some());
+    assert_eq!(rig.changes.len(), 2, "{:?}", rig.changes);
+    let down = rig.changes[0];
+    assert!((f64::from(down.after - down.before) + 0.035 * (-2.5f64).exp()).abs() < 1e-6, "{down:?}");
+    assert!(rig.changes[1].after > rig.changes[1].before);
+}
+
+#[test]
 fn potentiation_sums_every_signal_since_the_last_spike() {
     let mut rig = learning_rig();
     for t in [0.0, 2.0, 4.0] {

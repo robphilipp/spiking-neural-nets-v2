@@ -148,6 +148,7 @@ models opt-in, so the notebook still runs).
 - N4: documented (the floor acts at events). The opt-in membrane of phase 3 removes the need for a floor.
 - S17: already validated (a rule index of 64 or more, and too many targeted receptors, are errors).
 
-One change reaches engram-ei after all: neurons there have the default noise of 0.1 mV/√ms. After a quiet spell
-of more than about a membrane time constant, the noise a neuron gets is now smaller (at most `0.1·√(τ/2)` instead
-of growing with the gap). Spike-level results shift slightly. The re-runs of phase 1 use the fixed engine.
+None of this changes engram-ei: every neuron type there sets `membrane_noise=0 mV`, no synapse has weight noise,
+no `min` is negative, and no rule has a negative amplitude below its start. Sample networks with the default
+noise of 0.1 mV/√ms do change: after a quiet spell longer than about a membrane time constant, the noise a neuron
+gets is now bounded by `0.1·√(τ/2)` instead of growing with the gap.

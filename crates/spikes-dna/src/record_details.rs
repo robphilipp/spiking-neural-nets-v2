@@ -292,7 +292,7 @@ $$
 
 - $g_e$, $g_i$: multiply the neuron's excitatory and inhibitory synaptic input; $\alpha_e$, $\alpha_i$: `excitatory_gain`, `inhibitory_gain`
 - $g_\theta$: multiplies its threshold; $\alpha_\theta$: `threshold_gain`
-- $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all but `istdp`); $\alpha_\eta$: `plasticity_gain`
+- $g_\eta$: multiplies the STDP changes of its incoming synapses (with `rules`, only of synapses with those learning rules; without, of all); $\alpha_\eta$: `plasticity_gain`
 - $m\,c$ is added to the tested potential, with $m$ the `direct_potential`
 - a decaying synapse relaxes toward its equilibrium at $1 + \alpha_\delta c$ times its usual rate (with `rules`, only synapses with those learning rules); $\alpha_\delta \ge 0$: `decay_gain`
 
@@ -415,7 +415,7 @@ less any pairs a neuron would make with itself (unless `self=true`) and any fart
         "learningRule",
         r#"**Purpose:** spike-timing-dependent plasticity (STDP): a rule for how synapses that use it (`learning=<name>`) strengthen and weaken with the timing of spikes.
 
-**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired without causing a spike (depression). Only the receiver's most recent spike counts. Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
+**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts. Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
 
 `stdp_hard` and `stdp_soft`:
 
@@ -519,7 +519,7 @@ pub static MATH_SUMMARIES: &[(&str, &str, &str)] = &[
     (
         "receptor",
         "rules",
-        r"The learning rules $g_\eta$ and $\alpha_\delta$ apply to: a name or a list. Without it, every rule but `istdp` for $g_\eta$, and every decaying synapse for $\alpha_\delta$.",
+        r"The learning rules $g_\eta$ and $\alpha_\delta$ apply to: a name or a list. Without it, every rule for $g_\eta$, and every decaying synapse for $\alpha_\delta$.",
     ),
     (
         "receptor",

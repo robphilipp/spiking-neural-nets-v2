@@ -893,7 +893,7 @@ Speeds up or slows down learning on the neuron's incoming synapses while the mod
 
 **Note:** without the modulator, learning runs at its normal rate. With a negative gain, learning stops once the concentration reaches `−1 / plasticity_gain`.
 
-**Applies to:** the rules named in `rules`; without `rules`, every rule but `istdp`.
+**Applies to:** the rules named in `rules`; without `rules`, every rule.
 
 **Ignored:** with three-factor learning (`eligibility_time`), which has its own rate.",
     ),
@@ -902,11 +902,11 @@ Speeds up or slows down learning on the neuron's incoming synapses while the mod
         "rules",
         r"**Rule-specific gating:** different receptors on one neuron can gate different kinds of plasticity, as different neuromodulator receptors do in real neurons.
 
-Limits this receptor's `plasticity_gain` and `decay_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, `plasticity_gain` applies to every rule but `istdp`, and `decay_gain` to every synapse that decays.
+Limits this receptor's `plasticity_gain` and `decay_gain` to synapses whose learning rule is named here: one rule (`rules=stdp_fast`) or a list (`rules=[stdp_fast, stdp_ee]`). Other receptors still apply as usual. Without `rules`, `plasticity_gain` applies to every rule, `istdp` included, and `decay_gain` to every synapse that decays. To gate excitatory learning but leave `istdp` running, name the excitatory rules: `rules=[stdp_ee, stdp_seq]`.
 
 **Example:** a gate that freezes a fast learning layer while leaving the slow one alone: `receptors=[(modulator=freeze, plasticity_gain=-1, rules=stdp_fast)]`.
 
-**Note:** naming `istdp` here makes this receptor scale it, though `istdp` otherwise ignores modulation. At most 4 receptors of a neuron can name rules.",
+**Note:** At most 4 receptors of a neuron can name rules.",
     ),
     (
         "receptor",
@@ -1343,7 +1343,7 @@ How quickly used vesicles are replaced (time constant). Longer means a burst lea
 Which spike-timing rule to use. The first three follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).
 
 - **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.
-- **Weakening**, when a spike arrives soon after the receiver fired (without making it fire again): more the sooner it came.
+- **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came. A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.
 
 The rules differ in their timing windows and in how they treat the weight limits:
 
@@ -1352,14 +1352,14 @@ The rules differ in their timing windows and in how they treat the weight limits
 - `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).
 - `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.
 
-**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Neither applies to `istdp`, which keeps running while modulators switch the other rules off.",
+**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone.",
     ),
     (
         "learningRule",
         "depression",
         r"**Depression:** long-term depression, or LTD, weakens a synapse when a presynaptic neuron (the sender) fires shortly after a postsynaptic neuron (the receiver).
 
-For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired, without making it fire again, changes the weight by
+For `stdp_hard` and `stdp_soft`: how much a badly timed spike weakens the synapse. A spike arriving Δ after the receiver fired changes the weight by
 
 `−depression × e^(−Δ/depression_time)`
 

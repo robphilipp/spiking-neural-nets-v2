@@ -238,11 +238,13 @@ fn three_factor_learning_waits_for_the_modulator() {
 }
 
 #[test]
-fn inhibitory_stdp_ignores_a_plasticity_gate() {
-    // A gate that switches STDP off (gain −1 at concentration ≥ 1) is present throughout.
+fn a_gate_that_names_other_rules_leaves_inhibitory_stdp_alone() {
+    // A gate that switches STDP off (gain −1 at concentration ≥ 1) is present throughout. It names rule 1 only;
+    // the synapse's rule is 0.
     let mut rig = Rig::new(
         Receptor {
             plasticity: -1.0,
+            rules: 0b10,
             ..Receptor::new(0)
         },
         pulse_at(0.0),
@@ -270,4 +272,30 @@ fn inhibitory_stdp_ignores_a_plasticity_gate() {
         (f64::from(change.after - change.before) - 0.1 * t0).abs() < 1e-5,
         "{change:?}"
     );
+}
+
+#[test]
+fn a_gate_without_rules_stops_inhibitory_stdp_too() {
+    // Every rule is treated alike: istdp isn't exempt from a plasticity gate.
+    let mut rig = Rig::new(
+        Receptor {
+            plasticity: -1.0,
+            ..Receptor::new(0)
+        },
+        pulse_at(0.0),
+    );
+    rig.synapse_params = vec![SynapseParams {
+        learning: LearningRule::Inhibitory(InhibitoryStdp {
+            learning_rate: 0.1,
+            time_ms: 20.0,
+            target_rate_hz: 5.0,
+        }),
+        ..SynapseParams::fixed()
+    }];
+    rig.synaptic(1.0, 1.0);
+    rig.synaptic(10.0, 1.0);
+    rig.input(11.0, Input::External { mv: 20.0 });
+    // Ungated, these come to about 0.02 + 0.02 + 0.16 (see above); the gate, still near full, keeps them small.
+    let total: f32 = rig.changes.iter().map(|c| (c.after - c.before).abs()).sum();
+    assert!(total < 0.2 * 0.2, "{:?}", rig.changes);
 }

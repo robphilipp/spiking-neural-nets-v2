@@ -104,7 +104,7 @@ learning_rules=[
     // Sequence learning: depression outweighs potentiation (both over 20 ms), so firing that isn't ordered weakens
     // the layer and only "pre just before post" (A's last spikes, then B's first) builds it up.
     (name=stdp_seq, rule=stdp_hard, potentiation=0.05, potentiation_time=20 ms, depression=0.075, depression_time=20 ms),
-    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated.
+    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated (the receptor names only the E→E rules).
     (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
     (name=stdp_ee, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
 ],
