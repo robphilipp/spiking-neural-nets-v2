@@ -3,7 +3,7 @@
 // selector), and where in the text an error's key path is (parseView names keys, not lines). Pure functions over
 // the text; the Monaco hook-up is language/viewLanguage.ts.
 
-import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, GROUP_BY_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
+import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, COLORMAP_CHOICES, GROUP_BY_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
 
 /** Which table a key belongs to: its meaning there. */
 type Docs = Record<string, string>;
@@ -21,7 +21,7 @@ const COMMON: Docs = {
   title: "The chart's title (default: its usual one).",
   height: "Height in px, at least 40 (default: its usual one).",
   legend: `This chart's legend: ${LEGEND_TABLE}. What it leaves out is the layout's \`legend\`.`,
-  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `membrane`).",
+  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `activity`, `membrane`).",
 };
 
 /** Each table's keys and what they mean. Chart keys depend on the chart's type. */
@@ -60,6 +60,16 @@ export const KEYS: Record<string, Docs> = {
     bin_ms: "The bin length in simulated ms; 0 gives a point per frame.",
     y: "The y axis: `{ min = …, max = …, auto = true }`.",
   },
+  "chart.activity": {
+    ...COMMON,
+    neurons: "Which cells: a selector (default: every neuron).",
+    groups: "Groups shown first, in order, each `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first group it matches.",
+    rows_of: "Cells per row (default 10).",
+    order: `The order of the cells in no group: ${RASTER_ORDER_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`index\`).`,
+    bin_ms: "Each cell's time bin, in simulated ms (default 50).",
+    scale_max: "The rate (Hz) at the top of the colours (default: follows the data).",
+    colormap: `The colours, low to high: ${COLORMAP_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`magma\`).`,
+  },
   "chart.membrane": { ...COMMON, neurons: "Whose membrane potentials to draw, a line each. Required." },
   "chart.weights": { ...COMMON },
   "chart.modulators": { ...COMMON },
@@ -89,6 +99,7 @@ const VALUES: Record<string, readonly string[]> = {
   aggregate: AGGREGATE_CHOICES,
   order: RASTER_ORDER_CHOICES,
   color_by: COLOR_BY_CHOICES,
+  colormap: COLORMAP_CHOICES,
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };

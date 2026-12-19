@@ -25,6 +25,9 @@
       ],
       "@/*": [
         "./src/*"
+      ],
+      "@stream-charts-internal/*": [
+        "../../node_modules/stream-charts/dist/app/charts/*"
       ]
     }
   },

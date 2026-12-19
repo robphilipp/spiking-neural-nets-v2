@@ -59,9 +59,10 @@ import {
 } from "../activeView";
 import { LayoutEditor } from "../components/layout/LayoutEditor";
 import { NewLayoutForm } from "../components/layout/NewLayoutForm";
-import { ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
+import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
+import { ActivityChart } from "../components/ActivityChart";
 import { inputBands } from "../inputBands";
 import { ChartEditButton, ChartStack, type StackItem } from "../components/ChartStack";
 import { HelpDrawer } from "../components/HelpDrawer";
@@ -298,7 +299,17 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         : [],
     [network, view],
   );
-  useEffect(() => live?.setRates(rateSpecs), [live, rateSpecs]);
+  // The layout's activity heatmaps: a row per few cells, each row's mean rate binned the same way.
+  const activitySpecs = useMemo(
+    () =>
+      network
+        ? view.charts.flatMap((chart, index) =>
+            chart.type === "activity" ? [{ key: `activity-${index}`, groups: activityRows(network.neurons, chart), aggregate: "mean" as const, binMs: chart.binMs }] : [],
+          )
+        : [],
+    [network, view],
+  );
+  useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs]), [live, rateSpecs, activitySpecs]);
   const rateSources = useBehavior(live?.rates);
   // The layout's membrane charts: their neurons' traces.
   const membraneSpecs = useMemo(
@@ -431,7 +442,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const chartRows = rasterRowsOf.map((list) => list.map((n) => n.name).filter((name) => streamed.has(name)));
   // Room for the longest row name (≈ 7 px a character at the axis font), so the charts line up; none when the names
   // are hidden (over 100 rows: filter the rows, or use the tooltip).
-  const named = chartRows.flatMap((list) => (list.length <= 100 ? list : []));
+  // (An activity chart's row names show up to 60 rows.)
+  const named = [...chartRows.flatMap((list) => (list.length <= 100 ? list : [])), ...activitySpecs.flatMap((a) => (a.groups.names.length <= 60 ? a.groups.names : []))];
   const labelWidth = named.length ? 24 + 7 * Math.max(4, ...named.map((n) => n.length)) : 48;
   // The series' styles: the layout's rules, else the page's colour.
   const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
@@ -651,6 +663,38 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           content: rateChart(chart, index, first, legend),
         };
       }
+      case "activity": {
+        const names = activitySpecs.find((a) => a.key === `activity-${index}`)?.groups.names ?? [];
+        const source = rateSources?.get(`activity-${index}`);
+        const height = chart.height ?? Math.max(160, Math.min(600, 60 + names.length * (names.length <= 60 ? 12 : 3)));
+        return {
+          ...common,
+          title: chart.title ?? "Activity (Hz per neuron)",
+          rows: names.length,
+          legend: false,
+          framed: true,
+          content: source && names.length > 0 && (
+            <div className="relative" data-testid="activity" data-time-domain={timeDomain.join(",")}>
+              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+              <ActivityChart
+                dataSource={source}
+                names={names}
+                colors={colors}
+                width={width}
+                height={height}
+                timeDomain={timeDomain}
+                chartKey={chartKey}
+                bufferMs={bufferMs}
+                cadence={cadence}
+                chartId={300 + index}
+                labelWidth={labelWidth}
+                colormap={chart.colormap}
+                {...(chart.scaleMax === undefined ? {} : { scaleMax: chart.scaleMax })}
+              />
+            </div>
+          ),
+        };
+      }
       case "network3d":
         return {
           ...common,
@@ -793,7 +837,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const modulatorsItem = items.find((item) => item.type === "modulators");
   const stackItems = items.filter((item) => item.type !== "modulators");
   // The time charts' toolbar (rows, time window, chart settings, layout): just before the first of them.
-  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "membrane");
+  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "activity" || item.type === "membrane");
   const toolbarAt = firstTimed < 0 ? stackItems.length : firstTimed;
 
   return (

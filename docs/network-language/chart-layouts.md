@@ -235,6 +235,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | --- | --- |
 | `raster` | A spike raster: a row per neuron, a dot per spike |
 | `rate` | Firing rates over time, one line per group |
+| `activity` | A heatmap of the whole network's activity: a row per few cells, coloured by their rate in each time bin |
 | `membrane` | Membrane potentials of chosen neurons over time |
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
@@ -245,7 +246,7 @@ Charts appear in the order written, with two exceptions:
 - `modulators` are controls as much as a chart, so they're shown with the run controls, above the charts, wherever
   the layout lists them.
 - The time charts' toolbar (rows, window, chart settings, and the layout note with its **?** button) sits just
-  before the first `raster`, `rate` or `membrane` chart.
+  before the first `raster`, `rate`, `activity` or `membrane` chart.
 
 Every chart takes these keys too, all optional:
 
@@ -256,7 +257,8 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
-`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate` and `membrane`.
+`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity` and
+`membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
 labelled with its name; with trials, each trial is a band instead. A `signal` source
@@ -338,6 +340,44 @@ $$
 
 The factor 1000 turns per-ms into per-s. `"count"` isn't divided by $T$, so it grows with `bin_ms`.
 
+### `activity`
+
+An activity chart shows what a raster can't at the scale of a whole network: thousands of cells, over seconds. It
+pools the cells into rows of a few each (`rows_of`) and colours each row's mean rate (Hz per neuron, as a rate chart's
+`"mean"`) in each time bin, dark for silent and bright for busy. An assembly firing together shows as a bright band
+across its rows; a network-wide burst as a bright column across them all; a slow drift in the background rate as the
+colour of the rest changing.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `neurons` | every neuron | Which cells: a [selector](#neuron-selectors) |
+| `groups` | none | Groups shown first, in the order listed, `[{ name = "A", regex = "…" }, …]` as a rate chart's (e.g. the assemblies). A cell goes in the first group it matches, so overlapping groups share no rows |
+| `rows_of` | 10 | Cells per row, a whole number from 1 to 10000 |
+| `order` | `"index"` | The order of the cells in no group, as a raster's `order` |
+| `bin_ms` | 50 | Each cell's time bin, in simulated ms (at least 1) |
+| `scale_max` | follows the data | The rate (Hz) at the top of the colours. Left out, the top is the 99th percentile of the rates in view, rising at once and easing down |
+| `colormap` | `"magma"` | The colours, low to high: `"magma"`, `"viridis"`, `"inferno"`, `"plasma"`, `"cividis"` or `"greys"` (white to black) |
+
+The rows: each group's cells (in network order), `rows_of` to a row, named by the group and their places in it
+(`A 1–10`, `A 11–20`, …); then the other cells in `order`, a row never mixing two populations, named the same way by
+population (`exc 1–10`, …, `inh 1–10`). With `rows_of = 1` a row is a cell, named after it. Row names show up to 60
+rows; hovering a cell names its row and shows its bin, its rate, and the row's rates over the window.
+
+```toml
+[[chart]]
+type = "activity"
+title = "Activity: the assemblies, then the rest"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+]
+bin_ms = 50
+scale_max = 40
+```
+
+Like a rate chart other than the whole network's, it counts each spike against its cell, so it needs frames that say
+which neuron fired (see [`rate`](#rate)).
+
 ### `membrane`
 
 | Key | Default | What it is |
@@ -405,7 +445,7 @@ line and column. Every other error names the setting by its key path instead: `c
 | `… must be text` | e.g. `name = 3`, or a group without a `name` |
 | `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
-| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, membrane, weights, network3d, modulators (got pie)` |
+| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, membrane, weights, network3d, modulators (got pie)` |
 | `chart[1].type is missing (one of …)` | a chart without `type` |
 | `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
 | `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |

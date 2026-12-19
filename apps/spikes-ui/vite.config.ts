@@ -12,6 +12,10 @@ export default defineConfig({
     alias: {
       "monaco-vs": fileURLToPath(new URL("../../node_modules/monaco-editor/esm/vs", import.meta.url)),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // stream-charts' internals (its plots' hooks and helpers), for the plots in src/stream-charts-next/, written
+      // as plots of the library so they can move into it. The compiled files, so there's one copy of each module
+      // (and of its React contexts) with the library's public entry.
+      "@stream-charts-internal": fileURLToPath(new URL("../../node_modules/stream-charts/dist/app/charts", import.meta.url)),
     },
   },
   // Tauri serves the built files from disk; relative paths work there and under spikes-server alike.

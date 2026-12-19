@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { type ChartSpec, type ChartView, MAX_ROWS, parseView, serializeView, ViewError, viewErrorPath } from "../../chartView";
+import { type ChartSpec, type ChartView, ACTIVITY_DEFAULT, MAX_ROWS, parseView, serializeView, ViewError, viewErrorPath } from "../../chartView";
 import { setViewNames, VIEW_LANGUAGE_ID } from "../../language/viewLanguage";
 import { monaco } from "../../monaco";
 import { useProject } from "../../store";
@@ -34,6 +34,7 @@ const HELP_ANCHOR: Record<string, string> = {
   styles: "series-styles-style",
   raster: "raster",
   rate: "rate",
+  activity: "activity",
   membrane: "membrane",
   network3d: "network3d",
   weights: "charts-chart",
@@ -47,6 +48,8 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
       return { type, neurons: null, maxRows: MAX_ROWS, order: "index" };
     case "rate":
       return { type, groupBy: "all", groups: [], aggregate: "mean", binMs: 50, y: { min: 0, max: 20, auto: true } };
+    case "activity":
+      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":

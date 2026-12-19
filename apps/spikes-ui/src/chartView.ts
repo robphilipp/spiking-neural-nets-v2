@@ -19,7 +19,7 @@
 //   width = 1.5                  # line width (optional)
 //
 //   [[chart]]                    # the charts, in layout order
-//   type = "raster"              # raster | rate | membrane | weights | network3d | modulators
+//   type = "raster"              # raster | rate | activity | membrane | weights | network3d | modulators
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -31,6 +31,17 @@
 //   aggregate = "mean"           # mean (Hz per neuron) | sum (spikes/s) | count (cells active per bin)
 //   bin_ms = 50                  # 0: one point per frame
 //   y = { min = -1, max = 20, auto = true }
+//
+//   [[chart]]
+//   type = "activity"            # a heatmap: a row per few cells, colored by their mean rate in each bin
+//   neurons = { prefix = "exc-" }# which cells (absent: all)
+//   groups = [{ name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" }]
+//                                # (optional) listed first, in order; a cell goes in the first group it matches
+//   rows_of = 10                 # cells per row (the rest follow by order, a row never mixing populations)
+//   order = "index"              # index | name | population: the ungrouped cells' order
+//   bin_ms = 50                  # each cell's time bin
+//   scale_max = 40               # Hz at the top of the colors (absent: follows the data)
+//   colormap = "magma"           # magma | viridis | inferno | plasma | cividis | greys
 
 import type { Neuron } from "@spikes/client";
 import { parse, stringify } from "smol-toml";
@@ -55,6 +66,7 @@ export interface GroupSpec {
 export type GroupBy = "all" | "none" | "regex" | "capture" | "population";
 export type Aggregate = "mean" | "sum" | "count";
 export type RasterOrder = "index" | "name" | "population";
+export type Colormap = "magma" | "viridis" | "inferno" | "plasma" | "cividis" | "greys";
 
 interface Common {
   title?: string;
@@ -83,6 +95,21 @@ export type ChartSpec =
       aggregate: Aggregate;
       binMs: number;
       y: { min: number; max: number; auto: boolean };
+    })
+  | (Common & {
+      type: "activity";
+      /** The cells (absent: all). */
+      neurons?: NeuronSelector;
+      /** Listed first, in order (a cell in the first group it matches); the other cells follow. */
+      groups: GroupSpec[];
+      /** Cells per row. */
+      rowsOf: number;
+      /** The ungrouped cells' order. */
+      order: RasterOrder;
+      binMs: number;
+      /** Hz at the top of the colors (absent: follows the data). */
+      scaleMax?: number;
+      colormap: Colormap;
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
@@ -126,10 +153,13 @@ export const MAX_ROWS = 300;
 export const Y_DEFAULT = { min: -1, max: 10, auto: true };
 
 /** Each setting's choices, in the order editors offer them (the first is the default). */
-export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "membrane", "weights", "network3d", "modulators"];
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "membrane", "weights", "network3d", "modulators"];
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
+export const COLORMAP_CHOICES: readonly Colormap[] = ["magma", "viridis", "inferno", "plasma", "cividis", "greys"];
+/** An activity chart's defaults. */
+export const ACTIVITY_DEFAULT = { rowsOf: 10, binMs: 50 };
 /** What colours the 3D view's neurons: their type (excitatory or inhibitory), the colour rules, or their population. */
 export type ColorBy = "none" | "style" | "population";
 export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
@@ -320,6 +350,16 @@ class Reader {
     return { ...opt("legend", l.show), ...opt("legendLayout", l.layout), ...opt("legendPosition", l.position) };
   }
 
+  /** `groups`: a list of { name, and prefix, regex or names }. */
+  groups(value: unknown, at: string): GroupSpec[] {
+    return this.list(value, at).map((g, i) => {
+      const gat = `${at}[${i + 1}]`;
+      const gt = this.table(g, gat);
+      this.keys(gt, gat, ["name", "prefix", "regex", "names"]);
+      return { name: this.string(gt.name, `${gat}.name`), select: this.selector(gt, gat, true)! };
+    });
+  }
+
   chart(t: Table, at: string): ChartSpec {
     const type = this.choice(t.type, `${at}.type`, CHART_TYPES, "raster" as ChartType);
     if (t.type === undefined) this.fail(`${at}.type is missing (one of ${CHART_TYPES.join(", ")})`);
@@ -342,12 +382,7 @@ class Reader {
       case "rate": {
         this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "aggregate", "bin_ms", "y"]);
         const groupBy = this.choice(t.group_by, `${at}.group_by`, GROUP_BY_CHOICES, "all");
-        const groups = this.list(t.groups, `${at}.groups`).map((g, i) => {
-          const gat = `${at}.groups[${i + 1}]`;
-          const gt = this.table(g, gat);
-          this.keys(gt, gat, ["name", "prefix", "regex", "names"]);
-          return { name: this.string(gt.name, `${gat}.name`), select: this.selector(gt, gat, true)! };
-        });
+        const groups = this.groups(t.groups, `${at}.groups`);
         if (groupBy === "regex" && groups.length === 0) this.fail(`${at}: group_by = "regex" needs groups`);
         if (groupBy !== "regex" && t.groups !== undefined) this.fail(`${at}.groups is only for group_by = "regex" (group_by is "${groupBy}")`);
         if (groupBy !== "capture" && t.capture !== undefined) this.fail(`${at}.capture is only for group_by = "capture" (group_by is "${groupBy}")`);
@@ -374,6 +409,20 @@ class Reader {
           aggregate: this.choice(t.aggregate, `${at}.aggregate`, AGGREGATE_CHOICES, "mean"),
           binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0) ?? 0,
           y: { min: yMin, max: yMax, auto: this.boolean(y.auto, `${at}.y.auto`) ?? Y_DEFAULT.auto },
+        };
+      }
+      case "activity": {
+        this.keys(t, at, [...COMMON, "neurons", "groups", "rows_of", "order", "bin_ms", "scale_max", "colormap"]);
+        return {
+          ...common,
+          type,
+          ...opt("neurons", this.selectorTable(t.neurons, `${at}.neurons`)),
+          groups: this.groups(t.groups, `${at}.groups`),
+          rowsOf: this.number(t.rows_of, `${at}.rows_of`, (n) => Number.isInteger(n) && n >= 1 && n <= 10_000) ?? ACTIVITY_DEFAULT.rowsOf,
+          order: this.choice(t.order, `${at}.order`, RASTER_ORDER_CHOICES, "index"),
+          binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 1) ?? ACTIVITY_DEFAULT.binMs,
+          ...opt("scaleMax", this.number(t.scale_max, `${at}.scale_max`, (n) => n > 0)),
+          colormap: this.choice(t.colormap, `${at}.colormap`, COLORMAP_CHOICES, "magma"),
         };
       }
       case "membrane": {
@@ -418,6 +467,15 @@ function chartToml(c: ChartSpec): Table {
       t.aggregate = c.aggregate;
       if (c.binMs) t.bin_ms = c.binMs;
       t.y = { min: c.y.min, max: c.y.max, auto: c.y.auto };
+      break;
+    case "activity":
+      if (c.neurons) t.neurons = selectorToml(c.neurons);
+      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+      if (c.rowsOf !== ACTIVITY_DEFAULT.rowsOf) t.rows_of = c.rowsOf;
+      if (c.order !== "index") t.order = c.order;
+      if (c.binMs !== ACTIVITY_DEFAULT.binMs) t.bin_ms = c.binMs;
+      if (c.scaleMax !== undefined) t.scale_max = c.scaleMax;
+      if (c.colormap !== "magma") t.colormap = c.colormap;
       break;
     case "membrane":
       t.neurons = selectorToml(c.neurons);
@@ -562,6 +620,12 @@ export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population"
       break;
     }
   }
+  return packGroups(names, of);
+}
+
+/** Groups as {@link RateGroups}: their names, and each neuron's groups (`of[n]`, indexes into `names`). */
+function packGroups(names: string[], of: number[][]): RateGroups {
+  const size = of.length;
   const start = new Uint32Array(size + 1);
   for (let n = 0; n < size; n++) start[n + 1] = start[n]! + of[n]!.length;
   const groups = new Int32Array(start[size]!);
@@ -573,6 +637,65 @@ export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population"
     }),
   );
   return { names, sizes, start, groups };
+}
+
+/**
+ * An activity chart's rows, as rate groups (one per row, each cell in one): its groups' cells first (each in the
+ * first group it matches, by index), then the rest in its order; `rowsOf` cells to a row, a row never spanning two
+ * groups (or, for the rest, two populations). A row is named by its group (or population) and the place of its cells
+ * in it, e.g. "A 11–20"; with one cell to a row, by the cell's name.
+ */
+export function activityRows(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Extract<ChartSpec, { type: "activity" }>): RateGroups {
+  const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
+  const of: number[][] = Array.from({ length: size }, () => []);
+  const names: string[] = [];
+  const taken = new Set<string>();
+  // (Names are the rows' categories, so each must be distinct: a group may share a population's name.)
+  const addRow = (name: string) => {
+    let unique = name;
+    for (let k = 2; taken.has(unique); k++) unique = `${name} (${k})`;
+    taken.add(unique);
+    names.push(unique);
+  };
+  const pool = chart.neurons ? selectNeurons(neurons, chart.neurons) : [...neurons];
+  pool.sort((a, b) => a.index - b.index);
+  const tests = chart.groups.map((g) => selectorTest(g.select));
+  const grouped: Array<typeof pool> = chart.groups.map(() => []);
+  const rest: typeof pool = [];
+  for (const n of pool) {
+    const g = tests.findIndex((test) => test(n.name));
+    (g < 0 ? rest : grouped[g]!).push(n);
+  }
+  if (chart.order === "name") rest.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  else if (chart.order === "population") rest.sort((a, b) => a.population.localeCompare(b.population) || a.index - b.index);
+  const rows = (label: string, cells: typeof pool) => {
+    for (let i = 0; i < cells.length; i += chart.rowsOf) {
+      const chunk = cells.slice(i, i + chart.rowsOf);
+      const row = names.length;
+      addRow(chart.rowsOf === 1 ? chunk[0]!.name : chunk.length === 1 ? `${label} ${i + 1}` : `${label} ${i + 1}–${i + chunk.length}`);
+      for (const n of chunk) of[n.index]!.push(row);
+    }
+  };
+  chart.groups.forEach((g, k) => rows(g.name, grouped[k]!));
+  // The rest: runs of one population (numbered within it, so a population split by the order keeps counting).
+  const counted = new Map<string, number>();
+  for (let i = 0; i < rest.length; ) {
+    const label = rest[i]!.population || "cells";
+    let j = i;
+    while (j < rest.length && (rest[j]!.population || "cells") === label) j++;
+    const before = counted.get(label) ?? 0;
+    const run = rest.slice(i, j);
+    for (let k = 0; k < run.length; k += chart.rowsOf) {
+      const chunk = run.slice(k, k + chart.rowsOf);
+      const from = before + k + 1;
+      const row = names.length;
+      addRow(chart.rowsOf === 1 ? chunk[0]!.name : chunk.length === 1 ? `${label} ${from}` : `${label} ${from}–${from + chunk.length - 1}`);
+      for (const n of chunk) of[n.index]!.push(row);
+    }
+    counted.set(label, before + run.length);
+    i = j;
+  }
+  return packGroups(names, of);
 }
 
 /**
@@ -688,6 +811,8 @@ export function newChart(type: ChartType): ChartSpec {
       return { type, neurons: null, maxRows: MAX_ROWS, order: "index" };
     case "rate":
       return { type, groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: { ...Y_DEFAULT } };
+    case "activity":
+      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":
