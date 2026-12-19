@@ -49,7 +49,7 @@ describe("completionsAt", () => {
     expect(labels("[|")).toContain("[[chart]]");
   });
   it("offers a key's values", () => {
-    expect(labels('[[chart]]\ntype = "|')).toEqual(["raster", "rate", "activity", "membrane", "weights", "network3d", "modulators"]);
+    expect(labels('[[chart]]\ntype = "|')).toEqual(["raster", "rate", "activity", "synchrony", "membrane", "weights", "network3d", "modulators"]);
     expect(labels('[[chart]]\ntype = "rate"\naggregate = |')).toEqual(["mean", "sum", "count"]);
     expect(labels("legend = |")).toEqual(["true", "false"]);
   });

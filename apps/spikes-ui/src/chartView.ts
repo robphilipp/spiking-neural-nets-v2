@@ -19,7 +19,7 @@
 //   width = 1.5                  # line width (optional)
 //
 //   [[chart]]                    # the charts, in layout order
-//   type = "raster"              # raster | rate | activity | membrane | weights | network3d | modulators
+//   type = "raster"              # raster | rate | activity | synchrony | membrane | weights | network3d | modulators
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -42,6 +42,11 @@
 //   bin_ms = 50                  # each cell's time bin
 //   scale_max = 40               # Hz at the top of the colors (absent: follows the data)
 //   colormap = "magma"           # magma | viridis | inferno | plasma | cividis | greys
+//
+//   [[chart]]
+//   type = "synchrony"           # Golomb's χ per group over a sliding window: 1 in lockstep, ~1/√N independent
+//   group_by = "population"      # as a rate chart's (default population)
+//   window_ms = 1000             # the window; step_ms = 250 between points; bin_ms = 5; sample = 300 cells a group
 
 import type { Neuron } from "@spikes/client";
 import { parse, stringify } from "smol-toml";
@@ -81,17 +86,22 @@ interface Common {
   bands?: boolean;
 }
 
+/** How a rate (or synchrony) chart sorts neurons into its lines. */
+export interface Grouping {
+  groupBy: GroupBy;
+  /** group_by = "regex": the groups. */
+  groups: GroupSpec[];
+  /** group_by = "capture": a regular expression; each distinct first capture (or whole match) is a group. */
+  capture?: string;
+  /** group_by = "none": the neurons, one line each. Any group_by: only these neurons count. */
+  neurons?: NeuronSelector;
+}
+
 export type ChartSpec =
   | (Common & { type: "raster"; neurons: NeuronSelector | null; maxRows: number; order: RasterOrder })
-  | (Common & {
+  | (Common &
+      Grouping & {
       type: "rate";
-      groupBy: GroupBy;
-      /** group_by = "regex": the groups. */
-      groups: GroupSpec[];
-      /** group_by = "capture": a regular expression; each distinct first capture (or whole match) is a group. */
-      capture?: string;
-      /** group_by = "none": the neurons, one line each. Any group_by: only these neurons count. */
-      neurons?: NeuronSelector;
       aggregate: Aggregate;
       binMs: number;
       y: { min: number; max: number; auto: boolean };
@@ -111,6 +121,16 @@ export type ChartSpec =
       scaleMax?: number;
       colormap: Colormap;
     })
+  | (Common &
+      Grouping & {
+        type: "synchrony";
+        /** The bin spikes are counted in, the window χ is measured over, and the time between points (ms). */
+        binMs: number;
+        windowMs: number;
+        stepMs: number;
+        /** At most this many cells of each group. */
+        sample: number;
+      })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
   | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean })
@@ -153,13 +173,15 @@ export const MAX_ROWS = 300;
 export const Y_DEFAULT = { min: -1, max: 10, auto: true };
 
 /** Each setting's choices, in the order editors offer them (the first is the default). */
-export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "membrane", "weights", "network3d", "modulators"];
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "membrane", "weights", "network3d", "modulators"];
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
 export const COLORMAP_CHOICES: readonly Colormap[] = ["magma", "viridis", "inferno", "plasma", "cividis", "greys"];
 /** An activity chart's defaults. */
 export const ACTIVITY_DEFAULT = { rowsOf: 10, binMs: 50 };
+/** A synchrony chart's defaults (see synchrony.ts). */
+export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, sample: 300 };
 /** What colours the 3D view's neurons: their type (excitatory or inhibitory), the colour rules, or their population. */
 export type ColorBy = "none" | "style" | "population";
 export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
@@ -360,6 +382,23 @@ class Reader {
     });
   }
 
+  /** A rate or synchrony chart's grouping: `group_by`, and the `groups`, `capture` or `neurons` it needs. */
+  grouping(t: Table, at: string, fallback: GroupBy): Grouping {
+    const groupBy = this.choice(t.group_by, `${at}.group_by`, GROUP_BY_CHOICES, fallback);
+    const groups = this.groups(t.groups, `${at}.groups`);
+    if (groupBy === "regex" && groups.length === 0) this.fail(`${at}: group_by = "regex" needs groups`);
+    if (groupBy !== "regex" && t.groups !== undefined) this.fail(`${at}.groups is only for group_by = "regex" (group_by is "${groupBy}")`);
+    if (groupBy !== "capture" && t.capture !== undefined) this.fail(`${at}.capture is only for group_by = "capture" (group_by is "${groupBy}")`);
+    let capture: string | undefined;
+    if (groupBy === "capture") {
+      if (t.capture === undefined || t.capture === "") this.fail(`${at}: group_by = "capture" needs capture, a regular expression (e.g. "^(exc|inh)-")`);
+      capture = this.regex(this.string(t.capture, `${at}.capture`), `${at}.capture`);
+    }
+    const neurons = this.selectorTable(t.neurons, `${at}.neurons`);
+    if (groupBy === "none" && !neurons) this.fail(`${at}: group_by = "none" needs neurons (one line each)`);
+    return { groupBy, groups, ...opt("capture", capture), ...opt("neurons", neurons) };
+  }
+
   chart(t: Table, at: string): ChartSpec {
     const type = this.choice(t.type, `${at}.type`, CHART_TYPES, "raster" as ChartType);
     if (t.type === undefined) this.fail(`${at}.type is missing (one of ${CHART_TYPES.join(", ")})`);
@@ -381,18 +420,7 @@ class Reader {
         };
       case "rate": {
         this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "aggregate", "bin_ms", "y"]);
-        const groupBy = this.choice(t.group_by, `${at}.group_by`, GROUP_BY_CHOICES, "all");
-        const groups = this.groups(t.groups, `${at}.groups`);
-        if (groupBy === "regex" && groups.length === 0) this.fail(`${at}: group_by = "regex" needs groups`);
-        if (groupBy !== "regex" && t.groups !== undefined) this.fail(`${at}.groups is only for group_by = "regex" (group_by is "${groupBy}")`);
-        if (groupBy !== "capture" && t.capture !== undefined) this.fail(`${at}.capture is only for group_by = "capture" (group_by is "${groupBy}")`);
-        let capture: string | undefined;
-        if (groupBy === "capture") {
-          if (t.capture === undefined || t.capture === "") this.fail(`${at}: group_by = "capture" needs capture, a regular expression (e.g. "^(exc|inh)-")`);
-          capture = this.regex(this.string(t.capture, `${at}.capture`), `${at}.capture`);
-        }
-        const neurons = this.selectorTable(t.neurons, `${at}.neurons`);
-        if (groupBy === "none" && !neurons) this.fail(`${at}: group_by = "none" needs neurons (one line each)`);
+        const grouping = this.grouping(t, at, "all");
         const y = this.table(t.y, `${at}.y`);
         this.keys(y, `${at}.y`, ["min", "max", "auto"]);
         const yMin = this.number(y.min, `${at}.y.min`, () => true) ?? Y_DEFAULT.min;
@@ -402,10 +430,7 @@ class Reader {
         return {
           ...common,
           type,
-          groupBy,
-          groups,
-          ...opt("capture", capture),
-          ...opt("neurons", neurons),
+          ...grouping,
           aggregate: this.choice(t.aggregate, `${at}.aggregate`, AGGREGATE_CHOICES, "mean"),
           binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0) ?? 0,
           y: { min: yMin, max: yMax, auto: this.boolean(y.auto, `${at}.y.auto`) ?? Y_DEFAULT.auto },
@@ -423,6 +448,21 @@ class Reader {
           binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 1) ?? ACTIVITY_DEFAULT.binMs,
           ...opt("scaleMax", this.number(t.scale_max, `${at}.scale_max`, (n) => n > 0)),
           colormap: this.choice(t.colormap, `${at}.colormap`, COLORMAP_CHOICES, "magma"),
+        };
+      }
+      case "synchrony": {
+        this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "bin_ms", "window_ms", "step_ms", "sample"]);
+        const binMs = this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0.1) ?? SYNCHRONY_CHART_DEFAULT.binMs;
+        const windowMs = this.number(t.window_ms, `${at}.window_ms`, (n) => n > 0) ?? SYNCHRONY_CHART_DEFAULT.windowMs;
+        if (windowMs < 2 * binMs) this.fail(`${at}.window_ms must be at least two bins (bin_ms is ${binMs})`);
+        return {
+          ...common,
+          type,
+          ...this.grouping(t, at, "population"),
+          binMs,
+          windowMs,
+          stepMs: this.number(t.step_ms, `${at}.step_ms`, (n) => n > 0) ?? SYNCHRONY_CHART_DEFAULT.stepMs,
+          sample: this.number(t.sample, `${at}.sample`, (n) => Number.isInteger(n) && n >= 2) ?? SYNCHRONY_CHART_DEFAULT.sample,
         };
       }
       case "membrane": {
@@ -446,6 +486,14 @@ class Reader {
 
 const selectorToml = (s: NeuronSelector): Table => ("names" in s ? { names: s.names } : s.match.mode === "regex" ? { regex: s.match.pattern } : { prefix: s.match.pattern });
 
+function groupingToml(c: Grouping): Table {
+  const t: Table = { group_by: c.groupBy };
+  if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+  if (c.capture !== undefined) t.capture = c.capture;
+  if (c.neurons) t.neurons = selectorToml(c.neurons);
+  return t;
+}
+
 function chartToml(c: ChartSpec): Table {
   const t: Table = { type: c.type };
   if (c.title !== undefined) t.title = c.title;
@@ -460,13 +508,17 @@ function chartToml(c: ChartSpec): Table {
       if (c.order !== "index") t.order = c.order;
       break;
     case "rate":
-      t.group_by = c.groupBy;
-      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
-      if (c.capture !== undefined) t.capture = c.capture;
-      if (c.neurons) t.neurons = selectorToml(c.neurons);
+      Object.assign(t, groupingToml(c));
       t.aggregate = c.aggregate;
       if (c.binMs) t.bin_ms = c.binMs;
       t.y = { min: c.y.min, max: c.y.max, auto: c.y.auto };
+      break;
+    case "synchrony":
+      Object.assign(t, groupingToml(c));
+      if (c.binMs !== SYNCHRONY_CHART_DEFAULT.binMs) t.bin_ms = c.binMs;
+      if (c.windowMs !== SYNCHRONY_CHART_DEFAULT.windowMs) t.window_ms = c.windowMs;
+      if (c.stepMs !== SYNCHRONY_CHART_DEFAULT.stepMs) t.step_ms = c.stepMs;
+      if (c.sample !== SYNCHRONY_CHART_DEFAULT.sample) t.sample = c.sample;
       break;
     case "activity":
       if (c.neurons) t.neurons = selectorToml(c.neurons);
@@ -577,7 +629,7 @@ export function groupsOf(g: RateGroups, n: number): number[] {
 /** The series of the whole-network rate (today's chart's). */
 export const ALL_SERIES = "rate";
 
-export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Extract<ChartSpec, { type: "rate" }>): RateGroups {
+export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Grouping): RateGroups {
   const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
   const of: number[][] = Array.from({ length: size }, () => []);
   const names: string[] = [];
@@ -811,6 +863,8 @@ export function newChart(type: ChartType): ChartSpec {
       return { type, neurons: null, maxRows: MAX_ROWS, order: "index" };
     case "rate":
       return { type, groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: { ...Y_DEFAULT } };
+    case "synchrony":
+      return { type, groupBy: "population", groups: [], ...SYNCHRONY_CHART_DEFAULT };
     case "activity":
       return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
     case "membrane":

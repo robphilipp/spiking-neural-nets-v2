@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
 import type { ChartSpec, ChartView, Colormap, GroupBy, GroupSpec, NeuronSelector, RasterOrder, StyleRule } from "../../chartView";
-import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, legendOf, MAX_ROWS, styleOf } from "../../chartView";
+import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, legendOf, MAX_ROWS, styleOf, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
 import { checkGroups, escapeRegex, familySets, freshColors, groupStyleRule, type LayoutWarning, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
 import { familyGroups } from "../../layoutTemplates";
 import { populationsOf, SelectorField } from "./SelectorField";
@@ -15,6 +15,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   raster: "Raster",
   rate: "Rates",
   activity: "Activity heatmap",
+  synchrony: "Synchrony",
   membrane: "Membrane potentials",
   weights: "Weights",
   network3d: "3D view",
@@ -25,13 +26,14 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   raster: "A row per neuron, a dot per spike.",
   rate: "Firing rates over time: one line per group of neurons.",
   activity: "The whole network's activity at a glance: a row per few cells, coloured by their mean rate in each time bin.",
+  synchrony: "How much each group's cells fire together (Golomb's χ over a sliding window): 1 in lockstep, about 1/√N for N independent cells.",
   membrane: "The membrane potential of chosen neurons over time.",
   weights: "The weight histogram and synapse traces.",
   network3d: "The network in 3D, optionally coloured by the colour rules.",
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
 };
 
-const TIME_CHARTS = new Set(["raster", "rate", "activity", "membrane"]);
+const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "membrane"]);
 
 /** The style rules the editor wrote for a group (its name, or its neurons): they start `^<name>$|`. */
 const isGroupRule = (r: StyleRule, name: string) => "match" in r.select && r.select.match.pattern.startsWith(`^${escapeRegex(name)}$|`);
@@ -136,7 +138,7 @@ export function ChartForm({
         </>
       )}
 
-      {chart.type === "rate" && <RateForm view={view} index={index} onChange={onChange} neurons={neurons} />}
+      {(chart.type === "rate" || chart.type === "synchrony") && <RateForm view={view} index={index} onChange={onChange} neurons={neurons} />}
 
       {chart.type === "activity" && <ActivityForm view={view} index={index} onChange={onChange} neurons={neurons} />}
 
@@ -178,9 +180,12 @@ const GROUP_BY: { value: GroupBy; label: string; help: string }[] = [
   { value: "none", label: "A line per neuron", help: "One line for each neuron picked below." },
 ];
 
+/** A rate chart's form, or a synchrony chart's (the same grouping, then its own settings). */
 function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
-  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" }>;
-  const setChart = (patch: Partial<typeof chart>, v: ChartView = view) => onChange({ ...v, charts: v.charts.map((c, i) => (i === index ? { ...chart, ...patch } : c)) });
+  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "synchrony" }>;
+  // (A patch of either type's settings: only the chart's own are given.)
+  type Patch = Partial<Omit<Extract<ChartSpec, { type: "rate" }>, "type"> & Omit<Extract<ChartSpec, { type: "synchrony" }>, "type">>;
+  const setChart = (patch: Patch, v: ChartView = view) => onChange({ ...v, charts: v.charts.map((c, i) => (i === index ? ({ ...chart, ...patch } as ChartSpec) : c)) });
   const groupBy = GROUP_BY.find((g) => g.value === chart.groupBy)!;
   return (
     <>
@@ -221,6 +226,15 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           Count only some neurons…
         </Button>
       )}
+      {chart.type === "synchrony" && (
+        <Row>
+          <NumberField label="Window (ms)" width={110} min={1} value={chart.windowMs} onChange={(windowMs) => setChart({ windowMs })} help={`default ${SYNCHRONY_CHART_DEFAULT.windowMs}`} />
+          <NumberField label="Step (ms)" width={100} min={1} value={chart.stepMs} onChange={(stepMs) => setChart({ stepMs })} help={`default ${SYNCHRONY_CHART_DEFAULT.stepMs}`} />
+          <NumberField label="Bin (ms)" width={90} min={0.1} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help={`default ${SYNCHRONY_CHART_DEFAULT.binMs}`} />
+          <NumberField label="Cells per group" width={120} integer min={2} value={chart.sample} onChange={(sample) => setChart({ sample })} help={`at most; default ${SYNCHRONY_CHART_DEFAULT.sample}`} />
+        </Row>
+      )}
+      {chart.type === "rate" && (
       <Row>
         <Choice
           label="Each point"
@@ -240,6 +254,7 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           <Toggle label="Scale to the data" checked={chart.y.auto} onChange={(auto) => setChart({ y: { ...chart.y, auto } })} />
         </Unlabelled>
       </Row>
+      )}
     </>
   );
 }
@@ -280,7 +295,7 @@ function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; ind
 
 /** A rate (or activity) chart's groups: each with its name, neurons, size and colour; overlaps named; groups added in bulk. */
 function GroupsField({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
-  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "activity" }>;
+  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "synchrony" | "activity" }>;
   const groups = chart.groups;
   const withGroups = (gs: GroupSpec[], v: ChartView = view): ChartView => ({ ...v, charts: v.charts.map((c, i) => (i === index ? { ...chart, groups: gs } : c)) });
   const check = useMemo(() => (neurons ? checkGroups(neurons, groups) : null), [neurons, groups]);

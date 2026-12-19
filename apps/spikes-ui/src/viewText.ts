@@ -21,7 +21,7 @@ const COMMON: Docs = {
   title: "The chart's title (default: its usual one).",
   height: "Height in px, at least 40 (default: its usual one).",
   legend: `This chart's legend: ${LEGEND_TABLE}. What it leaves out is the layout's \`legend\`.`,
-  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `activity`, `membrane`).",
+  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `activity`, `synchrony`, `membrane`).",
 };
 
 /** Each table's keys and what they mean. Chart keys depend on the chart's type. */
@@ -59,6 +59,17 @@ export const KEYS: Record<string, Docs> = {
     aggregate: `Each point: ${AGGREGATE_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`, Hz per neuron).`,
     bin_ms: "The bin length in simulated ms; 0 gives a point per frame.",
     y: "The y axis: `{ min = …, max = …, auto = true }`.",
+  },
+  "chart.synchrony": {
+    ...COMMON,
+    group_by: `How neurons are grouped into lines, as a rate chart's: ${GROUP_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`population\`).`,
+    groups: "With `group_by = \"regex\"`: the groups, each `{ name = \"A\", prefix | regex | names = … }`. Groups may overlap.",
+    capture: "With `group_by = \"capture\"`: a regular expression; each distinct value of its first `(…)` is a line.",
+    neurons: "Only these neurons count (with `group_by = \"none\"`: one line each).",
+    window_ms: "The window χ is measured over, in simulated ms (default 1000); at least two bins.",
+    step_ms: "The time between points, in simulated ms (default 250).",
+    bin_ms: "The bin spikes are counted in, in ms (default 5): the time scale of \"together\".",
+    sample: "At most this many cells of each group, spread evenly over it (default 300).",
   },
   "chart.activity": {
     ...COMMON,

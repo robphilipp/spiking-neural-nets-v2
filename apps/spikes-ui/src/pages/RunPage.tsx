@@ -309,7 +309,27 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         : [],
     [network, view],
   );
-  useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs]), [live, rateSpecs, activitySpecs]);
+  // The layout's synchrony charts: each group's χ, from the same stream.
+  const synchronySpecs = useMemo(
+    () =>
+      network
+        ? view.charts.flatMap((chart, index) =>
+            chart.type === "synchrony"
+              ? [
+                  {
+                    key: `synchrony-${index}`,
+                    groups: rateGroups(network.neurons, chart),
+                    aggregate: "mean" as const,
+                    binMs: chart.binMs,
+                    synchrony: { binMs: chart.binMs, windowMs: chart.windowMs, stepMs: chart.stepMs, sample: chart.sample },
+                  },
+                ]
+              : [],
+          )
+        : [],
+    [network, view],
+  );
+  useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs, ...synchronySpecs]), [live, rateSpecs, activitySpecs, synchronySpecs]);
   const rateSources = useBehavior(live?.rates);
   // The layout's membrane charts: their neurons' traces.
   const membraneSpecs = useMemo(
@@ -448,7 +468,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // The series' styles: the layout's rules, else the page's colour.
   const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
     wholeRate(chart) ? [ALL_SERIES] : (rateSpecs.find((r) => r.key === `rate-${index}`)?.groups.names ?? []);
-  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
+  const synchronyNames = (index: number) => synchronySpecs.find((r) => r.key === `synchrony-${index}`)?.groups.names ?? [];
+  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : c.type === "synchrony" ? synchronyNames(i) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
   const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
 
@@ -639,6 +660,47 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     );
   };
 
+  /** A synchrony chart: each group's χ over a sliding window, from 0 (independent) to 1 (lockstep). */
+  const synchronyChart = (index: number, height: number, legend: LegendShown, bandsOn: boolean) => {
+    const w = legend.show && legend.position === "right" ? width - RIGHT_LEGEND : width;
+    const source = rateSources?.get(`synchrony-${index}`);
+    return (
+      <div className="relative" data-testid="synchrony" data-time-domain={timeDomain.join(",")}>
+        {bandsOn && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {source && (
+          <Chart
+            key={chartKey}
+            chartId={400 + index}
+            width={w}
+            height={height}
+            dataSource={source}
+            color={colors.color}
+            backgroundColor={colors.backgroundColor}
+            seriesStyles={lineStyles}
+            windowingTime={bufferMs}
+            dataUpdatePeriod={16}
+            margin={{ left: labelWidth, right: 20, bottom: 48 }}
+          >
+            <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
+            <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={[0, 1]} label="χ" />
+            <ScatterPlot withCadence={cadence} {...ZOOM} />
+            <ChartLegend host={legend.show ? (legendHosts[`synchrony-${index}`] ?? null) : null} colors={colors} layout={legend.layout} position={legend.show ? legend.position : "below"} seriesNames={synchronyNames(index)} />
+            <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
+              <ScatterPlotTooltipContent
+                xLabel="t (ms)"
+                yLabel="χ"
+                xValueFormatter={ms}
+                xChangeFormatter={(a, b) => ms(b - a)}
+                yValueFormatter={(v) => v.toFixed(3)}
+                yChangeFormatter={(a, b) => `${b - a >= 0 ? "+" : ""}${(b - a).toFixed(3)}`}
+              />
+            </Tooltip>
+          </Chart>
+        )}
+      </div>
+    );
+  };
+
   /** The layout's charts, in its order (the modulators apart: they're controls). */
   let rasterIndex = 0;
   let firstRate = true;
@@ -663,6 +725,15 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           content: rateChart(chart, index, first, legend),
         };
       }
+      case "synchrony":
+        return {
+          ...common,
+          title: chart.title ?? "Synchrony (χ)",
+          series: seriesOf(synchronyNames(index)),
+          legendHost: legendHostFor(`synchrony-${index}`),
+          framed: true,
+          content: synchronyChart(index, chart.height ?? 180, legend, !!chart.bands),
+        };
       case "activity": {
         const names = activitySpecs.find((a) => a.key === `activity-${index}`)?.groups.names ?? [];
         const source = rateSources?.get(`activity-${index}`);
@@ -837,7 +908,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const modulatorsItem = items.find((item) => item.type === "modulators");
   const stackItems = items.filter((item) => item.type !== "modulators");
   // The time charts' toolbar (rows, time window, chart settings, layout): just before the first of them.
-  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "activity" || item.type === "membrane");
+  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "activity" || item.type === "synchrony" || item.type === "membrane");
   const toolbarAt = firstTimed < 0 ? stackItems.length : firstTimed;
 
   return (

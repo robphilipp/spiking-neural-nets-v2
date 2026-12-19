@@ -236,6 +236,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `raster` | A spike raster: a row per neuron, a dot per spike |
 | `rate` | Firing rates over time, one line per group |
 | `activity` | A heatmap of the whole network's activity: a row per few cells, coloured by their rate in each time bin |
+| `synchrony` | How much each group's cells fire together over time (Golomb's χ), one line per group |
 | `membrane` | Membrane potentials of chosen neurons over time |
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
@@ -246,7 +247,7 @@ Charts appear in the order written, with two exceptions:
 - `modulators` are controls as much as a chart, so they're shown with the run controls, above the charts, wherever
   the layout lists them.
 - The time charts' toolbar (rows, window, chart settings, and the layout note with its **?** button) sits just
-  before the first `raster`, `rate`, `activity` or `membrane` chart.
+  before the first `raster`, `rate`, `activity`, `synchrony` or `membrane` chart.
 
 Every chart takes these keys too, all optional:
 
@@ -257,8 +258,8 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
-`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity` and
-`membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
+`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
+`synchrony` and `membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
 labelled with its name; with trials, each trial is a band instead. A `signal` source
@@ -378,6 +379,45 @@ scale_max = 40
 Like a rate chart other than the whole network's, it counts each spike against its cell, so it needs frames that say
 which neuron fired (see [`rate`](#rate)).
 
+### `synchrony`
+
+A rate says how much a group fires; synchrony says whether its cells fire *together*. A synchrony chart draws, for
+each group, Golomb's $\chi$ over a sliding window: for $N$ cells whose spike counts in bins of `bin_ms` over the window
+are $c_{ib}$, with the group's signal $m_b = \frac{1}{N}\sum_i c_{ib}$,
+
+$$
+\chi^2 = \frac{\operatorname{Var}_b(m_b)}{\frac{1}{N}\sum_i \operatorname{Var}_b(c_{ib})}
+$$
+
+$\chi$ is 1 when the cells fire in lockstep and about $1/\sqrt{N}$ when they fire independently, so compare groups of
+similar size (or of the same `sample`). Silent cells count, with no variance. A rising $\chi$ in an assembly during
+learning is its cells binding together; a network-wide jump is a burst or an oscillation taking hold.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `group_by`, `groups`, `capture`, `neurons` | `group_by = "population"` | The lines, as a [rate chart's](#groups-group_by) |
+| `window_ms` | 1000 | The window $\chi$ is measured over, in simulated ms; at least two bins |
+| `step_ms` | 250 | The time between points, in simulated ms |
+| `bin_ms` | 5 | The bin spikes are counted in, in ms: the time scale of "together" |
+| `sample` | 300 | At most this many cells of each group (an even spread over it, in network order), to bound the cost |
+
+The first point comes once a whole window has gathered, at the window's end; then one every `step_ms`. The y axis
+runs from 0 to 1. Like a grouped rate chart, it needs frames that say which neuron fired, and for its bins, when
+(frames that give only counts put a frame's spikes at its end).
+
+```toml
+[[chart]]
+type = "synchrony"
+title = "Synchrony: the assemblies and the inhibitory cells"
+group_by = "regex"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "inh", prefix = "inh-" },
+]
+window_ms = 500
+step_ms = 100
+```
+
 ### `membrane`
 
 | Key | Default | What it is |
@@ -445,7 +485,7 @@ line and column. Every other error names the setting by its key path instead: `c
 | `… must be text` | e.g. `name = 3`, or a group without a `name` |
 | `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
-| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, membrane, weights, network3d, modulators (got pie)` |
+| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, synchrony, membrane, weights, network3d, modulators (got pie)` |
 | `chart[1].type is missing (one of …)` | a chart without `type` |
 | `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
 | `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |
