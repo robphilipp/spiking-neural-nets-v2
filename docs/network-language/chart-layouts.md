@@ -237,6 +237,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `rate` | Firing rates over time, one line per group |
 | `activity` | A heatmap of the whole network's activity: a row per few cells, coloured by their rate in each time bin |
 | `synchrony` | How much each group's cells fire together over time (Golomb's χ), one line per group |
+| `learning` | Learning and unlearning: the weights by class of synapse, as means, turnover, or each block's change |
 | `membrane` | Membrane potentials of chosen neurons over time |
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
@@ -247,7 +248,7 @@ Charts appear in the order written, with two exceptions:
 - `modulators` are controls as much as a chart, so they're shown with the run controls, above the charts, wherever
   the layout lists them.
 - The time charts' toolbar (rows, window, chart settings, and the layout note with its **?** button) sits just
-  before the first `raster`, `rate`, `activity`, `synchrony` or `membrane` chart.
+  before the first `raster`, `rate`, `activity`, `synchrony`, `learning` or `membrane` chart.
 
 Every chart takes these keys too, all optional:
 
@@ -259,7 +260,7 @@ Every chart takes these keys too, all optional:
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
 `weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
-`synchrony` and `membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
+`synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
 labelled with its name; with trials, each trial is a band instead. A `signal` source
@@ -418,6 +419,54 @@ window_ms = 500
 step_ms = 100
 ```
 
+### `learning`
+
+The `weights` chart shows the distribution of all the weights; a learning chart asks *which* weights are changing:
+is an assembly binding (its within-assembly weights rising), is it being overwritten (falling), is the background
+drifting? It sorts the synapses into classes and follows each class as the engine sends every weight change.
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `show` | `"mean"` | `"mean"`, `"turnover"` or `"matrix"` (below) |
+| `groups` | none | Groups (e.g. the assemblies), `[{ name = "A", regex = "…" }, …]`. A cell goes in the first group it matches |
+| `bin_ms` | 500 | The bin, in simulated ms: a point (or a column of the matrix) per bin |
+| `relative` | `false` | With `show = "mean"`, allowed only then: each class's mean over its starting mean |
+| `scale_max` | 2 | With `show = "matrix"`, allowed only then: the colours span ± this log₂ change (2: from a quarter to four times) |
+
+**The classes.** With groups, an excitatory synapse is `within` (both its cells in one group), `between` (in two
+groups), `into groups` (from a cell in none to a cell in a group), `out of groups` (the other way) or `rest` (neither
+cell in a group), and an inhibitory synapse is `inhibitory`; classes with no synapses are left out. Without groups,
+the classes are the populations' pairs: `exc→exc`, `inh→exc`, and so on.
+
+| `show` | The chart |
+| --- | --- |
+| `"mean"` | A line per class: its mean weight (mV), or with `relative`, its mean over its mean at the start |
+| `"turnover"` | Two lines per class: `within +`, its potentiation, and `within −`, its depression (as a negative), each summed over the bin, per synapse per second |
+| `"matrix"` | A heatmap with a row per block, `A→B` for the synapses from A's cells to B's (a cell in no group is in its population: `exc→A`, `inh→A`), coloured by $\log_2$ of the block's mean weight over its mean at the start: white unchanged, red learned (stronger), blue unlearned (weaker) |
+
+Learning and unlearning read off directly: in `"mean"`, a class's line rising or falling; in `"turnover"`, whether
+potentiation outweighs depression or the two balance (much turnover with no net change is a class churning in
+place); in `"matrix"`, which blocks redden and which fade, for instance A→A and B→B strengthening as the assemblies
+form while exc→A fades as they detach from the rest.
+
+```toml
+[[chart]]
+type = "learning"
+show = "matrix"
+title = "Which blocks learn, which unlearn"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+]
+bin_ms = 1000
+```
+
+A change is the move between two weights the engine sent for a synapse, one frame of the stream apart, so moves
+back and forth within a frame cancel: turnover is a lower bound at the time scale of the stream's frames. The chart
+needs the network to list its synapses (networks of up to 500,000 synapses do), so that each synapse's cells are
+known; for a bigger network it says so instead. It has its own stream of the weights, so it works with or without a
+`weights` chart in the layout.
+
 ### `membrane`
 
 | Key | Default | What it is |
@@ -485,7 +534,7 @@ line and column. Every other error names the setting by its key path instead: `c
 | `… must be text` | e.g. `name = 3`, or a group without a `name` |
 | `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
-| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, synchrony, membrane, weights, network3d, modulators (got pie)` |
+| `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators (got pie)` |
 | `chart[1].type is missing (one of …)` | a chart without `type` |
 | `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
 | `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |

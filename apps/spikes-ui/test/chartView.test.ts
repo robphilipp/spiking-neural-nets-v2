@@ -111,7 +111,7 @@ describe("view files", () => {
     const bad = (text: string) => () => parseView(text, "a.view.toml");
     expect(bad("name = ")).toThrow(/^a\.view\.toml: /);
     expect(bad('colour = "red"')).toThrow("colour isn't a setting here");
-    expect(bad('[[chart]]\ntype = "pie"')).toThrow("chart[1].type must be one of raster, rate, activity, synchrony, membrane, weights, network3d, modulators (got pie)");
+    expect(bad('[[chart]]\ntype = "pie"')).toThrow("chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators (got pie)");
     expect(bad("[[chart]]\ntitle = 'x'")).toThrow("chart[1].type is missing");
     expect(bad('[[chart]]\ntype = "raster"\nneurons = { regex = "exc-[" }')).toThrow(/chart\[1\]\.neurons\.regex: /);
     expect(bad('[[chart]]\ntype = "raster"\nneurons = { prefix = "a", regex = "b" }')).toThrow("has prefix and regex: give one");
@@ -302,7 +302,7 @@ describe("for editors", () => {
       throw new Error("no error");
     };
     expect(error('[[chart]]\ntype = "rate"\ngroup_by = "regex"\ngroups = [{ name = "A", regex = "a[" }]')).toMatchObject({ path: "chart[1].groups[1].regex" });
-    expect(error('[[chart]]\ntype = "pie"')).toEqual({ path: "chart[1].type", message: "must be one of raster, rate, activity, synchrony, membrane, weights, network3d, modulators (got pie)" });
+    expect(error('[[chart]]\ntype = "pie"')).toEqual({ path: "chart[1].type", message: "must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators (got pie)" });
     expect(error("window_s = -1")).toEqual({ path: "window_s", message: "isn't valid (-1)" });
     expect(error('[[style]]\ncolor = "red"')).toEqual({ path: "style[1]", message: "needs prefix, regex or names" });
     expect(error("name = ").path).toBeNull();

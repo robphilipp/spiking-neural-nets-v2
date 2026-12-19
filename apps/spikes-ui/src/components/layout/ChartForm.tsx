@@ -3,8 +3,8 @@ import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
-import type { ChartSpec, ChartView, Colormap, GroupBy, GroupSpec, NeuronSelector, RasterOrder, StyleRule } from "../../chartView";
-import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, legendOf, MAX_ROWS, styleOf, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
+import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, GroupSpec, NeuronSelector, RasterOrder, StyleRule } from "../../chartView";
+import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, styleOf, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
 import { checkGroups, escapeRegex, familySets, freshColors, groupStyleRule, type LayoutWarning, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
 import { familyGroups } from "../../layoutTemplates";
 import { populationsOf, SelectorField } from "./SelectorField";
@@ -16,6 +16,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   rate: "Rates",
   activity: "Activity heatmap",
   synchrony: "Synchrony",
+  learning: "Learning",
   membrane: "Membrane potentials",
   weights: "Weights",
   network3d: "3D view",
@@ -26,6 +27,8 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   raster: "A row per neuron, a dot per spike.",
   rate: "Firing rates over time: one line per group of neurons.",
   activity: "The whole network's activity at a glance: a row per few cells, coloured by their mean rate in each time bin.",
+  learning:
+    "Learning and unlearning: the weights by class of synapse (within and between groups, into and out of them, the rest, inhibitory), as each class's mean, its turnover, or a matrix of each block's change.",
   synchrony: "How much each group's cells fire together (Golomb's χ over a sliding window): 1 in lockstep, about 1/√N for N independent cells.",
   membrane: "The membrane potential of chosen neurons over time.",
   weights: "The weight histogram and synapse traces.",
@@ -33,7 +36,7 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
 };
 
-const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "membrane"]);
+const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
 
 /** The style rules the editor wrote for a group (its name, or its neurons): they start `^<name>$|`. */
 const isGroupRule = (r: StyleRule, name: string) => "match" in r.select && r.select.match.pattern.startsWith(`^${escapeRegex(name)}$|`);
@@ -139,6 +142,8 @@ export function ChartForm({
       )}
 
       {(chart.type === "rate" || chart.type === "synchrony") && <RateForm view={view} index={index} onChange={onChange} neurons={neurons} />}
+
+      {chart.type === "learning" && <LearningForm view={view} index={index} onChange={onChange} neurons={neurons} />}
 
       {chart.type === "activity" && <ActivityForm view={view} index={index} onChange={onChange} neurons={neurons} />}
 
@@ -259,6 +264,41 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
   );
 }
 
+const LEARNING_SHOW: { value: LearningShow; label: string; help: string }[] = [
+  { value: "mean", label: "Mean weight per class", help: "A line per class: its mean weight (or, relative, its mean over its starting mean)." },
+  { value: "turnover", label: "Turnover per class", help: "Two lines per class: potentiation (+) and depression (−), per synapse per second." },
+  { value: "matrix", label: "Change per block", help: "A row per block (A→B), coloured by log₂ of its mean weight over its start: red learned, blue unlearned." },
+];
+
+function LearningForm({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
+  const chart = view.charts[index] as Extract<ChartSpec, { type: "learning" }>;
+  const setChart = (patch: Partial<typeof chart>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? { ...chart, ...patch } : c)) });
+  const show = LEARNING_SHOW.find((s) => s.value === chart.show)!;
+  return (
+    <>
+      <Row>
+        <Choice<LearningShow> label="Shows" width={220} value={chart.show} options={LEARNING_SHOW.map(({ value, label }) => ({ value, label }))} onChange={(s) => setChart({ show: s })} />
+        <Unlabelled className="min-w-0 flex-1">
+          <p className="text-xs text-muted-foreground">{show.help}</p>
+        </Unlabelled>
+      </Row>
+      <p className="text-xs text-muted-foreground">Groups (e.g. assemblies): a cell goes in the first group it matches. Without groups, the classes are the populations' pairs.</p>
+      <GroupsField view={view} index={index} onChange={onChange} neurons={neurons} />
+      <Row>
+        <NumberField label="Bin (ms)" width={100} min={1} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help={`default ${LEARNING_DEFAULT.binMs}`} />
+        {chart.show === "mean" && (
+          <Unlabelled>
+            <Toggle label="Relative to the start" checked={chart.relative} onChange={(relative) => setChart({ relative })} />
+          </Unlabelled>
+        )}
+        {chart.show === "matrix" && (
+          <NumberField label="Colours span ± (log₂)" width={150} min={0.1} value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} help={`default ${LEARNING_DEFAULT.scaleMax} (×${2 ** LEARNING_DEFAULT.scaleMax})`} />
+        )}
+      </Row>
+    </>
+  );
+}
+
 function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
   const chart = view.charts[index] as Extract<ChartSpec, { type: "activity" }>;
   const setChart = (patch: Partial<typeof chart>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? { ...chart, ...patch } : c)) });
@@ -295,7 +335,7 @@ function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; ind
 
 /** A rate (or activity) chart's groups: each with its name, neurons, size and colour; overlaps named; groups added in bulk. */
 function GroupsField({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
-  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "synchrony" | "activity" }>;
+  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "synchrony" | "activity" | "learning" }>;
   const groups = chart.groups;
   const withGroups = (gs: GroupSpec[], v: ChartView = view): ChartView => ({ ...v, charts: v.charts.map((c, i) => (i === index ? { ...chart, groups: gs } : c)) });
   const check = useMemo(() => (neurons ? checkGroups(neurons, groups) : null), [neurons, groups]);
@@ -361,7 +401,7 @@ function GroupsField({ view, index, onChange, neurons }: { view: ChartView; inde
       ))}
       {check?.overlaps.map((o) => (
         <p key={`${o.a}|${o.b}`} className="text-xs text-muted-foreground" data-testid="layout-overlap">
-          {o.a} and {o.b} share {o.shared.toLocaleString()} neurons, {chart.type === "activity" ? `which go in ${o.a}'s rows` : "which count in both lines"}.
+          {o.a} and {o.b} share {o.shared.toLocaleString()} neurons, {chart.type === "activity" || chart.type === "learning" ? `which go in ${o.a}` : "which count in both lines"}.
         </p>
       ))}
       <div className="flex flex-wrap gap-2">

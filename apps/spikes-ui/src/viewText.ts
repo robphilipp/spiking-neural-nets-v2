@@ -3,7 +3,7 @@
 // selector), and where in the text an error's key path is (parseView names keys, not lines). Pure functions over
 // the text; the Monaco hook-up is language/viewLanguage.ts.
 
-import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, COLORMAP_CHOICES, GROUP_BY_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
+import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, COLORMAP_CHOICES, GROUP_BY_CHOICES, LEARNING_SHOW_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
 
 /** Which table a key belongs to: its meaning there. */
 type Docs = Record<string, string>;
@@ -21,7 +21,7 @@ const COMMON: Docs = {
   title: "The chart's title (default: its usual one).",
   height: "Height in px, at least 40 (default: its usual one).",
   legend: `This chart's legend: ${LEGEND_TABLE}. What it leaves out is the layout's \`legend\`.`,
-  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `activity`, `synchrony`, `membrane`).",
+  bands: "Shade the input sources' on-times (or the trials) behind the time axis (`raster`, `rate`, `activity`, `synchrony`, `learning`, `membrane`).",
 };
 
 /** Each table's keys and what they mean. Chart keys depend on the chart's type. */
@@ -59,6 +59,14 @@ export const KEYS: Record<string, Docs> = {
     aggregate: `Each point: ${AGGREGATE_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`, Hz per neuron).`,
     bin_ms: "The bin length in simulated ms; 0 gives a point per frame.",
     y: "The y axis: `{ min = …, max = …, auto = true }`.",
+  },
+  "chart.learning": {
+    ...COMMON,
+    show: `What it shows: ${LEARNING_SHOW_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`): each class's mean weight, its potentiation and depression per synapse per s, or each block's log₂ change from its start.`,
+    groups: "Groups (e.g. assemblies), each `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first it matches. Without groups, classes are population pairs.",
+    bin_ms: "The bin, in simulated ms (default 500).",
+    relative: "With `show = \"mean\"`: each class's mean over its starting mean (default false).",
+    scale_max: "With `show = \"matrix\"`: the colours span ± this log₂ change (default 2, ×4).",
   },
   "chart.synchrony": {
     ...COMMON,
@@ -111,10 +119,11 @@ const VALUES: Record<string, readonly string[]> = {
   order: RASTER_ORDER_CHOICES,
   color_by: COLOR_BY_CHOICES,
   colormap: COLORMAP_CHOICES,
+  show: LEARNING_SHOW_CHOICES,
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show", "relative"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {
@@ -190,7 +199,9 @@ export function completionsAt(text: string, line: number, column: number, names:
   if (value && before.lastIndexOf("=") > before.lastIndexOf("{") && (!tail.includes(",") || tail.trim().startsWith("["))) {
     const key = value[1]!;
     const quoted = /"[^"]*$/.test(before);
-    if (VALUES[key]) return VALUES[key]!.map((v) => ({ label: v, insert: quoted ? v : `"${v}"`, kind: "value" }));
+    // (`show` is a learning chart's choice, but in a legend's inline table, true or false.)
+    const legendShow = key === "show" && (before.lastIndexOf("{") > before.lastIndexOf("}") || tableAt(lines, line).table === "legend");
+    if (VALUES[key] && !legendShow) return VALUES[key]!.map((v) => ({ label: v, insert: quoted ? v : `"${v}"`, kind: "value" }));
     if (BOOLEANS.has(key)) return quoted ? [] : ["true", "false"].map((v) => ({ label: v, insert: v, kind: "value" }));
     if (SELECTOR_KEYS.has(key) && quoted) {
       if (key === "prefix") return [...names.populations.map((p) => ({ label: `${p}-`, insert: `${p}-`, kind: "name" as const, doc: `Population ${p}` }))];

@@ -22,6 +22,9 @@ export interface SynchronySettings {
   sample: number;
 }
 
+/** How far back a frame must start, before the last, to be a new run (frames can overlap a little), ms. */
+export const RESTART_MS = 100;
+
 export const SYNCHRONY_DEFAULT: SynchronySettings = { binMs: 5, windowMs: 1000, stepMs: 250, sample: 300 };
 
 /** A bin as kept: each group's spike count, and the sampled cells that spiked (their slots) with their counts. */
@@ -34,7 +37,9 @@ interface Bin {
 /**
  * Measures χ for each of a chart's groups (as rate groups: each neuron's groups, see `rateGroups`), from frames of
  * spikes. Like {@link GroupBinner}, frames go in and points come out: a value per group every `stepMs`, once a whole
- * window has gathered, at the end of the window's last bin. When time goes back (a new run) it starts over.
+ * window has gathered, at the end of the window's last bin. When time goes back (a new run: a frame starting more
+ * than {@link RESTART_MS} before the last ended; consecutive frames overlap a little) it starts over. A spike in
+ * such an overlap counts in the bin being gathered.
  */
 export class SynchronyMeter {
   /** It needs each spike's time (not just its frame's). */
@@ -93,7 +98,7 @@ export class SynchronyMeter {
    * as (time, a χ per group). Without times, the frame's spikes count in the bin its end falls in.
    */
   add(t0Ms: number, t1Ms: number, neurons: ArrayLike<number>, times?: ArrayLike<number>): Array<{ t: number; values: number[] }> {
-    if (this.binStart === null || t0Ms < this.binStart) this.reset(t0Ms);
+    if (this.binStart === null || t0Ms < this.binStart - RESTART_MS) this.reset(t0Ms);
     const out: Array<{ t: number; values: number[] }> = [];
     const last = this.slotStart.length - 1;
     // (In time order: a frame's spikes normally are, but don't rely on it.)

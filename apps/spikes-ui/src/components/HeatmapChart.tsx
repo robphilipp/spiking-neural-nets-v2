@@ -1,4 +1,4 @@
-import { interpolateCividis, interpolateGreys, interpolateInferno, interpolateMagma, interpolatePlasma, interpolateViridis } from "d3";
+import { interpolateCividis, interpolateGreys, interpolateInferno, interpolateMagma, interpolatePlasma, interpolateRdBu, interpolateViridis } from "d3";
 import { useMemo } from "react";
 import { AxisLocation, Chart, ContinuousAxis, OrdinalAxis, Tooltip, type TimeSeriesDataSource } from "stream-charts";
 import { ZOOM } from "../chartSettings";
@@ -19,10 +19,13 @@ export const COLORMAPS: Record<Colormap, (t: number) => string> = {
   greys: interpolateGreys,
 };
 
+/** A diverging scale for changes: blue down, white none, red up. */
+export const DIVERGING = (t: number) => interpolateRdBu(1 - t);
+
 const ms = (v: number) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} ms`;
 const hz = (v: number) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} Hz`;
 
-export interface ActivityChartProps {
+export interface HeatmapChartProps {
   dataSource: TimeSeriesDataSource;
   /** The rows (the data source's series), top to bottom. */
   names: string[];
@@ -37,28 +40,36 @@ export interface ActivityChartProps {
   chartId: number;
   /** The room for the row names (as the other time charts', so they line up). */
   labelWidth: number;
-  colormap: Colormap;
-  /** Hz at the top of the colours (absent: follows the data). */
-  scaleMax?: number;
+  /** The colours, low to high (stable: a module-level function). */
+  colorInterpolator: (t: number) => string;
+  /** The values at the bottom and top of the colours (absent: 0 to what the data reaches). */
+  min?: number;
+  max?: number;
+  /** The values' unit (after the colour bar's top value), and how a value reads in the tooltip and the bar. */
+  unit?: string;
+  format?: (v: number) => string;
+  barFormat?: (v: number) => string;
 }
 
 /**
- * An activity heatmap: a row per group of cells, a cell per time bin coloured by the group's mean rate (Hz per
- * neuron), and a colour bar above it. Row names show while they fit; the tooltip names a hovered row.
+ * A heatmap chart: a row per series, a cell per time bin coloured by its value, and a colour bar above it. Row names
+ * show while they fit; the tooltip names a hovered row. (The activity chart's rates; the learning matrix's changes.)
  */
-export function ActivityChart(p: ActivityChartProps) {
-  const interpolator = COLORMAPS[p.colormap];
+export function HeatmapChart(p: HeatmapChartProps) {
+  const interpolator = p.colorInterpolator;
+  const format = p.format ?? hz;
+  const unit = p.unit ?? "Hz";
   // (stable, so the plot's draw function doesn't change with each render)
-  const valueDomain = useMemo<[number, number] | undefined>(() => (p.scaleMax === undefined ? undefined : [0, p.scaleMax]), [p.scaleMax]);
+  const valueDomain = useMemo<[number, number] | undefined>(() => (p.max === undefined ? undefined : [p.min ?? 0, p.max]), [p.min, p.max]);
   const range = useMemo(() => new RangeStore(), []);
   const showNames = p.names.length <= 60;
   return (
     <div className="grid gap-1">
       <div className="flex justify-end pr-5 text-muted-foreground" data-testid="activity-color-bar">
         {valueDomain ? (
-          <ColorBar colorInterpolator={interpolator} range={valueDomain} label="Hz" />
+          <ColorBar colorInterpolator={interpolator} range={valueDomain} label={unit} {...(p.barFormat ? { formatter: p.barFormat } : {})} />
         ) : (
-          <LiveColorBar colorInterpolator={interpolator} store={range} label="Hz" />
+          <LiveColorBar colorInterpolator={interpolator} store={range} label={unit} {...(p.barFormat ? { formatter: p.barFormat } : {})} />
         )}
       </div>
       <Chart
@@ -83,7 +94,7 @@ export function ActivityChart(p: ActivityChartProps) {
         />
         <HeatmapPlot colorInterpolator={interpolator} valueDomain={valueDomain} onValueRangeChange={range.report} withCadence={p.cadence} {...ZOOM} />
         <Tooltip visible style={{ ...p.colors.tooltip, backgroundOpacity: 0.9 }}>
-          <HeatmapTooltipContent xFormatter={ms} yFormatter={hz} />
+          <HeatmapTooltipContent xFormatter={ms} yFormatter={format} />
         </Tooltip>
       </Chart>
     </div>

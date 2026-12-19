@@ -67,6 +67,13 @@ describe("synchrony", () => {
     expect(points[0]!.values[1]).toBeCloseTo(1, 6);
   });
 
+  it("takes frames that overlap a little (as the engine's do) as going on, not a new run", () => {
+    const meter = new SynchronyMeter(groups, { ...settings, windowMs: 100, stepMs: 50 });
+    let points = 0;
+    for (let t = 0; t < 500; t += 16.5) points += meter.add(Math.max(0, t - 0.3), t + 16.5, [0, 1], [t + 1, t + 1]).length;
+    expect(points).toBeGreaterThan(5);
+  });
+
   it("orders a frame's spikes by time", () => {
     const meter = new SynchronyMeter(groups, { ...settings, windowMs: 20, stepMs: 10 });
     // Two cells of a, together in the first bin, given out of order; then nothing.

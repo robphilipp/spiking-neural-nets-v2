@@ -62,7 +62,8 @@ import { NewLayoutForm } from "../components/layout/NewLayoutForm";
 import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
-import { ActivityChart } from "../components/ActivityChart";
+import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
+import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
 import { ChartEditButton, ChartStack, type StackItem } from "../components/ChartStack";
 import { HelpDrawer } from "../components/HelpDrawer";
@@ -330,6 +331,26 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     [network, view],
   );
   useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs, ...synchronySpecs]), [live, rateSpecs, activitySpecs, synchronySpecs]);
+  // The layout's learning charts: their own stream of every weight change (only when there are any, and the network
+  // lists its synapses, so each one's cells are known).
+  const learningSpecs = useMemo(
+    () =>
+      network && network.synapses.length === network.synapseCount && network.synapseCount > 0
+        ? view.charts.flatMap((chart, index) =>
+            chart.type === "learning"
+              ? [{ key: `learning-${index}`, classes: learningClasses(network.neurons, network.synapses, chart), show: chart.show, binMs: chart.binMs, relative: chart.relative }]
+              : [],
+          )
+        : [],
+    [network, view],
+  );
+  const wantsLearning = learningSpecs.length > 0;
+  useEffect(() => {
+    if (client && id !== null && built_ && wantsLearning) connectLearning(client, id, build, useSession.getState().network!);
+  }, [client, id, build, built_, wantsLearning]);
+  const learning = useLearning((s) => s.view);
+  useEffect(() => learning?.setCharts(learningSpecs), [learning, learningSpecs]);
+  const learningSources = useBehavior(learning?.sources);
   const rateSources = useBehavior(live?.rates);
   // The layout's membrane charts: their neurons' traces.
   const membraneSpecs = useMemo(
@@ -468,8 +489,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // The series' styles: the layout's rules, else the page's colour.
   const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
     wholeRate(chart) ? [ALL_SERIES] : (rateSpecs.find((r) => r.key === `rate-${index}`)?.groups.names ?? []);
+  const learningNames = (index: number) => {
+    const spec = learningSpecs.find((r) => r.key === `learning-${index}`);
+    return spec ? learningSeries(spec.classes, spec.show) : [];
+  };
   const synchronyNames = (index: number) => synchronySpecs.find((r) => r.key === `synchrony-${index}`)?.groups.names ?? [];
-  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : c.type === "synchrony" ? synchronyNames(i) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
+  const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : c.type === "synchrony" ? synchronyNames(i) : c.type === "learning" && c.show !== "matrix" ? learningNames(i) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
   const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
 
@@ -701,6 +726,49 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     );
   };
 
+  /** A learning chart's lines: each class's mean weight (or its mean over its start), or its turnover. */
+  const learningLines = (chart: Extract<ChartSpec, { type: "learning" }>, index: number, height: number, legend: LegendShown) => {
+    const w = legend.show && legend.position === "right" ? width - RIGHT_LEGEND : width;
+    const source = learningSources?.get(`learning-${index}`);
+    const unit = chart.show === "turnover" ? "mV/s per synapse" : chart.relative ? "× start" : "mV";
+    const digits = chart.show === "turnover" ? 4 : 3;
+    return (
+      <div className="relative" data-testid="learning" data-time-domain={timeDomain.join(",")}>
+        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {source && (
+          <Chart
+            key={chartKey}
+            chartId={500 + index}
+            width={w}
+            height={height}
+            dataSource={source}
+            color={colors.color}
+            backgroundColor={colors.backgroundColor}
+            seriesStyles={lineStyles}
+            windowingTime={bufferMs}
+            dataUpdatePeriod={16}
+            margin={{ left: labelWidth, right: 20, bottom: 48 }}
+          >
+            <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
+            <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={chart.show === "turnover" ? [-0.01, 0.01] : [0, 1]} label={unit} autoScale />
+            <ScatterPlot withCadence={cadence} {...ZOOM} />
+            <ChartLegend host={legend.show ? (legendHosts[`learning-${index}`] ?? null) : null} colors={colors} layout={legend.layout} position={legend.show ? legend.position : "below"} seriesNames={learningNames(index)} />
+            <Tooltip visible style={{ ...colors.tooltip, backgroundOpacity: 0.9 }}>
+              <ScatterPlotTooltipContent
+                xLabel="t (ms)"
+                yLabel={unit}
+                xValueFormatter={ms}
+                xChangeFormatter={(a, b) => ms(b - a)}
+                yValueFormatter={(v) => v.toPrecision(digits)}
+                yChangeFormatter={(a, b) => `${b - a >= 0 ? "+" : ""}${(b - a).toPrecision(digits)}`}
+              />
+            </Tooltip>
+          </Chart>
+        )}
+      </div>
+    );
+  };
+
   /** The layout's charts, in its order (the modulators apart: they're controls). */
   let rasterIndex = 0;
   let firstRate = true;
@@ -725,6 +793,56 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           content: rateChart(chart, index, first, legend),
         };
       }
+      case "learning": {
+        const unlisted = !!network && network.synapses.length !== network.synapseCount;
+        const note = unlisted && <Notice>The learning chart needs the network to list its synapses (up to 500,000); this one has {network?.synapseCount.toLocaleString()}.</Notice>;
+        if (chart.show === "matrix") {
+          const names = learningNames(index);
+          const source = learningSources?.get(`learning-${index}`);
+          const height = chart.height ?? Math.max(160, Math.min(500, 60 + names.length * (names.length <= 60 ? 14 : 4)));
+          return {
+            ...common,
+            title: chart.title ?? "Learning: each block's weight change",
+            rows: names.length,
+            legend: false,
+            framed: true,
+            content:
+              note ||
+              (source && names.length > 0 && (
+                <div className="relative" data-testid="learning-matrix" data-time-domain={timeDomain.join(",")}>
+                  {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+                  <HeatmapChart
+                    dataSource={source}
+                    names={names}
+                    colors={colors}
+                    width={width}
+                    height={height}
+                    timeDomain={timeDomain}
+                    chartKey={chartKey}
+                    bufferMs={bufferMs}
+                    cadence={cadence}
+                    chartId={500 + index}
+                    labelWidth={labelWidth}
+                    colorInterpolator={DIVERGING}
+                    min={-chart.scaleMax}
+                    max={chart.scaleMax}
+                    unit=""
+                    format={(v) => `×${(2 ** v).toPrecision(3)} (log₂ ${v >= 0 ? "+" : ""}${v.toFixed(2)})`}
+                    barFormat={(v) => `×${Number((2 ** v).toPrecision(2))}`}
+                  />
+                </div>
+              )),
+          };
+        }
+        return {
+          ...common,
+          title: chart.title ?? (chart.show === "turnover" ? "Learning: turnover per class" : "Learning: mean weight per class"),
+          series: seriesOf(learningNames(index)),
+          legendHost: legendHostFor(`learning-${index}`),
+          framed: true,
+          content: note || learningLines(chart, index, chart.height ?? 200, legend),
+        };
+      }
       case "synchrony":
         return {
           ...common,
@@ -747,7 +865,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           content: source && names.length > 0 && (
             <div className="relative" data-testid="activity" data-time-domain={timeDomain.join(",")}>
               {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
-              <ActivityChart
+              <HeatmapChart
                 dataSource={source}
                 names={names}
                 colors={colors}
@@ -759,8 +877,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 cadence={cadence}
                 chartId={300 + index}
                 labelWidth={labelWidth}
-                colormap={chart.colormap}
-                {...(chart.scaleMax === undefined ? {} : { scaleMax: chart.scaleMax })}
+                colorInterpolator={COLORMAPS[chart.colormap]}
+                {...(chart.scaleMax === undefined ? {} : { max: chart.scaleMax })}
               />
             </div>
           ),
@@ -908,7 +1026,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const modulatorsItem = items.find((item) => item.type === "modulators");
   const stackItems = items.filter((item) => item.type !== "modulators");
   // The time charts' toolbar (rows, time window, chart settings, layout): just before the first of them.
-  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "activity" || item.type === "synchrony" || item.type === "membrane");
+  const firstTimed = stackItems.findIndex((item) => item.type === "raster" || item.type === "rate" || item.type === "activity" || item.type === "synchrony" || item.type === "learning" || item.type === "membrane");
   const toolbarAt = firstTimed < 0 ? stackItems.length : firstTimed;
 
   return (

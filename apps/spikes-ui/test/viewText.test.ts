@@ -49,7 +49,7 @@ describe("completionsAt", () => {
     expect(labels("[|")).toContain("[[chart]]");
   });
   it("offers a key's values", () => {
-    expect(labels('[[chart]]\ntype = "|')).toEqual(["raster", "rate", "activity", "synchrony", "membrane", "weights", "network3d", "modulators"]);
+    expect(labels('[[chart]]\ntype = "|')).toEqual(["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators"]);
     expect(labels('[[chart]]\ntype = "rate"\naggregate = |')).toEqual(["mean", "sum", "count"]);
     expect(labels("legend = |")).toEqual(["true", "false"]);
   });
@@ -115,5 +115,16 @@ describe("legend placement", () => {
     expect(labels("legend = { show = |")).toEqual(["true", "false"]);
     expect(keyDoc('legend = { position = "right" }', 0, "position")).toMatch(/narrows the chart/);
     expect(keyDoc('[[chart]]\ntype = "rate"\nlegend = true', 2, "legend")).toMatch(/show, layout, position/);
+  });
+});
+
+describe("show: a learning chart's choice, a legend's boolean", () => {
+  it("offers each where it belongs", () => {
+    const at = (text: string) => {
+      const lines = text.split("\n");
+      return completionsAt(text.replace("|", ""), lines.length - 1, lines.at(-1)!.indexOf("|")).map((c) => c.label);
+    };
+    expect(at('[[chart]]\ntype = "learning"\nshow = |')).toEqual(["mean", "turnover", "matrix"]);
+    expect(at('[[chart]]\ntype = "rate"\nlegend = { show = |')).toEqual(["true", "false"]);
   });
 });

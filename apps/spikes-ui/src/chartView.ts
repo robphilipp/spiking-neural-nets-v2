@@ -19,7 +19,7 @@
 //   width = 1.5                  # line width (optional)
 //
 //   [[chart]]                    # the charts, in layout order
-//   type = "raster"              # raster | rate | activity | synchrony | membrane | weights | network3d | modulators
+//   type = "raster"              # raster | rate | activity | synchrony | learning | membrane | weights | network3d | modulators
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -47,6 +47,12 @@
 //   type = "synchrony"           # Golomb's χ per group over a sliding window: 1 in lockstep, ~1/√N independent
 //   group_by = "population"      # as a rate chart's (default population)
 //   window_ms = 1000             # the window; step_ms = 250 between points; bin_ms = 5; sample = 300 cells a group
+//
+//   [[chart]]
+//   type = "learning"            # the weights by class of synapse: learning and unlearning
+//   show = "mean"                # mean (each class's mean weight) | turnover (potentiation, depression) | matrix
+//   groups = [{ name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" }]   # (optional) e.g. the assemblies
+//   bin_ms = 500                 # relative = true: means over their start; scale_max = 2: the matrix's ±log2 range
 
 import type { Neuron } from "@spikes/client";
 import { parse, stringify } from "smol-toml";
@@ -72,6 +78,7 @@ export type GroupBy = "all" | "none" | "regex" | "capture" | "population";
 export type Aggregate = "mean" | "sum" | "count";
 export type RasterOrder = "index" | "name" | "population";
 export type Colormap = "magma" | "viridis" | "inferno" | "plasma" | "cividis" | "greys";
+export type LearningShow = "mean" | "turnover" | "matrix";
 
 interface Common {
   title?: string;
@@ -131,6 +138,18 @@ export type ChartSpec =
         /** At most this many cells of each group. */
         sample: number;
       })
+  | (Common & {
+      type: "learning";
+      /** Each class's mean weight, its turnover, or the matrix of blocks' changes. */
+      show: LearningShow;
+      /** Groups (e.g. assemblies; a cell in the first it matches). */
+      groups: GroupSpec[];
+      binMs: number;
+      /** show = "mean": each class's mean over its starting mean. */
+      relative: boolean;
+      /** show = "matrix": the colours span ±this log₂ change. */
+      scaleMax: number;
+    })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
   | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean })
@@ -173,13 +192,16 @@ export const MAX_ROWS = 300;
 export const Y_DEFAULT = { min: -1, max: 10, auto: true };
 
 /** Each setting's choices, in the order editors offer them (the first is the default). */
-export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "membrane", "weights", "network3d", "modulators"];
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators"];
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
 export const COLORMAP_CHOICES: readonly Colormap[] = ["magma", "viridis", "inferno", "plasma", "cividis", "greys"];
 /** An activity chart's defaults. */
 export const ACTIVITY_DEFAULT = { rowsOf: 10, binMs: 50 };
+export const LEARNING_SHOW_CHOICES: readonly LearningShow[] = ["mean", "turnover", "matrix"];
+/** A learning chart's defaults (see learning.ts). */
+export const LEARNING_DEFAULT = { binMs: 500, scaleMax: 2 };
 /** A synchrony chart's defaults (see synchrony.ts). */
 export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, sample: 300 };
 /** What colours the 3D view's neurons: their type (excitatory or inhibitory), the colour rules, or their population. */
@@ -450,6 +472,21 @@ class Reader {
           colormap: this.choice(t.colormap, `${at}.colormap`, COLORMAP_CHOICES, "magma"),
         };
       }
+      case "learning": {
+        this.keys(t, at, [...COMMON, "show", "groups", "bin_ms", "relative", "scale_max"]);
+        const show = this.choice(t.show, `${at}.show`, LEARNING_SHOW_CHOICES, "mean");
+        if (t.relative !== undefined && show !== "mean") this.fail(`${at}.relative is only for show = "mean" (show is "${show}")`);
+        if (t.scale_max !== undefined && show !== "matrix") this.fail(`${at}.scale_max is only for show = "matrix" (show is "${show}")`);
+        return {
+          ...common,
+          type,
+          show,
+          groups: this.groups(t.groups, `${at}.groups`),
+          binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 1) ?? LEARNING_DEFAULT.binMs,
+          relative: this.boolean(t.relative, `${at}.relative`) ?? false,
+          scaleMax: this.number(t.scale_max, `${at}.scale_max`, (n) => n > 0) ?? LEARNING_DEFAULT.scaleMax,
+        };
+      }
       case "synchrony": {
         this.keys(t, at, [...COMMON, "group_by", "groups", "capture", "neurons", "bin_ms", "window_ms", "step_ms", "sample"]);
         const binMs = this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 0.1) ?? SYNCHRONY_CHART_DEFAULT.binMs;
@@ -512,6 +549,13 @@ function chartToml(c: ChartSpec): Table {
       t.aggregate = c.aggregate;
       if (c.binMs) t.bin_ms = c.binMs;
       t.y = { min: c.y.min, max: c.y.max, auto: c.y.auto };
+      break;
+    case "learning":
+      if (c.show !== "mean") t.show = c.show;
+      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+      if (c.binMs !== LEARNING_DEFAULT.binMs) t.bin_ms = c.binMs;
+      if (c.relative) t.relative = true;
+      if (c.scaleMax !== LEARNING_DEFAULT.scaleMax) t.scale_max = c.scaleMax;
       break;
     case "synchrony":
       Object.assign(t, groupingToml(c));
@@ -865,6 +909,8 @@ export function newChart(type: ChartType): ChartSpec {
       return { type, groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: { ...Y_DEFAULT } };
     case "synchrony":
       return { type, groupBy: "population", groups: [], ...SYNCHRONY_CHART_DEFAULT };
+    case "learning":
+      return { type, show: "mean", groups: [], relative: false, ...LEARNING_DEFAULT };
     case "activity":
       return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
     case "membrane":
