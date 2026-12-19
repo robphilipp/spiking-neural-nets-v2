@@ -52,7 +52,13 @@ mv = 2.5
 '''
 
 
+# NO_GATE=1: leave the gate's source out, for networks that always learn (phase 4's core.boo has no gate neuron).
+NO_GATE = os.environ.get("NO_GATE", "") == "1"
+
+
 def gate(formula, duration_s, comment):
+    if NO_GATE:
+        return ""
     return f'''
 # {comment}
 [[source]]
