@@ -196,3 +196,23 @@ iSTDP. Over 60 s of Poisson background (seed 1) it stays asynchronous and irregu
 every 10 s window (CV 0.88, χ 0.055), inh 2.7 Hz. E→E weights spread unimodally around their start (0.30 → 0.30 ±
 0.08, 0.6 % at 0, maximum 1.2 against a safety limit of 3), and I→E weights settle near 2.9. No cap is an operating
 point.
+
+**Phase 1 (honest measures): done.** The project notes now have a "Phase 1: honest measures" section. Steps 9d–9f
+are measured as cue − no-cue differences, with seeds as the unit (95% t intervals), paired comparisons by seed, and
+20 trials per condition for the half cue and pause. `step9-big` and `step9-big-disinh` were retrained on the fixed
+engine for seeds 1–6, with seeds 4–6 held out; the tools are `code/honest_stats.py` and `code/phase1_figure.py`.
+
+What holds:
+- larger assemblies complete (+28 Hz in the uncued half; the old ratio is 0.45, and 0.42 on held-out seeds);
+- the inhibitory engram doubles C's extra answer two elements on (+1.0 spikes per cell, full cue, held out too).
+  It costs 9 Hz of completion and adds nothing measurable to B's.
+
+What doesn't:
+- step 9d's "doubled handover" came only from the denominator (B's extra answer changed by −0.05 [−0.35, 0.25]);
+- the 120-cell hand-wired relay doesn't carry a cue over the pause. C's answer after a cue to A is no larger than
+  after no cue (+0.07 [−0.08, 0.22]); the relay raises C's answer whatever the cue.
+
+Two other findings came out of the runs:
+- the weights loader counted weights at a bound of 0.3 as out of limits, because they are saved as f32. It now
+  compares as saved;
+- `seq_weights.py` now reads SPKWTS03.

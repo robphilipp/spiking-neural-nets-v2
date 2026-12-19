@@ -19,6 +19,8 @@ is, step by step: [realism.md](realism.md).
 later functions rest on fixes tuned or timed by hand: the E→E caps, the learning gate timed to the teacher drive,
 parallel synapse sets, the delay matched to the clock, step 8's wipe, and wiring that knows the assemblies. It also
 finds many results tuned on one seed and ratio measures that favour the result. Claims below should be read with it.
+Phase 1 of its plan has been done: steps 9d–9f are measured again as differences, over six seeds
+([Phase 1](#phase-1-honest-measures)).
 
 Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
 [The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
@@ -32,7 +34,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 9c: putting the pieces together](#step-9c-putting-the-pieces-together) ·
 [Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) ·
 [Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) ·
-[Step 9f: larger assemblies with the inhibitory engram, and a learned relay](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay) · [Open issues](#open-issues) · [Files](#files) ·
+[Step 9f: larger assemblies with the inhibitory engram, and a learned relay](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay) ·
+[Phase 1: honest measures](#phase-1-honest-measures) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -104,6 +107,15 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
   learns a weak A→B and a skip link from A to C. NMDA-like assemblies (the voltage gate now acts throughout) don't
   complete, and an interrupted sequence still doesn't resume, with or without short-term facilitation. See
   [Step 9c](#step-9c-putting-the-pieces-together).
+- **Phase 1: honest measures.** Step 9d–9f measured again as cue − no-cue differences, with seeds as the unit, 20
+  trials per condition and held-out seeds 4–6, on the fixed engine:
+  - larger assemblies complete (28 Hz more in the uncued half, the old ratio 0.45, 0.42 on new seeds);
+  - the inhibitory engram doubles C's extra answer two elements on, but costs completion and adds nothing to B's;
+  - step 9d's "doubled handover" came only from the ratio's denominator;
+  - the hand-wired relay doesn't carry a cue over the pause at 120 cells: it raises C's answer whatever the cue.
+
+  The step 9d–9f bullets below are the original statements; where they disagree with phase 1, phase 1 holds. See
+  [Phase 1](#phase-1-honest-measures).
 - **Step 9d: disinhibition gates but doesn't complete.** VIP-like cells that silence inhibition when an assembly
   starts to fire raise completion only when they release shared inhibition, and then B and C ignite too. Released
   per assembly (an "inhibitory engram" for each, trained in), the release is selective but brings the uncued half
@@ -1945,6 +1957,9 @@ python3 code/step9b_figures.py seeds=clock:JSON:RUN1,clock:JSON:RUN2,...,"dense 
 
 ## Step 9d: completion through disinhibition
 
+*Measured again in [Phase 1](#phase-1-honest-measures): this step's ratios are restated there as cue − no-cue
+differences, over six seeds. Where they disagree, phase 1 holds.*
+
 Step 9c's best network, `step9-clock-combo.boo`, completes poorly: a cue to half of A brings in little of the other
 half. Step 9c's next step was inhibition that briefly lets go of an assembly once part of it fires. In cortex that is
 the job of VIP interneurons, which inhibit the SST and PV cells that hold pyramidal cells down (disinhibition).
@@ -2061,6 +2076,9 @@ python3 code/step9d_figures.py disinh="by name:JSON:RUN1,...,engram:JSON:RUN1,..
 ```
 
 ## Step 9e: stronger assemblies, a relay, a slow window
+
+*Measured again in [Phase 1](#phase-1-honest-measures): this step's ratios are restated there as cue − no-cue
+differences, over six seeds. Where they disagree, phase 1 holds.*
 
 Step 9d left three directions:
 1. completion through more excitation within each assembly;
@@ -2205,6 +2223,9 @@ python3 code/seq_weights.py WEIGHTS
 
 ## Step 9f: larger assemblies with the inhibitory engram, and a learned relay
 
+*Measured again in [Phase 1](#phase-1-honest-measures): this step's ratios are restated there as cue − no-cue
+differences, over six seeds. Where they disagree, phase 1 holds.*
+
 Step 9e's next steps:
 1. combine the larger assemblies with the inhibitory engram and the relay, and check that completion and the pause
    survive together;
@@ -2307,6 +2328,129 @@ python3 code/step9e_figures.py completion="by name/half:JSON:RUN,...,big + engra
     switch="seed 1:WEIGHTS,seed 2:WEIGHTS,seed 3:WEIGHTS,4× faster:WEIGHTS" name=seq-9f
 ```
 
+## Phase 1: honest measures
+
+The review ([model-review.md](../../../../docs/reports/model-review.md), P26 and P27) found three problems with how
+steps 9d–9f were measured:
+- ratios of cue over no cue, whose denominators the manipulations themselves lowered;
+- five trials per condition;
+- parameters chosen on seeds 1–3, with no other seeds tested.
+
+This section measures them again:
+- **Differences, not ratios.** Each measure is the mean over cue-to-A trials minus the mean over no-cue trials, in the
+  same run:
+  - for completion, the uncued half of A's rate during the cue (Hz);
+  - for the handover, B's answer to the first pulse and C's to the second (spikes per cell);
+  - in the pause test, C's answer to the first pulse after the pause.
+- **Seeds as the unit.** Each seed gives one value, averaged over its trials. The interval is a 95% confidence
+  interval over seeds (Student's t). Two networks are compared seed by seed, on the same seeds.
+- **20 trials per condition** for the half cue and the pause, 10 for the quarter and full cues. Each test file uses
+  only cue-to-A and no-cue trials (`SEQ_KINDS=A,- SEQ_TESTS=20`).
+- **Held-out seeds.** `step9-big.boo` (step 9e's best) and `step9-big-disinh.boo` (step 9f's) were retrained on
+  seeds 1–6. No parameter was changed. Seeds 4–6 were never used to choose a parameter.
+- **The fixed engine.** Phases 0 and 2 changed the engine under these networks:
+  - the input that makes a cell fire is now depressed by STDP too;
+  - the gate's `rules` mask keeps `istdp` running, as `ignores_modulation` did before.
+
+  So all of these runs are new, made after those changes.
+
+`code/honest_stats.py` computes the measures, and `code/phase1_figure.py` draws the figure.
+
+![Phase 1: step 9's measures as cue − no-cue differences, six seeds](img/seq-phase1.png)
+
+*Figure 16. Cue − no-cue differences, one dot per seed. Filled dots are seeds 1–3, on which the parameters were
+chosen; hollow dots are the held-out seeds 4–6. The bars are means with 95% confidence intervals over the six seeds.
+"big (9e)" is `step9-big.boo`, "big + engram" is `step9-big-disinh.boo`, and "+ relay" is `step9-big-relay.boo` on
+`step9-big-disinh.boo`'s weights. All on the fixed engine.*
+
+### The new runs (six seeds, fixed engine)
+
+| Cue − no cue, mean [95% CI] over seeds 1–6 | `step9-big.boo` | `step9-big-disinh.boo` | Paired difference | Held out (4–6) |
+| --- | --- | --- | --- | --- |
+| Completion, half cue (Hz) | 27.7 [23.1, 32.3] | 18.3 [15.0, 21.5] | −9.4 [−12.8, −6.0] | −7.1 [−11.5, −2.7] |
+| Completion, quarter cue (Hz) | 9.4 [6.2, 12.7] | 4.2 [1.6, 6.8] | −5.2 [−7.2, −3.3] | −4.6 [−9.0, −0.2] |
+| B on pulse 1, half cue | 1.49 [1.38, 1.60] | 1.66 [1.34, 1.99] | +0.17 [−0.16, 0.51] | +0.19 [−0.39, 0.76] |
+| C on pulse 2, half cue | 0.63 [0.56, 0.70] | 1.40 [0.96, 1.83] | +0.77 [0.38, 1.15] | +0.60 [−0.32, 1.52] |
+| B on pulse 1, full cue | 2.19 [2.05, 2.32] | 2.47 [2.18, 2.76] | +0.28 [−0.07, 0.64] | +0.41 [0.09, 0.74] |
+| C on pulse 2, full cue | 0.98 [0.88, 1.08] | 2.00 [1.56, 2.45] | +1.02 [0.53, 1.51] | +1.06 [0.79, 1.34] |
+| Old ratio: completion, half cue | 0.45 [0.40, 0.49] | 0.32 [0.27, 0.36] | | |
+
+| C after the 300 ms pause, cue − no cue | Seeds 1–6 | Held out (4–6) |
+| --- | --- | --- |
+| `step9-big-disinh.boo` | −0.17 [−0.25, −0.09] | −0.21 [−0.37, −0.05] |
+| `step9-big-relay.boo` | +0.07 [−0.08, 0.22] | +0.01 [−0.45, 0.47] |
+| Relay minus no relay, paired | +0.24 [0.15, 0.33] | +0.22 [−0.08, 0.52] |
+
+- **Larger assemblies complete, and the result holds on new seeds.** `step9-big.boo` completes at 0.45 (0.39–0.51
+  over six seeds), and at 0.42 on the held-out seeds, against step 9e's 0.48 on seeds 1–3. The uncued half fires
+  28 Hz more after a half cue than with none.
+- **The inhibitory engram costs completion and adds nothing to B's handover. What it adds is C's answer.** Compared
+  seed by seed with `step9-big.boo`:
+  - the engram lowers completion by 9 Hz for half cues and 5 Hz for quarter cues. Quarter-cue completion all but
+    disappears with it: the old ratio is 0.05, and 0.01 on the held-out seeds;
+  - B's extra answer to pulse 1 doesn't change measurably (+0.17 [−0.16, 0.51]);
+  - C's extra answer to pulse 2 doubles: +0.77 spikes per cell for half cues and +1.02 for full cues. The full-cue
+    gain holds on the held-out seeds (+1.06 [0.79, 1.34]).
+
+  So the engram does make a two-step chain carry further. But "the chain is much cleaner, C at 5.1–7.1×" (step 9f)
+  overstated it: on six seeds the ratio is 3.6 (1.8–5.3), against 2.2 for `step9-big.boo`. Here the rise is in the
+  cued answer (1.66–2.37 against 1.07–1.26 spikes per cell); the no-cue answers are about the same.
+- **The relay does not carry the cue over the pause.** Without the relay, a cue to A *lowers* C's answer after the
+  pause, by 0.17 spikes per cell. The relay removes that loss, by +0.24 [0.15, 0.33] spikes per cell, seed by seed.
+  But with it, C's answer after a cue to A is no larger than after no cue (+0.07 [−0.08, 0.22]; +0.01 on the held-out
+  seeds). The relay raises C's answer whether or not A was cued (0.7–1.0 spikes per cell with no cue, against
+  0.3–0.6 without it). The step 9f statement "C after a cue to A at 0.9–1.0 spikes per cell, against 0.1–0.3 without"
+  is true, but the no-cue answers rose with it. The pause result does not hold at this size.
+
+### The old runs, measured again (seeds 1–3, old engine, five trials)
+
+The same measures on step 9d–9f's own recordings (`d/`, `e/`, `g/` in the step's scratch folders) show which earlier
+statements depended on the ratio:
+- **Step 9d.** "The handover ratio doubles" came only from the no-cue answer falling. B's extra answer to pulse 1
+  after a full cue, `step9-disinh.boo` minus `step9-byname.boo`, is −0.05 [−0.35, 0.25]. Half-cue completion falls
+  by 5.6 Hz [0.7, 10.6]. So the inhibitory engram on 80-cell assemblies makes the chain no stronger: it only makes the
+  network quieter.
+- **Step 9e.** The gain from larger assemblies is real in absolute terms. Against `step9-byname.boo`, seed by seed,
+  the uncued half gains 24.8 Hz [8.0, 41.6] and B on pulse 1 gains 0.99 spikes per cell [0.83, 1.14]. The six-seed
+  runs above confirm it.
+- **The 80-cell relay (step 9e)** gave C a small, consistent extra answer after the pause: +0.31 spikes per cell
+  [0.24, 0.37] over no cue, and +0.35 [0.28, 0.42] over the network without the relay. That was five trials on the
+  old engine, and the 120-cell version above doesn't show it.
+- **Step 9f.** At three seeds and five trials, nothing in step 9f's comparisons with step 9e was settled except the
+  loss of completion (−11.7 Hz [−17.5, −6.0]). The six-seed runs settle C's answer (a gain) and the relay (no
+  cue-specific gain).
+
+### What it adds up to
+
+- **Two results hold:**
+  - larger assemblies complete;
+  - a per-assembly inhibitory engram roughly doubles C's extra answer two elements on, at a cost to completion.
+- **Two don't:**
+  - the step 9d engram's "doubled handover" came only from the ratio;
+  - the hand-wired relay doesn't carry a cued sequence over a pause at 120 cells. It raises the next assembly's
+    excitability whatever the cue.
+- **Ratios mislead here.** Every manipulation that adds inhibition lowers the no-cue answers. So a ratio rises even
+  when the cued answer stays the same or falls. From here on the notes report differences, with seeds as the unit.
+
+### How the phase 1 figures were made
+
+Tests from `code/make_seq_tests.py` with `SEQ_SIZE=120 SEQ_GAP_MS=100 SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100
+SEQ_PULSE_HZ=120 SEQ_KINDS=A,-`:
+- `SEQ_TESTS=20 SEQ_CUE_FRACTION=0.5` (half cue);
+- `SEQ_TESTS=10 SEQ_CUE_FRACTION=0.25` (quarter cue);
+- `SEQ_TESTS=10` (full cue);
+- `SEQ_TESTS=20 SEQ_PAUSE_AFTER=1 SEQ_PAUSE_MS=300` (pause).
+
+All four use the inhibitory background prefix `inh`. The networks were trained for 245 s on seeds 1–6 on the clocked
+`SEQ_SIZE=120` inputs (`--save-weights`), then tested with `--load-weights` on the same seed. Then:
+
+```
+python3 code/honest_stats.py "big:JSON:RUN_S1,...,big:JSON:RUN_S6,big-disinh:JSON:RUN_S1,..." \
+    "compare=big-disinh vs big" csv=half.csv
+python3 code/phase1_figure.py "half.csv:dA-:Completion (half cue):Hz" "half.csv:dB1:B on pulse 1 (half cue)" \
+    "full.csv:dC2:C on pulse 2 (full cue)" "pause.csv:dC2:C after a 300 ms pause"
+```
+
 ## Open issues
 
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
@@ -2374,6 +2518,8 @@ python3 code/step9e_figures.py completion="by name/half:JSON:RUN,...,big + engra
 | `code/step9b_figures.py` | Draws the step 9b figures (`seq-partial`, `seq-variants`, `seq-slow-timing`, `seq-pause`) |
 | `code/step9d_figures.py` | Prints the step 9d table and draws `seq-disinh` |
 | `code/step9e_figures.py` | Prints the step 9e and 9f tables and draws `seq-9e` and `seq-9f` |
+| `code/honest_stats.py` | Step 9 measures as cue − no-cue differences, with confidence intervals over seeds and paired comparisons (phase 1) |
+| `code/phase1_figure.py` | Draws `seq-phase1` from `honest_stats.py`'s CSV files |
 | `code/diagrams.py` | Draws the figures in `docs/img/` from a recording of `encode-and-recall` (with weights) and one of `control` (and, for `istdp.md`, two of `three-assemblies`) |
 | `docs/background.md` | The ideas behind the design |
 | `docs/realism.md` | How biologically realistic each change is, steps 1–9f |
