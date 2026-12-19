@@ -132,6 +132,16 @@ Step 7 (`variants/step7-normalize.boo`, ungated) already meets most of this: thr
 | 4. Rebuild the core | Steps 1, 2, 5, 7 on the new models, always learning, no gate, caps as safety bounds, seeds 1–5 | Large (many 4-min to 1-h runs) | Replaces steps 2–7 |
 | 5. Re-derive the functions | Recall and linking; working memory without write window or wipe; sequences without the delay-equals-clock design (with jitter controls), from learned rather than wired structure | Large, open-ended | Replaces steps 8–9f; some functions may not come back |
 
+**Follow-on engine work (after phase 4, not yet scheduled):**
+- **One synapse with fast and slow components** (Benna & Fusi 2016) to replace the parallel synapse sets (`ee_seq`,
+  `ee_dense`, `ee_fast`, `ie_more`, `ie_anti`), each of which doubles the anatomy (P7). This needs per-synapse state
+  for several components, each with its own rule, bounds and decay, plus saving and loading them.
+- **Learned E–I assemblies** (plastic E→I with iSTDP, Mackwood et al. 2021) to replace the hand-wired inhibitory
+  engram (`inhX`, `disX`) and relay (P14–P16). This needs E→I plasticity with a rule that pairs it with iSTDP, and a
+  test that assembly-specific inhibition forms without being wired by label.
+- **Background declared per population** rather than chosen by a name prefix (P19). The engine already allows this;
+  the project's input files need changing.
+
 Phases 0–2 can be done without retuning the project. Phase 3 is the decision point: it makes the existing results
 non-reproducible on the new engine (keep the current engine behaviour available, e.g. as the default with the new
 models opt-in, so the notebook still runs).

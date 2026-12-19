@@ -495,6 +495,7 @@ SEQ = WM3 if SEQ_SIZE == 80 else {n: range(k * SEQ_SIZE, (k + 1) * SEQ_SIZE) for
 SEQ_STEP_MS = int(os.environ.get("SEQ_STEP_MS", 30))      # each element of a training presentation
 SEQ_REPS = int(os.environ.get("SEQ_REPS", 100))           # training presentations
 SEQ_GAP_MS = int(os.environ.get("SEQ_GAP_MS", 0))         # between one element of a presentation and the next
+SEQ_GAP_JITTER_MS = int(os.environ.get("SEQ_GAP_JITTER_MS", 0))   # each gap drawn uniformly from SEQ_GAP_MS +- this (fixed draws)
 SEQ_SPLIT = os.environ.get("SEQ_SPLIT", "") == "1"        # in training, only the sequence layer learns (step9-split.boo)
 SEQ_EVERY_MS = int(os.environ.get("SEQ_EVERY_MS", 500))   # from one presentation's start to the next
 SEQ_CUE_MS = int(os.environ.get("SEQ_CUE_MS", 100))       # a test cue: the encoding drive to all of one assembly
@@ -531,6 +532,10 @@ def seq_inputs(replay=False):
     tests = [(block, kinds[k % len(kinds)], t0 + k * SEQ_TEST_EVERY_MS)
              for block, t0 in [("before", before), ("after", after)] for k in range(SEQ_TESTS * len(kinds))]
     shows = [train + j * SEQ_EVERY_MS for j in range(SEQ_REPS)]
+    # Each presentation's gaps (jittered with SEQ_GAP_JITTER_MS, from a fixed seed so every run sees the same ones).
+    rng = random.Random(1)
+    gaps = [[SEQ_GAP_MS + (rng.randint(-SEQ_GAP_JITTER_MS, SEQ_GAP_JITTER_MS) if SEQ_GAP_JITTER_MS else 0)
+             for _ in range(len(SEQ) - 1)] for _ in shows]
     out = []
     for j, (name, cells) in enumerate(SEQ.items()):
         t0 = starts[j]; t1 = t0 + WM_ENCODE_MS
@@ -547,7 +552,7 @@ encoding = {{ kind = "rate", max_hz = 400, mv = 2.5 }}
 ''')
     for k, (name, cells) in enumerate(SEQ.items()):
         cue_at = [t for _, n, t in tests if n == name]
-        show_at = [t + k * (SEQ_STEP_MS + SEQ_GAP_MS) for t in shows]
+        show_at = [t + k * SEQ_STEP_MS + sum(g[:k]) for t, g in zip(shows, gaps)]
         if SEQ_CUE_FRACTION < 1:
             part = cells[:round(len(cells) * SEQ_CUE_FRACTION)]
             out.append(f'''
@@ -591,7 +596,7 @@ sample = "1 ms"
 encoding = {{ kind = "rate", max_hz = {p["max_hz"]}, mv = {p["mv"]} }}
 ''')
     encoding = " + ".join(window(t, t + WM_ENCODE_MS) for t in starts)
-    training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS + (len(SEQ) - 1) * SEQ_GAP_MS) for t in shows)
+    training = " + ".join(window(t, t + len(SEQ) * SEQ_STEP_MS + sum(g)) for t, g in zip(shows, gaps))
     if SEQ_SPLIT:
         out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000)", end_ms // 1000,
                         "Learning gate: the gate fires except while an assembly is being encoded, so the slow layer doesn't learn the sequence."))
