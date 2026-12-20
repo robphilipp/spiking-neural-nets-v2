@@ -1,0 +1,94 @@
+name = "Ring attractor"
+window_s = 10
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 20
+cadence = true
+
+[[style]]
+regex = "^state0(-|$)"
+color = "#d82020"
+
+[[style]]
+regex = "^state1(-|$)"
+color = "#d8aa20"
+
+[[style]]
+regex = "^state2(-|$)"
+color = "#7cd820"
+
+[[style]]
+regex = "^state3(-|$)"
+color = "#20d84e"
+
+[[style]]
+regex = "^state4(-|$)"
+color = "#20d8d8"
+
+[[style]]
+regex = "^state5(-|$)"
+color = "#204ed8"
+
+[[style]]
+regex = "^state6(-|$)"
+color = "#7c20d8"
+
+[[style]]
+regex = "^state7(-|$)"
+color = "#d820aa"
+
+[[style]]
+regex = "^(cw|ccw)"
+color = "#8c8c8c"
+
+[[style]]
+regex = "^(inh|local)"
+color = "#9a8fb5"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+shown = false
+
+# Every cell: the states (state 0 at the bottom), then the shift cells, the local and the pool inhibitory cells.
+[[chart]]
+type = "raster"
+title = "Raster: states 0-7, shift cells, inhibitory cells"
+height = 360
+order = "name"
+bands = true
+
+[chart.neurons]
+regex = "^(state|cw|ccw|local|inh)"
+
+[[chart]]
+type = "rate"
+title = "Rate per state (Hz per neuron)"
+bands = true
+group_by = "capture"
+capture = "^(state[0-9]+)-"
+aggregate = "mean"
+bin_ms = 100
+
+[chart.y]
+min = 0
+max = 80
+auto = true
+
+# The bump on the ring: a row per 5 cells, by population (ccw, cw, inh, local, then states 0-7).
+[[chart]]
+type = "activity"
+title = "Activity: every population, 5 cells to a row (Hz per neuron)"
+rows_of = 5
+order = "population"
+bin_ms = 50
+scale_max = 80
+
+[[chart]]
+type = "synchrony"
+title = "Synchrony (χ) per state"
+group_by = "capture"
+capture = "^(state[0-9]+)-"

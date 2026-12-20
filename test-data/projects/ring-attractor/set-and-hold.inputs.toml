@@ -1,0 +1,66 @@
+# @doc[start]
+# # Set and hold
+#
+# | Time | Input |
+# | --- | --- |
+# | 0-1 s | Background only: the quiet state |
+# | 1 s | **set-0** (100 ms): state 0 turns on and stays on |
+# | 3 s | **set-3**: the network jumps to state 3; state 0 falls silent |
+# | 5 s | **set-6** |
+# | 7 s | **off**: back to the quiet state |
+# | 8-9 s | Background only |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^state[0-9]+-" }
+hz = 1000
+mv = 0.6
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.6
+
+# set: state 0, at 1000 ms
+[[source]]
+name = "set-0"
+kind = "poisson"
+neurons = { prefix = "state0-" }
+hz = 1000
+mv = 1.5
+start = "1000 ms"
+duration = "100 ms"
+
+# set: state 3, at 3000 ms
+[[source]]
+name = "set-3"
+kind = "poisson"
+neurons = { prefix = "state3-" }
+hz = 1000
+mv = 1.5
+start = "3000 ms"
+duration = "100 ms"
+
+# set: state 6, at 5000 ms
+[[source]]
+name = "set-6"
+kind = "poisson"
+neurons = { prefix = "state6-" }
+hz = 1000
+mv = 1.5
+start = "5000 ms"
+duration = "100 ms"
+
+# off: every state silent, at 7000 ms
+[[source]]
+name = "off-7000"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 2000
+mv = 2
+start = "7000 ms"
+duration = "400 ms"

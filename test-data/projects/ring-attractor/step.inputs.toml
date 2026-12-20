@@ -1,0 +1,90 @@
+# @doc[start]
+# # Step around the ring
+#
+# State 0 is set at 1 s; then a short **cw** command (50 ms) every second moves it one step clockwise, four times,
+# then **ccw** steps it back twice. Between commands the state holds.
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^state[0-9]+-" }
+hz = 1000
+mv = 0.6
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.6
+
+# set: state 0, at 1000 ms
+[[source]]
+name = "set-0"
+kind = "poisson"
+neurons = { prefix = "state0-" }
+hz = 1000
+mv = 1.5
+start = "1000 ms"
+duration = "100 ms"
+
+# cw: 50 ms, at 2000 ms
+[[source]]
+name = "cw-2000"
+kind = "poisson"
+neurons = { regex = "^cw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "2000 ms"
+duration = "50 ms"
+
+# cw: 50 ms, at 3000 ms
+[[source]]
+name = "cw-3000"
+kind = "poisson"
+neurons = { regex = "^cw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "3000 ms"
+duration = "50 ms"
+
+# cw: 50 ms, at 4000 ms
+[[source]]
+name = "cw-4000"
+kind = "poisson"
+neurons = { regex = "^cw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "4000 ms"
+duration = "50 ms"
+
+# cw: 50 ms, at 5000 ms
+[[source]]
+name = "cw-5000"
+kind = "poisson"
+neurons = { regex = "^cw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "5000 ms"
+duration = "50 ms"
+
+# ccw: 50 ms, at 6000 ms
+[[source]]
+name = "ccw-6000"
+kind = "poisson"
+neurons = { regex = "^ccw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "6000 ms"
+duration = "50 ms"
+
+# ccw: 50 ms, at 7000 ms
+[[source]]
+name = "ccw-7000"
+kind = "poisson"
+neurons = { regex = "^ccw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "7000 ms"
+duration = "50 ms"

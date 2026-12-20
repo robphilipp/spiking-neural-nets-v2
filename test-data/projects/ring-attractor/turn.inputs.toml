@@ -1,0 +1,51 @@
+# @doc[start]
+# # Turn while held
+#
+# State 2 is set at 1 s. A **cw** command held for 1.5 s (2-3.5 s) keeps it turning clockwise, about one step per
+# 100 ms (more than once around the ring); it stops where it is when the command ends. A held **ccw** (5-6 s) turns it
+# back. The network integrates the command: how far it turns depends on how long the command is held.
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^state[0-9]+-" }
+hz = 1000
+mv = 0.6
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.6
+
+# set: state 2, at 1000 ms
+[[source]]
+name = "set-2"
+kind = "poisson"
+neurons = { prefix = "state2-" }
+hz = 1000
+mv = 1.5
+start = "1000 ms"
+duration = "100 ms"
+
+# cw: 1500 ms, at 2000 ms
+[[source]]
+name = "cw-2000"
+kind = "poisson"
+neurons = { regex = "^cw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "2000 ms"
+duration = "1500 ms"
+
+# ccw: 1000 ms, at 5000 ms
+[[source]]
+name = "ccw-5000"
+kind = "poisson"
+neurons = { regex = "^ccw[0-9]+-" }
+hz = 1000
+mv = 0.9
+start = "5000 ms"
+duration = "1000 ms"

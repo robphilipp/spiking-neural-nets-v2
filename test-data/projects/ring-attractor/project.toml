@@ -1,0 +1,35 @@
+# @doc[start]
+# # Ring attractor
+#
+# **Eight discrete attractor states around a ring, plus a quiet state, and inputs that move the network between
+# them.** Each state is a pool of 20 excitatory cells that keeps itself firing (about 50 Hz) through slow, NMDA-like
+# recurrent synapses once started; one inhibitory pool lets only one state be on at a time.
+#
+# - **set-and-hold:** a short kick to a state turns it on, and the one that was on falls silent; a kick to the
+#   inhibitory pool turns every state off (the quiet state).
+# - **step:** a short clockwise (cw) or counter-clockwise (ccw) command moves the on state one step around the ring.
+#   Shift cells fire only when their state is on *and* the command is on, drive the next state, and switch their own
+#   state off through local inhibition.
+# - **turn:** a held command keeps it turning, about one step per 100 ms, and it stops where it is when the command
+#   ends: the network integrates the command, like a head-direction circuit.
+#
+# **Watch:** the raster or the activity chart; the state that is on is a solid band. Design and results:
+# `docs/notes.md`; the network and inputs are written by `code/make_network.py`.
+# @doc[end]
+
+name = "ring-attractor"
+network = "network.boo"
+inputs = [ "set-and-hold.inputs.toml", "step.inputs.toml", "turn.inputs.toml" ]
+selected_inputs = "step.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 2
+speed = 1
+duration_s = 9
+
+[[views]]
+network = "network.boo"
+inputs = "*"
+file = "views/ring.view.toml"
