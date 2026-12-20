@@ -19,7 +19,7 @@
 
 name = "engram-ei"
 network = "network.boo"
-inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "continual-310.inputs.toml", "continual-rehearse.inputs.toml", "continual-610.inputs.toml", "baseline.inputs.toml", "wm-hold.inputs.toml" ]
+inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "continual-310.inputs.toml", "continual-rehearse.inputs.toml", "continual-610.inputs.toml", "baseline.inputs.toml", "wm-hold.inputs.toml", "core-encode-and-recall.inputs.toml", "core-three-assemblies.inputs.toml", "core-continual-310.inputs.toml", "core-continual-610.inputs.toml" ]
 selected_inputs = "encode-and-recall.inputs.toml"
 docs = "docs/notes.md"
 
@@ -49,3 +49,14 @@ file = "views/assembly-a.view.toml"
 network = "*"
 inputs = "wm-*.inputs.toml"
 file = "views/working-memory.view.toml"
+
+# Phase 4's core (variants/core.boo), with its gate-less input files.
+[[views]]
+network = "*"
+inputs = "core-encode-and-recall.inputs.toml"
+file = "views/assembly-a.view.toml"
+
+[[views]]
+network = "*"
+inputs = "core-*.inputs.toml"
+file = "views/assemblies.view.toml"

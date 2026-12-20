@@ -207,6 +207,21 @@ every 10 s window (CV 0.88, χ 0.055), inh 2.7 Hz. E→E weights spread unimodal
 0.08, 0.6 % at 0, maximum 1.2 against a safety limit of 3), and I→E weights settle near 2.9. No cap is an operating
 point.
 
+**Phase 4 (the core rebuilt): done for steps 2, 5 and 7.** `variants/core.boo` in engram-ei is the step 1 network
+on the principled models: cortical defaults, reversal potentials, the triplet rule with multiplicative
+normalization on E→E (no sliding depression, which blocked learning), and `istdp`. Learning is always on, with no
+gate, no cap as an operating point (the 10 mV limit is reached by 3–11 of 100,246 synapses), and no homeostasis as
+adaptation. Seeds 1–5 (engram-ei notes, "Phase 4"):
+- step 2: recall about twice as strong as the gated network's (an 80% cue adds 2.5–2.7 spikes per uncued cell), and
+  the network stays asynchronous (χ ≈ 0.06);
+- step 5: an assembly with no shared cells is fully separate (0.00–0.01 mV to the others), but B and C, which share
+  20 cells, merge;
+- step 7: stable for 10 minutes. Recall holds, idle rates converge to 5–7 Hz, and nothing runs away.
+
+The run page's activity, synchrony and learning-matrix charts show the merge happening during C's encoding, and A's
+spontaneous reactivations. Next: learned E→I inhibition (the follow-on below) to keep overlapping assemblies apart,
+then phase 5.
+
 **Phase 1 (honest measures): done.** The project notes now have a "Phase 1: honest measures" section. Steps 9d–9f
 are measured as cue − no-cue differences, with seeds as the unit (95% t intervals), paired comparisons by seed, and
 20 trials per condition for the half cue and pause. `step9-big` and `step9-big-disinh` were retrained on the fixed

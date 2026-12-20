@@ -35,7 +35,8 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 9d: completion through disinhibition](#step-9d-completion-through-disinhibition) ·
 [Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) ·
 [Step 9f: larger assemblies with the inhibitory engram, and a learned relay](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay) ·
-[Phase 1: honest measures](#phase-1-honest-measures) · [Open issues](#open-issues) · [Files](#files) ·
+[Phase 1: honest measures](#phase-1-honest-measures) ·
+[Phase 4: the core rebuilt on the principled models](#phase-4-the-core-rebuilt-on-the-principled-models) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
 ## Summary
@@ -2451,8 +2452,146 @@ python3 code/phase1_figure.py "half.csv:dA-:Completion (half cue):Hz" "half.csv:
     "full.csv:dC2:C on pulse 2 (full cue)" "pause.csv:dC2:C after a 300 ms pause"
 ```
 
+## Phase 4: the core rebuilt on the principled models
+
+The review ([model-review.md](../../../../docs/reports/model-review.md)) asked for the core to be rebuilt on the
+engine's new models, with learning always on, no gate, and caps only as safety bounds, on seeds 1–5. That network is
+`variants/core.boo`:
+- the step 1 network (1000 exc, 250 inh, p = 0.1);
+- `defaults=cortical`;
+- real potentials, with excitatory and inhibitory reversal potentials;
+- E→E: the triplet rule (Pfister & Gerstner 2006), always on, with multiplicative normalization of each cell's
+  incoming E→E weights. The limit is 10 mV;
+- I→E: `istdp` toward 5 Hz.
+
+It has no gate neuron, no assembly-specific wiring, and no homeostasis standing in for adaptation. Its input files
+are the `core-*.inputs.toml` files. They are the step 2, 5 and 7 protocols without the gate's source, so learning
+runs through encoding, background and recall alike.
+
+Getting there took one change from `test-data/examples/cortical-ei.boo`. The triplet rule's sliding depression
+(`homeostatic_rate`, the $(\bar\nu/\rho_0)^2$ factor) was dropped. With a 2 s averaging window it rose as soon as an
+assembly was driven and blocked its learning; a 30 s window learned nothing either. Normalization holds each cell's
+total input instead. With it, the weight limit (3 mV in the example) became the operating point, so it was raised to
+10 mV. A handful of synapses reach it: 3 of 100,246 after the three-assembly protocol, 11 after 10 minutes. The
+assembly means stay at 2–4 mV, set by normalization.
+
+### Step 2: one assembly
+
+`core-encode-and-recall` (50 s): A encoded for 20 s, then cues to 10–80% of A. Seeds 1–5.
+
+| Seed | Within A | Into A / out of A | Rest | Uncued A, 0–25 ms, after a 10% / 40% / 80% cue | Idle A / rest (Hz) | χ (exc) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 3.25 | 0.033 / 0.11 | 0.32 | 0.45 / 2.12 / 2.62 | 6.2 / 5.7 | 0.057 |
+| 2 | 3.27 | 0.045 / 0.09 | 0.32 | 0.85 / 2.09 / 2.62 | 7.3 / 5.7 | 0.059 |
+| 3 | 3.25 | 0.034 / 0.10 | 0.32 | 0.68 / 1.83 / 2.66 | 5.4 / 5.8 | 0.056 |
+| 4 | 3.13 | 0.039 / 0.13 | 0.31 | 0.41 / 1.80 / 2.51 | 4.4 / 5.8 | 0.054 |
+| 5 | 3.46 | 0.042 / 0.11 | 0.32 | 0.45 / 1.91 / 2.53 | 7.0 / 5.6 | 0.059 |
+
+(Weights in mV, from 0.30. Extra spikes per uncued cell after the cue, minus baseline. Idle: 20–25 s.)
+
+- **Recall is stronger than in the gated network, on every seed.** An 80% cue adds 2.5–2.7 spikes per uncued cell,
+  against 1.1–1.5 in step 4. A 10% cue adds 0.4–0.9, against 0.2. Bursts still end by themselves: the 50–150 ms
+  response is small, and A doesn't latch on.
+- **Normalization, not a cap, sets the assembly's strength.** A's internal synapses rise tenfold, and the inputs into A
+  from the rest fall from 0.30 to about 0.04 mV. Every cell keeps its total. The rest of the network doesn't change.
+- **The network stays asynchronous** (χ 0.054–0.059), and A idles at 4–7 Hz with no gate to stop it learning.
+
+### Step 5: three assemblies
+
+`core-three-assemblies` (95 s): A, B, C encoded in turn (B and C share 20 cells, exc-140 to exc-159), then cues to
+half of each. Here B and C are their own cells only (B 80–139, C 160–219). Cross-talk is in extra spikes per uncued
+cell, 0–25 ms after a cue to half of the assembly.
+
+| Seed | Within A / B / C | B→C / C→B | A↔B, A↔C | Cue A: A / B, C | Cue B: B / C | Cue C: B / C | Idle A / B / C / rest (Hz) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 3.42 / 2.33 / 2.76 | 1.21 / 1.51 | ≤ 0.01 | 2.34 / −0.04 | 0.54 / 0.51 | 1.03 / 1.27 | 13.2 / 2.8 / 3.2 / 5.7 |
+| 2 | 3.46 / 2.38 / 2.62 | 1.17 / 1.28 | ≤ 0.01 | 2.43 / −0.07 | 0.56 / 0.36 | 0.71 / 1.03 | 12.0 / 3.2 / 3.3 / 5.8 |
+| 3 | 3.45 / 2.41 / 2.79 | 1.21 / 1.39 | ≤ 0.01 | 2.17 / −0.05 | 0.32 / 0.24 | 0.96 / 1.37 | 12.2 / 2.9 / 3.4 / 5.9 |
+| 4 | 3.32 / 2.04 / 2.66 | 1.34 / 1.65 | ≤ 0.01 | 2.27 / −0.04 | 0.44 / 0.43 | 0.86 / 1.16 | 7.3 / 3.2 / 3.7 / 6.1 |
+| 5 | 3.63 / 2.32 / 2.67 | 1.15 / 1.44 | ≤ 0.01 | 2.03 / −0.05 | 0.52 / 0.42 | 1.00 / 1.37 | 12.2 / 3.3 / 3.3 / 5.7 |
+
+- **A is fully separate.** The weights between A and B or C are 0.00–0.01 mV, against 0.26–0.43 in the gated network
+  of step 5. A cue to A slightly *suppresses* B and C. A's own recall (2.0–2.4) is four to eight times the gated
+  network's (0.28–0.59).
+- **B and C merge.** B's and C's own cells grow 1.1–1.7 mV synapses onto each other. A cue to half of C recalls B at
+  69–81% of C, and a cue to B recalls C at 64–98% of B. In the gated network the cross-talk between them was
+  0.10–0.24. The shared cells are the bridge: they end up 3 mV onto B. While C is encoded, they drive B along with C,
+  and with learning always on, B and C bind.
+- **A idles high** (7–13 Hz, against 3 Hz for B and C). It was encoded first and reactivates by itself (see the charts
+  below).
+
+### Step 7: continual learning
+
+`core-continual-310` and `core-continual-610`: the step 5 encoding, then background only until the cues at the end
+(at 280 s and at 580 s). Learning stays on throughout. Means over seeds 1–5, with the range:
+
+| t (s) | Within A / B / C | B→C / C→B | Rest → A, B, C | Rest → rest | Cue A: A | Cue B: B / C | Cue C: B / C | Idle A / B / C / rest (Hz) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 95 | 3.46 / 2.30 / 2.70 | 1.22 / 1.45 | 0.02–0.03 | 0.35 | 2.25 (2.03–2.43) | 0.48 / 0.39 | 0.91 / 1.24 | 11.4 / 3.1 / 3.4 / 5.9 (60–65 s) |
+| 310 | 3.64 / 2.47 / 2.93 | 1.19 / 1.44 | 0.00–0.01 | 0.36 | 2.42 (2.34–2.53) | 0.83 / 0.70 | 1.34 / 1.66 | 7.0 / 4.9 / 5.3 / 6.0 (270–280 s) |
+| 610 | 3.66 / 2.44 / 3.14 | 0.92 / 1.37 | 0.00–0.01 | 0.37 | 2.39 (2.32–2.54) | 0.55 / 0.32 | 1.49 / 1.86 | 6.1 / 5.8 / 6.1 / 6.0 (570–580 s) |
+
+- **Stable for 10 minutes on every seed.** The assemblies' own weights creep up (A 3.5 → 3.7 mV, C 2.7 → 3.1). A stays
+  fully separate. Recall at 580 s is as strong as at 65 s. Idle rates converge to 5–7 Hz, and χ stays at 0.07–0.08.
+  Nothing runs away, as it did in step 7 without normalization.
+- **The B–C link doesn't grow.** B→C eases from 1.2 to 0.9 mV over 10 minutes, and a cue to B recalls less of C (0.32
+  at 580 s). C→B holds at about 1.4, so a cue to C still recalls B. The merge becomes one-way rather than undone.
+- **Normalization takes everything from the rest.** The inputs from the rest of the network onto the assemblies fall
+  to 0.00–0.01 mV: an assembly cell's whole E→E budget goes to its own assembly. That is what keeps the assemblies
+  apart. But the assemblies are now deaf to the rest of the network, which may matter for linking (step 6), where new
+  memories must attach to old ones.
+
+### The large-scale charts on the core
+
+The run page's new charts (activity, synchrony per assembly, and the learning matrix,
+`views/assemblies.view.toml`), on `variants/core.boo` with `core-three-assemblies`, seed 1. Snapshots at 19 s
+(end of A's encoding) and 64 s (after C's).
+
+![Learning matrix at 19 s: A→A strengthens while every input into A weakens](img/phase4-learning-19s.png)
+
+![Synchrony at 19 s: A's χ climbs from 0.45 to 0.8 over its encoding](img/phase4-synchrony-19s.png)
+
+![Learning matrix at 64 s: B→C and C→B strengthen while C is encoded](img/phase4-learning-64s.png)
+
+![Synchrony at 64 s: B's χ rises with C's on every C pulse; A reactivates by itself after encoding](img/phase4-synchrony-64s.png)
+
+![Activity at 46–65 s: C's encoding, then A's spontaneous reactivations, and brief network-wide events](img/phase4-activity-64s.png)
+
+They show what the end-of-run numbers can't:
+- **Normalization at work, live.** At 19 s A→A is strongly red while B→A, C→A and exc→A turn blue. The inputs into A
+  give up what A's own synapses gain, from the first encoding pulse.
+- **Binding, as χ.** A's χ climbs from about 0.45 to 0.8 over its ten encoding pulses, tracking its weights.
+- **When and how B and C merge.** B→C and C→B turn red during C's encoding (40–60 s), and on each C pulse B's χ rises
+  with C's. Stimulating C co-activates B through the shared cells. That is the merge as it happens.
+- **A replays by itself.** After encoding, A's χ jumps to about 0.6 at 61 s and 64 s, and A's rows light up in the
+  activity map: spontaneous reactivations, which also explain A's high idle rate.
+- **Brief network-wide events.** Every few seconds a thin bright column crosses every row of the activity map. These
+  are short population bursts, and a mean χ of 0.07 hides them.
+
+### What it means
+
+The principled core does what steps 2–7 did, without the gate, the cap or homeostasis as adaptation, and on five
+seeds:
+- recall is two to eight times stronger, depending on the test;
+- an assembly with no shared cells is completely separate;
+- continual learning is stable for 10 minutes.
+
+What it doesn't do is keep two assemblies that share a quarter of their cells apart. The gated network could, because
+learning stopped between encodings. Here it never stops. Options:
+- assembly-specific inhibition that is learned (plastic E→I with `istdp`, the follow-on in the review);
+- a slower or weaker triplet term, so co-activation through 20 cells isn't enough to bind;
+- encoding B and C further apart in time.
+
+Normalization's side effect, assemblies cut off from the rest of the network, is the next thing to watch in step 6
+and beyond.
+
 ## Open issues
 
+- **Overlapping assemblies merge on the core** (phase 4). With learning always on, B and C, which share 20 cells,
+  bind while C is encoded, and stay bound (C → B) for 10 minutes. Learned assembly-specific inhibition, a weaker
+  triplet term, or more time between encodings are the candidates.
+- **On the core, normalization cuts the assemblies off from the rest** (inputs from the rest fall to about 0.01 mV).
+  That keeps them apart, but may stop new memories from linking to old ones (step 6).
 - **Recall is weak.** In the current network an 80% cue adds about 0.7 spikes per uncued cell, and a cue to half of
   one of three assemblies 0.3–0.6. Stronger recall needs stronger assemblies, which brings back the binding. Options:
   denser connections within an assembly, a faster `istdp` only between encodings, or learned excitation onto the
@@ -2488,6 +2627,7 @@ python3 code/phase1_figure.py "half.csv:dA-:Completion (half cue):Hz" "half.csv:
 | --- | --- |
 | `network.boo` | The current network: learning on E→E (cap 1.8 mV), the `consolidate` gate, `istdp` on I→E |
 | `variants/step1-baseline.boo` | The step 1 network: no learning, no gate |
+| `variants/core.boo`, `core-*.inputs.toml` | Phase 4's core: the step 1 network on the principled models (cortical defaults, reversal potentials, triplet E→E with normalization, `istdp`), always learning, no gate; with the step 2, 5 and 7 protocols without the gate |
 | `variants/step4-one-assembly.boo` | The step 2–4 network: cap 2.5 mV, no `istdp` |
 | `variants/step6-excitability.boo` | `network.boo` plus LTP-IE excitability (0.02 mV, 10 s), for the link protocols |
 | `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
