@@ -2,7 +2,8 @@
     A color bar (a continuous color legend) for the heatmap, for stream-charts (see ../README.md):
     src/app/charts/legends/. It needs no chart context, so it can sit anywhere near the chart.
  */
-import {type CSSProperties, type ReactElement, useEffect, useId, useState} from "react";
+import {type CSSProperties, type ReactElement, useCallback, useId, useSyncExternalStore} from "react"
+import type {RangeStore} from "./rangeStore"
 
 export interface Props {
     /** The colors, as the plot's `colorInterpolator`: a value's place in the range (0 to 1) to a color */
@@ -62,40 +63,10 @@ export function ColorBar(props: Props): ReactElement {
     )
 }
 
-/**
- * Something to report a range to and listen to: hand `report` to the plot's `onValueRangeChange`,
- * and the store to a {@link LiveColorBar}, so only the bar redraws as the range changes (and not
- * the chart that holds the plot).
- */
-export class RangeStore {
-    private range: [number, number] | undefined
-    private readonly listeners = new Set<(range: [number, number]) => void>()
-
-    /** Reports a new range (a stable function, so it can go straight to `onValueRangeChange`) */
-    readonly report = (range: [number, number]): void => {
-        this.range = range
-        this.listeners.forEach(listener => listener(range))
-    }
-
-    /** The last range reported */
-    current(): [number, number] | undefined {
-        return this.range
-    }
-
-    /** Calls the listener with each range reported; returns the function that stops it */
-    subscribe(listener: (range: [number, number]) => void): () => void {
-        this.listeners.add(listener)
-        return () => this.listeners.delete(listener)
-    }
-}
-
 /** A {@link ColorBar} whose range follows a {@link RangeStore} (nothing until a range is reported) */
 export function LiveColorBar(props: Omit<Props, "range"> & { store: RangeStore }): ReactElement | null {
     const {store, ...rest} = props
-    const [range, setRange] = useState(store.current())
-    useEffect(() => {
-        setRange(store.current())
-        return store.subscribe(setRange)
-    }, [store])
+    const subscribe = useCallback((onChange: () => void) => store.subscribe(onChange), [store])
+    const range = useSyncExternalStore(subscribe, () => store.current())
     return range === undefined ? null : <ColorBar {...rest} range={range}/>
 }

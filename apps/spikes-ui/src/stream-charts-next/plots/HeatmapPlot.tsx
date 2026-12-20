@@ -3,7 +3,7 @@
     library, put it in src/app/charts/plots/ and replace "@stream-charts-internal/" in the imports with the path
     from there (e.g. "@stream-charts-internal/hooks/useChart" -> "../hooks/useChart").
  */
-import {useCallback, useEffect, useRef} from "react";
+import {useCallback, useEffect, useMemo, useRef} from "react";
 import {interpolateMagma} from "d3";
 import {type AxesAssignment, clipToArea} from "@stream-charts-internal/plots/plot-utils/plot";
 import {useStreamingTimeAxes} from "@stream-charts-internal/plots/hooks/useStreamingTimeAxes";
@@ -154,16 +154,17 @@ export function HeatmapPlot(props: Props): null {
     const lastHoveredRef = useRef<string | undefined>(undefined)
     const allowTooltipRef = useRef<boolean>(!(dataSource?.running ?? false))
     // the colors, one per level
-    const palette = useRef<Array<string>>([])
-    if (palette.current.length !== colorLevels) {
-        palette.current = Array.from({length: colorLevels}, (_, i) => colorInterpolator(colorLevels > 1 ? i / (colorLevels - 1) : 1))
-    }
+    const colors = useMemo(
+        () => Array.from({length: colorLevels}, (_, i) => colorInterpolator(colorLevels > 1 ? i / (colorLevels - 1) : 1)),
+        [colorInterpolator, colorLevels]
+    )
+    const palette = useRef<Array<string>>(colors)
     useEffect(
         () => {
-            palette.current = Array.from({length: colorLevels}, (_, i) => colorInterpolator(colorLevels > 1 ? i / (colorLevels - 1) : 1))
+            palette.current = colors
             canvasContext?.requestRedraw()
         },
-        [colorInterpolator, colorLevels, canvasContext]
+        [colors, canvasContext]
     )
 
     const updatePlot = useCallback(
