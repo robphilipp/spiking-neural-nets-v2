@@ -1,0 +1,88 @@
+# @doc[start]
+# # The patterns hold
+#
+# | Time | Input | What happens |
+# | --- | --- | --- |
+# | 0.5 s | a kick to group 0, both sides free | two waves leave in opposite directions, meet half a ring away and both die: the quiet ring is stable |
+# | 1.5 s | launch cw | **cw** |
+# | 3.033 s | a kick to group 6, half a ring ahead of the wave | the kick launches two waves; the one going back meets the old wave head-on and both die; the one going forward carries on: the wave jumps half a turn but keeps its direction |
+# | 5-6 s | a noise burst on every cell (1000 Hz x 0.4 mV, which takes the mean drive to 2.6 times the background's) | the wave keeps going clockwise |
+# | 7.5 s | stop | quiet |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.5
+
+# kick group 0, at 500 ms (both sides free)
+[[source]]
+name = "kick-0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "500 ms"
+duration = "10 ms"
+
+
+# launch cw from group 0, at 1500 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-1500-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "1490 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-1500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "1500 ms"
+duration = "10 ms"
+
+
+# kick group 6, at 3033 ms (both sides free)
+[[source]]
+name = "kick-6-3033"
+kind = "poisson"
+neurons = { prefix = "g6-" }
+hz = 2000
+mv = 3
+start = "3033 ms"
+duration = "10 ms"
+
+
+# noise burst on every group, 1000 ms at 5000 ms
+[[source]]
+name = "noise-5000"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 1000
+mv = 0.4
+start = "5000 ms"
+duration = "1000 ms"
+
+
+# stop: every wave dies, at 7500 ms
+[[source]]
+name = "stop-7500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "7500 ms"
+duration = "200 ms"

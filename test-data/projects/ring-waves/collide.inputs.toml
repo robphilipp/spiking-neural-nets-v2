@@ -1,0 +1,138 @@
+# @doc[start]
+# # Waves annihilate
+#
+# Waves going opposite ways can't pass each other: where they meet, each runs into the other's tail and both die. So a
+# launch in the other direction takes a wave away.
+#
+# | Time | Input | Pattern |
+# | --- | --- | --- |
+# | 0.5 s | launch cw | **cw** |
+# | 2.033 s | launch ccw from group 6, half a ring ahead of the wave | the two waves meet and die: **quiet** |
+# | 3 s | launch cw from groups 0 and 6 | **cw2** |
+# | 4.533 s | launch ccw from group 3, between the two waves | it meets the wave behind it and both die: **cw** |
+# | 6.5 s | stop | quiet |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.5
+
+# launch cw from group 0, at 500 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-500-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "490 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "500 ms"
+duration = "10 ms"
+
+
+# launch ccw from group 6, at 2033 ms: hold group 7 down
+[[source]]
+name = "launch-ccw-6-2033-block"
+kind = "poisson"
+neurons = { prefix = "local7-" }
+hz = 2000
+mv = 3
+start = "2023 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-6-2033"
+kind = "poisson"
+neurons = { prefix = "g6-" }
+hz = 2000
+mv = 3
+start = "2033 ms"
+duration = "10 ms"
+
+
+# launch cw from group 0, at 3000 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-3000-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "2990 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-3000"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "3000 ms"
+duration = "10 ms"
+
+
+# launch cw from group 6, at 3000 ms: hold group 5 down
+[[source]]
+name = "launch-cw-6-3000-block"
+kind = "poisson"
+neurons = { prefix = "local5-" }
+hz = 2000
+mv = 3
+start = "2990 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-6-3000"
+kind = "poisson"
+neurons = { prefix = "g6-" }
+hz = 2000
+mv = 3
+start = "3000 ms"
+duration = "10 ms"
+
+
+# launch ccw from group 3, at 4533 ms: hold group 4 down
+[[source]]
+name = "launch-ccw-3-4533-block"
+kind = "poisson"
+neurons = { prefix = "local4-" }
+hz = 2000
+mv = 3
+start = "4523 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-3-4533"
+kind = "poisson"
+neurons = { prefix = "g3-" }
+hz = 2000
+mv = 3
+start = "4533 ms"
+duration = "10 ms"
+
+
+# stop: every wave dies, at 6500 ms
+[[source]]
+name = "stop-6500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "6500 ms"
+duration = "200 ms"

@@ -1,0 +1,188 @@
+# @doc[start]
+# # Switch between spiking patterns
+#
+# Each pattern is a wave of volleys going round the ring, one group every 8.5 ms, and keeps itself going with no
+# input. A switch is a stop (a 200 ms kick to the inhibitory pool) and a launch 300 ms later: a kick to group 0 while
+# the group behind it is held down, so a single wave leaves in one direction.
+#
+# | Time | Input | Pattern |
+# | --- | --- | --- |
+# | 0-0.5 s | Background only | quiet |
+# | 0.5 s | launch cw | **cw**: one wave clockwise, each cell firing about every 102 ms |
+# | 2.5 s | switch to ccw | **ccw**: the same cells, in the opposite order |
+# | 4.5 s | switch to cw2 | **cw2**: two waves half a ring apart, each cell firing every 51 ms |
+# | 6.5 s | switch to ccw2 | **ccw2** |
+# | 8.5 s | stop | quiet |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.5
+
+# launch cw from group 0, at 500 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-500-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "490 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "500 ms"
+duration = "10 ms"
+
+
+# stop: every wave dies, at 2500 ms
+[[source]]
+name = "stop-2500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "2500 ms"
+duration = "200 ms"
+
+# launch ccw from group 0, at 2800 ms: hold group 1 down
+[[source]]
+name = "launch-ccw-0-2800-block"
+kind = "poisson"
+neurons = { prefix = "local1-" }
+hz = 2000
+mv = 3
+start = "2790 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-0-2800"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "2800 ms"
+duration = "10 ms"
+
+
+# stop: every wave dies, at 4500 ms
+[[source]]
+name = "stop-4500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "4500 ms"
+duration = "200 ms"
+
+# launch cw from group 0, at 4800 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-4800-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "4790 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-4800"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "4800 ms"
+duration = "10 ms"
+
+# launch cw from group 6, at 4800 ms: hold group 5 down
+[[source]]
+name = "launch-cw-6-4800-block"
+kind = "poisson"
+neurons = { prefix = "local5-" }
+hz = 2000
+mv = 3
+start = "4790 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-6-4800"
+kind = "poisson"
+neurons = { prefix = "g6-" }
+hz = 2000
+mv = 3
+start = "4800 ms"
+duration = "10 ms"
+
+
+# stop: every wave dies, at 6500 ms
+[[source]]
+name = "stop-6500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "6500 ms"
+duration = "200 ms"
+
+# launch ccw from group 0, at 6800 ms: hold group 1 down
+[[source]]
+name = "launch-ccw-0-6800-block"
+kind = "poisson"
+neurons = { prefix = "local1-" }
+hz = 2000
+mv = 3
+start = "6790 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-0-6800"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "6800 ms"
+duration = "10 ms"
+
+# launch ccw from group 6, at 6800 ms: hold group 7 down
+[[source]]
+name = "launch-ccw-6-6800-block"
+kind = "poisson"
+neurons = { prefix = "local7-" }
+hz = 2000
+mv = 3
+start = "6790 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-6-6800"
+kind = "poisson"
+neurons = { prefix = "g6-" }
+hz = 2000
+mv = 3
+start = "6800 ms"
+duration = "10 ms"
+
+
+# stop: every wave dies, at 8500 ms
+[[source]]
+name = "stop-8500"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "8500 ms"
+duration = "200 ms"

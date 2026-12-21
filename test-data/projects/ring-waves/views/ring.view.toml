@@ -1,0 +1,107 @@
+name = "Ring waves"
+window_s = 10
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 20
+cadence = true
+
+[[style]]
+regex = "^g0(-|$)"
+color = "#d82020"
+
+[[style]]
+regex = "^g1(-|$)"
+color = "#d86a20"
+
+[[style]]
+regex = "^g2(-|$)"
+color = "#d8aa20"
+
+[[style]]
+regex = "^g3(-|$)"
+color = "#aad820"
+
+[[style]]
+regex = "^g4(-|$)"
+color = "#58d820"
+
+[[style]]
+regex = "^g5(-|$)"
+color = "#20d84e"
+
+[[style]]
+regex = "^g6(-|$)"
+color = "#20d8a0"
+
+[[style]]
+regex = "^g7(-|$)"
+color = "#20b4d8"
+
+[[style]]
+regex = "^g8(-|$)"
+color = "#2068d8"
+
+[[style]]
+regex = "^g9(-|$)"
+color = "#4e20d8"
+
+[[style]]
+regex = "^g10(-|$)"
+color = "#9a20d8"
+
+[[style]]
+regex = "^g11(-|$)"
+color = "#d820aa"
+
+[[style]]
+regex = "^(inh|local)"
+color = "#9a8fb5"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+shown = false
+
+# Every excitatory cell, group 0 at the bottom: a wave is a diagonal stripe, up for clockwise, down for
+# counter-clockwise; two waves are two interleaved stripes.
+[[chart]]
+type = "raster"
+title = "Raster: groups 0-11 (a wave is a diagonal stripe)"
+height = 360
+order = "name"
+bands = true
+
+[chart.neurons]
+regex = "^g[0-9]+-"
+
+[[chart]]
+type = "rate"
+title = "Rate per group (Hz per neuron)"
+bands = true
+group_by = "capture"
+capture = "^(g[0-9]+)-"
+aggregate = "mean"
+bin_ms = 100
+
+[chart.y]
+min = 0
+max = 30
+auto = true
+
+# The ring, a row per 5 cells, by population; with 10 ms bins a wave shows as a diagonal.
+[[chart]]
+type = "activity"
+title = "Activity: every population, 5 cells to a row (Hz per neuron)"
+rows_of = 5
+order = "population"
+bin_ms = 10
+scale_max = 200
+
+[[chart]]
+type = "synchrony"
+title = "Synchrony (χ) per group"
+group_by = "capture"
+capture = "^(g[0-9]+)-"

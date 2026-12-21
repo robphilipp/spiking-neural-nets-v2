@@ -1,0 +1,39 @@
+# @doc[start]
+# # Ring waves
+#
+# **Attractors that move: a ring of 12 groups whose stable states are spiking patterns going round it, and inputs
+# that switch between them.** Each group excites both its neighbours, so a volley can travel either way; the
+# refractory tail a wave leaves behind (spike-frequency adaptation) stops it turning back. A wave therefore keeps its
+# own direction, with nothing else holding it.
+#
+# - **switch:** one wave clockwise (each cell firing every 102 ms), one counter-clockwise (the same cells in the
+#   opposite order), two waves together (every 51 ms) either way, and the quiet ring. A switch is a stop (a kick to
+#   the inhibitory pool) and a one-sided launch.
+# - **collide:** waves going opposite ways can't pass: where they meet both die. A counter-launch turns one wave
+#   into none, and two into one.
+# - **hold:** the patterns are attractors. A kick to the quiet ring dies away; a kick ahead of a wave moves it on
+#   but keeps its direction; a noise burst leaves it going.
+#
+# **Watch:** the raster (diagonal stripes: up is clockwise, down counter-clockwise) or the activity chart. Design and
+# results: `docs/notes.md`; the network and inputs are written by `code/make_network.py`.
+# @doc[end]
+
+name = "ring-waves"
+network = "network.boo"
+inputs = [ "switch.inputs.toml", "collide.inputs.toml", "hold.inputs.toml" ]
+selected_inputs = "switch.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 2
+speed = 1
+duration_s = 9.5
+
+[[views]]
+network = "network.boo"
+inputs = "*"
+file = "views/ring.view.toml"
+name = "Ring waves"
+window_s = 10
+legend = true
