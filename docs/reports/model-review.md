@@ -139,6 +139,11 @@ Step 7 (`variants/step7-normalize.boo`, ungated) already meets most of this: thr
 - **Learned E–I assemblies** (plastic E→I with iSTDP, Mackwood et al. 2021) to replace the hand-wired inhibitory
   engram (`inhX`, `disX`) and relay (P14–P16). This needs E→I plasticity with a rule that pairs it with iSTDP, and a
   test that assembly-specific inhibition forms without being wired by label.
+- **Timing carried by the network** rather than by a delay matched to the clock (P8, P9). The clock-robustness
+  controls show that the clocked chain replays only at the trained period, and learns only when the training spacing
+  suits the delay. Candidates: delays spread over a range, with learning that selects those matching the spacing
+  (polychronization, Izhikevich 2006; delay plasticity), or slow synaptic currents that bridge a gap of any length.
+  This needs per-synapse delays drawn from a distribution (or learned), and a test with jittered training.
 - **Background declared per population** rather than chosen by a name prefix (P19). The engine already allows this;
   the project's input files need changing.
 
@@ -221,6 +226,18 @@ adaptation. Seeds 1–5 (engram-ei notes, "Phase 4"):
 The run page's activity, synchrony and learning-matrix charts show the merge happening during C's encoding, and A's
 spontaneous reactivations. Next: learned E→I inhibition (the follow-on below) to keep overlapping assemblies apart,
 then phase 5.
+
+**Clock robustness (P8, P9): done; the clock is a demonstration, not a mechanism.** `step9-big` (engram-ei notes,
+"Clock robustness") was tested with readout pulses off the 100 ms period (seeds 1–6), and trained with other spacings
+(seeds 1–3, tested at 100 ms). The measures are cue − no-cue spikes per cell. The baseline is B 2.19 on the first
+pulse and C 0.98 on the second.
+- Pulses every 70 or 130 ms: B 0.94 or 0.56, and C 0.
+- Spacing jittered over 50–150 ms: B 0.51 (0.22–0.75 by seed), C 0.08 [−0.07, 0.24].
+- A 60 ms spacing, where A's delayed spikes reach B after B: nothing (B −0.08).
+- A 140 ms spacing, still causal through the delay: mostly kept (B 1.59, C 0.68).
+
+The order is learned, but replay needs the readout period to equal the delay. The fix is engine work, added to the
+follow-on list: timing the network carries itself.
 
 **Phase 1 (honest measures): done.** The project notes now have a "Phase 1: honest measures" section. Steps 9d–9f
 are measured as cue − no-cue differences, with seeds as the unit (95% t intervals), paired comparisons by seed, and

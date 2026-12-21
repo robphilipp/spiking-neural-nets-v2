@@ -20,7 +20,8 @@ later functions rest on fixes tuned or timed by hand: the E→E caps, the learni
 parallel synapse sets, the delay matched to the clock, step 8's wipe, and wiring that knows the assemblies. It also
 finds many results tuned on one seed and ratio measures that favour the result. Claims below should be read with it.
 Phase 1 of its plan has been done: steps 9d–9f are measured again as differences, over six seeds
-([Phase 1](#phase-1-honest-measures)).
+([Phase 1](#phase-1-honest-measures)). Its clock controls show that the clocked chain replays only at the
+trained timing ([Clock robustness](#clock-robustness-p8-p9)).
 
 Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-glance) ·
 [The phases of a run](#the-phases-of-a-run) · [Seeing recall in the app](#seeing-recall-in-the-app) · [Plan](#plan) · [Step 1: the balanced baseline](#step-1-the-balanced-baseline) ·
@@ -36,6 +37,7 @@ Contents: [Summary](#summary) · [The network at a glance](#the-network-at-a-gla
 [Step 9e: stronger assemblies, a relay, a slow window](#step-9e-stronger-assemblies-a-relay-a-slow-window) ·
 [Step 9f: larger assemblies with the inhibitory engram, and a learned relay](#step-9f-larger-assemblies-with-the-inhibitory-engram-and-a-learned-relay) ·
 [Phase 1: honest measures](#phase-1-honest-measures) ·
+[Clock robustness (P8, P9)](#clock-robustness-p8-p9) ·
 [Phase 4: the core rebuilt on the principled models](#phase-4-the-core-rebuilt-on-the-principled-models) · [Open issues](#open-issues) · [Files](#files) ·
 [How it was measured](#how-it-was-measured)
 
@@ -2452,6 +2454,91 @@ python3 code/phase1_figure.py "half.csv:dA-:Completion (half cue):Hz" "half.csv:
     "full.csv:dC2:C on pulse 2 (full cue)" "pause.csv:dC2:C after a 300 ms pause"
 ```
 
+## Clock robustness (P8, P9)
+
+The review flagged the clocked chain (steps 9b–9f) as built on a coincidence that the experimenter sets up: the
+sequence layer's delay (100 ms), the spacing between trained elements, and the period of the readout pulses all match.
+It asked for two controls:
+- train with jittered spacing (P8);
+- test with pulses off the 100 ms period (P9).
+
+If the handover survives, the clock is a mechanism. If it vanishes, the chain is a demonstration of one matched
+timing.
+
+The network is `step9-big`, trained for 245 s as in phase 1. "Spacing" is the gap between one 30 ms element's end
+and the next one's start (`SEQ_GAP_MS`), so the trained elements start 130 ms apart. The test is phase 1's full cue,
+10 cue and 10 no-cue trials. The conditions:
+- **Off-period tests** (P9): the phase 1 weights (seeds 1–6) are tested with pulses every 70 ms or every 130 ms,
+  with the first pulse 70 or 130 ms after the cue's start, instead of 100.
+- **Training variants** (P8, seeds 1–3), each tested at the usual 100 ms:
+  - spacing drawn uniformly from 50–150 ms for every gap of every presentation (`SEQ_GAP_JITTER_MS=50`; the same draws
+    on every seed);
+  - a fixed spacing of 60 ms;
+  - a fixed spacing of 140 ms.
+
+![Clock robustness](img/clock-robustness.png)
+
+*B's extra answer to the first pulse (left) and C's to the second (right), cue − no cue, one dot per seed, with
+the mean and its 95% interval over seeds. Each label is the training spacing, then the test's pulse period, in
+ms. The first column is phase 1's `big`.*
+
+| Training spacing · test period (ms) | Seeds | dB1 | dC2 | dB1 − baseline (paired) | dC2 − baseline (paired) |
+| --- | --- | --- | --- | --- | --- |
+| 100 · 100 (baseline) | 1–6 | 2.19 [2.05, 2.32] | 0.98 [0.88, 1.08] | | |
+| 100 · 70 | 1–6 | 0.94 [0.86, 1.03] | −0.01 [−0.11, 0.09] | −1.24 [−1.33, −1.16] | −1.00 [−1.08, −0.91] |
+| 100 · 130 | 1–6 | 0.56 [0.42, 0.71] | 0.04 [−0.09, 0.17] | −1.62 [−1.86, −1.39] | −0.94 [−1.08, −0.81] |
+| 50–150 · 100 | 1–3 | 0.51 [−0.15, 1.17] | 0.08 [−0.07, 0.24] | −1.73 [−2.71, −0.74] | −0.89 [−1.08, −0.69] |
+| 60 · 100 | 1–3 | −0.08 [−0.25, 0.09] | −0.00 [−0.10, 0.09] | −2.31 [−2.50, −2.13] | −0.97 [−1.28, −0.66] |
+| 140 · 100 | 1–3 | 1.59 [1.02, 2.15] | 0.68 [0.18, 1.18] | −0.65 [−1.53, 0.23] | −0.29 [−0.68, 0.10] |
+
+The training variants are paired with the baseline's seeds 1–3, where dB1 is 2.23 and dC2 is 0.97. The cue itself
+works the same in every condition: A's cued cells fire 73–75 Hz above no cue.
+
+### What it shows
+
+- **Off the period, the handover is gone.** With pulses every 70 or 130 ms, B still answers the first pulse a little
+  (0.9 and 0.6 extra spikes per cell, against 2.2), but C no longer answers the second at all. The chain doesn't
+  move two steps at any period but the one it was built for.
+- **Jittered training doesn't learn a chain.** With the spacing drawn from 50–150 ms, B's answer is a quarter of the
+  baseline's on average, and varies from seed to seed (0.22–0.75). C's is indistinguishable from zero.
+- **The timing has to be causal, through the delay.** A's spikes in its 30 ms element reach B 100–130 ms after A
+  starts.
+  - With a 100 ms spacing, B starts at 130 ms, just after they arrive.
+  - With 140 ms, B starts at 170 ms, 40–70 ms after: weaker, but still before B fires, so the link is learned. On the
+    paired comparison it is not clearly below the baseline (dB1 −0.65 [−1.53, 0.23]), but on three seeds only.
+  - With 60 ms, B starts at 90 ms and is over by 120, so A's spikes arrive during or after B's. The sequence rule
+    sees B before A and learns nothing in that direction (dB1 −0.08).
+  - Jitter mixes the two cases, so the links partly cancel.
+
+So the clocked chain is a demonstration of one matched timing, as the review suspected, not a timing mechanism. The
+order it stores is real: it is learned by a causal rule through a fixed delay. But replay works only when the
+readout's period equals that delay, and learning only when the training spacing is at least the delay minus the
+element.
+
+A real mechanism would carry its own timing:
+- a slow current that holds the next element's input up for as long as the gap (step 9c's NMDA-like layer was a
+  start);
+- or delays spread over a range, from which learning picks those that match the spacing (polychronization).
+
+Either is engine work beyond the review's cheap controls. The review lists it as a follow-on.
+
+### How the clock figures were made
+
+The training inputs are from `code/make_inputs.py` with `SEQ_SIZE=120` and one of:
+- `SEQ_GAP_MS=100 SEQ_GAP_JITTER_MS=50`;
+- `SEQ_GAP_MS=60`;
+- `SEQ_GAP_MS=140`.
+
+Each was trained for 245 s with `--save-weights`, then tested on phase 1's full-cue file. The off-period tests are
+from `code/make_seq_tests.py` with phase 1's full-cue settings and both `SEQ_PULSE_OFFSET_MS` (the first pulse)
+and `SEQ_PULSE_EVERY_MS` (the period) set to 70 or 130. They were run on the phase 1 `big` weights. Then:
+
+```
+python3 code/honest_stats.py "big:JSON:RUN_S1,...,p70:JSON70:RUN_S1,...,big3:JSON:RUN_S1,...,jit:JSON:RUN_S1,..." \
+    "compare=p70 vs big,p130 vs big,jit vs big3,gap60 vs big3,gap140 vs big3" csv=clock.csv
+python3 code/phase1_figure.py name=clock-robustness "clock.csv:dB1:B on pulse 1 (full cue)" "clock.csv:dC2:C on pulse 2 (full cue)"
+```
+
 ## Phase 4: the core rebuilt on the principled models
 
 The review ([model-review.md](../../../../docs/reports/model-review.md)) asked for the core to be rebuilt on the
@@ -2587,6 +2674,9 @@ and beyond.
 
 ## Open issues
 
+- **The clocked chain only works at its trained timing** ([Clock robustness](#clock-robustness-p8-p9)). Off the
+  100 ms period, C doesn't answer. With jittered or too-short training spacing, no chain is learned. Sequences need
+  timing the network carries itself: spread delays with selection, or slow currents.
 - **Overlapping assemblies merge on the core** (phase 4). With learning always on, B and C, which share 20 cells,
   bind while C is encoded, and stay bound (C → B) for 10 minutes. Learned assembly-specific inhibition, a weaker
   triplet term, or more time between encodings are the candidates.
