@@ -1,0 +1,154 @@
+# @doc[start]
+# # Commands from any phase
+#
+# Three commands, each one input to every detector of that command, given at times that take no account of where the
+# wave is. Coincidence detectors (one per group and direction) fire only where the command meets a travelling volley,
+# so the command acts on the wave at whatever place it has reached; a latch then stops the command acting twice.
+#
+# - **add**: a second wave, launched 7 groups ahead of the first, going the same way.
+# - **remove**: blocks the groups just ahead of a wave, so that wave dies. Given to two waves, it takes away one.
+# - **reverse**: the wave dies, and one going back starts 3 groups behind where it was.
+#
+# | Time | Command | Pattern |
+# | --- | --- | --- |
+# | 0.5 s | launch cw | **cw** |
+# | 1.517 s | add | **cw2** |
+# | 2.731 s | remove | **cw** |
+# | 3.949 s | reverse | **ccw** |
+# | 5.163 s | add | **ccw2** |
+# | 6.377 s | stop | **quiet** |
+# | 6.900 s | launch ccw | **ccw** |
+# | 7.591 s | reverse | **cw** |
+# | 8.803 s | remove | **quiet** |
+# Removing one of two waves that an add made is the weak step (see the notes), so here a stop ends the pair.
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.5
+
+# launch cw from group 0, at 500 ms: hold group 11 down
+[[source]]
+name = "launch-cw-0-500-block"
+kind = "poisson"
+neurons = { prefix = "local11-" }
+hz = 2000
+mv = 3
+start = "490 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-cw-0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "500 ms"
+duration = "10 ms"
+
+
+# add: 30 ms at 1517 ms, from wherever the wave is
+[[source]]
+name = "add-1517"
+kind = "poisson"
+neurons = { regex = "^add_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "1517 ms"
+duration = "30 ms"
+
+
+# remove: 30 ms at 2731 ms, from wherever the wave is
+[[source]]
+name = "remove-2731"
+kind = "poisson"
+neurons = { regex = "^remove_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "2731 ms"
+duration = "30 ms"
+
+
+# reverse: 30 ms at 3949 ms, from wherever the wave is
+[[source]]
+name = "reverse-3949"
+kind = "poisson"
+neurons = { regex = "^reverse_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "3949 ms"
+duration = "30 ms"
+
+
+# add: 30 ms at 5163 ms, from wherever the wave is
+[[source]]
+name = "add-5163"
+kind = "poisson"
+neurons = { regex = "^add_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "5163 ms"
+duration = "30 ms"
+
+
+# stop: every wave dies, at 6377 ms
+[[source]]
+name = "stop-6377"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "6377 ms"
+duration = "200 ms"
+
+
+# launch ccw from group 0, at 6900 ms: hold group 1 down
+[[source]]
+name = "launch-ccw-0-6900-block"
+kind = "poisson"
+neurons = { prefix = "local1-" }
+hz = 2000
+mv = 3
+start = "6890 ms"
+duration = "40 ms"
+
+[[source]]
+name = "launch-ccw-0-6900"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 3
+start = "6900 ms"
+duration = "10 ms"
+
+
+# reverse: 30 ms at 7591 ms, from wherever the wave is
+[[source]]
+name = "reverse-7591"
+kind = "poisson"
+neurons = { regex = "^reverse_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "7591 ms"
+duration = "30 ms"
+
+
+# remove: 30 ms at 8803 ms, from wherever the wave is
+[[source]]
+name = "remove-8803"
+kind = "poisson"
+neurons = { regex = "^remove_c?c?w[0-9]+-" }
+hz = 6000
+mv = 0.2
+start = "8803 ms"
+duration = "30 ms"

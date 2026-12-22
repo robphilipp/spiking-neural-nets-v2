@@ -9,7 +9,7 @@ which way it goes is up to the pattern.
 
 Contents: [Summary](#summary) · [The network](#the-network) · [Why a wave keeps its direction](#why-a-wave-keeps-its-direction) ·
 [The patterns](#the-patterns) · [Moving between them](#moving-between-them) · [Are they attractors?](#are-they-attractors) ·
-[Tuning](#tuning) · [Limits](#limits) · [Files](#files) · [How it was measured](#how-it-was-measured)
+[Tuning](#tuning) · [Commands from any phase](#commands-from-any-phase) · [Limits](#limits) · [Files](#files) · [How it was measured](#how-it-was-measured)
 
 ## Summary
 
@@ -39,6 +39,10 @@ Bottom row: transitions, with the input marked.*
   - A kick ahead of a running wave moves it on half a turn, but its direction stays the same.
   - A noise burst that raises the mean drive 2.6-fold leaves the wave going (with stronger noise it can die or split).
 - **Reliable.** All of this holds on seeds 1–5 and on two shards.
+- **Commands from any phase.** Add a wave, remove one, or reverse, given at any moment: coincidence detectors (a
+  command *and* a passing volley) find the wave, and a latch makes the command act once. Over 251 random-phase
+  trials, 93% worked; the weak case is removing one of two waves (75–90%, and unreliable when an add made them).
+  See [Commands from any phase](#commands-from-any-phase).
 
 ## The network
 
@@ -126,13 +130,86 @@ What was tried, on three seeds:
 | 60 mV | 25 ms | everything works (chosen) |
 | 80 mV | 20 ms | everything works |
 
+## Commands from any phase
+
+The launches and stops above are timed to the wave: `make_network.py` works out where the wave will be and kicks
+the right group at the right moment. A network that does this itself has to find the wave. The command layer does
+it with **coincidence detectors**: cells that fire only when a command *and* a passing volley arrive together, like
+the ring attractor's shift cells.
+
+**Design.** Each command (add, remove, reverse) has one small detector population (5 cells) per group and direction:
+`add_cw4` gets group 3 with a delay of one hop, group 4 with none, and the add command. One volley alone, or the
+command alone, leaves it below threshold (W 0.3 per cell, a 5 ms decay); a volley going clockwise through 3 and
+then 4, during the command, fires it. Recurrence within the population makes it fire as a whole. Its action:
+
+| Command | Action of the detector at group k (direction s) | Result |
+| --- | --- | --- |
+| add | kick group k+7s; block group k+6s for 20 ms, so the new wave goes only one way | two waves |
+| remove | block groups k+2s and k+3s (local inhibitory cells, through a 30 ms slow current) | that wave dies |
+| reverse | block k+2s, k+3s and k−2s; kick k−3s | the wave dies, and one going back starts behind it |
+
+A **latch** (20 inhibitory cells per command) makes a command act once: any detector of the command drives it
+through a fast and a slow excitatory synapse, and it then holds every detector of that command off for about 80 ms.
+The command itself is a steady input (6000 Hz × 0.2 mV for 30 ms) to all that command's detectors.
+
+**Results** (42 trials, each from a fresh pattern and with the command at a random moment of the wave; three seeds;
+a trial passes when every 250 ms bin from 300 ms after the command to the next trial shows the expected pattern):
+
+| Command | From → to | Seeds 1–3, plan 7 | Seeds 4–6, plan 11 |
+| --- | --- | --- | --- |
+| add | cw1 → cw2 | 18/18 | 18/18 |
+| add | ccw1 → ccw2 | 18/18 | 17/18 |
+| remove | cw1 → quiet | 18/18 | 18/18 |
+| remove | cw2 → cw1 | 16/18 | 15/18 |
+| remove | ccw2 → ccw1 | 12/18 | 15/18 |
+| reverse | cw1 → ccw1 | 17/18 | 17/17 |
+| reverse | ccw1 → cw1 | 17/18 | 17/18 |
+| all | | 116/126 (92%) | 117/125 (94%) |
+
+`commands.inputs.toml` runs one sequence of them (add, remove, reverse, add, stop, launch, reverse, remove at
+times with no relation to the wave): seeds 2–4 give every pattern in turn; on seed 1 the first remove takes both
+waves away. Switch, collide and hold give the same patterns as before with the detectors in the network.
+
+**What it took, and why.**
+
+- *The latch has to work on the detectors' input, not their output.* Inhibition here can pull a cell only about
+  10 mV below rest (the driving force shrinks to nothing at the −75 mV reversal), so it can't override a detector
+  that a volley and the command are already driving. The latch therefore only stops detectors that have not started
+  to fire. A first version put relay cells between the command and the detectors, for the latch to silence; it made
+  the timing worse, and the direct, smooth command works better.
+- *A slow inhibitory current can't be used for the latch.* In this engine a slow (`current`) synapse takes its
+  driving force when the spike arrives. A strong block pushes a cell below the inhibitory reversal toward −90 mV,
+  and then later inhibitory spikes arrive with a reversed driving force and *excite* it. A latch built that way
+  had no effect at all (the recordings were identical at weights 15 and 120), and stronger local blocks (W_LOCAL 8
+  or 12) broke even plain launches. Latch and local blocks are plain synapses, and the detectors reach the local
+  cells through an *excitatory* slow current, which keeps them firing (about 8 spikes each) and holds the group
+  down. This is an engine artefact worth fixing: a conductance-based slow current should keep its own driving force
+  up to date.
+- *Block two groups ahead, not one.* The group just ahead fires before a block can reach it; blocking groups k+1
+  and k+2 let about half the waves through, blocking k+2 and k+3 stops them.
+- *Add: start the new wave 7 groups ahead, not 6.* The block behind the new wave must outlast the new wave's
+  backward branch, and be gone when the old wave gets there. With 6 groups the old wave arrived in about 40 ms and
+  ran into the block's tail; with 7 there is one more hop to spare, and add works whatever the block's length.
+- *Two waves are detected at once.* Half a ring apart, both waves pass a detector of the same command at the same
+  moment, and the latch is too slow to choose. Remove detectors in the second half of the ring therefore see the
+  volleys 4 ms later. This decides most cases but not all: when the waves are not exactly half a ring apart, the
+  gap between them can cancel the delay.
+
+**What doesn't work.** Removing one of two waves that an *add* made: the new wave is 7 groups ahead, not 6, so the
+two waves pass detectors about one hop apart and the 4 ms delay often picks neither or both. In the command
+sequences tried, remove cw2 → cw1 after an add worked on 3 seeds of 4 and ccw2 → ccw1 on none of 3, so
+`commands.inputs.toml` ends that pair with a stop. A real fix needs fast competition between detectors (one
+population winning outright), which the inhibition limit above makes hard; detectors that only fire after a
+volley has passed *two* groups, or waves that even out their spacing, are other routes. Reverse from two waves was
+not tested.
+
 ## Limits
 
 - **Stronger noise breaks it.** At 0.5–0.6 mV per event (an extra 10–12 mV of mean drive), a wave dies on some
   seeds and splits into two on others. At 1 mV the whole ring fires at once and then falls silent.
-- **Inputs to a running wave depend on its phase** (see [Moving between them](#moving-between-them)). A network
-  that could add or remove a wave from any phase would need a detector of where the wave is: for example, cells
-  that fire only on a command *and* a nearby volley, like the ring attractor's shift cells.
+- **Launches and stops depend on the wave's phase** (see [Moving between them](#moving-between-them)). The
+  commands don't, but removing one of two uneven waves is unreliable (see
+  [Commands from any phase](#commands-from-any-phase)).
 - **Hand-wired, no learning.** The ring and its timing are built in. A next step could learn the neighbour
   connections from rehearsed sequences in either direction. The clock-robustness result for engram-ei shows why
   the delays would then have to be learned too, or spread over a range.
@@ -148,10 +225,12 @@ What was tried, on three seeds:
 | `switch.inputs.toml` | quiet → cw → ccw → cw2 → ccw2 → quiet |
 | `collide.inputs.toml` | cw → quiet by a counter-launch; cw2 → cw |
 | `hold.inputs.toml` | a kick to the quiet ring, a kick ahead of a wave, a noise burst |
+| `commands.inputs.toml` | add, remove, reverse at times unrelated to the wave |
 | `views/ring.view.toml` | Raster, rate per group, activity (10 ms bins), synchrony |
 | `code/make_network.py` | Writes the network and the input files; every parameter at the top |
 | `code/waves.py` | Decodes a recording: volleys, direction, number of waves, per bin |
 | `code/plot_runs.py` | Draws `docs/figures/runs.png` |
+| `code/command_trials.py` | Writes random-phase command trials and checks recordings of them |
 
 ## How it was measured
 
@@ -160,6 +239,9 @@ python3 code/make_network.py
 spikes run network.boo --inputs switch.inputs.toml --for 9.5s --seed 1 --shards 1 --record runs/switch
 python3 code/waves.py runs/switch            # per 250 ms bin; --volleys lists every volley
 python3 code/plot_runs.py docs/figures/runs.png runs/switch runs/collide runs/hold
+python3 code/command_trials.py write runs/trials.inputs.toml --steps 42 --seed 7
+spikes run network.boo --inputs runs/trials.inputs.toml --for 64s --seed 1 --shards 1 --record runs/t1
+python3 code/command_trials.py check runs/trials.inputs.toml runs/t1     # per command: ok, failed, skipped
 ```
 
 A **volley** is at least half of a group's cells firing within 6 ms. Its **direction** is +1 if the next volley in

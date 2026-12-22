@@ -13,6 +13,9 @@
 #   into none, and two into one.
 # - **hold:** the patterns are attractors. A kick to the quiet ring dies away; a kick ahead of a wave moves it on
 #   but keeps its direction; a noise burst leaves it going.
+# - **commands:** add a wave, remove one, or reverse, given at any moment. Coincidence detectors (a command AND a
+#   volley passing a group) find where the wave is, so the command acts from whatever phase it meets; a latch makes
+#   it act once.
 #
 # **Watch:** the raster (diagonal stripes: up is clockwise, down counter-clockwise) or the activity chart. Design and
 # results: `docs/notes.md`; the network and inputs are written by `code/make_network.py`.
@@ -20,7 +23,7 @@
 
 name = "ring-waves"
 network = "network.boo"
-inputs = [ "switch.inputs.toml", "collide.inputs.toml", "hold.inputs.toml" ]
+inputs = [ "switch.inputs.toml", "collide.inputs.toml", "hold.inputs.toml", "commands.inputs.toml" ]
 selected_inputs = "switch.inputs.toml"
 docs = "docs/notes.md"
 

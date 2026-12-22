@@ -1,7 +1,8 @@
 """Writes the ring-waves network (network.boo) and its input files.
 
 A ring of groups whose stable states are moving spiking patterns: a wave going clockwise, one going
-counter-clockwise, two waves going round together, and the quiet ring. Inputs move it between them.
+counter-clockwise, two waves going round together, and the quiet ring. Inputs move it between them: phase-timed
+launches and stops, or commands (add, remove, reverse) that act from any phase through coincidence detectors.
   python3 code/make_network.py [PROJECT_DIR]
 Parameters are the constants below (env overrides: e.g. W_NB=1.4 python3 code/make_network.py /tmp/p).
 """
@@ -50,11 +51,77 @@ NOISE_MV = p("NOISE_MV", 0.4)
 LATENCY_MS = 2.7
 HOP_MS = 102.21 / 12
 
+# Commands that work from any phase: detector cells at every group fire only on the command AND a volley in their
+# group AND one in the neighbouring group a hop earlier, so they know where the wave is and which way it goes.
+COMMANDS = ("add", "remove", "reverse")
+DET_SIZE = p("DET_SIZE", 5)         # detector cells per group, direction and command
+DET_DECAY_MS = p("DET_DECAY_MS", 5.0)
+W_DET = p("W_DET", 0.3)             # a group -> a detector, every cell (two volleys together: below threshold)
+CMD_HZ = p("CMD_HZ", 6000.0)        # a command: onto every detector of that command (many small events: a steady level)
+CMD_MV = p("CMD_MV", 0.2)
+CMD_MS = p("CMD_MS", 30)
+LATCH_SIZE = p("LATCH_SIZE", 20)    # per command: inhibitory cells that make it act once
+W_DET_LATCH = p("W_DET_LATCH", 40.0)  # a detector -> its latch, through a slow excitatory current: the latch cells
+LATCH_MS = p("LATCH_MS", 80.0)      # keep firing for about this long
+W_DET_LATCH_FAST = p("W_DET_LATCH_FAST", 16.0)  # and plain jumps, which start the latch at once
+W_LATCH = p("W_LATCH", 15.0)        # latch -> detectors: plain jumps, which never go past the inhibitory
+                                    # reversal (a slow inhibitory current can, and then excites)
+W_DET_KICK = p("W_DET_KICK", 10.0)   # a detector -> a group it launches
+KICK_DELAY_MS = p("KICK_DELAY_MS", 3.0)
+W_DET_BLOCK = p("W_DET_BLOCK", 40.0)  # a detector -> local inhibitory cells of a group it blocks, through a slow
+DET_BLOCK_MS = p("DET_BLOCK_MS", 30.0)  # current, so they keep firing (about 8 spikes each) and hold the group down
+REV_BEHIND = p("REV_BEHIND", 3)     # reverse: the new wave starts this many groups behind the old one
+ADD_AHEAD = p("ADD_AHEAD", 7)       # add kicks the group this far ahead, and blocks the one behind it
+ADD_BLOCK_MS = p("ADD_BLOCK_MS", 20.0)  # add's block behind the new wave: short, since the old wave reaches it five hops on
+W_ADD_BLOCK = p("W_ADD_BLOCK", 40.0)
+BLOCK_AHEAD = p("BLOCK_AHEAD", 2)   # remove and reverse block from this group ahead on (the group just ahead fires
+                                    # before a block can reach it)
+REMOVE_BLOCKS = p("REMOVE_BLOCKS", 2)  # how many groups remove blocks, from BLOCK_AHEAD on
+TIE_MS = p("TIE_MS", 4.0)           # remove detectors in the second half of the ring see the volleys this much later,
+                                    # so that of two waves half a ring apart only one is removed
+W_DET_REC = p("W_DET_REC", 6.0)     # within a detector population: one cell firing recruits the rest
+
 R = 1000  # µm
 
 
 def at(angle, r, z=0):
     return f"[{r * math.cos(angle):.0f}, {r * math.sin(angle):.0f}, {z}]"
+
+
+def detectors(step):
+    """Detector populations and their connections: <command>_<cw|ccw><k>, and latch_<command>."""
+    pops, conns = [], []
+    seed = 301
+    for c, cmd in enumerate(COMMANDS):
+        names = []
+        for d, sign in (("cw", 1), ("ccw", -1)):
+            for k in range(N):
+                name = f"{cmd}_{d}{k}"
+                names.append(name)
+                z = 300 + 150 * c if d == "cw" else -300 - 150 * c
+                pops.append(f"    (name={name}, type=det, count={DET_SIZE}, random=(ball=(center={at(k * step, R + 300, z)}, radius=40)), seed={seed}),")
+                seed += 1
+                ahead = lambda j: f"{(k + sign * j) % N}"
+                # remove is the one command given to two waves: those in the second half see the volleys later
+                late = "_late" if cmd == "remove" and k >= N // 2 and TIE_MS > 0 else ""
+                conns.append(f"    (from=g{(k - sign) % N}, to={name}, type=det_prev{late}),")
+                conns.append(f"    (from=g{k}, to={name}, type=det_here{late}),")
+                conns.append(f"    (from={name}, to={name}, type=det_rec),")
+                if cmd == "add":        # a second wave, half a ring ahead, going the same way
+                    conns.append(f"    (from={name}, to=g{ahead(ADD_AHEAD)}, type=det_kick),")
+                    conns.append(f"    (from={name}, to=local{ahead(ADD_AHEAD - 1)}, type=det_block_add),")
+                elif cmd == "remove":   # block the two groups ahead: this wave dies
+                    conns.append(f"    (from={name}, to=[{", ".join(f"local{ahead(BLOCK_AHEAD + j)}" for j in range(REMOVE_BLOCKS))}], type=det_block),")
+                else:                   # reverse: this wave dies, and one going back starts behind it
+                    conns.append(f"    (from={name}, to=[local{ahead(BLOCK_AHEAD)}, local{ahead(BLOCK_AHEAD + 1)}, local{ahead(-REV_BEHIND + 1)}], type=det_block),")
+                    conns.append(f"    (from={name}, to=g{ahead(-REV_BEHIND)}, type=det_kick),")
+        pops.append(f"    (name=latch_{cmd}, type=inh, count={LATCH_SIZE}, random=(ball=(center=[0, 0, {600 + 200 * c}], radius=40)), seed={seed}),")
+        seed += 1
+        members = ", ".join(names)
+        conns.append(f"    (from=[{members}], to=latch_{cmd}, type=det_latch),")
+        conns.append(f"    (from=[{members}], to=latch_{cmd}, type=det_latch_fast),")
+        conns.append(f"    (from=latch_{cmd}, to=[{members}], type=latch),")
+    return pops, conns
 
 
 def network():
@@ -65,10 +132,13 @@ def network():
     for i in range(N):
         pops.append(f"    (name=local{i}, type=inh, count={LOCAL_SIZE}, random=(ball=(center={at(i * step, R - 250)}, radius=40)), seed={i + 101}),")
     pops.append(f"    (name=inh, type=inh, count={INH_SIZE}, random=(ball=(center=[0, 0, 0], radius=250)), seed=201),")
+    det_pops, det_conns = detectors(step)
+    pops += det_pops
     for i in range(N):
         conns.append(f"    (from=g{i}, to=[g{(i + 1) % N}, g{(i - 1) % N}], type=neighbour),")
         conns.append(f"    (from=g{i}, to=g{i}, type=recurrent),")
         conns.append(f"    (from=local{i}, to=g{i}, type=block),")
+    conns += det_conns
     groups = ", ".join(f"g{i}" for i in range(N))
     return f"""// A ring of {N} groups ({SIZE} excitatory cells each) whose stable states are moving spiking patterns.
 //
@@ -104,6 +174,9 @@ neuron_types=[
     (name=inh, inhibitory=true, leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-65 mV,
         resting_potential=-90 mV, decay_time=10 ms, refractory_period=1 ms,
         excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
+    // Detectors: fast coincidence cells (a command AND two volleys a hop apart).
+    (name=det, leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-65 mV, resting_potential=-90 mV,
+        decay_time={DET_DECAY_MS:g} ms, excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
 ],
 synapse_types=[
     (name=neighbour, weight={W_NB}, delay={DELAY_MS:g} ms),
@@ -111,6 +184,17 @@ synapse_types=[
     (name=to_inh, weight={W_EI}),
     (name=from_inh, weight={W_IE}),
     (name=block, weight={W_LOCAL}, current=(time={LOCAL_MS:g} ms)),
+    (name=det_prev, weight={W_DET}, delay={DELAY_MS:g} ms),
+    (name=det_here, weight={W_DET}),
+    (name=det_prev_late, weight={W_DET}, delay={DELAY_MS + TIE_MS:g} ms),
+    (name=det_here_late, weight={W_DET}, delay={TIE_MS:g} ms),
+    (name=det_latch, weight={W_DET_LATCH}, current=(time={LATCH_MS:g} ms)),
+    (name=det_block_add, weight={W_ADD_BLOCK}, current=(time={ADD_BLOCK_MS:g} ms)),
+    (name=det_latch_fast, weight={W_DET_LATCH_FAST}),
+    (name=latch, weight={W_LATCH}),
+    (name=det_kick, weight={W_DET_KICK}, delay={KICK_DELAY_MS:g} ms),
+    (name=det_block, weight={W_DET_BLOCK}, current=(time={DET_BLOCK_MS:g} ms)),
+    (name=det_rec, weight={W_DET_REC}),
 ],
 populations=[
 {chr(10).join(pops)}
@@ -152,6 +236,11 @@ def launch(direction, k, start):
 
 def kick(k, start):
     return source(f"kick-{k}-{start}", f'{{ prefix = "g{k}-" }}', KICK_HZ, KICK_MV, start, KICK_MS, f"kick group {k}, at {start} ms (both sides free)")
+
+
+def command(cmd, start, ms=None):
+    ms = ms or CMD_MS
+    return source(f"{cmd}-{start}", f'{{ regex = "^{cmd}_c?c?w[0-9]+-" }}', CMD_HZ, CMD_MV, start, ms, f"{cmd}: {ms} ms at {start} ms, from wherever the wave is")
 
 
 def stop(start):
@@ -237,6 +326,28 @@ launch in the other direction takes a wave away.
 | 6.5 s | stop | quiet |
 """, launch("cw", 0, 500), "\n" + launch("ccw", N // 2, t1), "\n" + launch("cw", 0, 3000), "\n" + launch("cw", N // 2, 3000),
         "\n" + launch("ccw", N // 4, t2), "\n" + stop(6500))
+
+    steps = [("add", 1517, "cw2"), ("remove", 2731, "cw"), ("reverse", 3949, "ccw"), ("add", 5163, "ccw2"),
+             ("stop", 6377, "quiet"), ("launch ccw", 6900, "ccw"), ("reverse", 7591, "cw"), ("remove", 8803, "quiet")]
+    rows = "\n".join(f"| {t / 1000:.3f} s | {c} | **{after}** |" for c, t, after in steps)
+    write("commands", f"""
+# Commands from any phase
+
+Three commands, each one input to every detector of that command, given at times that take no account of where the
+wave is. Coincidence detectors (one per group and direction) fire only where the command meets a travelling volley,
+so the command acts on the wave at whatever place it has reached; a latch then stops the command acting twice.
+
+- **add**: a second wave, launched {ADD_AHEAD} groups ahead of the first, going the same way.
+- **remove**: blocks the groups just ahead of a wave, so that wave dies. Given to two waves, it takes away one.
+- **reverse**: the wave dies, and one going back starts {REV_BEHIND} groups behind where it was.
+
+| Time | Command | Pattern |
+| --- | --- | --- |
+| 0.5 s | launch cw | **cw** |
+{rows}
+Removing one of two waves that an add made is the weak step (see the notes), so here a stop ends the pair.
+""", launch("cw", 0, 500), *("\n" + (stop(t) if c == "stop" else launch("ccw", 0, t) if c.startswith("launch")
+                                       else command(c, t)) for c, t, _ in steps))
 
 
 if __name__ == "__main__":

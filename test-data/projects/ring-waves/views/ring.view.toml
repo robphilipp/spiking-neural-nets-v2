@@ -105,3 +105,11 @@ type = "synchrony"
 title = "Synchrony (χ) per group"
 group_by = "capture"
 capture = "^(g[0-9]+)-"
+
+[[style]]
+regex = "^(add|remove|reverse)_c?c?w[0-9]+(-|$)"
+color = "#e8e8e8"
+
+[[style]]
+regex = "^latch_"
+color = "#9a6ad8"
