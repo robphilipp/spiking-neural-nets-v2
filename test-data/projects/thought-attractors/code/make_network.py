@@ -38,7 +38,9 @@ W_IE = p("W_IE", 1.5)
 P_II = p("P_II", 0.3)
 W_II = p("W_II", 1.5)
 ADAPT_MV = p("ADAPT_MV", 0.2)       # spike-triggered threshold rise on excitatory cells...
-ADAPT_MS = p("ADAPT_MS", 800.0)     # ...fading slowly: an active cluster tires
+ADAPT_MS = p("ADAPT_MS", 800.0)
+STD_USE = p("STD_USE", 0.0)         # short-term depression of within-cluster synapses (Tsodyks-Markram use; 0 = off)
+STD_MS = p("STD_MS", 800.0)         # resource recovery time     # ...fading slowly: an active cluster tires
 W_OUT = p("W_OUT", 0.5)             # cluster k -> its readout cells, every cell
 BG_HZ = p("BG_HZ", 1000.0)          # Poisson background, per cell
 BG_MV = p("BG_MV", 0.8)
@@ -56,6 +58,10 @@ R = 900  # µm
 
 def at(angle, r, z=0):
     return f"[{r * math.cos(angle):.0f}, {r * math.sin(angle):.0f}, {z}]"
+
+
+def std():
+    return f", short_term=(use={STD_USE:g}, facilitation_time=1 ms, recovery_time={STD_MS:g} ms)" if STD_USE > 0 else ""
 
 
 def network(linked=False):
@@ -103,7 +109,7 @@ neuron_types=[
         decay_time=10 ms, excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
 ],
 synapse_types=[
-    (name=within, weight={W_IN}, current=(time={NMDA_MS:g} ms)),
+    (name=within, weight={W_IN}, current=(time={NMDA_MS:g} ms){std()}),
     (name=ee, weight={W_EE}),
     (name=link, weight={W_LINK}, current=(time={NMDA_MS:g} ms)),
     (name=ei, weight={W_EI}),

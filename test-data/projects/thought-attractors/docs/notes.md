@@ -275,6 +275,24 @@ seed to seed:
 
   What sets the regime is the size of the clusters: with 50 cells, a cluster's activity fluctuates too little to
   escape by chance before adaptation ends it.
+
+  A second round (60 s, seeds 1 and 2; "near median" is the share of dwells within ±15% of the median, about 64%
+  for the default network and about 14% for exponential dwells) tried three more mechanisms:
+
+  | Mechanism | Setting | Dwells | Near median | In a thought |
+  | --- | --- | --- | --- | --- |
+  | default: adaptation | W_IN 2, 0.2 mV / 800 ms | median 1.2 s, CV 0.8-1.1 (the tail is stuck thoughts) | 63-64% | 85-88% |
+  | short-term depression instead of adaptation | W_IN 3-4.5, use 0.1-0.2, recovery 0.8-1.5 s | 150-300 ms, CV 0.43-0.8 | 21-32% | 41-70% |
+  | no fatigue at all | W_IN 0.8-1.2 | none: below 0.9 no cluster ever takes over, from 1.0 one holds for the whole minute | | 0% or 98-100% |
+  | no fatigue, at the edge | W_IN 0.93-0.97 | irregular (CV 1.2-1.6) but only 0-4 per minute, up to 18 s | | 41-96% |
+  | clusters near the edge, weak adaptation | W_IN 1.3, 0.1 mV | CV 0.87, but bimodal: flickers under 400 ms and thoughts of 1.4-1.7 s | 7-8% | 83-84% |
+
+  Depression ends a thought as deterministically as adaptation does, only sooner. Without fatigue the escape rate
+  is exponentially sensitive to the cluster strength, so between "never" and "always" there is a window less than
+  0.1 mV wide, and inside it escapes take many seconds. The near-edge mix looks irregular by its CV, but only
+  because it mixes failed starts with clock-timed thoughts. The conclusion stands: in a network of 800 cells the
+  fluctuations are too small for escape by chance at a rate of about one per second. The depression option is
+  kept in `code/make_network.py` (`STD_USE`, `STD_MS`; off by default).
 - **Rates are high.** A holding cluster fires at 120-140 Hz, falling to 50 Hz before it lets go. Cortical
   "up" states in the clustered models are 20-40 Hz. Lower rates would need weaker, more balanced clusters, which in
   these sizes did not hold (see above).
@@ -301,10 +319,11 @@ seed to seed:
 
 ## Next steps
 
-1. **Exponential dwells.** Combine smaller clusters, for more fluctuation, with weaker adaptation, or drive the
-   escape with noise in the inhibitory pool, aiming for a CV near 1 while keeping the time in a thought above 70%.
-   Mazzucato et al. used about 80 cells per cluster with an E-I ratio of 4:1 and no adaptation. Their escapes come
-   from the balanced-network fluctuations alone.
+1. **Exponential dwells.** Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
+   rare at this size (see above). The routes left are a bigger network (Mazzucato et al. used about 80 cells per
+   cluster in networks of thousands, with no adaptation; their escapes come from the balanced-network fluctuations
+   alone), or a separate source of slow fluctuations, such as a slowly varying input to the inhibitory pool, that
+   makes the escape rate itself random.
 2. **Lower rates.** Add a slower inhibitory population (e.g. SOM-like, with facilitating synapses) so that a holding
    cluster sits at 30-40 Hz.
 3. **Learned trains of thought.** Replace the hand-set k → k+3 links with plasticity: play a sequence of cues a few
