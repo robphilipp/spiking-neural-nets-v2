@@ -19,6 +19,7 @@ cluster. Bottom: the decoded thought.*
 4. [What a realistic dwell distribution looks like](#what-a-realistic-dwell-distribution-looks-like)
 5. [What worked, and why](#what-worked-and-why)
 6. [What did not work, and why](#what-did-not-work-and-why)
+   - [Tuning depression toward the target](#tuning-depression-toward-the-target)
 7. [How realistic is it](#how-realistic-is-it)
 8. [Next steps](#next-steps)
 9. [Reproducing](#reproducing)
@@ -329,6 +330,40 @@ shape: a narrow peak plus a tail of stuck thoughts, which together give a CV of 
 - **Sub-threshold perturbations are often absorbed**, because the reset forgets the membrane potential. The network
   is chaotic in spikes, not in sub-threshold voltage.
 
+## Tuning depression toward the target
+
+A third round tuned short-term depression alone (no adaptation) toward the target: a single skewed peak, CV about
+0.5, about 20-25% of dwells near the median, in a thought over 70% of the time. The idea, from Shpiro et al.
+(2009), was that depression levels off: a cluster's synapses run down toward a steady level, and if the cluster
+is only just unstable there, the moment it lets go is set by noise rather than by a schedule. (The stuck thoughts
+of the default network are the case where it is stable there.) 60 s, seeds 1 and 2; "short" is the share of
+dwells under 250 ms, mostly false starts.
+
+| Setting (use, recovery, W_IN) | Dwells (250 ms bins) | CV | Near median | Short | In a thought |
+| --- | --- | --- | --- | --- | --- |
+| 0.02, 3 s, 2.5 | peak at 500-750 ms | 0.49-0.56 | 52-56% | 9-30% | 77-78% |
+| 0.04, 3 s, 2.5 | peak at 500-750 ms | 0.37-0.45 | 73-78% | 19-37% | 80-86% |
+| 0.04, 3 s, 2.2 | 250-750 ms, nothing longer | 0.58-0.62 | 4-9% | 40-47% | 65-67% |
+| 0.04, 3 s, 2.1 | 250-750 ms, one or two longer | 0.54-0.75 | 5-15% | 35-38% | 50-55% |
+| 0.04, 3 s, 2.0 | broad, 0.5 s to over 3 s, skewed | 1.0-1.35 | 6-21% | 34-38% | 22-27% |
+| 0.04, 1.5 s, 2.0 | peak at 500-750 ms | 0.56 | 41-46% | 37-39% | 77-80% |
+| 0.04, 3 s, 2.0, excitatory background as fewer, bigger events | almost no thoughts | | | | 1-2% |
+
+- **Lower use gives longer thoughts but a sharper peak.** Depression then integrates more spikes before it ends
+  the thought, so its timing averages out: the clock comes back.
+- **Near the marginal point the lengths spread out as hoped** (W_IN 2.0: a skewed distribution of 0.5 to over
+  3 s), **but the network spends most of its time between thoughts.** A cluster just strong enough to be unstable
+  only at its depressed level is also barely able to take over from the quiet state, so the gaps grow. W_IN 2.1-2.2
+  trades back to more time in a thought and loses the long thoughts within 0.1 mV.
+- **More fluctuation in the excitatory background does not help:** bigger input events drive the inhibitory
+  pool harder, and the clusters stop taking over at all.
+
+So, with depression too, the spread of lengths and the time spent in a thought pull against each other, and the
+window between them is narrower than 0.1 mV of W_IN. A way out is to separate the two: something that helps a
+cluster take over (for example a facilitating synapse, or disinhibition from a second inhibitory population)
+without making a held cluster more stable. `BG_EXC_HZ` (the excitatory background rate, default the same as
+`BG_HZ`) was added to `code/make_network.py` for the last row; the defaults and the network are unchanged.
+
 ## How realistic is it
 
 | Feature | Realism |
@@ -346,9 +381,9 @@ shape: a narrow peak plus a tail of stuck thoughts, which together give a CV of 
 ## Next steps
 
 1. **Broader dwells, CV about 0.5, without the stuck tail** (see
-   [the target](#what-a-realistic-dwell-distribution-looks-like)). Short-term depression came closest (CV
-   0.43-0.8, 21-32% near the median) but left the network in a thought only 41-70% of the time; tuning it for
-   longer thoughts is the cheapest next try. Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
+   [the target](#what-a-realistic-dwell-distribution-looks-like) and
+   [Tuning depression toward the target](#tuning-depression-toward-the-target): depression alone did not get
+   there). Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
    rare at this size (see above). The routes left are a bigger network (Mazzucato et al. used about 80 cells per
    cluster in networks of thousands, with no adaptation; their escapes come from the balanced-network fluctuations
    alone), or a separate source of slow fluctuations, such as a slowly varying input to the inhibitory pool, that

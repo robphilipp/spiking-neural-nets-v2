@@ -44,6 +44,7 @@ STD_MS = p("STD_MS", 800.0)         # resource recovery time     # ...fading slo
 W_OUT = p("W_OUT", 0.5)             # cluster k -> its readout cells, every cell
 BG_HZ = p("BG_HZ", 1000.0)          # Poisson background, per cell
 BG_MV = p("BG_MV", 0.8)
+BG_EXC_HZ = p("BG_EXC_HZ", BG_HZ)   # the excitatory cells' background rate (fewer, bigger events: more fluctuation)
 BG_INH_MV = p("BG_INH_MV", 0.8)
 CUE_HZ = p("CUE_HZ", 1000.0)        # a cue: extra input to one cluster
 CUE_MV = p("CUE_MV", 1.0)
@@ -153,7 +154,7 @@ def source(name, neurons, hz, mv, start=None, duration=None, comment=None):
 
 
 def background():
-    return (source("background-exc", '{ regex = "^(c[0-9]+|rest)-" }', BG_HZ, BG_MV)
+    return (source("background-exc", '{ regex = "^(c[0-9]+|rest)-" }', BG_EXC_HZ, BG_MV)
             + "\n" + source("background-inh", '{ prefix = "inh-" }', BG_HZ, BG_INH_MV))
 
 
