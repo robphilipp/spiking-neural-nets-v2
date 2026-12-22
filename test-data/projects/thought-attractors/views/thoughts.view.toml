@@ -1,0 +1,100 @@
+name = "Thoughts"
+window_s = 10
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 20
+cadence = true
+
+[[style]]
+regex = "^(c|out)0(-|$)"
+color = "#257de0"
+
+[[style]]
+regex = "^(c|out)1(-|$)"
+color = "#f47230"
+
+[[style]]
+regex = "^(c|out)2(-|$)"
+color = "#00b894"
+
+[[style]]
+regex = "^(c|out)3(-|$)"
+color = "#f2a600"
+
+[[style]]
+regex = "^(c|out)4(-|$)"
+color = "#ee7fac"
+
+[[style]]
+regex = "^(c|out)5(-|$)"
+color = "#008a17"
+
+[[style]]
+regex = "^(c|out)6(-|$)"
+color = "#6a4ce2"
+
+[[style]]
+regex = "^(c|out)7(-|$)"
+color = "#ec4647"
+
+[[style]]
+regex = "^rest(-|$)"
+color = "#a8a8a8"
+
+[[style]]
+regex = "^inh(-|$)"
+color = "#666666"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+shown = false
+
+# The readout cells: one row per cell, cluster 0 at the bottom. A band of colour is a thought; the sequence of bands is
+# the train of thought.
+[[chart]]
+type = "raster"
+title = "Readout: which cluster holds (out0-out7)"
+height = 200
+order = "name"
+bands = true
+
+[chart.neurons]
+regex = "^out"
+
+# Every excitatory cluster, then the unclustered cells and the inhibitory pool.
+[[chart]]
+type = "raster"
+title = "Raster: clusters 0-7, unclustered, inhibitory"
+height = 360
+order = "name"
+bands = true
+
+[chart.neurons]
+regex = "^(c[0-9]|rest|inh)"
+
+[[chart]]
+type = "rate"
+title = "Rate per cluster (Hz per neuron)"
+bands = true
+group_by = "capture"
+capture = "^(c[0-9]+)-"
+aggregate = "mean"
+bin_ms = 100
+
+[chart.y]
+min = 0
+max = 160
+auto = true
+
+# A row per 10 cells, by population: the active cluster is the bright band.
+[[chart]]
+type = "activity"
+title = "Activity: every population, 10 cells to a row (Hz per neuron)"
+rows_of = 10
+order = "population"
+bin_ms = 50
+scale_max = 150

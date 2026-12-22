@@ -1,0 +1,31 @@
+# @doc[start]
+# # A tiny perturbation
+#
+# The same as wander, plus one input spike of 20 mV to a single cell (c3-7) at 1.25 s, so that
+# it fires once more than it would have: one extra spike among the 600 excitatory cells. Run it and wander with the same
+# seed and compare the readouts: they are identical up to 1.25 s, then the spikes differ, and usually within a
+# few seconds the sequence of thoughts parts for good. The network is chaotic: the difference of one spike grows until
+# it decides which cluster takes over next.
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^(c[0-9]+|rest)-" }
+hz = 1000
+mv = 0.8
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.8
+
+# one small input spike to one cell
+[[source]]
+name = "kick"
+kind = "pulse"
+neurons = { regex = "^c3-7$" }
+at = ["1250 ms"]
+mv = 20

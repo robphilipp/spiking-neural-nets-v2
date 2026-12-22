@@ -1,0 +1,39 @@
+# @doc[start]
+# # Thought attractors
+#
+# **A chaotic network that wanders between attractors: spontaneous "thoughts", and cues that redirect them.** A
+# balanced E-I network with eight excitatory clusters. Dense, slow (NMDA-like) connections inside a cluster let one
+# cluster at a time take over and hold; shared inhibition keeps the others down; spike-frequency adaptation tires the
+# holding cluster until it lets go, and the irregular activity of the whole network picks which cluster takes over
+# next. Readout cells (out0-out7) fire only while their cluster holds, so their spikes trace the sequence.
+#
+# - **wander:** background only. A new thought about every second, in an order no one set.
+# - **cued:** a 50 ms cue to one cluster every 2.5 s: the network jumps there, holds, then wanders on.
+# - **perturb:** wander, plus one extra spike from a single cell at 1.25 s. Run it next to wander with the same
+#   seed: the sequences agree at first, then part (the network is chaotic).
+#
+# `network-linked.boo` (command line) adds weak links from each cluster k to cluster k+3: a train of thought.
+#
+# **Watch:** the readout raster (a band of colour per thought) or the activity chart. Design and results:
+# `docs/notes.md`; the networks and inputs are written by `code/make_network.py`.
+# @doc[end]
+
+name = "thought-attractors"
+network = "network.boo"
+inputs = [ "wander.inputs.toml", "cued.inputs.toml", "perturb.inputs.toml" ]
+selected_inputs = "wander.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 2
+speed = 1
+duration_s = 30
+
+[[views]]
+network = "network.boo"
+inputs = "*"
+file = "views/thoughts.view.toml"
+name = "Thoughts"
+window_s = 10
+legend = true
