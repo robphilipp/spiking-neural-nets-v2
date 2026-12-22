@@ -16,11 +16,12 @@ cluster. Bottom: the decoded thought.*
 1. [Design](#design)
 2. [Running it](#running-it)
 3. [Results](#results)
-4. [What worked, and why](#what-worked-and-why)
-5. [What did not work, and why](#what-did-not-work-and-why)
-6. [How realistic is it](#how-realistic-is-it)
-7. [Next steps](#next-steps)
-8. [Reproducing](#reproducing)
+4. [What a realistic dwell distribution looks like](#what-a-realistic-dwell-distribution-looks-like)
+5. [What worked, and why](#what-worked-and-why)
+6. [What did not work, and why](#what-did-not-work-and-why)
+7. [How realistic is it](#how-realistic-is-it)
+8. [Next steps](#next-steps)
+9. [Reproducing](#reproducing)
 
 ## Design
 
@@ -123,8 +124,10 @@ With background input alone, the network moves from thought to thought for the w
 The dwell-time distribution has two parts.
 
 - **A sharp peak at 1.1-1.3 s, set by adaptation.** The thought ends when its threshold has climbed far enough,
-  which takes about the same time on every visit. This is the clock-like part. On its own it is too regular for
-  cortex: the dwell times reported by Mazzucato et al. (2015) are close to exponential.
+  which takes about the same time on every visit. This is the clock-like part, and it is too regular: in
+  perceptual bistability, the best-measured case of spontaneous switching, how long a percept lasts varies with a
+  CV of about 0.4-0.6 (Shpiro et al. 2009), where here most dwells sit within ±15% of the median. See
+  [What a realistic dwell distribution looks like](#what-a-realistic-dwell-distribution-looks-like).
 - **A long tail of "stuck" thoughts.** In 120 s of each seed, 2-8 thoughts last over 2.5 s, and the longest
   lasts 14.6 s. These are not the same state held longer. A stuck cluster fires at about 70 Hz from start to end,
   where a normal thought starts at 120-140 Hz and fades to 50 Hz. At that rate adaptation and recurrence balance,
@@ -245,6 +248,28 @@ seed to seed:
 - the visit counts, since some clusters are wired more strongly;
 - the linked bias, from 27% to 53%.
 
+## What a realistic dwell distribution looks like
+
+The aim is not exponential dwells as such. Two families of models switch between attractors on their own, and
+they make different predictions about timing:
+
+- **Switching by fluctuations alone.** The clustered balanced networks (Litwin-Kumar & Doiron 2012; Mazzucato et
+  al. 2015) have no adaptation: the network's own irregular activity knocks a cluster out. A pure escape process
+  like this has no memory, so its dwells tend toward an exponential distribution (CV 1). The model of Moreno-Bote
+  et al. (2007) for perceptual bistability is of this kind: without noise it never switches.
+- **Switching by fatigue.** Adaptation or depression ends a state on a schedule; without noise these models switch
+  almost periodically (CV near 0). This network, as built, is close to this end.
+
+Shpiro et al. (2009) argue that real switching sits between the two: fatigue makes an escape more likely the longer
+a state lasts, and noise decides when it happens. The dominance durations they model vary with a CV of about
+0.4-0.6, in a single-peaked, skewed (gamma-like) distribution. (Whether the state durations in Mazzucato et al.'s
+recordings are close to exponential was not checked against the paper's figures; an earlier version of these notes
+said so without a source.)
+
+So the target here is **a single-peaked, skewed distribution of dwells with a CV of about 0.5 and no stuck tail**,
+with the network in a thought most of the time. The current network has the right scale (about 1 s) but the wrong
+shape: a narrow peak plus a tail of stuck thoughts, which together give a CV of 0.8-1.1 that looks right and isn't.
+
 ## What worked, and why
 
 - **Slow within-cluster synapses plus adaptation give clean metastable states.** The 50 ms current lets a cluster
@@ -264,8 +289,8 @@ seed to seed:
 ## What did not work, and why
 
 - **The dwell times are too regular.** The bulk of the dwells sits within ±15% of 1.2 s, because adaptation is a
-  deterministic clock. Fluctuation-driven escape, as in the original clustered networks, would give exponential
-  dwells. I tried four ways to get there, and none gave both irregular dwells and a network that spends most of
+  deterministic clock. Escape driven by fluctuations, as in the original clustered networks, would make the dwells
+  vary (see [the target](#what-a-realistic-dwell-distribution-looks-like)). I tried four ways to get there, and none gave both irregular dwells and a network that spends most of
   its time in a thought:
   - weaker adaptation (0.15-0.18 mV): the network stuck in one cluster for 30 s, or switched rarely and erratically;
   - slower adaptation (3 s): dwells of 2-3 s with CV 0.05-0.13;
@@ -277,7 +302,8 @@ seed to seed:
   escape by chance before adaptation ends it.
 
   A second round (60 s, seeds 1 and 2; "near median" is the share of dwells within ±15% of the median, about 64%
-  for the default network and about 14% for exponential dwells) tried three more mechanisms:
+  for the default network, about 14% for exponential dwells, and roughly 20-25% for a single-peaked spread with
+  CV 0.5) tried three more mechanisms:
 
   | Mechanism | Setting | Dwells | Near median | In a thought |
   | --- | --- | --- | --- | --- |
@@ -312,14 +338,17 @@ seed to seed:
 | Slow (NMDA-like) current inside clusters only | Partial. Real NMDA currents are on all excitatory synapses and depend on voltage. Here the slow current marks the cluster's synapses only. |
 | Threshold adaptation of 0.2 mV per spike over 800 ms | Plausible. It is in the range of slow AHP currents and threshold accommodation. |
 | States at 120-140 Hz | High. Cortical states seen in recordings are 20-40 Hz. |
-| Dwells of about 1 s, with a tail | Plausible in scale (metastable states in gustatory cortex last 0.2-2 s), but too regular in shape. |
+| Dwells of about 1 s, with a tail | Plausible in scale (metastable states in gustatory cortex last 0.2-2 s), but too regular in shape: a CV of about 0.5 with a single peak is the realistic target, not a clock and not necessarily exponential. |
 | Readout as a whole-cluster coincidence detector | Simplified. It is a clean way to get an output signal, not a claim about a brain area. |
 | Chaos from one spike | Good. One extra spike changes cortical activity this way in vivo (London et al. 2010). |
 | Weak links giving a preferred order | Plausible. Learned sequence associations would look like this. Here they are set by hand. |
 
 ## Next steps
 
-1. **Exponential dwells.** Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
+1. **Broader dwells, CV about 0.5, without the stuck tail** (see
+   [the target](#what-a-realistic-dwell-distribution-looks-like)). Short-term depression came closest (CV
+   0.43-0.8, 21-32% near the median) but left the network in a thought only 41-70% of the time; tuning it for
+   longer thoughts is the cheapest next try. Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
    rare at this size (see above). The routes left are a bigger network (Mazzucato et al. used about 80 cells per
    cluster in networks of thousands, with no adaptation; their escapes come from the balanced-network fluctuations
    alone), or a separate source of slow fluctuations, such as a slowly varying input to the inhibitory pool, that
@@ -368,8 +397,22 @@ python3 code/plot_runs.py . docs/figures
   clustered connections. *Nature Neuroscience* 15, 1498-1505.
 - Mazzucato, L., Fontanini, A. & La Camera, G. (2015). Dynamics of multistable states during ongoing and evoked
   cortical activity. *Journal of Neuroscience* 35, 8214-8231.
+- Moreno-Bote, R., Rinzel, J. & Rubin, N. (2007). Noise-induced alternations in an attractor network model of
+  perceptual bistability. *Journal of Neurophysiology* 98, 1125-1139.
+- Shpiro, A., Moreno-Bote, R., Rubin, N. & Rinzel, J. (2009). Balance between noise and adaptation in competition
+  models of perceptual bistability. *Journal of Computational Neuroscience* 27, 37-54.
+- La Camera, G., Fontanini, A. & Mazzucato, L. (2019). Cortical computations via metastable activity. *Current
+  Opinion in Neurobiology* 58, 37-45 (arXiv:1906.07777).
+- Miller, P. & Katz, D. B. (2010). Stochastic transitions between neural states in taste processing and
+  decision-making. *Journal of Neuroscience* 30, 2559-2570.
+- Recanatesi, S., Pereira-Obilinovic, U., Murakami, M., Mainen, Z. & Mazzucato, L. (2022). Metastable attractors
+  explain the variable timing of stable behavioral action sequences. *Neuron* 110, 139-153.
 - Rabinovich, M., Huerta, R. & Laurent, G. (2008). Transient dynamics for neural processing. *Science* 321, 48-50.
 - London, M., Roth, A., Beeren, L., Häusser, M. & Latham, P. E. (2010). Sensitivity to perturbations in vivo
   implies high noise and suggests rate coding in cortex. *Nature* 466, 123-127.
 - Song, S., Sjöström, P. J., Reigl, M., Nelson, S. & Chklovskii, D. B. (2005). Highly nonrandom features of synaptic
   connectivity in local cortical circuits. *PLoS Biology* 3, e68.
+
+Titles and journals of Litwin-Kumar & Doiron, Mazzucato et al., Moreno-Bote et al. and La Camera et al. were checked
+against the publishers' or PubMed Central pages; the page numbers of Shpiro et al., Miller & Katz and Recanatesi et
+al. are from memory and worth checking before citing.
