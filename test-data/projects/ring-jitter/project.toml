@@ -1,0 +1,28 @@
+# @doc[start]
+# # Ring jitter
+#
+# **How regular does the evenly spaced ring have to be?** The ring of ring-even-spaced, with every neuron's angle and
+# radius moved at random. Small changes only shift spike times by a few ms; past about ±3° and ±3 mm, the learning
+# rule can wire a neuron to two inputs that arrive at different times, it fires twice a lap, and the single wave
+# breaks into many.
+#
+# - `network-angle5-s1.boo`: angles ±5° only.
+# - `network-5-s{1,2,3}.boo`: angles ±5° and radii ±5 mm (three random rings). One wave, looser volleys.
+# - `network-10-s{1,2,3}.boo`: angles ±10° and radii ±10 mm. Seed 1 breaks into many waves from about 20 s (open it
+#   and run 60 s); seeds 2 and 3 keep one wave.
+#
+# Any other ring: `python3 code/make_networks.py --one OUT.boo SEED DEG MM`. Results, the sweep and the summary:
+# `docs/notes.md`.
+# @doc[end]
+
+name = "ring-jitter"
+network = "network-5-s1.boo"
+inputs = [ "periodic-hidden-103.inputs.toml" ]
+selected_inputs = "periodic-hidden-103.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 1
+speed = 1
+duration_s = 60
