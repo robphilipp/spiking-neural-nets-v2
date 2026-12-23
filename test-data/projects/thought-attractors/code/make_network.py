@@ -172,10 +172,11 @@ def write(name, doc, *sources):
         f.write(text)
 
 
-# network-facilitating.boo: no adaptation; within-cluster synapses facilitate (which helps a cluster take over)
-# and deplete (which ends a thought), tuned so that a held cluster is only just unstable and noise decides when it
-# lets go. Thoughts are shorter (median 200 ms) but their lengths vary as perceptual switching does (CV about 0.5).
-FACILITATING = dict(ADAPT_MV=0.0, STD_USE=0.05, STF_MS=500.0, STD_MS=900.0, W_IN=1.5)
+# network-facilitating.boo: within-cluster synapses facilitate (which helps a cluster take over) and deplete, but
+# recover fast enough that a held cluster stays stable; stronger inhibition makes one cluster win; and a weak, slow
+# threshold rise brings the held cluster toward the edge, where noise decides when it lets go. Thoughts last about
+# 0.5-0.6 s, with a long tail on the right (CV about 0.5), as perceptual switching does.
+FACILITATING = dict(ADAPT_MV=0.02, ADAPT_MS=5000.0, STD_USE=0.05, STF_MS=500.0, STD_MS=550.0, W_IN=1.5, W_IE=2.0)
 
 
 def facilitating():
@@ -183,8 +184,8 @@ def facilitating():
     saved = {k: g[k] for k in FACILITATING}
     g.update(FACILITATING)
     try:
-        return ("// Facilitating variant: no adaptation (the threshold rise below is 0); within-cluster synapses facilitate and\n"
-                "// deplete (Tsodyks-Markram), so a thought ends when noise tips a depleted cluster over, at a variable time.\n"
+        return ("// Facilitating variant: within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays\n"
+                "// stable; a weak, slow threshold rise brings it to the edge, and noise decides when it lets go.\n"
                 + network(False))
     finally:
         g.update(saved)

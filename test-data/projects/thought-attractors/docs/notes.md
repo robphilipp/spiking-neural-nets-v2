@@ -20,7 +20,7 @@ cluster. Bottom: the decoded thought.*
 5. [What worked, and why](#what-worked-and-why)
 6. [What did not work, and why](#what-did-not-work-and-why)
    - [Tuning depression toward the target](#tuning-depression-toward-the-target)
-   - [Facilitating synapses](#facilitating-synapses-a-broader-spread-with-a-sharp-cut-off)
+   - [Facilitating synapses](#facilitating-synapses-thoughts-with-a-long-tail)
 7. [How realistic is it](#how-realistic-is-it)
 8. [Next steps](#next-steps)
 9. [Reproducing](#reproducing)
@@ -105,7 +105,7 @@ spikes run network-facilitating.boo --inputs wander.inputs.toml --for 30s --seed
 
 `network-linked.boo` and `network-facilitating.boo` are extra networks, so the app's project, which opens
 `network.boo`, does not offer them. Run them from the command line. (`network-facilitating.boo` is described in
-[Facilitating synapses](#facilitating-synapses-a-broader-spread-with-a-sharp-cut-off).)
+[Facilitating synapses](#facilitating-synapses-thoughts-with-a-long-tail).)
 
 ## Results
 
@@ -367,7 +367,7 @@ cluster take over (for example a facilitating synapse, or disinhibition from a s
 without making a held cluster more stable. `BG_EXC_HZ` (the excitatory background rate, default the same as
 `BG_HZ`) was added to `code/make_network.py` for the last row; the defaults and the network are unchanged.
 
-## Facilitating synapses: a broader spread with a sharp cut-off
+## Facilitating synapses: thoughts with a long tail
 
 Depression alone could not give both variable thoughts and a network that is in a thought most of the time,
 because one setting, the cluster strength, decided both how easily a cluster takes over and how hard it is to
@@ -388,29 +388,8 @@ The recovery time sets the balance, and the window is narrow (60 s, seeds 1 and 
 | 1000 ms | median 150-200 ms, CV 0.37-0.52, in a thought 47-74% (depending on use and W_IN) |
 | 1.8-2.7 s, with facilitation 1-1.5 s | shorter, not longer: median 150 ms, in a thought 27-64% |
 
-The 900 ms setting is written as `network-facilitating.boo`. Over seeds 1-5, 120 s each, decoded in 10 ms bins:
-
-![Thought lengths, default and facilitating](figures/dwell-variants.png)
-
-*Lengths of every thought but the first and last of each run, seeds 1-5. Left: the default network, a peak at
-1.1-1.2 s plus stuck thoughts (the last bar holds those over 3 s). Right: the facilitating network.*
-
-| | Default | Facilitating |
-| --- | --- | --- |
-| Thoughts per 120 s | 77-107 | 475-528 |
-| Median length | 1.12 s | 190-200 ms |
-| CV | 0.98 (from the stuck tail) | 0.44-0.51 per seed, 0.53 pooled |
-| Within ±15% of the median | 70% | 17-25% |
-| Longest | 14.6 s | 1.5 s |
-| In a thought | 85-88% | 69-73% |
-| Active cluster's rate (median, 90th percentile) | 78 Hz, 156 Hz | 64 Hz, 117 Hz |
-| Next thought k+3 (chance 14%) | 15% | 12% |
-
-**What it gets right.** By the summary numbers it meets the target: CV about 0.5, a fifth of the thoughts near the
-median, in a thought about 70% of the time, no stuck thoughts, on all five seeds. Rates are a little lower, and
-the order of thoughts is still random.
-
-**What it gets wrong.** The shape. The distribution has a peak at 200-280 ms and a **sharp cut-off at about
+A first version (recovery 900 ms, no adaptation) got the summary numbers over seeds 1-5 (CV 0.44-0.51, 17-25% near
+the median, in a thought 69-73%) but not the shape. The distribution has a peak at 200-280 ms and a **sharp cut-off at about
 300 ms**, with a shoulder of short false starts (40-120 ms) below. So the spread comes from thoughts ending
 *early*, not from a long tail: depletion still ends every thought by about 300 ms, like a clock, and noise only
 ends some of them sooner. The realistic shape (Shpiro et al. 2009) is skewed the other way, with a long tail of
@@ -421,6 +400,64 @@ The summary numbers alone would have called this a success. The 50 ms decoder ma
 resolution the thoughts fall into three bins, and the figure first drawn from it hid the cut-off. Look at the
 histogram, at a resolution fine for the thoughts' length, before trusting a CV.
 
+**The fix: a stable hold and a slow drift.** For noise to decide when a thought ends, the held cluster has to be
+*stable* once its synapses have run down, and something slow has to bring it toward the edge. Then the cluster
+spends its last stretch near the edge, where a fluctuation can finish it at any moment, and some thoughts last
+much longer than others. Three changes, each tested on 60 s, seeds 1 and 2:
+
+| Step | Setting | Median | CV, skew | Near median | In a thought |
+| --- | --- | --- | --- | --- | --- |
+| first version | recovery 900 ms | 200 ms | 0.5, 1.3 | 26% | 68% |
+| faster recovery (a stable hold) + weak adaptation | 650-700 ms; 0.03-0.05 mV over 2 s | 270-320 ms | 0.5-0.6 | 40-51% (a sharper peak) | 74-76% |
+| + stronger inhibition, so one cluster wins | 550-600 ms; W_IE 2.0 | 380-580 ms | 0.3-0.5 | 40-47% (adaptation now the clock) | 83-89% |
+| + weaker, slower adaptation | **0.02 mV over 5 s** | 580 ms | 0.42-0.44, 1.1-1.2 | 25-28% | 92% |
+| even weaker | 0.01 mV over 8 s | 480 ms | 0.5-0.7, 1.7-2.2 | 26-31% | 88-93% |
+| no adaptation | | | | | 9-10% (clusters lock on in pairs) |
+
+Faster recovery alone lets two clusters lock on together (at 400-600 ms with the old inhibition); stronger
+inhibition (I → E 2.0 mV instead of 1.5) restores one winner. Adaptation must then be weak and slow: at 0.03-0.05 mV
+it ends each thought on a schedule again, and with none, nothing breaks up a held pair. Over seeds 1-5 (120 s each)
+the 0.01 mV setting grew a stuck tail on some seeds (CV up to 1.2, thoughts up to 7 s), so 0.02 mV over 5 s is the
+one written as `network-facilitating.boo`:
+
+`short_term=(use=0.05, facilitation_time=500 ms, recovery_time=550 ms)`, W_IN 1.5, I → E 2.0 mV,
+`threshold_adaptation=(amount=0.02 mV, time=5000 ms)`.
+
+![Thought lengths, three networks](figures/dwell-variants.png)
+
+*Lengths of every thought but the first and last of each run, seeds 1-5, decoded in 10 ms bins (the last bar
+holds those over 3 s). Left: the default network, a clock at 1.1-1.2 s plus stuck thoughts. Middle: the first
+facilitating version, cut off at 300 ms. Right: `network-facilitating.boo`, a broad peak and a long right tail.*
+
+| Seeds 1-5, 120 s each | Default | Facilitating |
+| --- | --- | --- |
+| Thoughts per 120 s | 77-107 | 168-185 |
+| Median length | 1.12 s | 500-630 ms (560 pooled) |
+| CV | 0.98 (from the stuck tail) | 0.38-0.66 (0.52 pooled) |
+| Skew | 6.7 (the stuck tail) | 0.9-3.6 (2.5 pooled) |
+| 90th percentile | 1.3 s | 0.96-1.07 s, 1.7-1.9 times the median |
+| Within ±15% of the median | 70% | 21-36% (24% pooled) |
+| Over twice the median | 5% (stuck) | 2-9% (6% pooled) |
+| Longest | 14.6 s | 1.6-3.4 s |
+| In a thought | 85-88% | 85-92% |
+| Active cluster's rate (median, 90th percentile) | 78 Hz, 156 Hz | 49 Hz, 113 Hz |
+| Next thought k+3 (chance 14%) | 15% | 14% |
+
+Two checks on the facilitating network with the project's other inputs, seeds 1-3, done with a simpler test than
+`code/measure.py`:
+
+- **Chaos is kept.** With one extra spike (`perturb`), the decoded sequence is identical up to the kick and differs
+  from 1.3-1.5 s on (0.06-0.26 s after it).
+- **Cues work more often.** A 1 mV cue (`cued`) was followed by its cluster holding 150-350 ms later in 19 of 22
+  cues (86%; 2 more found it already holding). In the default network 1 mV cues hit 48% of the time, mainly
+  because young thoughts resisted them; here thoughts are shorter and a held cluster is closer to the edge.
+
+**What is still not right.** The thoughts are about half a second, shorter than the default's second. The shape
+depends on one fine balance (adaptation 0.01 against 0.02 mV changes the tail); a held cluster still fires at
+about 50 Hz, above the 20-40 Hz of the clustered models; and `code/measure.py` and the main figures still describe
+the default network, which is kept as the project's main network so its results stay reproducible.
+
+
 ## How realistic is it
 
 | Feature | Realism |
@@ -430,24 +467,18 @@ histogram, at a resolution fine for the thoughts' length, before trusting a CV.
 | Slow (NMDA-like) current inside clusters only | Partial. Real NMDA currents are on all excitatory synapses and depend on voltage. Here the slow current marks the cluster's synapses only. |
 | Threshold adaptation of 0.2 mV per spike over 800 ms | Plausible. It is in the range of slow AHP currents and threshold accommodation. |
 | States at 120-140 Hz | High. Cortical states seen in recordings are 20-40 Hz. |
-| Dwells of about 1 s, with a tail | Plausible in scale (metastable states in gustatory cortex last 0.2-2 s), but too regular in shape: a CV of about 0.5 with a single peak is the realistic target, not a clock and not necessarily exponential. |
+| Dwells of about 1 s, with a tail | Plausible in scale (metastable states in gustatory cortex last 0.2-2 s), but too regular in shape. `network-facilitating.boo` has the realistic shape (a single peak, a long right tail, CV about 0.5) at about 0.5 s. |
 | Readout as a whole-cluster coincidence detector | Simplified. It is a clean way to get an output signal, not a claim about a brain area. |
 | Chaos from one spike | Good. One extra spike changes cortical activity this way in vivo (London et al. 2010). |
 | Weak links giving a preferred order | Plausible. Learned sequence associations would look like this. Here they are set by hand. |
 
 ## Next steps
 
-1. **Broader dwells, CV about 0.5, without the stuck tail** (see
-   [the target](#what-a-realistic-dwell-distribution-looks-like)). Depression alone did not get there;
-   facilitation plus depression (`network-facilitating.boo`) gets the numbers but not the shape: thoughts of about
-   200 ms, cut off at 300 ms. What is missing is a long tail, which needs the end of a thought to be decided by
-   noise rather than by depletion running out: for example depletion that levels off above the point where the
-   cluster lets go, so a held cluster stays stable but shallow, with a slow drift (such as weak adaptation) only
-   bringing it toward the edge. Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
-   rare at this size (see above). The routes left are a bigger network (Mazzucato et al. used about 80 cells per
-   cluster in networks of thousands, with no adaptation; their escapes come from the balanced-network fluctuations
-   alone), or a separate source of slow fluctuations, such as a slowly varying input to the inhibitory pool, that
-   makes the escape rate itself random.
+1. **Make the facilitating network the main one.** `network-facilitating.boo` has the realistic shape of thought
+   lengths (a broad peak at about 0.5 s, a long right tail, CV about 0.5; see
+   [Facilitating synapses](#facilitating-synapses-thoughts-with-a-long-tail)). Rerun `code/measure.py` on it
+   (cues against strength, divergence, the linked train of thought) and redraw the main figures, then decide which
+   network the project opens. Longer thoughts would need slower facilitation and recovery together, retuned.
 2. **Lower rates.** Add a slower inhibitory population (e.g. SOM-like, with facilitating synapses) so that a holding
    cluster sits at 30-40 Hz.
 3. **Learned trains of thought.** Replace the hand-set k → k+3 links with plasticity: play a sequence of cues a few

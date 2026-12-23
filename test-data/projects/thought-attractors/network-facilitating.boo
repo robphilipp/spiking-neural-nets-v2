@@ -1,10 +1,10 @@
-// Facilitating variant: no adaptation (the threshold rise below is 0); within-cluster synapses facilitate and
-// deplete (Tsodyks-Markram), so a thought ends when noise tips a depleted cluster over, at a variable time.
+// Facilitating variant: within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays
+// stable; a weak, slow threshold rise brings it to the edge, and noise decides when it lets go.
 // Spontaneous thoughts: a balanced E-I network with 8 excitatory clusters (50 cells each), 200 unclustered
 // excitatory cells and 150 inhibitory cells. Within a cluster, connections are dense (0.5) and slow (an NMDA-like
 // 50 ms current), so a cluster can take over and hold itself up: an attractor, a "thought". Shared inhibition lets
-// only one cluster hold at a time. Each spike raises an excitatory cell's threshold by 0 mV, fading over
-// 800 ms (spike-frequency adaptation), so a cluster that holds tires and lets go; then the irregular activity of
+// only one cluster hold at a time. Each spike raises an excitatory cell's threshold by 0.02 mV, fading over
+// 5000 ms (spike-frequency adaptation), so a cluster that holds tires and lets go; then the irregular activity of
 // the whole network (balanced, chaotic: a single extra spike changes what follows) decides which cluster takes
 // over next. Readout cells out<k> fire only while cluster k holds: their spikes trace the sequence of thoughts.
 // A cue (extra input to one cluster for 50 ms) makes the network jump to that cluster.
@@ -16,7 +16,7 @@ defaults=cortical,
 neuron_types=[
     (name=exc, leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-65 mV, resting_potential=-90 mV,
         excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s,
-        threshold_adaptation=(amount=0 mV, time=800 ms)),
+        threshold_adaptation=(amount=0.02 mV, time=5000 ms)),
     (name=inh, inhibitory=true, leak_reversal=-65 mV, threshold=-50 mV, reset_potential=-65 mV,
         resting_potential=-90 mV, decay_time=10 ms, refractory_period=1 ms,
         excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
@@ -25,11 +25,11 @@ neuron_types=[
         decay_time=10 ms, excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
 ],
 synapse_types=[
-    (name=within, weight=1.5, current=(time=50 ms), short_term=(use=0.05, facilitation_time=500 ms, recovery_time=900 ms)),
+    (name=within, weight=1.5, current=(time=50 ms), short_term=(use=0.05, facilitation_time=500 ms, recovery_time=550 ms)),
     (name=ee, weight=0.3),
     (name=link, weight=0.02, current=(time=50 ms)),
     (name=ei, weight=0.6),
-    (name=ie, weight=1.5),
+    (name=ie, weight=2.0),
     (name=ii, weight=1.5),
     (name=readout, weight=0.5),
 ],
