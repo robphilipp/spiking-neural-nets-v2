@@ -7,6 +7,8 @@ the thoughts differ only in the **order and timing** of the volleys.
 
 ## Design
 
+![The network: 12 groups, three thoughts (orders)](figures/network.png)
+
 - **Groups.** 12 groups of 20 excitatory cells (g0-g11), and a pool of 20 inhibitory cells.
 - **Thoughts.** 3 thoughts. Each is a cycle through all 12 groups in its own order:
 
@@ -129,6 +131,7 @@ spikes run network.boo --inputs launch.inputs.toml --for 7s --seed 1 --record ru
 python3 code/thoughts.py runs/launch           # thought per 250 ms bin; --volleys, --segments
 python3 code/rate_vs_timing.py runs/launch     # rate decoder vs timing decoder
 python3 code/plot_runs.py runs/launch runs/wander docs/figures
+python3 code/plot_network.py                   # docs/figures/network.png
 ```
 
 ## Next steps
