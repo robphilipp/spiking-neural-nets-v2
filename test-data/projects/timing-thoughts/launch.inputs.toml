@@ -1,0 +1,115 @@
+# @doc[start]
+# # Each thought in turn
+#
+# Each thought is started by kicking two of its groups one hop apart, and stopped by a kick to the inhibitory pool.
+#
+# | Time | Input | Thought |
+# | --- | --- | --- |
+# | 0.5 s | launch t0 | **t0** |
+# | 2.5 s | launch t1 | **t1** |
+# | 4.5 s | launch t2 | **t2** |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.3
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.2
+
+# kick group 0 at 500 ms: launch t0, first of its pair
+[[source]]
+name = "kick-g0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 6
+start = "500 ms"
+duration = "3 ms"
+
+# kick group 1 at 509 ms: launch t0, second of its pair
+[[source]]
+name = "kick-g1-509"
+kind = "poisson"
+neurons = { prefix = "g1-" }
+hz = 2000
+mv = 6
+start = "509 ms"
+duration = "3 ms"
+
+# stop: every volley dies, at 2000 ms
+[[source]]
+name = "stop-2000"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "2000 ms"
+duration = "200 ms"
+
+# kick group 8 at 2500 ms: launch t1, first of its pair
+[[source]]
+name = "kick-g8-2500"
+kind = "poisson"
+neurons = { prefix = "g8-" }
+hz = 2000
+mv = 6
+start = "2500 ms"
+duration = "3 ms"
+
+# kick group 7 at 2509 ms: launch t1, second of its pair
+[[source]]
+name = "kick-g7-2509"
+kind = "poisson"
+neurons = { prefix = "g7-" }
+hz = 2000
+mv = 6
+start = "2509 ms"
+duration = "3 ms"
+
+# stop: every volley dies, at 4000 ms
+[[source]]
+name = "stop-4000"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "4000 ms"
+duration = "200 ms"
+
+# kick group 2 at 4500 ms: launch t2, first of its pair
+[[source]]
+name = "kick-g2-4500"
+kind = "poisson"
+neurons = { prefix = "g2-" }
+hz = 2000
+mv = 6
+start = "4500 ms"
+duration = "3 ms"
+
+# kick group 8 at 4509 ms: launch t2, second of its pair
+[[source]]
+name = "kick-g8-4509"
+kind = "poisson"
+neurons = { prefix = "g8-" }
+hz = 2000
+mv = 6
+start = "4509 ms"
+duration = "3 ms"
+
+# stop: every volley dies, at 6000 ms
+[[source]]
+name = "stop-6000"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 4000
+mv = 3
+start = "6000 ms"
+duration = "200 ms"

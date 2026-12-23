@@ -1,0 +1,38 @@
+# @doc[start]
+# # Timing thoughts
+#
+# **Thoughts carried by spike timing, not by which cells fire.** Twelve groups of cells and three "thoughts", each a
+# cycle through all twelve groups in its own order. A group fires only when the two groups before it in a thought
+# fire one hop apart (a coincidence), so the last two volleys decide what comes next. Every cell fires once a cycle,
+# at the same rate, whichever thought runs: a rate decoder can't tell the thoughts apart, the order of the volleys can.
+# A fast inhibitory veto after each volley lets only one thought run at a time.
+#
+# - **launch:** each thought in turn, started by kicking two of its groups one hop apart, stopped by a kick to the
+#   inhibitory pool. Each runs unchanged until stopped.
+# - **wander:** t0 launched, then a noisier background. Now and then a fork (a group that follows the running volley
+#   in another thought) fires first, and the thought switches, with no input.
+#
+# **Watch:** the raster, zoomed to 100-200 ms: a zigzag through the groups, different for each thought; the rate
+# chart stays flat. Design and results: `docs/notes.md`; the network and inputs are written by
+# `code/make_network.py`, decoded by `code/thoughts.py`.
+# @doc[end]
+
+name = "timing-thoughts"
+network = "network.boo"
+inputs = [ "launch.inputs.toml", "wander.inputs.toml" ]
+selected_inputs = "launch.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 1
+speed = 1
+duration_s = 8
+
+[[views]]
+network = "network.boo"
+inputs = "*"
+file = "views/thoughts.view.toml"
+name = "Thoughts"
+window_s = 2
+legend = true

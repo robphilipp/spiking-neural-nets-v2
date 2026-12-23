@@ -1,0 +1,42 @@
+# @doc[start]
+# # Spontaneous wandering
+#
+# Thought t0 is launched at 0.5 s, and the background is raised to 0.5 mV. At each hop the running volley also
+# reaches the groups that follow it in the other thoughts (forks), one input each, just too weak to fire them. Now and
+# then the noise lets a fork fire before the true successor: its veto stops the successor, and with the last volley it
+# forms a pair of another thought, which runs on. The thoughts switch, with no input.
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^g[0-9]+-" }
+hz = 500
+mv = 0.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 500
+mv = 0.2
+
+# kick group 0 at 500 ms: launch t0, first of its pair
+[[source]]
+name = "kick-g0-500"
+kind = "poisson"
+neurons = { prefix = "g0-" }
+hz = 2000
+mv = 6
+start = "500 ms"
+duration = "3 ms"
+
+# kick group 1 at 509 ms: launch t0, second of its pair
+[[source]]
+name = "kick-g1-509"
+kind = "poisson"
+neurons = { prefix = "g1-" }
+hz = 2000
+mv = 6
+start = "509 ms"
+duration = "3 ms"
