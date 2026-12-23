@@ -37,6 +37,10 @@ happens to that wave. In short:
   (at the 5 mV maximum, enough to fire it alone) and prunes the others. The ring becomes five one-to-one chains,
   still one spike per lap. In a ring that breaks, some neurons end up with two strong inputs that arrive at
   different times, so either one fires the neuron and it fires twice a lap.
+- **What a broken ring settles into is always the same, and it has no fixed pattern.** Every neuron fires about
+  every 26 ms (the 20 ms refractory period plus about 6 ms), whatever the ring. Nothing repeats exactly, and
+  neurons slip against each other. Each spike is set off by one of 2-3 inputs rather than one fixed predecessor,
+  and a few "hub" neurons drive 3-4 neurons each.
 - **Also seen:** in 5 of 20 even-ring runs the wave never started. Transmitter release is random (`release=()`), so
   the five starting pulses sometimes don't get a wave going.
 
@@ -199,6 +203,59 @@ extra wave has nothing to keep it going and dies out. In a jittered ring that ha
 inputs, so the extra waves are wired in. This is an interpretation: the weights were recorded for three 60 s runs,
 not during these episodes.
 
+### What a broken ring settles into
+
+![Patterns in broken rings](figures/patterns.png)
+
+`code/patterns.py` ran 12 rings that break (sizes ±8, ±10 and ±12, seeds 1-4) for 300 s and analysed the last
+20 s. For comparison it also analysed the last 10 s of the 60 s runs of the even ring and the three ±5 rings (one
+wave). Full output is in `docs/data/patterns.txt`.
+
+**Every broken ring ends in the same state.**
+- **Same rate everywhere:** 36-39 Hz per neuron in all 12 rings.
+- **Same interval for every neuron:** a median of 25.6-27.1 ms per ring; within a ring, neurons' medians differ by
+  under 1.5 ms.
+- **Fairly regular:** the interval varies by about 10% (CV 0.10-0.13).
+- **As fast as allowed:** 26 ms is the 20 ms refractory period plus about 6 ms, so a neuron fires again soon after
+  it can. Neither the layout nor the size of the jitter changes this.
+- **Refractory period:** the shortest interval was 18.3 ms. A few intervals fall just under 20 ms, so this engine's
+  refractory period is not a strict 20 ms dead time. Not looked into.
+
+**There is no fixed travelling pattern.**
+- **No exact repeat:** the best repeat is one firing interval later, and only 24-35% of spikes recur at the same
+  neuron within ±1 ms. Nothing repeats at the 250 ms lap.
+- **Weak locking:** each neuron's phase in hidden-103's cycle is weakly locked (vector strength 0.19-0.37) and
+  drifts by 0.05-0.19 cycles between two 10 s halves. The neurons' intervals differ slightly, so they slip against
+  each other.
+- **Not a set number of waves:** about 250 ms / 26 ms gives roughly 9-10 waves, but the firing is a dense, jittery
+  stream rather than a fixed count of separate waves.
+
+**Who triggers whom.** A spike counts as triggered by an input (a neuron of the previous column) if it comes
+within 3 ms after that input's spike arrives (spike time plus conduction delay). Chance is the same count after
+shifting every spike train by a random offset.
+
+| Ring | By the main input | By the main two inputs | Main input, chance |
+| --- | --- | --- | --- |
+| even, one wave | 99% | 100% | 8% |
+| ±5, one wave | 87% | 96% | 7% |
+| broken (12) | 51% | 74% | 19% |
+
+How many neurons in the next column each neuron is the main input of:
+
+| Ring | none | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- | --- |
+| even | 8% | 84% | 8% | 0% | 0% |
+| ±5, one wave | 33% | 37% | 27% | 1% | 1% |
+| broken | 46% | 22% | 18% | 11% | 2% |
+
+- **Even ring:** strict one-to-one chains. Each neuron is triggered by the same predecessor every time, and almost
+  every neuron drives exactly one neuron.
+- **±5 rings:** still mostly one main input per neuron, but a third of neurons drive two.
+- **Broken rings:** each neuron is triggered by a mix of 2-3 inputs, whichever arrives first once its refractory
+  period is over. A few hubs drive 3-4 neurons; nearly half drive none.
+
+This fits the weights recorded at ±10: neurons left with two or more strong inputs that arrive at different times.
+
 ## Reproducing
 
 ```
@@ -207,6 +264,7 @@ python3 code/make_networks.py --one OUT.boo 7 8 8   # any other: seed 7, angles 
 python3 code/sweep.py 0,1,2,3,4,5,6 20 300 out.txt  # breakdown sweep (about half a second per 60 s run)
 python3 code/episodes.py [WORK_DIR]                 # the episode runs (about 20 min on 4 cores)
 python3 code/plots.py [WORK_DIR]                    # reruns the 5 s and 60 s runs and redraws docs/figures
+python3 code/patterns.py [WORK_DIR]                 # broken-ring patterns: docs/data/patterns.txt, figures/patterns.png
 ```
 
 All need the engine (`target/release/spikes`) and Python with pyarrow, numpy and matplotlib.
