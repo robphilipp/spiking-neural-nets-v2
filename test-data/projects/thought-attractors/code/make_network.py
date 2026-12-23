@@ -40,7 +40,8 @@ W_II = p("W_II", 1.5)
 ADAPT_MV = p("ADAPT_MV", 0.2)       # spike-triggered threshold rise on excitatory cells...
 ADAPT_MS = p("ADAPT_MS", 800.0)
 STD_USE = p("STD_USE", 0.0)         # short-term depression of within-cluster synapses (Tsodyks-Markram use; 0 = off)
-STD_MS = p("STD_MS", 800.0)         # resource recovery time     # ...fading slowly: an active cluster tires
+STD_MS = p("STD_MS", 800.0)         # resource recovery time
+STF_MS = p("STF_MS", 1.0)           # facilitation time: each spike raises the use, which relaxes back this slowly     # ...fading slowly: an active cluster tires
 W_OUT = p("W_OUT", 0.5)             # cluster k -> its readout cells, every cell
 BG_HZ = p("BG_HZ", 1000.0)          # Poisson background, per cell
 BG_MV = p("BG_MV", 0.8)
@@ -62,7 +63,7 @@ def at(angle, r, z=0):
 
 
 def std():
-    return f", short_term=(use={STD_USE:g}, facilitation_time=1 ms, recovery_time={STD_MS:g} ms)" if STD_USE > 0 else ""
+    return f", short_term=(use={STD_USE:g}, facilitation_time={STF_MS:g} ms, recovery_time={STD_MS:g} ms)" if STD_USE > 0 else ""
 
 
 def network(linked=False):
@@ -171,7 +172,27 @@ def write(name, doc, *sources):
         f.write(text)
 
 
+# network-facilitating.boo: no adaptation; within-cluster synapses facilitate (which helps a cluster take over)
+# and deplete (which ends a thought), tuned so that a held cluster is only just unstable and noise decides when it
+# lets go. Thoughts are shorter (median 200 ms) but their lengths vary as perceptual switching does (CV about 0.5).
+FACILITATING = dict(ADAPT_MV=0.0, STD_USE=0.05, STF_MS=500.0, STD_MS=900.0, W_IN=1.5)
+
+
+def facilitating():
+    g = globals()
+    saved = {k: g[k] for k in FACILITATING}
+    g.update(FACILITATING)
+    try:
+        return ("// Facilitating variant: no adaptation (the threshold rise below is 0); within-cluster synapses facilitate and\n"
+                "// deplete (Tsodyks-Markram), so a thought ends when noise tips a depleted cluster over, at a variable time.\n"
+                + network(False))
+    finally:
+        g.update(saved)
+
+
 def main():
+    with open(os.path.join(OUT, "network-facilitating.boo"), "w") as f:
+        f.write(facilitating())
     with open(os.path.join(OUT, "network.boo"), "w") as f:
         f.write(network(False))
     with open(os.path.join(OUT, "network-linked.boo"), "w") as f:

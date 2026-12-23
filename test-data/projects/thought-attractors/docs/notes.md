@@ -20,6 +20,7 @@ cluster. Bottom: the decoded thought.*
 5. [What worked, and why](#what-worked-and-why)
 6. [What did not work, and why](#what-did-not-work-and-why)
    - [Tuning depression toward the target](#tuning-depression-toward-the-target)
+   - [Facilitating synapses](#facilitating-synapses-a-broader-spread-with-a-sharp-cut-off)
 7. [How realistic is it](#how-realistic-is-it)
 8. [Next steps](#next-steps)
 9. [Reproducing](#reproducing)
@@ -99,10 +100,12 @@ On the command line:
 spikes run network.boo --inputs wander.inputs.toml --for 30s --seed 1 --record run -q --no-weights
 python3 code/states.py run --from cluster
 spikes run network-linked.boo --inputs wander.inputs.toml --for 30s --seed 1 --record linked -q --no-weights
+spikes run network-facilitating.boo --inputs wander.inputs.toml --for 30s --seed 1 --record fac -q --no-weights
 ```
 
-`network-linked.boo` is a second network, so the app's project, which opens `network.boo`, does not offer it. Run it
-from the command line.
+`network-linked.boo` and `network-facilitating.boo` are extra networks, so the app's project, which opens
+`network.boo`, does not offer them. Run them from the command line. (`network-facilitating.boo` is described in
+[Facilitating synapses](#facilitating-synapses-a-broader-spread-with-a-sharp-cut-off).)
 
 ## Results
 
@@ -364,6 +367,60 @@ cluster take over (for example a facilitating synapse, or disinhibition from a s
 without making a held cluster more stable. `BG_EXC_HZ` (the excitatory background rate, default the same as
 `BG_HZ`) was added to `code/make_network.py` for the last row; the defaults and the network are unchanged.
 
+## Facilitating synapses: a broader spread with a sharp cut-off
+
+Depression alone could not give both variable thoughts and a network that is in a thought most of the time,
+because one setting, the cluster strength, decided both how easily a cluster takes over and how hard it is to
+dislodge. **Facilitation** separates them. Within a cluster, each synapse's use starts low (0.05) and rises with
+every spike, relaxing back over 500 ms; its resources deplete with use and recover over 900 ms (Tsodyks-Markram,
+`short_term=(use=0.05, facilitation_time=500 ms, recovery_time=900 ms)`, W_IN 1.5, no adaptation). In the quiet
+state a synapse transmits its plain weight. A fluctuation that makes a cluster fire a little more raises the use
+over a few hundred milliseconds, and the boost can carry it into a thought. Once it holds, every spike uses most of
+the resources, so the held cluster runs on what recovers, and it is only just unstable there.
+
+The recovery time sets the balance, and the window is narrow (60 s, seeds 1 and 2):
+
+| Recovery | Result |
+| --- | --- |
+| 400-600 ms | two clusters lock on together for the whole run (inhibition no longer picks one) |
+| 800 ms | median 200 ms, CV 0.61-0.71, in a thought 63-64% |
+| **900 ms** | **median 200 ms, CV 0.48-0.49, 19-21% near the median, in a thought 69-70%** |
+| 1000 ms | median 150-200 ms, CV 0.37-0.52, in a thought 47-74% (depending on use and W_IN) |
+| 1.8-2.7 s, with facilitation 1-1.5 s | shorter, not longer: median 150 ms, in a thought 27-64% |
+
+The 900 ms setting is written as `network-facilitating.boo`. Over seeds 1-5, 120 s each, decoded in 10 ms bins:
+
+![Thought lengths, default and facilitating](figures/dwell-variants.png)
+
+*Lengths of every thought but the first and last of each run, seeds 1-5. Left: the default network, a peak at
+1.1-1.2 s plus stuck thoughts (the last bar holds those over 3 s). Right: the facilitating network.*
+
+| | Default | Facilitating |
+| --- | --- | --- |
+| Thoughts per 120 s | 77-107 | 475-528 |
+| Median length | 1.12 s | 190-200 ms |
+| CV | 0.98 (from the stuck tail) | 0.44-0.51 per seed, 0.53 pooled |
+| Within ±15% of the median | 70% | 17-25% |
+| Longest | 14.6 s | 1.5 s |
+| In a thought | 85-88% | 69-73% |
+| Active cluster's rate (median, 90th percentile) | 78 Hz, 156 Hz | 64 Hz, 117 Hz |
+| Next thought k+3 (chance 14%) | 15% | 12% |
+
+**What it gets right.** By the summary numbers it meets the target: CV about 0.5, a fifth of the thoughts near the
+median, in a thought about 70% of the time, no stuck thoughts, on all five seeds. Rates are a little lower, and
+the order of thoughts is still random.
+
+**What it gets wrong.** The shape. The distribution has a peak at 200-280 ms and a **sharp cut-off at about
+300 ms**, with a shoulder of short false starts (40-120 ms) below. So the spread comes from thoughts ending
+*early*, not from a long tail: depletion still ends every thought by about 300 ms, like a clock, and noise only
+ends some of them sooner. The realistic shape (Shpiro et al. 2009) is skewed the other way, with a long tail of
+long thoughts. And at 200 ms the thoughts are short: at the low end of the states seen in gustatory cortex, five
+times shorter than the default network's.
+
+The summary numbers alone would have called this a success. The 50 ms decoder made it look better still: at that
+resolution the thoughts fall into three bins, and the figure first drawn from it hid the cut-off. Look at the
+histogram, at a resolution fine for the thoughts' length, before trusting a CV.
+
 ## How realistic is it
 
 | Feature | Realism |
@@ -381,9 +438,12 @@ without making a held cluster more stable. `BG_EXC_HZ` (the excitatory backgroun
 ## Next steps
 
 1. **Broader dwells, CV about 0.5, without the stuck tail** (see
-   [the target](#what-a-realistic-dwell-distribution-looks-like) and
-   [Tuning depression toward the target](#tuning-depression-toward-the-target): depression alone did not get
-   there). Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
+   [the target](#what-a-realistic-dwell-distribution-looks-like)). Depression alone did not get there;
+   facilitation plus depression (`network-facilitating.boo`) gets the numbers but not the shape: thoughts of about
+   200 ms, cut off at 300 ms. What is missing is a long tail, which needs the end of a thought to be decided by
+   noise rather than by depletion running out: for example depletion that levels off above the point where the
+   cluster lets go, so a held cluster stays stable but shallow, with a slow drift (such as weak adaptation) only
+   bringing it toward the edge. Fatigue (adaptation or depression) times the thoughts, and without it escapes are too
    rare at this size (see above). The routes left are a bigger network (Mazzucato et al. used about 80 cells per
    cluster in networks of thousands, with no adaptation; their escapes come from the balanced-network fluctuations
    alone), or a separate source of slow fluctuations, such as a slowly varying input to the inhibitory pool, that
