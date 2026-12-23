@@ -21,6 +21,7 @@ cluster. Bottom: the decoded thought.*
 6. [What did not work, and why](#what-did-not-work-and-why)
    - [Tuning depression toward the target](#tuning-depression-toward-the-target)
    - [Facilitating synapses](#facilitating-synapses-thoughts-with-a-long-tail)
+   - [Is there timing in a thought?](#is-there-timing-in-a-thought)
 7. [How realistic is it](#how-realistic-is-it)
 8. [Next steps](#next-steps)
 9. [Reproducing](#reproducing)
@@ -458,6 +459,33 @@ about 50 Hz, above the 20-40 Hz of the clustered models; and `code/measure.py` a
 the default network, which is kept as the project's main network so its results stay reproducible.
 
 
+## Is there timing in a thought?
+
+Everything above is measured from rates: the decoder counts each cluster's spikes in 10 or 50 ms bins and names
+the most active cluster. The mechanisms that hold and end a thought (a 50 ms NMDA-like current, facilitation and
+depletion over hundreds of milliseconds, adaptation over seconds) average spikes too. `code/timing.py` asks what
+the spikes do within a thought, comparing them with the same spikes jittered by ±5 ms (which keeps rates on that
+scale and removes timing finer than it). Every thought over 300 ms, seeds 1-5, 120 s each:
+
+| Measure | Default | Facilitating | Jittered ±5 ms |
+| --- | --- | --- | --- |
+| Synchrony χ² of the active cluster (2 ms bins; 0.02 if independent) | 0.21 | 0.19 | 0.06 |
+| Pairs firing within 2 ms, of those within 20 ms (0.10 if flat) | 0.14 | 0.16 | 0.10-0.11 |
+| Population rhythm while a thought holds | 152 Hz, 50× the floor | 102-105 Hz, 23-27× the floor | |
+| Onset order: same cluster, one visit against another (Spearman) | 0.13 | 0.19 | |
+| Onset order against each cell's rate in that visit (Spearman) | 0.37 | 0.42 | |
+
+- **There is fast synchrony:** the active cluster and the inhibitory pool fire together in a rhythm of 100-150 Hz,
+  about twice the cluster's median rate in both networks, which is what an excitatory-inhibitory loop with fast
+  inhibition produces. Pairs of cells fire within 2 ms of each other half as often again as chance.
+- **But it carries nothing about the thought.** Every cluster has the same rhythm, so which thought is held is
+  told only by which cells fire. The order in which a cluster's cells start firing barely repeats from one visit
+  to the next (0.13-0.19), and what order there is follows their rates: cells driven harder fire first.
+
+So these are rate attractors built from spiking cells, as are the clustered models they follow. A model in which
+the timing carries the thought (patterns of the same cells, told apart only by order and delay) is the subject
+of next step 2.
+
 ## How realistic is it
 
 | Feature | Realism |
@@ -479,15 +507,19 @@ the default network, which is kept as the project's main network so its results 
    [Facilitating synapses](#facilitating-synapses-thoughts-with-a-long-tail)). Rerun `code/measure.py` on it
    (cues against strength, divergence, the linked train of thought) and redraw the main figures, then decide which
    network the project opens. Longer thoughts would need slower facilitation and recovery together, retuned.
-2. **Lower rates.** Add a slower inhibitory population (e.g. SOM-like, with facilitating synapses) so that a holding
+2. **Thoughts carried by timing.** Make attractors that use the same cells and differ only in the
+   order and delays of their spikes (like ring-waves' clockwise and counter-clockwise waves, or chains whose next
+   group fires only on a coincidence of the two before it), switched by noise and cues, with a decoder that reads
+   spike order instead of counts. See [Is there timing in a thought?](#is-there-timing-in-a-thought).
+3. **Lower rates.** Add a slower inhibitory population (e.g. SOM-like, with facilitating synapses) so that a holding
    cluster sits at 30-40 Hz.
-3. **Learned trains of thought.** Replace the hand-set k → k+3 links with plasticity: play a sequence of cues a few
+4. **Learned trains of thought.** Replace the hand-set k → k+3 links with plasticity: play a sequence of cues a few
    times and let STDP on the slow synapses build the links. Then test whether wandering replays the learned order.
-4. **Cues that respect the refractory window.** Measure success against the age of the current thought finely, in
+5. **Cues that respect the refractory window.** Measure success against the age of the current thought finely, in
    100 ms steps, and test whether a cue to the inhibitory pool first, then to the target, breaks a young thought.
-5. **A spike-level Lyapunov estimate.** Measure how the spike-train distance between the kicked and unkicked runs
+6. **A spike-level Lyapunov estimate.** Measure how the spike-train distance between the kicked and unkicked runs
    grows over the first 200 ms, to get a growth rate instead of just a parting time.
-6. **Shards.** The numbers above are from one shard. The project runs with two by default, which gives a different
+7. **Shards.** The numbers above are from one shard. The project runs with two by default, which gives a different
    but equivalent random realisation.
 
 ## Reproducing
