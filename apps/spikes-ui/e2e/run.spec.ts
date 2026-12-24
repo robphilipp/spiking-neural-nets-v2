@@ -58,9 +58,9 @@ test("the editor suggests keys and explains them", async ({ page }) => {
   await page.keyboard.press("Control+Space");
   const widget = page.locator(".suggest-widget");
   await expect(widget).toBeVisible();
-  // The bistable thresholds, offered because of its dynamics; not the plain threshold.
+  // The bistable thresholds, offered because of its dynamics; not the plain threshold (threshold_adaptation is another key).
   await expect(widget).toContainText("tonic_on_threshold");
-  await expect(widget.getByRole("option", { name: /^threshold/ })).toHaveCount(0);
+  await expect(widget.getByRole("option", { name: /^threshold(?!_)/ })).toHaveCount(0);
   await page.screenshot({ path: "test-results/editor.png" });
   await page.keyboard.press("Escape");
   for (let i = 0; i < "thresh".length; i++) await page.keyboard.press("Backspace");
