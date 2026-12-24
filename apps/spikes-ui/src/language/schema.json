@@ -2151,6 +2151,15 @@
         "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
       },
       {
+        "key": "scaling",
+        "doc": "Synaptic scaling: the receiver strengthens these synapses while it fires below a target rate, and weakens them while it fires above it.",
+        "value": {
+          "type": "record",
+          "record": "scaling"
+        },
+        "details": "**Synaptic scaling** (Turrigiano et al. 1998). A neuron that fires too little strengthens its synapses, and one that fires too much weakens them, all by the same factor. `scaling=(target_rate=8 Hz, time=100 s)`:\n\n- all the time, silence included, each weight grows by `e^(Δt/time)`\n- at each of the receiver's spikes, it shrinks by `e^(−1/(target_rate × time))`\n\nThe two cancel when the receiver fires at `target_rate`. Weights stop at their `limits`, so give an upper one: in a neuron that stays silent the weights grow until they reach it. A weight of 0 stays 0.\n\n**Use it** on excitatory synapses, to keep quiet neurons in play and to stop runaway learning. Because every weight changes by the same factor, their ratios, and with them what was learned, are kept. It ignores neuromodulation. In the brain scaling takes hours to days; a shorter `time` makes runs shorter, but it should stay much longer than the activity it averages over.\n\nIf other rules steer the same neuron (inhibitory plasticity, `homeostasis`), their targets must agree, or both run into their limits.\n\n**Values:** a record; default: none."
+      },
+      {
         "key": "current",
         "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
         "value": {
@@ -2304,6 +2313,15 @@
         "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
       },
       {
+        "key": "scaling",
+        "doc": "Synaptic scaling: the receiver strengthens these synapses while it fires below a target rate, and weakens them while it fires above it.",
+        "value": {
+          "type": "record",
+          "record": "scaling"
+        },
+        "details": "**Synaptic scaling** (Turrigiano et al. 1998). A neuron that fires too little strengthens its synapses, and one that fires too much weakens them, all by the same factor. `scaling=(target_rate=8 Hz, time=100 s)`:\n\n- all the time, silence included, each weight grows by `e^(Δt/time)`\n- at each of the receiver's spikes, it shrinks by `e^(−1/(target_rate × time))`\n\nThe two cancel when the receiver fires at `target_rate`. Weights stop at their `limits`, so give an upper one: in a neuron that stays silent the weights grow until they reach it. A weight of 0 stays 0.\n\n**Use it** on excitatory synapses, to keep quiet neurons in play and to stop runaway learning. Because every weight changes by the same factor, their ratios, and with them what was learned, are kept. It ignores neuromodulation. In the brain scaling takes hours to days; a shorter `time` makes runs shorter, but it should stay much longer than the activity it averages over.\n\nIf other rules steer the same neuron (inhibitory plasticity, `homeostasis`), their targets must agree, or both run into their limits.\n\n**Values:** a record; default: none."
+      },
+      {
         "key": "current",
         "doc": "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only).",
         "value": {
@@ -2444,6 +2462,34 @@
           "unit": "ms"
         },
         "details": "How fast the total returns to the target. At each of the receiver's spikes, the total moves a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the receiver's previous spike. A short time is close to the default (restored at once); a long one lets learning move the total for a while.\n\n**Values:** above 0. Default: none (at once)."
+      }
+    ]
+  },
+  {
+    "name": "scaling",
+    "doc": "Synaptic scaling's settings: the firing rate that the receiver steers toward by scaling the weights of these synapses, and how fast.",
+    "keys": [
+      {
+        "key": "target_rate",
+        "doc": "The receiver's target firing rate.",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "required": true,
+        "details": "The firing rate at which the weights stop changing on average. Below it they grow, above it they shrink.\n\n**Values:** above 0 Hz."
+      },
+      {
+        "key": "time",
+        "doc": "In a silent receiver the weights grow by a factor e (2.7) in this time.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "required": true,
+        "details": "How fast the weights change: `d(ln w)/dt = (1 − rate/target_rate)/time`. In a silent neuron they grow by a factor e in this time; at twice the target rate they shrink by the same factor.\n\n**Values:** above 0. Hours in the brain; 100 s or so in short runs."
       }
     ]
   },
@@ -2739,6 +2785,15 @@
           "record": "normalization"
         },
         "details": "Changes how `normalize` works, and turns it on. `normalization=(mode=multiplicative, target=4, time=10 s)`:\n\n- `mode`: `subtractive` (the default) shifts every weight by the same amount; `multiplicative` scales every weight by the same factor, so strong synapses give back more than weak ones and none is driven to zero by the others' growth.\n- `target`: the total to hold, in weight units, instead of the total of the `equilibrium` weights.\n- `time`: instead of restoring the total at once, each spike moves it a fraction `1 − e^(−Δ/time)` of the way, where `Δ` is the time since the previous spike, so the total relaxes with this time constant.\n\nSynapses with the same settings are normalized together; synapses with different settings form separate groups.\n\n**Values:** a record; default: none (with `normalize=true`: subtractive, to the equilibrium total, at once)."
+      },
+      {
+        "key": "scaling",
+        "doc": "Synaptic scaling: the receiver strengthens these synapses while it fires below a target rate, and weakens them while it fires above it.",
+        "value": {
+          "type": "record",
+          "record": "scaling"
+        },
+        "details": "**Synaptic scaling** (Turrigiano et al. 1998). A neuron that fires too little strengthens its synapses, and one that fires too much weakens them, all by the same factor. `scaling=(target_rate=8 Hz, time=100 s)`:\n\n- all the time, silence included, each weight grows by `e^(Δt/time)`\n- at each of the receiver's spikes, it shrinks by `e^(−1/(target_rate × time))`\n\nThe two cancel when the receiver fires at `target_rate`. Weights stop at their `limits`, so give an upper one: in a neuron that stays silent the weights grow until they reach it. A weight of 0 stays 0.\n\n**Use it** on excitatory synapses, to keep quiet neurons in play and to stop runaway learning. Because every weight changes by the same factor, their ratios, and with them what was learned, are kept. It ignores neuromodulation. In the brain scaling takes hours to days; a shorter `time` makes runs shorter, but it should stay much longer than the activity it averages over.\n\nIf other rules steer the same neuron (inhibitory plasticity, `homeostasis`), their targets must agree, or both run into their limits.\n\n**Values:** a record; default: none."
       },
       {
         "key": "current",

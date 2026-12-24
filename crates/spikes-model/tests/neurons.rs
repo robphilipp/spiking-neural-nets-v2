@@ -506,6 +506,59 @@ fn normalization_does_nothing_while_the_total_is_at_its_equilibrium() {
     assert!(rig.changes.is_empty());
 }
 
+// ---------- synaptic scaling ----------
+
+fn scaled(upper: f64) -> SynapseParams {
+    SynapseParams {
+        scaling: Some(spikes_model::Scaling {
+            target_hz: 5.0,
+            time_ms: 10_000.0,
+        }),
+        limit: spikes_model::WeightLimit::Bounded { lower: 0.0, upper },
+        ..SynapseParams::fixed()
+    }
+}
+
+#[test]
+fn scaling_strengthens_the_synapses_of_a_silent_neuron_up_to_the_limit() {
+    let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+    rig.synapse_params = vec![scaled(2.0)];
+    rig.synapses = vec![Synapse::new(0.5, 0.5, Sign::Excitatory, 0)];
+    // However often the synapse is updated, it has grown by e^(t/T).
+    for t in [10.0, 3_000.0, 5_000.0] {
+        rig.input(t, Input::Synaptic { synapse: 0, mv: 0.1 });
+    }
+    assert!((f64::from(rig.synapses[0].weight) - 0.5 * 0.5f64.exp()).abs() < 1e-5);
+    assert!(!rig.changes.is_empty(), "the changes are reported");
+    rig.input(60_000.0, Input::Synaptic { synapse: 0, mv: 0.1 });
+    assert_eq!(rig.synapses[0].weight, 2.0);
+}
+
+#[test]
+fn scaling_balances_at_the_target_rate_and_keeps_the_weights_ratios() {
+    let run = |period_ms: f64| {
+        let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));
+        rig.synapse_params = vec![scaled(100.0), SynapseParams::fixed()];
+        rig.synapses = vec![
+            Synapse::new(0.5, 0.5, Sign::Excitatory, 0),
+            Synapse::new(1.0, 1.0, Sign::Excitatory, 0),
+            Synapse::new(0.5, 0.5, Sign::Excitatory, 1),
+        ];
+        for k in 1..=100 {
+            let out = rig.input(period_ms * f64::from(k), Input::External { mv: 50.0 });
+            assert!(out.spike.is_some());
+        }
+        let w: Vec<f64> = rig.synapses.iter().map(|s| f64::from(s.weight)).collect();
+        assert!((w[1] / w[0] - 2.0).abs() < 1e-4, "{w:?}");
+        assert_eq!(w[2], 0.5, "a synapse without scaling is left alone");
+        w[0]
+    };
+    assert!((run(200.0) - 0.5).abs() < 1e-4, "5 Hz: in balance");
+    // 10 s at twice the target: down by a factor e. 40 s at half of it: up by e^(4·½).
+    assert!((run(100.0) - 0.5 * (-1f64).exp()).abs() < 1e-4);
+    assert!((run(400.0) - 0.5 * 2f64.exp()).abs() < 1e-3);
+}
+
 // ---------- slow currents and adaptation ----------
 
 fn slow_rig(weight: f64, gate: Option<spikes_model::VoltageGate>) -> Rig {

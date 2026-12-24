@@ -33,5 +33,5 @@ pub use neuron::{
 };
 pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule, PostTrace, TripletStdp};
 pub use synapse::{
-    Normalization, Release, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit,
+    Normalization, Release, Scaling, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit,
 };

@@ -1302,6 +1302,36 @@ Synapses with the same settings are normalized together; synapses with different
     ),
     (
         "synapseSettings",
+        "scaling",
+        r"**Synaptic scaling** (Turrigiano et al. 1998). A neuron that fires too little strengthens its synapses, and one that fires too much weakens them, all by the same factor. `scaling=(target_rate=8 Hz, time=100 s)`:
+
+- all the time, silence included, each weight grows by `e^(Δt/time)`
+- at each of the receiver's spikes, it shrinks by `e^(−1/(target_rate × time))`
+
+The two cancel when the receiver fires at `target_rate`. Weights stop at their `limits`, so give an upper one: in a neuron that stays silent the weights grow until they reach it. A weight of 0 stays 0.
+
+**Use it** on excitatory synapses, to keep quiet neurons in play and to stop runaway learning. Because every weight changes by the same factor, their ratios, and with them what was learned, are kept. It ignores neuromodulation. In the brain scaling takes hours to days; a shorter `time` makes runs shorter, but it should stay much longer than the activity it averages over.
+
+If other rules steer the same neuron (inhibitory plasticity, `homeostasis`), their targets must agree, or both run into their limits.
+
+**Values:** a record; default: none.",
+    ),
+    (
+        "scaling",
+        "target_rate",
+        r"The firing rate at which the weights stop changing on average. Below it they grow, above it they shrink.
+
+**Values:** above 0 Hz.",
+    ),
+    (
+        "scaling",
+        "time",
+        r"How fast the weights change: `d(ln w)/dt = (1 − rate/target_rate)/time`. In a silent neuron they grow by a factor e in this time; at twice the target rate they shrink by the same factor.
+
+**Values:** above 0. Hours in the brain; 100 s or so in short runs.",
+    ),
+    (
+        "synapseSettings",
         "current",
         r"**A slow synapse**, like an NMDA receptor: instead of moving the potential at once, each signal injects a current that decays over `current.time`. The signal's weight `w` becomes a charge, so the total drive is the same as a fast synapse of the same weight, but it peaks later and lower and lasts about `time` (for 100 ms into a 20 ms membrane: about 0.13 w, 40 ms after the signal). Slow input from many signals adds up over a long window, so it can carry activity from one moment to the next.
 

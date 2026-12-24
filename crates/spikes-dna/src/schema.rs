@@ -749,6 +749,12 @@ pub static RECORDS: &[RecordSchema] = &[
                 },
             ),
             key(
+                "scaling",
+                "Synaptic scaling: the receiver strengthens these synapses while it fires below a target rate, and \
+                 weakens them while it fires above it.",
+                Value::Record { record: "scaling" },
+            ),
+            key(
                 "current",
                 "A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in \
                  the potential (integrators only).",
@@ -850,6 +856,22 @@ pub static RECORDS: &[RecordSchema] = &[
                 "Relax toward the target with this time constant instead of all at once.",
                 MS,
             ),
+        ],
+    },
+    RecordSchema {
+        name: "scaling",
+        doc: "Synaptic scaling's settings: the firing rate that the receiver steers toward by scaling the weights of \
+              these synapses, and how fast.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key("target_rate", "The receiver's target firing rate.", HZ).required(),
+            key(
+                "time",
+                "In a silent receiver the weights grow by a factor e (2.7) in this time.",
+                MS,
+            )
+            .required(),
         ],
     },
     RecordSchema {

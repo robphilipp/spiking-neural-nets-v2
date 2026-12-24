@@ -70,6 +70,22 @@ $$
 over its $n$ normalized synapses. A weight that would cross its limits stops there, and the rest of the shift is
 shared among the others. One synapse can then only grow at the expense of the others onto the same neuron.
 
+## Synaptic scaling
+
+With `scaling=(target_rate=…, time=…)`, a receiver that fires less than its target strengthens these synapses, and one
+that fires more weakens them, all by the same factor (Turrigiano et al. 1998). With the receiver's rate $r$, target
+$r_0$ and time constant $T$:
+
+$$
+\frac{d \ln w}{dt} = \frac{1}{T} \left( 1 - \frac{r}{r_0} \right)
+$$
+
+There is no estimate of the rate. Over a time $\Delta$ each weight grows by $e^{\Delta/T}$, also in a silent neuron, and
+at each of the receiver's spikes it shrinks by $e^{-1/(r_0 T)}$. The two cancel at the target rate. Normalization, in
+contrast, acts only when the receiver fires, and holds its total input rather than its rate.
+
+Give these synapses an upper limit: in a neuron that stays silent they grow until they reach it.
+
 ## The learning rules
 
 A synapse learns with `learning=<name>`, a rule defined in `learning_rules`. Without one it doesn't learn. In

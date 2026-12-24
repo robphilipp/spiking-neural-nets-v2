@@ -600,8 +600,26 @@ impl Model<'_> {
                 });
             }
         }
+        let growth = params.scaling.map(|s| s.growth(since_ms(now, syn.last)));
         let extra_ms = self.extra_decay_ms(params, syn.last, now);
         syn.advance_with(params, now, extra_ms, rng);
+        if let Some(factor) = growth {
+            self.scale(syn, index, factor, changes);
+        }
+    }
+
+    /// Multiplies a weight by a synaptic-scaling factor, within its limits.
+    fn scale(&self, syn: &mut Synapse, index: u32, factor: f64, changes: &mut Vec<WeightChange>) {
+        let before = syn.weight;
+        let limit = self.synapses[usize::from(syn.params)].limit;
+        syn.weight = limit.apply(f64::from(before) * factor) as f32;
+        if syn.weight != before {
+            changes.push(WeightChange {
+                synapse: index,
+                before,
+                after: syn.weight,
+            });
+        }
     }
 
     /// How much longer than `[t0, now]` a synapse's weight decays over that interval, from the receptors with a
@@ -659,7 +677,7 @@ impl Model<'_> {
     }
 
     /// A spike: counts it, updates intrinsic plasticity, applies STDP potentiation to every synapse that carried a
-    /// signal since the previous spike, then synaptic normalization.
+    /// signal since the previous spike, then synaptic normalization and scaling.
     fn fire<R: Rng + ?Sized>(
         &self,
         st: &mut NeuronState,
@@ -721,6 +739,14 @@ impl Model<'_> {
                 .collect();
         }
         self.normalize(syns, now, since_previous, rng, changes);
+        if self.synapses.iter().any(|p| p.scaling.is_some()) {
+            for (i, syn) in syns.iter_mut().enumerate() {
+                if let Some(s) = self.synapses[usize::from(syn.params)].scaling {
+                    self.catch_up(syn, i as u32, now, rng, changes);
+                    self.scale(syn, i as u32, s.at_spike(), changes);
+                }
+            }
+        }
     }
 
     /// The triplet rules of this network's synapses, by learning-rule index (`None` for other rules).

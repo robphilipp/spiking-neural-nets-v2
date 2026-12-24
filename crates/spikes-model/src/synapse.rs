@@ -185,6 +185,9 @@ pub struct SynapseParams {
     /// How normalization works, with `normalize`. Synapses with the same settings are normalized together.
     #[serde(default)]
     pub normalization: Normalization,
+    /// Synaptic scaling: the receiver steers its firing rate by scaling these weights (see [`Scaling`]).
+    #[serde(default)]
+    pub scaling: Option<Scaling>,
     /// A slow synapse: its signals inject a current with this time course instead of a jump in the potential (see
     /// [`crate::currents`]). Integrators only.
     #[serde(default)]
@@ -207,6 +210,7 @@ impl SynapseParams {
             weight_noise: 0.0,
             normalize: false,
             normalization: Normalization::default(),
+            scaling: None,
             current: None,
             short_term: None,
         }
@@ -224,6 +228,30 @@ pub struct Normalization {
     /// Relax toward the target with this time constant in ms (at each receiver spike, a fraction
     /// `1 − e^(−Δ/τ)` of the way, Δ since the previous spike) instead of all at once.
     pub time_ms: Option<f64>,
+}
+
+/// Synaptic scaling (Turrigiano et al. 1998): a neuron that fires less than its target strengthens its synapses, one
+/// that fires more weakens them, all by the same factor: `d(ln w)/dt = (1 − r/r₀)/T`, with the rate `r` taken as the
+/// neuron's spikes themselves. So a weight grows by `e^(Δt/T)` over time, silence included, and shrinks by
+/// `e^(−1/(r₀·T))` at each of the neuron's spikes. Both are exact and need no estimate of the rate.
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Scaling {
+    /// The receiver's target rate `r₀` in Hz.
+    pub target_hz: f64,
+    /// The time constant `T` in ms: in a silent neuron the weights grow by a factor e in this time.
+    pub time_ms: f64,
+}
+
+impl Scaling {
+    /// The factor for `dt_ms` without a spike.
+    pub fn growth(self, dt_ms: f64) -> f64 {
+        (dt_ms / self.time_ms).exp()
+    }
+
+    /// The factor at each of the receiver's spikes.
+    pub fn at_spike(self) -> f64 {
+        (-1e3 / (self.target_hz * self.time_ms)).exp()
+    }
 }
 
 /// One incoming synapse's state.

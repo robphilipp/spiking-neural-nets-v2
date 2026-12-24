@@ -358,6 +358,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: 
         weight_noise: spec.weight_noise,
         normalize: spec.normalize,
         normalization: spec.normalization,
+        scaling: spec.scaling,
         current: spec.current,
         short_term: spec.short_term,
     };
@@ -365,6 +366,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: 
         SynapseParams {
             learning: LearningRule::None,
             normalize: false,
+            scaling: None,
             ..params
         }
     } else {

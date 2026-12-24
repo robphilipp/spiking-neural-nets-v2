@@ -142,6 +142,9 @@ pub struct SynapseSpec {
     /// How normalization works.
     #[serde(default)]
     pub normalization: spikes_model::Normalization,
+    /// Synaptic scaling: the receiver steers its rate by scaling these weights.
+    #[serde(default)]
+    pub scaling: Option<spikes_model::Scaling>,
     /// A slow synapse's current (NMDA-like), if any.
     #[serde(default)]
     pub current: Option<SynapticCurrent>,
@@ -169,6 +172,7 @@ impl SynapseSpec {
             weight_noise: 0.0,
             normalize: false,
             normalization: spikes_model::Normalization::default(),
+            scaling: None,
             current: None,
             short_term: None,
         }

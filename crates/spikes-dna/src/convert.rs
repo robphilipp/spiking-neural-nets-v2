@@ -1602,6 +1602,19 @@ fn synapse_spec(
             time_ms,
         }
     });
+    let scaling = rec.record("scaling", "scaling", errors).map(|s| {
+        s.check_keys(&schema::keys("scaling", None), errors);
+        let scaling = spikes_model::Scaling {
+            target_hz: s.quantity("target_rate", Quantity::Frequency, None, errors),
+            time_ms: s.quantity("time", Quantity::Time, None, errors),
+        };
+        for (key, x) in [("target_rate", scaling.target_hz), ("time", scaling.time_ms)] {
+            if s.get(key).is_some() && !(x > 0.0) {
+                errors.add(s.span, format!("scaling's '{key}' must be above 0"));
+            }
+        }
+        scaling
+    });
     Some(SynapseSpec {
         weight,
         equilibrium: rec.weight("equilibrium", errors),
@@ -1615,6 +1628,7 @@ fn synapse_spec(
         weight_noise: rec.quantity("weight_noise", Quantity::Dimensionless, Some(0.0), errors),
         normalize: rec.boolean("normalize", false, errors) || normalization.is_some(),
         normalization: normalization.unwrap_or_default(),
+        scaling,
         current,
         short_term,
     })

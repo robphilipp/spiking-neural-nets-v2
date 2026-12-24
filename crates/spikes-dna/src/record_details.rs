@@ -280,6 +280,28 @@ $$
 A weight that would cross its limits stops there, and the others take up the rest."#,
     ),
     (
+        "scaling",
+        r#"**Purpose:** settings for synaptic scaling: a neuron steers its firing rate toward a target by scaling all these incoming synapses together (Turrigiano et al. 1998).
+
+**What it does:** with the receiver's firing rate $r$,
+
+$$
+\frac{d \ln w}{dt} = \frac{1}{T} \left( 1 - \frac{r}{r_0} \right)
+$$
+
+The rate isn't estimated: each spike counts on its own. Over a time $\Delta$ a weight grows, and at each of the receiver's spikes it shrinks:
+
+$$
+w \leftarrow w\, e^{\Delta/T},
+\qquad
+w \leftarrow w\, e^{-1/(r_0 T)}
+$$
+
+- $r_0$: `target_rate`; $T$: `time`
+
+The growth is computed when a signal arrives at the synapse or the receiver fires, exactly for the time since the last change. A weight stops at its limits."#,
+    ),
+    (
         "shortTerm",
         r#"**Purpose:** deterministic short-term plasticity (Tsodyks & Markram): signals in quick succession facilitate or depress.
 

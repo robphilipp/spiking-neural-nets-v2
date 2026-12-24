@@ -49,6 +49,7 @@ Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\
 | `weight_noise` | number | `0` | Noise added to the weight at each signal. |
 | `normalize` | `true` or `false` | `false` | Synaptic normalization: the receiver holds the total weight of these synapses fixed. |
 | `normalization` | record: [normalization](#record-normalization) | – | How normalization works: subtractive or multiplicative, to which total, how fast (turns it on). |
+| `scaling` | record: [scaling](#record-scaling) | – | Synaptic scaling: the receiver strengthens these synapses while it fires below a target rate, and weakens them while it fires above it. |
 | `current` | record: [synapticCurrent](#record-synapticcurrent) | – | A slow synapse (NMDA-like): each signal injects a current with this time course instead of a jump in the potential (integrators only). |
 | `short_term` | record: [shortTerm](#record-shortterm) | – | Deterministic short-term plasticity (Tsodyks–Markram): facilitation and depression of each signal. |
 
@@ -214,6 +215,35 @@ A weight that would cross its limits stops there, and the others take up the res
 | `mode` | `subtractive`, `multiplicative` | `subtractive` | `subtractive`: every weight shifts by the same amount; `multiplicative`: every weight scales by the same factor. |
 | `target` | number | – | The total weight to hold (default: the total of the equilibrium weights). |
 | `time` | time (ms) | – | Relax toward the target with this time constant instead of all at once. |
+
+## Record: scaling
+
+*Written as `scaling=(…)` in [synapseSettings](#record-synapsesettings).*
+
+**Purpose:** settings for synaptic scaling: a neuron steers its firing rate toward a target by scaling all these incoming synapses together (Turrigiano et al. 1998).
+
+**What it does:** with the receiver's firing rate $r$,
+
+$$
+\frac{d \ln w}{dt} = \frac{1}{T} \left( 1 - \frac{r}{r_0} \right)
+$$
+
+The rate isn't estimated: each spike counts on its own. Over a time $\Delta$ a weight grows, and at each of the receiver's spikes it shrinks:
+
+$$
+w \leftarrow w\, e^{\Delta/T},
+\qquad
+w \leftarrow w\, e^{-1/(r_0 T)}
+$$
+
+- $r_0$: `target_rate`; $T$: `time`
+
+The growth is computed when a signal arrives at the synapse or the receiver fires, exactly for the time since the last change. A weight stops at its limits.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `target_rate` | frequency (Hz) | *required* | The receiver's target firing rate. |
+| `time` | time (ms) | *required* | In a silent receiver the weights grow by a factor e (2.7) in this time. |
 
 ## Record: connection
 
