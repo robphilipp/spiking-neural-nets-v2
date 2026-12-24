@@ -10,6 +10,9 @@ ring. Both inhibit only their own column.
 - **Inhibition makes waves interact.** Without it, two waves keep roughly the distance they start with. Local inhibition
   pushes them apart, towards opposite sides of the ring. Lateral inhibition locks them a third of a lap apart (about
   84 ms), wherever they start.
+- **The spacing can be predicted from one wave.** The inhibition that a single wave leaves behind forms three bumps around
+  the lap, and a second wave settles at a fixed place in that pattern. The same model predicts most of the spacings in
+  rings with other numbers of columns.
 - **It limits how many waves fit.** The even ring holds eight waves without inhibition, four with local and three with
   lateral inhibition. Started with more, it drops the extra ones.
 - **It mostly prevents saturation, at a price.** At the usual coupling (2.5 mV), no ring that starts with one
@@ -58,11 +61,70 @@ ms, so 125 ms is the largest possible gap.
   interneurons. With weaker drive (1.75 mV) and weak inhibition it is slower or slightly closer
   (`docs/data/robust.txt`).
 
-**Why a third? An open question.** The obvious guess was that the second wave travels in the time window that the first
-one's inhibition leaves free. Then later inhibition should shift the gap by the same amount. It doesn't
-(`docs/data/delay.txt`): with up to 20 ms of extra delay the gap stays at 81-88 ms. At 30 ms it is either about 85 or
-about 121 ms, depending on the start, and at 40 ms always about 120 ms. So the ring chooses between fixed fractions of
-a lap, a third or a half, and the delay decides which.
+The next section explains why it is a third.
+
+## Why a third of a lap?
+
+![The model](figures/third.png)
+
+**In short:** inhibition from the different columns adds up to a pattern with three bumps around the lap. The second wave
+settles where that pattern slows both waves equally.
+
+**The pattern.** When one wave goes round, every column drives every interneuron, after a delay set by distance. Seen
+from the wave, this inhibition always arrives at the same places behind it (top left). Contributions that arrive
+together reinforce each other, and elsewhere there are dips. With five columns three bumps form, and the component with
+three cycles per lap is about three times stronger than any other.
+
+**The push.** A wave that arrives where cells are held down is slowed. The second wave, a time d behind, is slowed by
+trail(d). The first is itself lap - d behind the second, and is slowed by trail(lap - d). So per lap the gap changes by
+
+    push(d) = a * (trail(d) - trail(lap - d))
+
+It is stable where push falls through zero. The trail is computed from the spikes of a run with only one wave. The
+factor a sets the speed and is the only thing fitted; the stable gaps don't depend on it.
+
+**Why delay doesn't move the lock.** For a component with k cycles per lap, delayed by x, the difference is proportional
+to sin(k d) sin(k x), with d and x as angles. Its zeros in d don't depend on x; x only sets the sign. So delay can't
+slide the lock. It can only turn a stable gap into an unstable one, and then the waves settle elsewhere.
+
+**Tests against runs with two waves** (learning off, 1 mV; the stable gaps for 0-120 ms of delay and for 3-9 columns
+were computed before the runs, except that the lock at a third and its jump by 40 ms were already known):
+
+| Columns | Lap (ms) | Model: stable gaps (ms) | Runs: gap after 90 s (ms) |
+| --- | --- | --- | --- |
+| 3 | 150 | 75 (half a lap) | 71-74 |
+| 4 | 200 | 64 | 57-65 |
+| 5 | 250 | 88 | 81-92 |
+| 6 | 301 | 72, 150 | 65-70, 149-150 |
+| 7 | 351 | 63, 96, 176 | 55-61, 109-152, 167-172 |
+| 8 | 402 | 82, 157 | 70-83, 154-163 |
+| 9 | 452 | 72, 142, 182, 226 | 66-71, 140-143, 175-187, 219-222 |
+
+- **A third belongs to five columns.** Other rings lock at other gaps. Rings of 6 or more have several locks, and the
+  starting gap decides which one is reached.
+- **Delay** (bottom left): the lock stays at 84-88 ms, jumps to half a lap, and at 100-110 ms jumps back to about 77 ms.
+  Waves that start close together at 60-80 ms of delay end about 35 ms apart, where the model says the gap shrinks
+  until they can't get closer.
+
+**Where the model falls short:**
+
+- With 7 columns it predicts a lock at 96 ms, but the runs spread over 109-152 ms. Only 15 of 30 runs end within 8 ms of a
+  predicted gap; for all other sizes 141 of 142 do.
+- It puts the jump at 26-30 ms of delay; in the runs it comes between 30 and 40. At 120 ms it predicts no lock, but most
+  runs end near 76 ms.
+- It gets the direction of the push right, but not its size: the gap changes about twice as fast as predicted below 50 ms,
+  and slower around 60 ms (top right). It treats inhibition as a small, linear push, and ignores the reversal
+  potential and the spread of a volley.
+
+**Is this interference? Standing waves?** In part.
+
+- **Interference, yes,** but of the inhibition, not of the waves. Inhibition from different columns adds up, stronger where
+  it coincides. That is why cycles per lap (Fourier components) are the right language.
+- **Standing waves, no.** They need waves running in opposite directions that pass through each other and add up. Here all
+  waves run the same way, and spikes are all-or-none: two volleys don't add, and the second is blocked if it follows too
+  closely.
+- **A closer analogy** is boats that settle in each other's wake, or cars that settle at fixed distances: the pattern stands
+  still only for someone who travels along.
 
 ## How many waves fit
 
@@ -168,6 +230,7 @@ Inhibition replaces wandering with settling, and for very irregular rings that o
 python3 code/inhibition.py --networks                         # the networks in this folder
 python3 code/inhibition.py --network OUT.boo 3 12 lateral 0.5 # any other: seed 3, ±12, wiring, strength in mV
 python3 code/inhibition.py PART > docs/data/PART.txt          # strength, count, spacing, rules, phase, noise, long, ...
+python3 code/third.py PART > docs/data/third-PART.txt         # why a third: drift, delays, sizes
 python3 code/plots.py                                         # docs/figures
 ```
 
@@ -177,8 +240,7 @@ and `long`, ring n runs with simulation seed n.
 
 ## Next steps
 
-1. **Why a third of a lap?** Measure how one wave speeds up or slows down the other at each gap, and find where the two
-   effects balance. Then change the number of columns: is it still a third?
+1. **Three or more waves:** does the model also predict how many waves fit, by adding up the trails of all the others?
 2. **Inhibitory plasticity:** let inhibitory synapses learn to balance excitation, as in engram-ei. Could a ring find its
    own balance, and avoid both silence and saturation?
 3. **Size:** more cells with weaker synapses. Do the borders get sharper, and does silence at ±15 go away?

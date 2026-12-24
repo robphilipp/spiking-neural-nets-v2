@@ -1,6 +1,6 @@
-"""Draws docs/figures: spacing.png (runs the even ring), states.png and phase.png (from docs/data).
+"""Draws docs/figures: spacing.png and third.png (these run rings), states.png and phase.png (from docs/data).
 
-  python3 code/plots.py [spacing|states|phase ...]
+  python3 code/plots.py [spacing|states|phase|third ...]
 """
 import os
 import sys
@@ -44,7 +44,7 @@ def spacing():
             n = len(gap) // 8 * 8
             ax.plot(v[1:-1][:n].reshape(-1, 8).mean(1), gap[:n].reshape(-1, 8).mean(1), c=plt.cm.viridis((d - 35) / 100), lw=1.4)
         for y, lab in [(I.LAP / 2 * 1000, "half a lap"), (I.LAP / 3 * 1000, "a third")]:
-            ax.axhline(y, c="#aaaaaa", ls=":", lw=1)
+            ax.axhline(y, c="#aaaaaa", ls=":", lw=1, zorder=0)
             ax.text(60, y + 1, lab, ha="right", va="bottom", fontsize=8, color="#777777")
         ax.set(title=title, xlabel="seconds", ylim=(20, 135), xlim=(0, 60))
         t, who = res[1]
@@ -54,6 +54,8 @@ def spacing():
         low.scatter(t[i], who[i] + 3, s=9, c="#111111", marker="|")
         low.set(xlabel="seconds (the run started 50 ms apart)", yticks=[3, 8, 13, 18, 23] + ([30] if i.any() else []),
                 yticklabels=[f"column {c}" for c in range(1, 6)] + (["inhibitory"] if i.any() else []), xlim=(59.2, 60))
+    axs[0][2].legend([plt.Line2D([], [], c=plt.cm.viridis((d - 35) / 100)) for d in starts], [f"{d} ms" for d in starts],
+                     title="gap at the start", fontsize=8, ncol=4, loc="lower right")
     axs[0][0].set_ylabel("shorter gap between the two waves (ms)")
     fig.suptitle("Two waves on the even ring, started 35-125 ms apart, with the realistic learning rule", fontsize=12)
     fig.tight_layout()
@@ -119,6 +121,74 @@ def phase():
     plt.close(fig)
 
 
+
+def third():
+    """The model of third.py against the runs."""
+    import third as T
+    work = tempfile.mkdtemp()
+    lap, f = T.trail(work)
+    grid, tr = f(0)
+    fig, axs = plt.subplots(2, 2, figsize=(15, 10))
+    ax = axs[0][0]
+    ax.fill_between(grid, tr, color="#1b5fb0", alpha=.25, lw=0)
+    ax.plot(grid, tr, c="#1b5fb0", label="inhibition left behind by one wave")
+    h = np.fft.rfft(tr) / len(tr)
+    ax.plot(grid, h[0].real + 2 * np.real(h[3] * np.exp(6j * np.pi * grid / lap)), c="#e07b25", ls="--",
+            label="its strongest component: three cycles per lap")
+    for x in (lap / 3, 2 * lap / 3):
+        ax.axvline(x, c="#aaaaaa", ls=":")
+        ax.text(x, 1.08, "a third" if x < 100 else "two thirds", ha="center", fontsize=8, color="#777777")
+    ax.set(title="One wave leaves three bumps of inhibition around the lap", xlabel="ms after the wave has passed a column",
+           ylabel="how far a cell is held down (mV)", ylim=(0, 1.15), xlim=(0, lap))
+    ax.legend(fontsize=8, loc="upper right", bbox_to_anchor=(1, .93))
+    ax = axs[0][1]
+    rows = [[float(x) for x in line.replace("|", " ").split()] for line in open(os.path.join(DATA, "third-drift.txt"))
+            if line[0] not in "#t"]
+    a = float(open(os.path.join(DATA, "third-drift.txt")).readline().split("a = ")[1].split()[0])
+    p = T.push(grid, tr, lap)
+    keep = (grid > 25) & (grid < lap / 2)
+    ax.plot(grid[keep], a * p[keep], c="#1b5fb0", label="model (one wave's trail; height fitted)")
+    r = np.array(rows)
+    ax.errorbar(r[:, 0], r[:, 1], yerr=[r[:, 1] - r[:, 2], r[:, 3] - r[:, 1]], fmt="o", c="#111111", ms=4, lw=1,
+                label="runs with two waves (median, quartiles)")
+    ax.axhline(0, c="#aaaaaa", lw=1)
+    ax.set(title="Below a third the gap grows, above it shrinks", xlabel="gap between the waves (ms)",
+           ylabel="change of the gap per lap (ms)", ylim=(-1.2, 2.5))
+    ax.legend(fontsize=8)
+    ax = axs[1][0]
+    xs = np.arange(0, 121, 2)
+    m = np.array([T.push(grid, f(x)[1], lap)[keep] for x in xs]).T
+    ax.pcolormesh(xs, grid[keep], np.sign(m), cmap="PiYG", vmin=-2.6, vmax=2.6, shading="nearest", rasterized=True)
+    rng = np.random.default_rng(0)
+    for line in open(os.path.join(DATA, "third-delays.txt")):
+        if line[0] != "#":
+            x, _, v = line.split("|")
+            v = [float(y) for y in v.replace(",", " ").split() if y[-1] != "w"]
+            ax.scatter(float(x) + rng.uniform(-1.8, 1.8, len(v)), v, s=14, c="#111111", zorder=3)
+    ax.set(title="Delaying the inhibition: the lock jumps, it doesn't slide", xlabel="extra delay of the inhibition (ms)",
+           ylabel="gap (ms)")
+    ax.text(.02, .03, "Model: green = gap grows, pink = gap shrinks,\nstable where green lies below pink.  Dots: gaps after 60 s.",
+            transform=ax.transAxes, fontsize=8, bbox=dict(fc="white", ec="none", alpha=.85))
+    ax = axs[1][1]
+    for line in open(os.path.join(DATA, "third-sizes.txt")):
+        if line[0] != "#":
+            head, model, v = line.split("|")
+            n, lp = (float(x) for x in head.split())
+            v = [float(y) for part in v.split(",") for y in part.split(":")[1].split() if y[-1] != "w"]
+            ax.scatter(n + rng.uniform(-.13, .13, len(v)), v, s=14, c="#111111", zorder=3)
+            for y in model.split():
+                ax.plot([n - .33, n + .33], [float(y)] * 2, c="#1b5fb0", lw=3)
+            ax.plot([n - .33, n + .33], [lp / 2] * 2, c="#aaaaaa", ls=":")
+    ax.plot([], [], c="#1b5fb0", lw=3, label="model: stable gaps")
+    ax.scatter([], [], s=14, c="#111111", label="runs: gap after 90 s")
+    ax.plot([], [], c="#aaaaaa", ls=":", label="half a lap")
+    ax.set(title="Other ring sizes have other locks, sometimes several", xlabel="number of columns", ylabel="gap (ms)")
+    ax.legend(fontsize=8, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(os.path.join(FIG, "third.png"), dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["spacing", "states", "phase"]:
-        {"spacing": spacing, "states": states, "phase": phase}[name]()
+    for name in sys.argv[1:] or ["spacing", "states", "phase", "third"]:
+        {"spacing": spacing, "states": states, "phase": phase, "third": third}[name]()
