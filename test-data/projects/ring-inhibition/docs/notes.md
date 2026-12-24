@@ -13,6 +13,8 @@ ring. Both inhibit only their own column.
 - **The spacing can be predicted from one wave.** The inhibition that a single wave leaves behind forms three bumps around
   the lap, and a second wave settles at a fixed place in that pattern. The same model predicts most of the spacings in
   rings with other numbers of columns.
+- **So can the number of waves that fit.** A model that knows only one wave's inhibition, and has nothing fitted, gives the
+  right capacity in 17 of 22 cases, including all 9 that were predicted before they were run.
 - **It limits how many waves fit.** The even ring holds eight waves without inhibition, four with local and three with
   lateral inhibition. Started with more, it drops the extra ones.
 - **It mostly prevents saturation, at a price.** At the usual coupling (2.5 mV), no ring that starts with one
@@ -22,6 +24,9 @@ ring. Both inhibit only their own column.
   local inhibition 1 of 8 was, and with lateral inhibition none.
 - **It doesn't replace a good learning rule.** With the original STDP, lateral inhibition helps a lot at ±10 but doesn't
   match the realistic rule.
+
+The models that explain the spacing and the number of waves are described in full, with equations and limits, in
+[model.md](model.md).
 
 ## The interneurons
 
@@ -144,6 +149,41 @@ Started with 1-8 waves, 200 s, 10 runs or rings each (`docs/data/count.txt`):
   then none. Local inhibition levels off at two to three waves, because it only acts on waves that pass the same column
   shortly after each other.
 
+## Can one wave predict how many fit?
+
+![How many waves fit](figures/how_many.png)
+
+**Yes, for the ring's capacity:** the largest number of waves it keeps as given. All runs here have learning off, waves
+start evenly spaced, and what is left after 100 s is counted (5 seeds).
+
+**First attempt, which failed.** A wave should die when the trails of all waves together hold cells down by more than some
+limit. One wave alone survives 0.95 mV of its own trail and dies at 1.09 mV (`docs/data/third-limit.txt`). With that
+limit the model allowed far too few waves: mostly 1-2 for five columns where the runs keep 3, and 1 for six columns
+where they keep 4 (`docs/data/third-predict.txt`). No single limit can work, because it matters *when* inhibition
+arrives: together with a volley it does more harm than the same amount fading from earlier.
+
+**The model that works** (`code/how_many.py`) has no limit. Every wave carries the interneuron spikes that a single wave
+causes. With several waves those spikes are simply put together. Whether a volley gets through follows from the cells'
+own settings: threshold, leak, refractory period and noise. Nothing is fitted.
+
+| | Capacity right | Largest error |
+| --- | --- | --- |
+| 13 cases already run (strength 0.125-2 mV, 3-9 columns) | 8 | 2 waves |
+| 9 new cases, predicted first (delays, other strengths, 6 and 8 columns) | 9 | - |
+
+- **It also gets one wave right:** at which strength it dies, for each of four delays (`docs/data/how-many-single.txt`),
+  though it is slightly too fragile.
+- **It gets odd details right.** Delaying inhibition by 40-80 ms lowers the capacity from three waves to two, and at 100 ms
+  it is three again. Eight columns keep five waves if started with exactly five, but not four.
+- **It kills too many waves in crowded rings.** Started with more waves than columns, the runs fall back to about the
+  capacity, but the model loses 1.1-1.3 waves more on average. Most of that comes from dying waves, which in the model
+  go on inhibiting in full for a lap. Letting them fade (dashed; added after seeing the runs) roughly halves the error.
+- **The remaining error** may come from the interneurons, which don't quite add up: spikes per wave fall from 6.3 with one
+  wave to 5.4 with eight (`docs/data/how-many-spikes.txt`).
+
+So the number of waves is a property of the group that can be computed from a single member and the rules of the cells.
+The waves need nothing new when they are together; they only have to share the ring.
+
 ## Coupling, disorder and balance
 
 ![Phase diagram](figures/phase.png)
@@ -231,6 +271,7 @@ python3 code/inhibition.py --networks                         # the networks in 
 python3 code/inhibition.py --network OUT.boo 3 12 lateral 0.5 # any other: seed 3, ±12, wiring, strength in mV
 python3 code/inhibition.py PART > docs/data/PART.txt          # strength, count, spacing, rules, phase, noise, long, ...
 python3 code/third.py PART > docs/data/third-PART.txt         # why a third: drift, delays, sizes
+python3 code/how_many.py PART > docs/data/how-many-PART.txt   # how many waves fit (needs numba)
 python3 code/plots.py                                         # docs/figures
 ```
 
@@ -240,7 +281,7 @@ and `long`, ring n runs with simulation seed n.
 
 ## Next steps
 
-1. **Three or more waves:** does the model also predict how many waves fit, by adding up the trails of all the others?
+1. **Irregular rings:** does the model still work when columns aren't alike, and can it tell which rings fall silent?
 2. **Inhibitory plasticity:** let inhibitory synapses learn to balance excitation, as in engram-ei. Could a ring find its
    own balance, and avoid both silence and saturation?
 3. **Size:** more cells with weaker synapses. Do the borders get sharper, and does silence at ±15 go away?

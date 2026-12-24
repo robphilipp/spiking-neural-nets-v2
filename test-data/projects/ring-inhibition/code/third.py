@@ -1,6 +1,7 @@
 """Why do two waves lock a third of a lap apart? Predicts it from the inhibition that a single wave leaves behind.
 
-  python3 code/third.py PART [WORK_DIR] > docs/data/third-PART.txt      PART: drift, delays, sizes
+  python3 code/third.py PART [WORK_DIR] > docs/data/third-PART.txt      PART: drift, delays, sizes, limit,
+                                                                          predict, count
 
 The model. A wave that passes a column at time 0 makes inhibition arrive there at various later times: from the column's
 own interneuron as each column in turn drives it. trail(s) is how far that holds a cell of the column down at time s. It
@@ -10,6 +11,9 @@ one, which follows the second by lap - d, by trail(lap - d). So the gap changes,
     push(d) = a * (trail(d) - trail(lap - d))
 
 Gaps where push falls through zero are stable. Only `a` (ms per mV and lap) is fitted, and it doesn't move those gaps.
+How many waves fit (limit, predict, count): the trails of all waves, its own included, add up to a wave's hold-down. A
+wave dies when that exceeds LIMIT, which is measured with ONE wave by turning its own inhibition up (`limit`).
+
 All runs have learning off, so the weights stay equal. Rings can have any number of columns, 47 mm apart.
 """
 import math
@@ -28,6 +32,10 @@ from pyarrow import ipc
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import inhibition as I  # noqa: E402
+
+LIMIT = 0.95  # mV; `limit`: with no extra delay a wave survives 0.82 and dies at 1.09
+RANGE = (0.7, 1.1)  # with other delays the limit is somewhat different
+FACTOR = 2.2  # a in push, ms per mV and lap, from `drift`
 
 CHORD = 2 * 40 * math.sin(math.pi / 5)  # mm between neighboring columns
 
@@ -222,5 +230,73 @@ def sizes(work):
               ", ".join(f"{d}: " + " ".join(r[3 * k:3 * k + 3]) for k, d in enumerate(starts)), flush=True)
 
 
+
+def limit(work):
+    """How much of its own inhibition does a single wave survive? 60 s, 8 seeds."""
+    lap, f = trail(work)
+    gs, xs = (0.5, 1, 1.5, 1.75, 2, 2.5, 3, 3.3), (0, 20, 60, 100)
+    jobs = [dict(seconds=60, starts=(0,), g=g, extra=x, sim=s) for x in xs for g in gs for s in range(1, 9)]
+    res = many(work, jobs, lambda t, c, r: t[r < 5].max() / 1000)
+    print("# extra_delay_ms g_mv | hold-down by its own trail (mV) | alive after 60 s, of 8")
+    for i in range(0, len(jobs), 8):
+        j = jobs[i]
+        print(j["extra"], j["g"], f"| {j['g'] * f(j['extra'])[1][-1]:.2f} |", sum(x > 59 for x in res[i:i + 8]))
+
+
+def settle(grid, tr, lap, k, top, laps=800, seed=0):
+    """The model with k waves, started evenly: they push each other, and the most held-down one dies while above `top`."""
+    rng = np.random.default_rng(seed)
+    at = lap * np.arange(k) / k + rng.normal(0, 1, k)
+    for _ in range(laps):
+        while len(at):
+            behind = (at[:, None] - at[None, :]) % lap  # how long after wave j wave i comes
+            hold = np.interp(behind, grid, tr)
+            np.fill_diagonal(hold, tr[-1])
+            hold = hold.sum(1)
+            np.fill_diagonal(behind, lap)
+            close = behind.min(1) < 20  # still refractory
+            if not (close.any() or hold.max() > top):
+                break
+            at = np.delete(at, np.argmax(hold + 100 * close))
+        if not len(at):
+            break
+        at = at + FACTOR * hold + rng.normal(0, 0.3, len(at))
+    return len(at)
+
+
+CASES = [(5, g) for g in (0.125, 0.25, 0.5, 0.75, 1, 1.5, 2)] + [(n, 1) for n in (3, 4, 6, 7, 8, 9)]
+
+
+def most(n):
+    """The most waves tried in a ring of n columns: one every 25 ms or more."""
+    return 2 * n
+
+
+def predict(work):
+    """What is left of 1, 2, ... waves in the model."""
+    print("# columns g_mv | limit_mv: waves left of 1, 2, ... started (rounded mean of 5 runs of the model)")
+    for n, g in CASES:
+        lap, f = trail(work, n)
+        grid, tr = f(0)
+        print(n, g, "|", " ; ".join(f"{top}: " + " ".join(
+            f"{np.mean([settle(grid, g * tr, lap, k, top, seed=s) for s in range(5)]):.0f}" for k in range(1, most(n) + 1))
+            for top in (RANGE[0], LIMIT, RANGE[1])), flush=True)
+
+
+def count(work):
+    """What is left of 1, 2, ... waves in runs of 100 s, 5 seeds."""
+    print("# columns g_mv waves_started | waves left, 5 seeds")
+    for n, g in CASES:
+        lap = trail(work, n)[0]
+
+        def left(t, c, r):
+            return (t[r < 5] > 90000).sum() / 5 / n / 10000 * lap
+        jobs = [dict(seconds=100, starts=[lap * i / k for i in range(k)], n=n, g=g, sim=s) for k in range(1, most(n) + 1)
+                for s in range(1, 6)]
+        res = many(work, jobs, left)
+        for i in range(0, len(jobs), 5):
+            print(n, g, i // 5 + 1, "|", *(f"{x:.1f}" for x in res[i:i + 5]), flush=True)
+
+
 if __name__ == "__main__":
-    {"drift": drift, "delays": delays, "sizes": sizes}[sys.argv[1]](sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp())
+    {"drift": drift, "delays": delays, "sizes": sizes, "limit": limit, "predict": predict, "count": count}[sys.argv[1]](sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp())

@@ -1,6 +1,7 @@
-"""Draws docs/figures: spacing.png and third.png (these run rings), states.png and phase.png (from docs/data).
+"""Draws docs/figures: spacing.png and third.png (these run rings), states.png, phase.png and
+how_many.png (from docs/data).
 
-  python3 code/plots.py [spacing|states|phase|third ...]
+  python3 code/plots.py [spacing|states|phase|third|how_many ...]
 """
 import os
 import sys
@@ -189,6 +190,60 @@ def third():
     plt.close(fig)
 
 
+
+def waves_left(name):
+    """{(columns, g, extra delay): [mean number left of 1, 2, ... waves]}"""
+    out = {}
+    for head, (v,) in rows(name):
+        key = (int(head[0]), float(head[1]), int(head[2]) if len(head) == 4 else 0)
+        out.setdefault(key, []).append(np.mean([float(x) for x in v]))
+    return out
+
+
+def capacity(left):
+    """The largest number up to which every number of waves is kept (0.3 of a wave may be lost on average)."""
+    k = 0
+    while k < len(left) and left[k] >= k + 1 - .3:
+        k += 1
+    return k
+
+
+def how_many():
+    """The number of waves that fit: how_many.py against the runs."""
+    runs = {**waves_left("third-count"), **waves_left("how-many-runs")}
+    model = {**waves_left("how-many-model"), **waves_left("how-many-fresh")}
+    fading, fresh = waves_left("how-many-fading"), waves_left("how-many-fresh")
+    fig = plt.figure(figsize=(16, 9.5))
+    gs = fig.add_gridspec(2, 4, height_ratios=[1, 1], hspace=.45)
+    ax = fig.add_subplot(gs[0, :])
+    keys = list(runs)
+    for i, k in enumerate(keys):
+        ax.bar(i, capacity(runs[k]), width=.7, color="#d9dce1")
+        ax.plot([i - .35, i + .35], [capacity(model[k])] * 2, c="#1b5fb0", lw=4, solid_capstyle="butt")
+    ax.axvline(len(keys) - len(fresh) - .5, c="#777777", ls=":")
+    ax.text(len(keys) - len(fresh) - .4, 6.35, "predicted before the runs", fontsize=9, color="#555555")
+    ax.set_xticks(range(len(keys)), [f"{n} col\n{g:g} mV" + (f"\n+{x} ms" if x else "") for n, g, x in keys], fontsize=8)
+    ax.bar(0, 0, color="#d9dce1", label="runs")
+    ax.plot([], [], c="#1b5fb0", lw=4, label="model (nothing fitted)")
+    ax.set(title="The ring's capacity: the largest number of waves it keeps as given", ylabel="waves", ylim=(0, 7),
+           xlim=(-.6, len(keys) - .4))
+    ax.legend(fontsize=9, loc="upper center")
+    for i, (k, title) in enumerate([((5, 1.0, 0), "5 columns"), ((5, 1.0, 60), "5 columns, inhibition 60 ms later"),
+                                    ((6, 1.0, 0), "6 columns"), ((8, 1.0, 0), "8 columns")]):
+        ax = fig.add_subplot(gs[1, i])
+        x = np.arange(1, len(runs[k]) + 1)
+        ax.plot([0, 6], [0, 6], c="#cccccc", lw=1)
+        ax.plot(x, runs[k], "o-", c="#111111", ms=5, label="runs")
+        ax.plot(x, model[k], "-", c="#1b5fb0", lw=2, label="model")
+        ax.plot(x, fading[k], "--", c="#e07b25", lw=2, label="model, dying waves inhibit less")
+        ax.set(title=title, xlabel="waves started", ylim=(-.2, 6), xlim=(0, len(x) + .5))
+        if i == 0:
+            ax.set_ylabel("waves left after 100 s")
+            ax.legend(fontsize=8, loc="upper right")
+    fig.savefig(os.path.join(FIG, "how_many.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["spacing", "states", "phase", "third"]:
-        {"spacing": spacing, "states": states, "phase": phase, "third": third}[name]()
+    for name in sys.argv[1:] or ["spacing", "states", "phase", "third", "how_many"]:
+        {"spacing": spacing, "states": states, "phase": phase, "third": third, "how_many": how_many}[name]()
