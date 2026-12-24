@@ -2,7 +2,7 @@
 
     python3 balance.py PART [WORKDIR] > ../docs/data/PART.txt
 
-PART: drift, dial, noise, phase, speed, both (see each function). Needs numpy, pyarrow and target/release/spikes. The
+PART: drift, dial, noise, real, steps, phase, speed, both (see each function). --networks writes the project's networks. Needs numpy, pyarrow and target/release/spikes. The
 networks come from ../../ring-inhibition/code/inhibition.py, plus istdp (Vogels et al. 2011) on the inhibitory synapses.
 """
 import os
@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -19,7 +20,9 @@ from pyarrow import ipc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "ring-inhibition", "code"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "engram-ei", "code"))
 import inhibition as I  # noqa: E402
+from seq_weights import load  # noqa: E402
 
 ENGINE, LAP = I.ENGINE, I.LAP
 
@@ -39,17 +42,24 @@ def network(target, size=0, seed=1, wiring="lateral", g=0.5, eta=0.01, window=20
     return text
 
 
-def run(work, name, seconds, waves=1, noise_hz=0, sim=1, step=10, **net):
-    """(waves, inhibitory weight): means over every `step` seconds. The weight is the mean over the 25 synapses, in mV."""
+def run(work, name, seconds, waves=1, noise_hz=0, sim=1, step=10, final=False, inputs=None, **net):
+    """(waves, inhibitory weight): means over every `step` seconds. The weight is the mean over the 25 synapses, in mV.
+    inputs: an input file to use instead of waves and noise_hz.
+    final: don't record weights (gigabytes when all synapses learn), but return their means at the end: (inhibitory,
+    excitatory)."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     cmd = [ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(sim), "--shards", "1", "--record", p, "-q"]
     starts = [250 / waves * k for k in range(waves)] if isinstance(waves, int) else waves
-    if len(starts):
+    if inputs:
+        cmd += ["--inputs", inputs]
+    elif len(starts):
         open(p + ".inputs.toml", "w").write("".join(
             f'[[source]]\nname = "volley{k}"\nkind = "periodic"\nneurons = {{ prefix = "hidden-10" }}\n'
             f'start = "{x:.1f} ms"\nduration = "1 ms"\nperiod = "1 ms"\nmv = 6\n\n' for k, x in enumerate(starts)))
         cmd += ["--inputs", p + ".inputs.toml"]
+    if final:
+        cmd += ["--no-weights", "--save-weights", p + ".weights"]
     if noise_hz:
         cmd += ["--poisson", f"hidden:{noise_hz * 25}:1"]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -63,6 +73,10 @@ def run(work, name, seconds, waves=1, noise_hz=0, sim=1, step=10, **net):
     t = t[~np.isin(np.asarray(s.column("neuron")).astype(np.uint64), inh)]
     edges = np.arange(0, seconds + 1, step)
     k = np.histogram(t, edges)[0] / 25 / step * LAP
+    if final:
+        rows = [(pre, abs(w)) for post, _, pre, w, _ in load(p + ".weights")[0] if post.startswith("hidden")]
+        shutil.rmtree(p)
+        return k, [np.mean([w for pre, w in rows if pre.startswith(x)]) for x in ("inh", "hidden")]
     weight = np.full(len(edges) - 1, float(net.get("g", 0.5)))
     try:
         w = ipc.open_stream(pa.memory_map(os.path.join(p, "weights.arrows"))).read_all()
@@ -156,6 +170,50 @@ def noise(work):
         line(j, ("target", "g", "noise_hz", "sim"), k, w, 1)
 
 
+def real(work):
+    """Is it waves that `noise` counts, or scattered spikes? A volley: at least 4 spikes of a column within 12 ms."""
+    print("# target_hz initial_g_mv events_per_s | waves by firing rate, by volleys | share of the spikes in volleys, share of "
+          "the volleys followed by one in the next column 51 +- 8 ms later")
+
+    def one(j):
+        x, g, n = j
+        t, who = I.run(work, f"real-{x}-{g}-{n}", 200, noise_hz=n, make=lambda: network(x, g=g))
+        keep = (who < 25) & (t > 100)
+        t, col = t[keep] * 1000, who[keep] // 5
+        volleys, used = [], 0
+        for c in range(5):
+            y, v, i = np.sort(t[col == c]), [], 0
+            size = np.searchsorted(y, y + 12, side="right") - np.arange(len(y))
+            while i < len(y):
+                if size[i] >= 4:
+                    v.append(y[i:i + size[i]].mean())
+                    used += size[i]
+                    i += size[i]
+                else:
+                    i += 1
+            volleys.append(np.array(v))
+        hit = 0
+        for c in range(5):
+            y = np.append(volleys[(c + 1) % 5], np.inf)
+            hit += (y[np.searchsorted(y, volleys[c] + 43)] <= volleys[c] + 59).sum()
+        n_volleys = sum(map(len, volleys))
+        return len(t) / 25 / 100 * LAP, n_volleys / 5 / 100 * LAP, used / len(t), hit / n_volleys
+
+    jobs = [(x, g, n) for x, g in SETTINGS + [(18, 0.5)] for n in (50, 75, 100, 150)]
+    with ThreadPoolExecutor(4) as ex:
+        for j, (a, b, c, d) in zip(jobs, ex.map(one, jobs)):
+            print(*j, f"| {a:.2f} {b:.2f} | {c:.2f} {d:.2f}")
+
+
+def steps(work):
+    """The noise triples from 200 to 400 s (noise-steps.inputs.toml): fixed against learning inhibition, 6 seeds."""
+    jobs = [dict(seconds=600, step=10, target=x, g=g, sim=s, inputs=os.path.join(HERE, "..", "noise-steps.inputs.toml"))
+            for x, g in SETTINGS for s in range(1, 7)]
+    print("# target_hz initial_g_mv seed | waves in each 10 s | mean inhibitory weight (mV) at the end of each 10 s")
+    for j, (k, w) in zip(jobs, all_runs(work, jobs)):
+        line(j, ("target", "g", "sim"), k, w, 1)
+
+
 def phase(work):
     """Coupling against jitter, 6 rings each, 200 s, one wave started, excitatory synapses fixed. Waves in the last 50 s."""
     print("# target_hz initial_g_mv weight_mv size | waves at the end, rings 1-6 (= simulation seeds) | inhibitory weight (mV)")
@@ -179,17 +237,47 @@ def speed(work):
 
 def both(work):
     """Excitatory synapses learn too (the realistic rule). Without and with noise, 600 s, 10 rings, from one wave and four."""
-    jobs = [dict(seconds=600, step=50, target=x, g=g, size=a, waves=k, noise_hz=n, seed=s, sim=s, excitatory=True)
+    jobs = [dict(seconds=600, step=50, target=x, g=g, size=a, waves=k, noise_hz=n, seed=s, sim=s, excitatory=True, final=True)
             for x, g in SETTINGS for n in (0, 50) for a in (0, 10, 15) for k in (1, 4) for s in range(1, 11)]
-    print("# target_hz initial_g_mv events_per_s size waves_started ring(=seed) | waves in each 50 s | mean inhibitory weight (mV)")
+    print("# target_hz initial_g_mv events_per_s size waves_started ring(=seed) | waves in each 50 s | mean weights at the end (mV): inhibitory, "
+          "excitatory")
     for j, (k, w) in zip(jobs, all_runs(work, jobs)):
         line(j, ("target", "g", "noise_hz", "size", "waves", "seed"), k, w, 1)
 
 
-PARTS = {f.__name__: f for f in (drift, dial, noise, phase, speed, both)}
+PARTS = {f.__name__: f for f in (drift, dial, noise, real, steps, phase, speed, both)}
+
+
+FIXED = "**Inhibition is fixed** at 0.5 mV: the network to compare with."
+LEARNS = ("**Inhibition learns** with `istdp` (Vogels et al. 2011) toward 13 Hz, between 0 and 3.3 mV: it grows when a cell fires "
+          "close in time to its inhibition, and shrinks a little with every inhibitory spike.")
+RINGS = [  # file, title, what to see, network
+    ("network-even-learning.boo", "Even ring, learning inhibition",
+     LEARNS + "\n\nWith `noise` it settles at about two waves, wherever it starts. With `noise-steps` it holds three waves while "
+     "the noise is three times as strong, then falls nearly silent, and recovers in about three minutes.", dict(target=13)),
+    ("network-even-fixed.boo", "Even ring, fixed inhibition",
+     FIXED + "\n\nWith `noise-steps` the number of waves rises to about seven, and stays there when the noise drops.", dict(target=None)),
+    ("network-irregular-learning.boo", "Irregular ring with strong coupling, learning inhibition",
+     LEARNS + "\n\nThe cells are up to 15° and 15 mm away from their places, and the excitatory synapses are at 3.5 mV. The same ring "
+     "with fixed inhibition fires without pause.", dict(target=13, size=15, seed=1, weight=3.5)),
+    ("network-irregular-fixed.boo", "Irregular ring with strong coupling, fixed inhibition",
+     FIXED + "\n\nThe cells are up to 15° and 15 mm away from their places, and the excitatory synapses are at 3.5 mV. One wave is "
+     "enough to set off firing without pause, at about 35 Hz.", dict(target=None, size=15, seed=1, weight=3.5))]
+
+
+def described(title, what, net):
+    """The network's text with an @doc block for the app."""
+    wired = "Lateral wiring: one interneuron in each column listens to the whole ring and inhibits its own column. "
+    lines = ["# " + title, "", *what.split("\n"), "", wired + "The synapses between columns don't learn."]
+    return ("// @doc[start]\n" + "".join("//" + (" " + y if y else "") + "\n" for x in lines for y in (textwrap.wrap(x, 112) or [""]))
+            + "// @doc[end]\n//\n// Written by code/balance.py.\n" + network(**net).split("// Written by code/make_networks.py.\n", 1)[-1])
 
 
 def main():
+    if sys.argv[1] == "--networks":
+        for name, title, what, net in RINGS:
+            open(os.path.join(HERE, "..", name), "w").write(described(title, what, net))
+        return
     PARTS[sys.argv[1]](sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp())
 
 

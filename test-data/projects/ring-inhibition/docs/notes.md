@@ -282,7 +282,7 @@ and `long`, ring n runs with simulation seed n.
 ## Next steps
 
 1. **Irregular rings:** does the model still work when columns aren't alike, and can it tell which rings fall silent?
-2. **Inhibitory plasticity:** let inhibitory synapses learn to balance excitation, as in engram-ei. Could a ring find its
-   own balance, and avoid both silence and saturation?
+2. **Inhibitory plasticity:** done in [ring-balance](../../ring-balance/docs/notes.md). With noise the ring finds its own number
+   of waves, and irregular rings no longer fire without pause. Weakly coupled rings still fall silent.
 3. **Size:** more cells with weaker synapses. Do the borders get sharper, and does silence at ±15 go away?
 4. **Writing the number:** add or remove one wave with a brief input.

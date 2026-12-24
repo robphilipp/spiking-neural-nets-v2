@@ -1,0 +1,13 @@
+# @doc[start]
+# # Noise only
+#
+# Every excitatory neuron gets independent 1 mV events, 50 per second, and nothing else. Waves start by themselves.
+# With learning inhibition the even ring settles at about two waves, after some minutes.
+# @doc[end]
+
+[[source]]
+name = "background"
+kind = "poisson"
+neurons = { prefix = "hidden" }
+hz = 50
+mv = 1

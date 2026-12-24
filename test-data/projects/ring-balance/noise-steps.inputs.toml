@@ -1,0 +1,26 @@
+# @doc[start]
+# # The noise triples for a while
+#
+# Background noise as in `noise` (50 events per second and neuron). From 200 to 400 s it is three times as strong. A
+# ring with fixed inhibition fills up to about seven waves, and keeps them afterwards. One whose inhibition learns goes
+# back to about three within 20 s, because its inhibition grows. When the noise drops, that inhibition is too strong:
+# the ring is almost silent, and recovers in about three minutes.
+#
+# Run it for 600 s, faster than real time.
+# @doc[end]
+
+[[source]]
+name = "background"
+kind = "poisson"
+neurons = { prefix = "hidden" }
+hz = 50
+mv = 1
+
+[[source]]
+name = "more"
+kind = "poisson"
+neurons = { prefix = "hidden" }
+start = "200 s"
+duration = "200 s"
+hz = 100
+mv = 1

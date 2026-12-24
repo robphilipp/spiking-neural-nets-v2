@@ -58,10 +58,11 @@ def network(wiring, g, size, seed, rule="realistic", weight=2.5, tau=8, to_inh=2
     return text
 
 
-def run(work, name, seconds, wiring="lateral", g=2, size=0, seed=1, waves=1, sim=1, noise_hz=0, **net):
-    """Spike times (s) and cells of the excitatory neurons (0-24, five per column), and of the interneurons (25-29)."""
+def run(work, name, seconds, wiring="lateral", g=2, size=0, seed=1, waves=1, sim=1, noise_hz=0, make=None, **net):
+    """Spike times (s) and cells of the excitatory neurons (0-24, five per column), and of the interneurons (25-29).
+    make: a function that returns the network's text, for other networks with the same cells."""
     p = os.path.join(work, re.sub(r"[^\w.-]", "_", name))
-    open(p + ".boo", "w").write(network(wiring, g, size, seed, **net))
+    open(p + ".boo", "w").write(make() if make else network(wiring, g, size, seed, **net))
     cmd = [ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(sim), "--shards", "1", "--record", p, "-q",
            "--no-weights"]
     starts = [250 / waves * k for k in range(waves)] if isinstance(waves, int) else waves

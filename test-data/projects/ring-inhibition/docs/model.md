@@ -185,6 +185,9 @@ The waves start evenly spaced. Volleys are processed in order of time for 100 s,
 A chance hit is possible in the first test: with nine columns the four stable gaps, with 8 ms on either side, cover about a
 third of all gaps. With three to five columns there is only one.
 
+The wake also predicts when inhibition that *learns* stops changing: see
+[ring-balance](../../ring-balance/docs/notes.md#where-inhibition-stops-changing).
+
 ## Limits
 
 **Where the models apply**

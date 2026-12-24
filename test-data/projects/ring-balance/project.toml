@@ -1,0 +1,31 @@
+# @doc[start]
+# # A ring that balances itself
+#
+# **Can a ring choose its own number of waves?** The rings of ring-inhibition, but their inhibitory synapses learn
+# (`istdp`, Vogels et al. 2011) toward a target rate.
+#
+# - With background noise the ring settles at the same number of waves, wherever it starts. The target rate sets it.
+# - Three times the noise doesn't raise it beyond three. With fixed inhibition the ring fills up to seven.
+# - Irregular rings with strong coupling no longer fire without pause.
+#
+# **Try** `noise-steps` on the two even networks, for 600 s, and compare the rate charts. Then `one-wave` on the two
+# irregular ones. Results: `docs/notes.md`.
+# @doc[end]
+
+name = "ring-balance"
+networks = [ "network-even-learning.boo", "network-even-fixed.boo", "network-irregular-learning.boo", "network-irregular-fixed.boo" ]
+selected_network = "network-even-learning.boo"
+docs = "docs/notes.md"
+inputs = [ "noise-steps.inputs.toml", "noise.inputs.toml", "one-wave.inputs.toml", "seven-waves.inputs.toml" ]
+selected_inputs = "noise-steps.inputs.toml"
+
+[run]
+seed = 1
+shards = 1
+speed = 1
+duration_s = 600
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/ring-balance.view.toml"

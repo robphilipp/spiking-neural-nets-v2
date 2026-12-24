@@ -1,0 +1,14 @@
+# @doc[start]
+# # Start seven waves
+#
+# Seven pulses to column 1, a seventh of a lap apart. More waves than the ring can hold: watch how many are left, and
+# how the inhibitory weights react. Nothing starts new waves here, so the ring can only lose them.
+# @doc[end]
+
+[[source]]
+name = "volleys"
+kind = "periodic"
+neurons = { prefix = "hidden-10" }
+duration = "240 ms"
+period = "35.7 ms"
+mv = 6
