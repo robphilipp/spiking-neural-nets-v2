@@ -1,0 +1,77 @@
+name = "ring-jitter"
+window_s = 20
+legend = false
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 300
+cadence = true
+
+[[style]]
+regex = "^col-1$|^hidden-1"
+color = "#0433ff"
+
+[[style]]
+regex = "^col-5$|^hidden-5"
+color = "#d62728"
+
+[[style]]
+regex = "^col-4$|^hidden-4"
+color = "#2ca02c"
+
+[[style]]
+regex = "^col-3$|^hidden-3"
+color = "#1f77b4"
+
+[[chart]]
+type = "network3d"
+
+[[chart]]
+type = "raster"
+
+[[chart]]
+type = "rate"
+title = "Population rate (Hz per neuron)"
+group_by = "all"
+aggregate = "mean"
+
+[chart.y]
+min = -1
+max = 10
+auto = true
+
+[[chart]]
+type = "weights"
+
+[[chart]]
+type = "modulators"
+
+[[chart]]
+type = "activity"
+rows_of = 5
+
+[[chart.groups]]
+name = "col-1"
+prefix = "hidden-1"
+
+[[chart.groups]]
+name = "col-2"
+prefix = "hidden-2"
+
+[[chart.groups]]
+name = "col-3"
+prefix = "hidden-3"
+
+[[chart.groups]]
+name = "col-4"
+prefix = "hidden-4"
+
+[[chart.groups]]
+name = "col-5"
+prefix = "hidden-5"
+
+[[chart]]
+type = "synchrony"
+group_by = "population"
+
