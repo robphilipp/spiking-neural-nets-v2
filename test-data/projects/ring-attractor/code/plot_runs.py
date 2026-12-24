@@ -1,6 +1,6 @@
 """Rasters of the ring-attractor runs: python code/plot_runs.py OUT.png NAME=RUN_DIR [NAME=RUN_DIR ...]
 
-One panel per run: every state cell (state 0 at the bottom), coloured by state, with the shift cells (cw above, ccw
+One panel per run: every state cell (state 0 at the bottom), colored by state, with the shift cells (cw above, ccw
 below the states) and the inhibitory pool on top. Needs pyarrow, numpy and matplotlib.
 """
 import re
@@ -23,7 +23,7 @@ def load(run):
 
 
 def rows(names):
-    """Each drawn neuron's row and colour key: ccw cells, the states, cw cells, inh, from the bottom."""
+    """Each drawn neuron's row and color key: ccw cells, the states, cw cells, inh, from the bottom."""
     order = {"ccw": 0, "state": 1, "cw": 2, "inh": 3}
     keyed = []
     for nid, name in names.items():
@@ -46,8 +46,8 @@ def main():
         keep = np.array([n in layout for n in nid])
         t, nid = t[keep], nid[keep]
         y = np.array([layout[n][0] for n in nid])
-        colour = [cmap(layout[n][2] / n_states) if layout[n][1] == "state" else (0.55, 0.55, 0.55) for n in nid]
-        ax.scatter(t, y, s=0.6, c=colour, marker="|", linewidths=0.6)
+        color = [cmap(layout[n][2] / n_states) if layout[n][1] == "state" else (0.55, 0.55, 0.55) for n in nid]
+        ax.scatter(t, y, s=0.6, c=color, marker="|", linewidths=0.6)
         state_rows = [r for r, k, _ in layout.values() if k == "state"]
         ax.axhspan(min(state_rows) - 0.5, max(state_rows) + 0.5, color="0.96", zorder=-1)
         per = len(state_rows) // n_states

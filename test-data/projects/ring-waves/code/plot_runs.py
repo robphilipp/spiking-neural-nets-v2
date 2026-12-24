@@ -1,6 +1,6 @@
 """The ring-waves figure: python3 code/plot_runs.py OUT.png SWITCH_RUN COLLIDE_RUN HOLD_RUN
 
-Top: the pattern code/waves.py decodes in each 250 ms of each run, as labelled strips. Below: 300 ms close-ups of
+Top: the pattern code/waves.py decodes in each 250 ms of each run, as labeled strips. Below: 300 ms close-ups of
 the rasters (every excitatory cell, group 0 at the bottom), four patterns from the switch run and four transitions
 from the collide and hold runs, with the inputs marked. Needs pyarrow, numpy and matplotlib.
 """
@@ -54,14 +54,14 @@ def strip(ax, run, title, end_ms, last):
         pat = rows[i][5]
         if pat not in ("?",) and (j - i + 1) >= 3:
             label = "quiet" if pat == "-" else pat.replace("1", "")
-            colour = INK if pat in ("-",) else "white"
+            color = INK if pat in ("-",) else "white"
             ax.text((rows[i][0] + rows[j][0] + 250) / 2000, 0.5, label, ha="center", va="center", fontsize=8,
-                    color=colour, fontweight="bold")
+                    color=color, fontweight="bold")
         i = j + 1
     ax.set_xlim(0, 9.5)
     ax.set_yticks([])
     if last:
-        ax.set_xlabel("time (s); grey: a transition or no clear pattern", fontsize=8, color=MUTED)
+        ax.set_xlabel("time (s); gray: a transition or no clear pattern", fontsize=8, color=MUTED)
     else:
         ax.set_xticks([])
     ax.set_ylabel(title, rotation=0, ha="right", va="center", fontsize=9, color=INK)

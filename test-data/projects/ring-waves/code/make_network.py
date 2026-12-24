@@ -22,8 +22,8 @@ SIZE = p("SIZE", 20)                # excitatory cells per group
 LOCAL_SIZE = p("LOCAL_SIZE", 6)     # local inhibitory cells per group (only inputs drive them)
 INH_SIZE = p("INH_SIZE", 40)        # the shared inhibitory pool
 # Weights are the jump at rest (mV); reversal potentials scale them by the driving force.
-W_NB = p("W_NB", 1.5)               # a group -> each neighbour, every cell to every cell
-DELAY_MS = p("DELAY_MS", 8.0)       # synaptic delay between neighbouring groups: sets the wave's speed
+W_NB = p("W_NB", 1.5)               # a group -> each neighbor, every cell to every cell
+DELAY_MS = p("DELAY_MS", 8.0)       # synaptic delay between neighboring groups: sets the wave's speed
 W_REC = p("W_REC", 0.3)             # within a group
 ADAPT_MV = p("ADAPT_MV", 60.0)      # spike-triggered threshold rise (the refractory tail)
 ADAPT_MS = p("ADAPT_MS", 25.0)
@@ -52,7 +52,7 @@ LATENCY_MS = 2.7
 HOP_MS = 102.21 / 12
 
 # Commands that work from any phase: detector cells at every group fire only on the command AND a volley in their
-# group AND one in the neighbouring group a hop earlier, so they know where the wave is and which way it goes.
+# group AND one in the neighboring group a hop earlier, so they know where the wave is and which way it goes.
 COMMANDS = ("add", "remove", "reverse")
 DET_SIZE = p("DET_SIZE", 5)         # detector cells per group, direction and command
 DET_DECAY_MS = p("DET_DECAY_MS", 5.0)
@@ -135,14 +135,14 @@ def network():
     det_pops, det_conns = detectors(step)
     pops += det_pops
     for i in range(N):
-        conns.append(f"    (from=g{i}, to=[g{(i + 1) % N}, g{(i - 1) % N}], type=neighbour),")
+        conns.append(f"    (from=g{i}, to=[g{(i + 1) % N}, g{(i - 1) % N}], type=neighbor),")
         conns.append(f"    (from=g{i}, to=g{i}, type=recurrent),")
         conns.append(f"    (from=local{i}, to=g{i}, type=block),")
     conns += det_conns
     groups = ", ".join(f"g{i}" for i in range(N))
     return f"""// A ring of {N} groups ({SIZE} excitatory cells each) whose stable states are moving spiking patterns.
 //
-// Every group excites both of its neighbours, so a volley in one group fires the groups on either side, {DELAY_MS:g} ms
+// Every group excites both of its neighbors, so a volley in one group fires the groups on either side, {DELAY_MS:g} ms
 // later. What stops a wave from turning back is the tail it leaves: each spike raises the cell's threshold by
 // {ADAPT_MV:g} mV, fading over {ADAPT_MS:g} ms (spike-frequency adaptation), so the group a wave has just left can't fire
 // again when the next group's volley comes back to it, while the group ahead, silent for a whole turn, can. So:
@@ -179,7 +179,7 @@ neuron_types=[
         decay_time={DET_DECAY_MS:g} ms, excitatory_reversal=0 mV, inhibitory_reversal=-75 mV, conduction_speed=1 m/s),
 ],
 synapse_types=[
-    (name=neighbour, weight={W_NB}, delay={DELAY_MS:g} ms),
+    (name=neighbor, weight={W_NB}, delay={DELAY_MS:g} ms),
     (name=recurrent, weight={W_REC}),
     (name=to_inh, weight={W_EI}),
     (name=from_inh, weight={W_IE}),
@@ -334,7 +334,7 @@ launch in the other direction takes a wave away.
 # Commands from any phase
 
 Three commands, each one input to every detector of that command, given at times that take no account of where the
-wave is. Coincidence detectors (one per group and direction) fire only where the command meets a travelling volley,
+wave is. Coincidence detectors (one per group and direction) fire only where the command meets a traveling volley,
 so the command acts on the wave at whatever place it has reached; a latch then stops the command acting twice.
 
 - **add**: a second wave, launched {ADD_AHEAD} groups ahead of the first, going the same way.

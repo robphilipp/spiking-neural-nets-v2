@@ -3,7 +3,7 @@
     python3 diagrams.py            # writes ../docs/img/*.png
     python3 diagrams.py OUT_DIR
 
-Diagrams in the style of the engrams projects' figures (same colours and helpers; teal for the feature layer, gold
+Diagrams in the style of the engrams projects' figures (same colors and helpers; teal for the feature layer, gold
 for the gate). Charts from results/full.json.
 """
 import json, os, sys, textwrap
@@ -16,7 +16,7 @@ from analysis import HERE, DESIGN, SYMS, CODES, N, SLOT_S, TRAIN_END, TEST_FROM,
 
 IMG = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "docs", "img")
 PIX = "#4C78A8"; PIXON = "#F58518"; ENGON = "#2E8B3D"; ENGLT = "#9FC99B"; INH = "#E45756"; TEACH = "#B279A2"
-GREY = "#BBBBBB"; INK = "#222222"; MOD = "#C99A06"; MODFILL = "#FBF3DC"; FEAT = "#178F8F"; FEATLT = "#D5EEEE"
+GRAY = "#BBBBBB"; INK = "#222222"; MOD = "#C99A06"; MODFILL = "#FBF3DC"; FEAT = "#178F8F"; FEATLT = "#D5EEEE"
 ORI_COL = {"h": "#257de0", "v": "#e0457b", "r": "#00a888", "f": "#9a6bd6"}
 ORI_NAME = {"h": "horizontal", "v": "vertical", "r": "rising /", "f": "falling \\"}
 
@@ -155,7 +155,7 @@ def overview(sym="A"):
     numbered(ax, 131, 49, 4, ENGON)
     # explanations
     W = 31.6
-    items = [(PIXON, 1, "Pixels → features (fixed)", "Line detectors read a 3-cell (12 pixels, 0.8 mV) or 2-cell line (8, 1.2 mV); endpoint detectors a 2-cell line, inhibited (−2 mV) by any lit neighbour beyond its end."),
+    items = [(PIXON, 1, "Pixels → features (fixed)", "Line detectors read a 3-cell (12 pixels, 0.8 mV) or 2-cell line (8, 1.2 mV); endpoint detectors a 2-cell line, inhibited (−2 mV) by any lit neighbor beyond its end."),
              (FEAT, 2, "Features → memory", "Learned: every feature to every memory neuron, 0.05–0.15 mV at first, up to 1 mV. STDP strengthens a symbol's features onto its assembly while the teacher drives it."),
              (INH, 3, "Inhibition (fixed)", "Memory → 12 interneurons (+1 mV) → every memory neuron (−15 mV), resting at −10 mV so inhibition can push below rest. Homeostasis damps neurons firing above 4 Hz."),
              (ENGON, 4, "Readout (fixed)", "Each readout neuron gets 1.5 mV from each of its symbol's 8 assembly neurons, and the readouts inhibit each other (−6 mV), so the most active assembly's readout wins."),

@@ -3,7 +3,7 @@
 //
 // Sources (via OpenWorm): connectome, Cook et al. 2019, "Whole-animal connectomes of both Caenorhabditis elegans
 // sexes", Nature 571:63-71 (c302 herm_full_edgelist.csv); neuron positions, CElegansNeuroML morphologies (soma
-// centres, µm; here x runs along the body, head at negative x, and y from ventral to dorsal); neuron types and
+// centers, µm; here x runs along the body, head at negative x, and y from ventral to dorsal); neuron types and
 // transmitters, owmeta.
 //
 // How it maps onto this language:
@@ -25,7 +25,7 @@
 // by sense and role. Noxious input to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and,
 // mostly, the backward motor neurons: the worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act
 // mostly through few gap junctions and need stronger input (50-100 Hz); as all but the GABA synapses are
-// excitatory here, touching the tail doesn't favour forward movement the way it does in the worm.
+// excitatory here, touching the tail doesn't favor forward movement the way it does in the worm.
 (
 neuron_types=[
     (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s),

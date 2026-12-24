@@ -10,7 +10,7 @@ weight caps, homeostasis as an "adaptation current", the NMDA-like gate's steepn
 Each change gets one of three ratings:
 - **Realistic:** a well-established mechanism, used at about the right size and timescale.
 - **Plausible:** it exists in the brain, but the way it's done here is simplified or not well established.
-- **Shortcut:** a modelling device to get the behaviour, with no close counterpart in the brain.
+- **Shortcut:** a modeling device to get the behavior, with no close counterpart in the brain.
 
 In short, most of the cellular and synaptic mechanisms are realistic. The least realistic parts are the timing and
 control signals added to make memories hold and sequences step: the 100 ms delay, the clock pulses and the global
@@ -41,7 +41,7 @@ wipes.
 | Change | Rating | Why |
 | --- | --- | --- |
 | Activity-silent holding: the memory sits in synapses, read out by a weak pulse | Realistic idea | It matches the "activity-silent" account of working memory (Mongillo et al. 2008; Stokes 2015). |
-| A separate fast exc→exc layer that learns only for 1 s after a cue | Shortcut, in part | Fast Hebbian short-term potentiation exists and lasts minutes. A second set of synapses between the same cells, with its own rule, is a modelling device. |
+| A separate fast exc→exc layer that learns only for 1 s after a cue | Shortcut, in part | Fast Hebbian short-term potentiation exists and lasts minutes. A second set of synapses between the same cells, with its own rule, is a modeling device. |
 | Anti-Hebbian inh→exc layer for competition | Plausible | Inhibitory plasticity can produce competition. A dedicated extra layer for it is a device. |
 | A `forget` signal that wipes both layers between trials | Shortcut | There are signs of active resetting, but no known broadcast signal that wipes one set of synapses. |
 | Clear pulse: 400 Hz at 2.5 mV to every inh cell | Shortcut | It is an experimenter's control, not a biological signal. |
@@ -75,10 +75,10 @@ wipes.
 | Change | Rating | Why |
 | --- | --- | --- |
 | Larger assemblies (120 cells instead of 80) | Realistic | Engrams involve thousands of cells; 80 of 1,000 was already small. |
-| Denser connections within each assembly (probability 0.4 instead of 0.2) | Realistic | Pyramidal cells that share inputs or were co-active connect more often than neighbours at large. Here the extra connections are wired in from the start rather than grown. |
+| Denser connections within each assembly (probability 0.4 instead of 0.2) | Realistic | Pyramidal cells that share inputs or were co-active connect more often than neighbors at large. Here the extra connections are wired in from the start rather than grown. |
 | Each element's switch cells inhibiting the next element's inhibitory engram (the relay) | Shortcut | The order is wired by hand, not learned. A learned version would need order-sensitive plasticity on those synapses. |
 | A slow, GABA-B-like inhibitory synapse on the relay (300 ms) | Realistic | GABA-B currents last hundreds of ms. Which cells use it this way here is invented. |
-| A 100 ms STDP window on the sequence layer | Plausible | Plasticity over seconds (behavioural-timescale plasticity in CA1) and eligibility traces exist. A symmetric 100 ms window for both potentiation and depression is a simplification, and it failed: it learned skips, not order. |
+| A 100 ms STDP window on the sequence layer | Plausible | Plasticity over seconds (behavioral-timescale plasticity in CA1) and eligibility traces exist. A symmetric 100 ms window for both potentiation and depression is a simplification, and it failed: it learned skips, not order. |
 
 ## Combining, and learning the relay (step 9f)
 

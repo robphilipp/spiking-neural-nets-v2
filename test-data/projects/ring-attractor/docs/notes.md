@@ -6,7 +6,7 @@ ring, plus a quiet state. It can **hold** a state, be **set** to any state, be *
 
 ![The three input files on seed 1, 2 shards](figures/runs.png)
 
-*Each panel: every state cell (state 0 at the bottom, coloured by state). The ccw shift cells are below the states,
+*Each panel: every state cell (state 0 at the bottom, colored by state). The ccw shift cells are below the states,
 the cw shift cells above them, and the inhibitory pool on top. Top: set 0, set 3, set 6, off. Middle: set 0, four
 50 ms cw commands, two ccw. Bottom: set 2, cw held 2–3.5 s, ccw held 5–6 s.*
 
@@ -63,7 +63,7 @@ means unclear. Last it prints the sequence of winners. `code/plot_runs.py` draws
   than once around the ring. It stops where it is when the command ends (`3` at 3.5 s and `7` at 6 s on seed 1). How
   far it turns depends on how long the command is held, so the network integrates its input, as a head-direction
   circuit integrates angular velocity. The speed varies a little from seed to seed (seed 4 ended at 6 rather than 7),
-  and the bump is briefly shared by two neighbouring states at each hand-over.
+  and the bump is briefly shared by two neighboring states at each hand-over.
 
 ## What it took (the tuning, in order)
 

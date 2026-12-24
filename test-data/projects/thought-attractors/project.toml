@@ -15,7 +15,7 @@
 # Three networks, for the same inputs: `network` (no cluster is linked to another), `network-linked` (weak links from
 # each cluster k to cluster k+3: a train of thought) and `network-facilitating` (synapses that facilitate and deplete).
 #
-# **Watch:** the readout raster (a band of colour per thought) or the activity chart. Design and results:
+# **Watch:** the readout raster (a band of color per thought) or the activity chart. Design and results:
 # `docs/notes.md`; the networks and inputs are written by `code/make_network.py`.
 # @doc[end]
 

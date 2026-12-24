@@ -51,7 +51,7 @@ def cluster_rows(run, per=10):
 
 
 def state_strip(ax, st, t0=0.0, t1=None, label=None):
-    """The decoded state as coloured blocks, one per run of the same cluster."""
+    """The decoded state as colored blocks, one per run of the same cluster."""
     t1 = t1 or len(st) * BIN / 1000
     i = 0
     while i < len(st):

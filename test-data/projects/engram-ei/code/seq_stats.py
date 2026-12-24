@@ -9,8 +9,8 @@ from the cue's start: during the cue, then after it ends. A learned chain shows 
 bins just after the cue, then the one after it; the previous ones should stay at background.
 
 Then the timing within the cue: each assembly's rate in 10 ms bins from the cue's start (to 150 ms, or
-SEQ_TIMING_MS), and "when", the centre of mass (ms) of its rise above its own rate in the 500 ms before the cue.
-In order means A's centre comes first, then B's, then C's.
+SEQ_TIMING_MS), and "when", the center of mass (ms) of its rise above its own rate in the 500 ms before the cue.
+In order means A's center comes first, then B's, then C's.
 
 With partial cues (`cue_fraction` in the JSON), each assembly's uncued part is reported too, as "A-" and so on: how
 much of the assembly the cue recruits beyond the cells it drives.
@@ -77,7 +77,7 @@ def main():
                 print(f"  {'':>6} {g:>10}       " + "".join(f"{x:>9.1f}" for x in row))
 
 
-    print("  timing (Hz, 10 ms bins from the cue's start; when: centre of the rise, ms)")
+    print("  timing (Hz, 10 ms bins from the cue's start; when: center of the rise, ms)")
     edges = np.arange(0, int(os.environ.get("SEQ_TIMING_MS", 150)) + 10, 10) / 1000
     for block in blocks:
         for cued in [k for k in kinds if k]:

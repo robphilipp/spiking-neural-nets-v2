@@ -53,7 +53,7 @@ type = "network3d"
 color_by = "style"
 shown = false
 
-# The readout cells: one row per cell, cluster 0 at the bottom. A band of colour is a thought; the sequence of bands is
+# The readout cells: one row per cell, cluster 0 at the bottom. A band of color is a thought; the sequence of bands is
 # the train of thought.
 [[chart]]
 type = "raster"

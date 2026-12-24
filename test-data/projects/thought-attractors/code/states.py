@@ -4,7 +4,7 @@
 
 Per bin it finds each cluster's rate (Hz per cell) from its cluster cells, or from its readout cells (--from readout,
 the default). A bin's state is the cluster above THRESHOLD and at least twice the next one, '-' if none is above it,
-'?' otherwise. Runs of one state shorter than --min ms are merged into their neighbours (ignored); the result is a
+'?' otherwise. Runs of one state shorter than --min ms are merged into their neighbors (ignored); the result is a
 list of dwells (cluster, start, end). It prints the dwells (--rows: also every bin), the dwell times, the
 transition counts, and the share of time in a cluster.
 """
@@ -70,7 +70,7 @@ def dwells(states, bin_ms, min_ms=100.0):
             runs[-1][2] = (i + 1) * bin_ms
         else:
             runs.append([s, i * bin_ms, (i + 1) * bin_ms])
-    # drop short runs (any state), then merge neighbours that are now the same cluster
+    # drop short runs (any state), then merge neighbors that are now the same cluster
     kept = [r for r in runs if r[2] - r[1] >= min_ms]
     merged = []
     for r in kept:

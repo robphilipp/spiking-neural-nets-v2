@@ -75,7 +75,7 @@ Every run uses `periodic-hidden-103.inputs.toml`: five 5 mV pulses into hidden-1
 input as ring-even-spaced. Unless stated, the simulation seed is 1.
 
 The size of the change, for scale:
-- Neighbouring columns are about 47 mm apart, a 47 ms delay.
+- Neighboring columns are about 47 mm apart, a 47 ms delay.
 - ±5° on each end changes a link by up to about ±6 mm (±6 ms).
 - ±5 mm of radius on each end adds up to about ±10 mm.
 - A neuron needs about 4 of its 5 inputs (1.5 mV each, against a 5 mV threshold) at the start. It integrates
@@ -100,7 +100,7 @@ Three random rings, 5 s each:
   input arrive later.
 - **Irregular:** the lap swings by 10-15 ms from lap to lap. The three random rings swing almost together, so the
   swings come from the network's own dynamics (input and learning), not from each ring's geometry.
-- **Fewer spikes, same behaviour:** 436 spikes instead of 446. The wave is slower, so its last lap doesn't reach
+- **Fewer spikes, same behavior:** 436 spikes instead of 446. The wave is slower, so its last lap doesn't reach
   columns 4 and 5 before 5 s.
 
 ### 60 seconds at ±5
@@ -269,8 +269,8 @@ not during these episodes.
 
 ![Patterns in broken rings](figures/patterns.png)
 
-`code/patterns.py` ran 12 rings that break (sizes ±8, ±10 and ±12, seeds 1-4) for 300 s and analysed the last
-20 s. For comparison it also analysed the last 10 s of the 60 s runs of the even ring and the three ±5 rings (one
+`code/patterns.py` ran 12 rings that break (sizes ±8, ±10 and ±12, seeds 1-4) for 300 s and analyzed the last
+20 s. For comparison it also analyzed the last 10 s of the 60 s runs of the even ring and the three ±5 rings (one
 wave). Full output is in `docs/data/patterns.txt`.
 
 **Every broken ring ends in the same state.**
@@ -283,7 +283,7 @@ wave). Full output is in `docs/data/patterns.txt`.
 - **Refractory period:** the shortest interval was 18.3 ms. A few intervals fall just under 20 ms, so this engine's
   refractory period is not a strict 20 ms dead time. Not looked into.
 
-**There is no fixed travelling pattern.**
+**There is no fixed traveling pattern.**
 - **No exact repeat:** the best repeat is one firing interval later, and only 24-35% of spikes recur at the same
   neuron within ±1 ms. Nothing repeats at the 250 ms lap.
 - **Weak locking:** each neuron's phase in hidden-103's cycle is weakly locked (vector strength 0.19-0.37) and

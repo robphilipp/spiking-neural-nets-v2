@@ -100,7 +100,7 @@ What this shows:
   these fragments: the long holds are rare and the fragments many.
 - **One thought becomes a sink.** t1 on four seeds, t2 on one. How easily a thought is left depends on which forks
   its pairs give and whether they collide with its own next groups, so the specific orders matter.
-- **Relabelling doesn't fix the sink.** An attempt to remove the sink by structure (`SYMMETRIC=1`: t1 and t2 are
+- **Relabeling doesn't fix the sink.** An attempt to remove the sink by structure (`SYMMETRIC=1`: t1 and t2 are
   t0 with every group shifted by 4 and 8, so the wiring treats every thought alike) brought deaths back (some seeds
   went silent after 0.7-18 s). The ties came back in another form.
 - **The noise window is narrow.** At 0.3-0.4 mV nothing switches. At 0.6-0.7 mV runs start to die or shatter into

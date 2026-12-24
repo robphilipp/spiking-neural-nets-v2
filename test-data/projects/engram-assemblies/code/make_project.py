@@ -134,7 +134,7 @@ def fine(cell):
 
 
 # ---------------- features ----------------
-ORIENT = {  # name: (cells of the line relative to its centre, valid centre columns, valid centre rows)
+ORIENT = {  # name: (cells of the line relative to its center, valid center columns, valid center rows)
     "h": ([(-1, 0), (0, 0), (1, 0)], range(1, 4), range(0, 7)),
     "v": ([(0, -1), (0, 0), (0, 1)], range(0, 5), range(1, 6)),
     "r": ([(-1, -1), (0, 0), (1, 1)], range(1, 4), range(1, 6)),   # rising diagonal  /
@@ -165,13 +165,13 @@ for o, (rel, cols, rows) in SHORT_ORIENT.items():
             SHORT_FEATURES.append((f"feat-{o}", i, f"feat-{o}-{i}", [(cx + dx, cy + dy) for dx, dy in rel], (cx, cy)))
             i += 1
 # Endpoint detectors (on by default; ENDS=0 leaves them out), like end-stopped cells: each fires when a stroke arrives from one direction and stops
-# at a cell. Excitation from the stroke's last two cells (the stop cell and its neighbour in direction d); inhibition
-# from the stop cell's other neighbours, so a continuation, branch or corner there silences it. 8 directions.
+# at a cell. Excitation from the stroke's last two cells (the stop cell and its neighbor in direction d); inhibition
+# from the stop cell's other neighbors, so a continuation, branch or corner there silences it. 8 directions.
 ENDS = os.environ.get("ENDS", "1") == "1"
-NEIGHBOURS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+NEIGHBORS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
 on_grid = lambda c: 0 <= c[0] < 5 and 0 <= c[1] < 7
 END_FEATURES, END_INHIBITION = [], {}
-for d in NEIGHBOURS:
+for d in NEIGHBORS:
     for cy in range(7):
         for cx in range(5):
             c, n = (cx, cy), (cx + d[0], cy + d[1])
@@ -179,7 +179,7 @@ for d in NEIGHBOURS:
                 continue
             name = f"endp-{len(END_FEATURES)}"
             END_FEATURES.append(("endp", len(END_FEATURES), name, [c, n], c))
-            END_INHIBITION[name] = [(cx + e[0], cy + e[1]) for e in NEIGHBOURS if e != d and on_grid((cx + e[0], cy + e[1]))]
+            END_INHIBITION[name] = [(cx + e[0], cy + e[1]) for e in NEIGHBORS if e != d and on_grid((cx + e[0], cy + e[1]))]
 ALL_FEATURES = FEATURES + (SHORT_FEATURES if SHORT else []) + (END_FEATURES if ENDS else [])
 
 
@@ -214,7 +214,7 @@ def choose_symbols():
 
 SYMS = choose_symbols()
 FSA = {s: feature_set(GC[s], ALL_FEATURES) for s in SYMS}   # every feature a symbol switches on
-for s in SYMS:   # an endpoint detector also needs the stop cell's other neighbours to be dark
+for s in SYMS:   # an endpoint detector also needs the stop cell's other neighbors to be dark
     FSA[s] = {f for f in FSA[s] if f not in END_INHIBITION or not any(c in GC[s] for c in END_INHIBITION[f])}
 
 
@@ -355,7 +355,7 @@ def network():
         w("    // Pixel -> short feature: fixed; a short detector has 8 pixels, so each counts for more.")
         w(f"    (name=receptive_short, weight={P['SHORT_W']:g}),")
     if ENDS:
-        w("    // Pixel -> endpoint detector, from the stop cell's other neighbours: any lit pixel there holds it back.")
+        w("    // Pixel -> endpoint detector, from the stop cell's other neighbors: any lit pixel there holds it back.")
         w(f"    (name=end_stop, weight={P['END_INH']:g}, sign=inhibitory),")
     w("    // Feature -> memory: weak at first; STDP strengthens the features of the symbol shown onto its assembly.")
     w(f"    (name=association, weight=uniform(0.05, 0.15), learning=stdp, limits=(min=0, max={P['ASSOC_MAX']:g})),")

@@ -3,7 +3,7 @@
     python3 figs.py            # writes ../docs/img/*.png
     python3 figs.py OUT_DIR
 
-Colours: the three networks use fixed categorical hues (this project blue, engrams orange, engram-soft-stdp aqua);
+Colors: the three networks use fixed categorical hues (this project blue, engrams orange, engram-soft-stdp aqua);
 the noise levels use one blue ramp, light to dark, since noise is an ordered quantity.
 """
 import math, os, sys

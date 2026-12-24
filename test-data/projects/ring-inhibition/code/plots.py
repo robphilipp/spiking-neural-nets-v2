@@ -94,8 +94,8 @@ def states():
 
 
 def phase():
-    colours = {"silent": "#d9dce1", "one wave": "#257de0", "a few waves (2-4)": "#f2b84b", "saturated (5 or more)": "#c8452d"}
-    names = list(colours)
+    colors = {"silent": "#d9dce1", "one wave": "#257de0", "a few waves (2-4)": "#f2b84b", "saturated (5 or more)": "#c8452d"}
+    names = list(colors)
     cells = {(w, g, float(c), int(a)): [float(x) for x in v] for (w, g, c, a), (v,) in rows("phase")}
     ws, sizes = sorted({k[2] for k in cells}), sorted({k[3] for k in cells})
     fig, axs = plt.subplots(1, 4, figsize=(19, 5.6), sharey=True)
@@ -103,7 +103,7 @@ def phase():
         for i, a in enumerate(sizes):
             for j, c in enumerate(ws):
                 for s, n in enumerate(cells[(*case, c, a)]):
-                    col = colours[names[0 if n < .25 else 1 if n <= 1.5 else 2 if n < 4.9 else 3]]
+                    col = colors[names[0 if n < .25 else 1 if n <= 1.5 else 2 if n < 4.9 else 3]]
                     ax.add_patch(Rectangle((i - .45 + s % 3 * .3, j - .45 + s // 3 * .45), .3, .45, fc=col, ec="white", lw=.4))
         ax.set(xlim=(-.5, len(sizes) - .5), ylim=(-.5, len(ws) - .5), xlabel="jitter (degrees and mm)", title=LOOK[case][1])
         ax.set_xticks(range(len(sizes)), ["even"] + [f"±{a}" for a in sizes[1:]])
@@ -112,7 +112,7 @@ def phase():
         for sp in ax.spines.values():
             sp.set_visible(False)
     axs[0].set_ylabel("initial weight per synapse (mV)")
-    fig.legend(handles=[Patch(color=c, label=n) for n, c in colours.items()], loc="lower center", ncol=4, frameon=False)
+    fig.legend(handles=[Patch(color=c, label=n) for n, c in colors.items()], loc="lower center", ncol=4, frameon=False)
     fig.suptitle("After 120 s, started with one wave, realistic learning. Each small square is one run", fontsize=12)
     fig.tight_layout(rect=(0, .06, 1, .97))
     fig.savefig(os.path.join(FIG, "phase.png"), dpi=120)

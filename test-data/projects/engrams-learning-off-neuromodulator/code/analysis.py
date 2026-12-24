@@ -38,7 +38,7 @@ def stat(runs, a, b, sym=None):
 
 
 def series(runs, bin_slots=24):
-    """Bin centres (s), % right and mean lead, in bins of bin_slots presentations from the end of training."""
+    """Bin centers (s), % right and mean lead, in bins of bin_slots presentations from the end of training."""
     n = len(runs[0]["slots"])
     xs, acc, lead = [], [], []
     for a in range(START, n, bin_slots):
