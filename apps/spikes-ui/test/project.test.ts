@@ -16,6 +16,33 @@ describe("project.toml", () => {
     expect(parseProject(text)).toEqual({ project: p, migrated: null });
   });
 
+  it("round-trips several networks, whichever is in use", () => {
+    const p = { ...newProject("thoughts"), network: "b.boo", networks: ["a.boo", "variants/c.boo", "b.boo"], selectedNetwork: "b.boo" };
+    const text = serializeProject(p);
+    expect(text).not.toMatch(/^network =/m);
+    expect(parseProject(text).project).toEqual(p);
+    // Using another network doesn't change what's written.
+    expect(serializeProject({ ...p, network: "a.boo" })).toBe(text);
+  });
+
+  it("starts with the first network, and reads a list of one as a single network", () => {
+    expect(parseProject('networks = ["a.boo", "b.boo"]').project).toMatchObject({ network: "a.boo", selectedNetwork: "a.boo" });
+    const one = parseProject('networks = ["a.boo"]').project;
+    expect(one.network).toBe("a.boo");
+    expect(one.networks).toBeUndefined();
+    expect(serializeProject(one)).toMatch(/^network = "a.boo"/m);
+  });
+
+  it("rejects networks that don't make sense, saying which key", () => {
+    expect(() => parseProject('network = "a.boo"\nnetworks = ["a.boo"]')).toThrow(/network or networks, not both/);
+    expect(() => parseProject("networks = []")).toThrow(/networks must be a list/);
+    expect(() => parseProject('networks = "a.boo"')).toThrow(/networks must be a list/);
+    expect(() => parseProject('networks = ["../a.boo"]')).toThrow(/inside the project folder/);
+    expect(() => parseProject('networks = ["a.boo", "a.boo"]')).toThrow(/'a.boo' twice/);
+    expect(() => parseProject('networks = ["a.boo"]\nselected_network = "b.boo"')).toThrow(/selected_network 'b.boo'/);
+    expect(() => parseProject('selected_network = "b.boo"')).toThrow(/needs a networks list/);
+  });
+
   it("fills in defaults", () => {
     expect(parseProject('name = "x"').project).toEqual({ ...newProject("x"), inputs: [], selectedInputs: null });
   });
@@ -49,7 +76,7 @@ describe("the sample projects (test-data/projects)", () => {
       if (!existsSync(new URL("project.toml", folder))) return;
       const { project, migrated } = parseProject(readFileSync(new URL("project.toml", folder), "utf8"));
       expect(migrated).toBeNull();
-      expect(existsSync(new URL(project.network, folder))).toBe(true);
+      for (const network of project.networks ?? [project.network]) expect(existsSync(new URL(network, folder))).toBe(true);
       for (const name of project.inputs) parseInputFile(readFileSync(new URL(name, folder), "utf8"), name);
     });
   }

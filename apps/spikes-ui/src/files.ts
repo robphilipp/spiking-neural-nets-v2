@@ -21,7 +21,12 @@ export type ReadProject =
   | {
       kind: "project";
       project: Project;
+      /** The text of the network in use (`project.network`). */
       description: string;
+      /** The text of each of the project's networks, by file name (those that could be read). */
+      networkTexts: Record<string, string>;
+      /** Networks the project lists that couldn't be read, with why. */
+      networkErrors: Record<string, string>;
       /** Its input files, by name. */
       inputFiles: Record<string, InputFile>;
       /** Whether the folder has project.toml (without it, the project is made from the folder and its network). */
@@ -57,8 +62,23 @@ export async function readProject(folder: string, network?: string): Promise<Rea
   const file = await join(folder, PROJECT_FILE);
   if (await exists(file)) {
     const { project, migrated } = parseProject(await readTextFile(file));
-    const path = await join(folder, project.network);
-    if (!(await exists(path))) throw new ProjectError(`${PROJECT_FILE} names the network ${project.network}, but it isn't in ${folder}`);
+    const networkTexts: Record<string, string> = {};
+    const networkErrors: Record<string, string> = {};
+    for (const name of project.networks ?? [project.network]) {
+      try {
+        const path = await inProject(folder, name);
+        if (await exists(path)) networkTexts[name] = await readTextFile(path);
+        else networkErrors[name] = `it isn't in ${folder}`;
+      } catch (e) {
+        networkErrors[name] = e instanceof Error ? e.message : String(e);
+      }
+    }
+    // One that can't be read doesn't keep the others from being used.
+    if (!(project.network in networkTexts)) {
+      const other = project.networks?.find((n) => n in networkTexts);
+      if (other === undefined) throw new ProjectError(`${PROJECT_FILE} names the network ${project.network}, but ${networkErrors[project.network]}`);
+      project.network = other;
+    }
     const inputFiles: Record<string, InputFile> = {};
     for (const name of project.inputs) {
       if (name === MIGRATED_INPUTS && migrated) {
@@ -86,7 +106,7 @@ export async function readProject(folder: string, network?: string): Promise<Rea
       if (await exists(viewPath)) viewTexts[name] = await readTextFile(viewPath);
     }
     // A project from before input files is unsaved until its background input is written out as one.
-    return { kind: "project", project, description: await readTextFile(path), inputFiles, dataFiles, looseFiles, skipped, viewTexts, saved: migrated === null };
+    return { kind: "project", project, description: networkTexts[project.network]!, networkTexts, networkErrors, inputFiles, dataFiles, looseFiles, skipped, viewTexts, saved: migrated === null };
   }
   const project = newProject(folder.split(/[\\/]/).pop() || "untitled");
   const networks = await networksIn(folder);
@@ -96,10 +116,11 @@ export async function readProject(folder: string, network?: string): Promise<Rea
   }
   const inputFiles = Object.fromEntries(project.inputs.map((f) => [f, emptyInputFile()]));
   const { looseFiles, skipped } = await unlistedInputs(folder, project.inputs);
-  if (network === undefined) return { kind: "project", project, description: "", inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
+  if (network === undefined) return { kind: "project", project, description: "", networkTexts: {}, networkErrors: {}, inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
   if (!networks.includes(network)) throw new ProjectError(`${network} isn't in ${folder}`);
   project.network = network;
-  return { kind: "project", project, description: await readTextFile(await join(folder, network)), inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
+  const description = await readTextFile(await join(folder, network));
+  return { kind: "project", project, description, networkTexts: { [network]: description }, networkErrors: {}, inputFiles, dataFiles: {}, looseFiles, skipped, viewTexts: {}, saved: false };
 }
 
 /** What a project folder's project.toml says about its documentation: the `@doc` Markdown (shown in tooltips) and the
@@ -209,17 +230,20 @@ export async function writeProjectFile(folder: string, project: Project): Promis
   await writeTextFile(await join(folder, PROJECT_FILE), serializeProject(project));
 }
 
-/** Writes a project's settings, network description and input files into its folder (creating the folder if
- *  needed). */
+/** Writes a project's settings, the given networks (text by file name) and its input files into its folder (creating
+ *  the folder if needed). */
 export async function writeProject(
   folder: string,
   project: Project,
-  description: string,
+  networks: Record<string, string>,
   inputFiles: Record<string, InputFile> = {},
 ): Promise<void> {
   if (!(await exists(folder))) await mkdir(folder, { recursive: true });
   await writeTextFile(await join(folder, PROJECT_FILE), serializeProject(project));
-  await writeTextFile(await join(folder, project.network), description);
+  for (const [name, text] of Object.entries(networks)) {
+    if (name.includes("/")) await makeFolder(await inProject(folder, name.replace(/\/[^/]*$/, "")));
+    await writeTextFile(await inProject(folder, name), text);
+  }
   for (const name of project.inputs) {
     await writeTextFile(await join(folder, name), serializeInputFile(inputFiles[name] ?? emptyInputFile()));
   }

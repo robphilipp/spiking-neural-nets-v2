@@ -4,7 +4,7 @@
 import { type ProtocolClient, SpikesError } from "@spikes/client";
 import { buildNetwork, inputsKey } from "./buildNetwork";
 import { emptyInputFile } from "./inputFile";
-import { applied, parseFailed, useProject, useSession, useSettings } from "./store";
+import { applied, networkSelected, parseFailed, useProject, useSession, useSettings } from "./store";
 
 /** The network has errors: nothing was applied (they're marked in the editor). */
 export class NetworkErrors extends Error {}
@@ -41,4 +41,21 @@ export async function applyAndBuild(client: ProtocolClient): Promise<void> {
     inputsKey: inputsKey(name0, inputs),
     dataFiles,
   });
+}
+
+/** Uses another of the project's networks: stops the run, then applies and builds it with the same input file and run
+ *  settings. One with errors isn't used: the network before stays, as it was built. */
+export async function switchNetwork(client: ProtocolClient, network: string): Promise<void> {
+  const before = useProject.getState().project.network;
+  const { id, state, applied: appliedText, errors } = useSession.getState();
+  if (id !== null && (state === "running" || state === "paused")) await client.stop(id);
+  networkSelected(network);
+  try {
+    await applyAndBuild(client);
+  } catch (e) {
+    if (!(e instanceof NetworkErrors)) throw e;
+    networkSelected(before);
+    useSession.setState({ applied: appliedText, errors });
+    throw new Error(`${network} has errors, so ${before} is still in use. Open the project again and choose Edit network to see them.`);
+  }
 }

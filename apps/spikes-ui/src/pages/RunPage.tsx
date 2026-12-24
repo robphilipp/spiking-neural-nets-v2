@@ -32,6 +32,7 @@ import { ChartLegend } from "../components/ChartLegend";
 import { NeuronMatchField } from "../components/NeuronMatchField";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
+import { NetworkSelect } from "../components/NetworkSelect";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
 import { useConnection } from "../connection";
 import { useWidth } from "../hooks/useWidth";
@@ -1251,6 +1252,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         {!replay && (
           // The input file: every source a run gets at Build (edited on the Inputs page).
           <Row>
+            <NetworkSelect client={client} busy={building} layoutModified={layoutModified} onBusy={setBuilding} onError={setError} />
             <Choice
               label="Input file"
               width={210}

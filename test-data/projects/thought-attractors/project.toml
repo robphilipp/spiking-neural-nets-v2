@@ -12,14 +12,16 @@
 # - **perturb:** wander, plus one extra spike from a single cell at 1.25 s. Run it next to wander with the same
 #   seed: the sequences agree at first, then part (the network is chaotic).
 #
-# `network-linked.boo` (command line) adds weak links from each cluster k to cluster k+3: a train of thought.
+# Three networks, for the same inputs: `network` (no cluster is linked to another), `network-linked` (weak links from
+# each cluster k to cluster k+3: a train of thought) and `network-facilitating` (synapses that facilitate and deplete).
 #
 # **Watch:** the readout raster (a band of colour per thought) or the activity chart. Design and results:
 # `docs/notes.md`; the networks and inputs are written by `code/make_network.py`.
 # @doc[end]
 
 name = "thought-attractors"
-network = "network.boo"
+networks = [ "network.boo", "network-linked.boo", "network-facilitating.boo" ]
+selected_network = "network.boo"
 inputs = [ "wander.inputs.toml", "cued.inputs.toml", "perturb.inputs.toml" ]
 selected_inputs = "wander.inputs.toml"
 docs = "docs/notes.md"
@@ -31,7 +33,7 @@ speed = 1
 duration_s = 30
 
 [[views]]
-network = "network.boo"
+network = "*"
 inputs = "*"
 file = "views/thoughts.view.toml"
 name = "Thoughts"

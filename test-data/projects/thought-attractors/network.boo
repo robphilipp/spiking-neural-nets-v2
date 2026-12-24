@@ -1,4 +1,7 @@
-// Spontaneous thoughts: a balanced E-I network with 8 excitatory clusters (50 cells each), 200 unclustered
+// @doc[start]
+// # Spontaneous thoughts
+//
+// A balanced E-I network with 8 excitatory clusters (50 cells each), 200 unclustered
 // excitatory cells and 150 inhibitory cells. Within a cluster, connections are dense (0.5) and slow (an NMDA-like
 // 50 ms current), so a cluster can take over and hold itself up: an attractor, a "thought". Shared inhibition lets
 // only one cluster hold at a time. Each spike raises an excitatory cell's threshold by 0.2 mV, fading over
@@ -7,6 +10,7 @@
 // over next. Readout cells out<k> fire only while cluster k holds: their spikes trace the sequence of thoughts.
 // A cue (extra input to one cluster for 50 ms) makes the network jump to that cluster.
 // Symmetric: no cluster is linked to another more than the rest (see network-linked.boo for a train of thought).
+// @doc[end]
 //
 // Written by code/make_network.py (change the parameters there).
 (

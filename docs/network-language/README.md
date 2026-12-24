@@ -52,6 +52,44 @@ learning_rules=[
 )
 ```
 
+## Describing a network
+
+A network file can say what it is, in Markdown, between two comment lines:
+
+```
+// @doc[start]
+// # Linked thoughts
+//
+// The same clusters, with weak links from each cluster *k* to cluster *k*+3: a train of thought.
+// @doc[end]
+(
+neurons=[(name=a, position=[0, 0, 0])],
+)
+```
+
+The app shows it when you choose a network. Without such a block, it shows the comment the file opens with.
+
+## Several networks in a project
+
+A project can hold several networks, to compare on the same inputs. List them in `project.toml`, instead of
+`network = "…"`:
+
+```toml
+networks = ["network.boo", "network-linked.boo", "variants/facilitating.boo"]
+selected_network = "network.boo"
+```
+
+- **Opening the project** lists them with their descriptions. The one you used last on this computer is chosen
+  already; the first time, it's `selected_network` (by default, the first in the list).
+- **On the Run page**, **Network** switches to another one. It stops the run, and builds the network with the same
+  input file, seed and run settings.
+- **Every network should work with every input file** the project lists. Inputs and chart layouts pick neurons by
+  name, so keep the names of populations and sets the same. A network that needs its own inputs belongs in its own
+  project.
+- **Each network is a file of its own**: changing one doesn't change the others. Edits you haven't saved are kept
+  when you switch, and Save writes the networks you changed.
+- **Chart layouts** can differ by network: see [Chart layouts](chart-layouts.md).
+
 ## Syntax
 
 A file is one **record**: `(key=value, key=value, …)`. A value is a number (with or without a unit), a word, a

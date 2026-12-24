@@ -67,8 +67,14 @@ export interface ProjectState {
   /** The data files input files refer to (`[[data]]`), by path in the project folder: read from the folder (desktop) or
    *  opened in the browser. Read-only references: saving doesn't write them, and they don't count as changes. */
   dataFiles: Record<string, Uint8Array>;
-  /** The description as last saved (to show unsaved changes). */
-  savedDescription: string | null;
+  /** The text of each of the project's networks, by file name (those that could be read). The one in use
+   *  (`project.network`) is edited in the session (`useSession().description`): its text here is from when it was
+   *  opened, saved or switched away from. See `networkTextsNow`. */
+  networkTexts: Record<string, string>;
+  /** Each network's text as last saved (to show unsaved changes). */
+  savedNetworks: Record<string, string>;
+  /** Networks the project lists that couldn't be read, with why. */
+  networkErrors: Record<string, string>;
   savedProject: string | null;
   /** The project's (listed) input files as last saved (see `inputsKey`). */
   savedInputs: string | null;
@@ -87,6 +93,8 @@ export interface ProjectState {
 }
 
 const RECENT_KEY = "spikes.recentProjects";
+/** The network last used in each project that has several, by folder. */
+const LAST_NETWORK_KEY = "spikes.lastNetworks";
 
 const freshInputs = (p: Project): Record<string, InputFile> => Object.fromEntries(p.inputs.map((f) => [f, emptyInputFile()]));
 
@@ -96,7 +104,9 @@ export const useProject = create<ProjectState>()(() => ({
   inputFiles: freshInputs(newProject("untitled")),
   dataFiles: {},
   viewTexts: {},
-  savedDescription: null,
+  networkTexts: {},
+  savedNetworks: {},
+  networkErrors: {},
   savedProject: null,
   savedInputs: null,
   loose: [],
@@ -108,9 +118,11 @@ rememberIn(useProject, RECENT_KEY, (s) => s.recent);
 
 const withRecent = (recent: string[], folder: string) => [folder, ...recent.filter((f) => f !== folder)].slice(0, 10);
 
-/** The project as project.toml has it: without the files that aren't in it (and without a selection of one). */
+/** The project as project.toml has it: without the files that aren't in it (and without a selection of one), and with
+ *  its usual network, whichever is in use. */
 export const writableProject = (s: Pick<ProjectState, "project" | "loose">): Project => ({
   ...s.project,
+  network: s.project.selectedNetwork ?? s.project.network,
   inputs: s.project.inputs.filter((n) => !s.loose.includes(n)),
   selectedInputs: s.project.selectedInputs !== null && s.loose.includes(s.project.selectedInputs) ? null : s.project.selectedInputs,
 });
@@ -125,6 +137,18 @@ const listedKey = (s: Pick<ProjectState, "project" | "loose" | "inputFiles">): s
 /** Whether the project (as project.toml and its listed input files) differs from what was saved. */
 export const projectUnsaved = (s: ProjectState): boolean => JSON.stringify(writableProject(s)) !== s.savedProject || listedKey(s) !== s.savedInputs;
 
+/** Every network's text as it is now: the one in use as edited (`description`, the session's). */
+export const networkTextsNow = (s: Pick<ProjectState, "project" | "networkTexts">, description: string): Record<string, string> => ({
+  ...s.networkTexts,
+  [s.project.network]: description,
+});
+
+/** The networks whose text differs from what was saved, by file name. */
+export const unsavedNetworks = (s: Pick<ProjectState, "project" | "networkTexts" | "savedNetworks">, description: string): string[] =>
+  Object.entries(networkTextsNow(s, description))
+    .filter(([name, text]) => text !== (s.savedNetworks[name] ?? ""))
+    .map(([name]) => name);
+
 const filesJson = (files: Record<string, InputFile>): Record<string, string> => Object.fromEntries(Object.entries(files).map(([n, f]) => [n, JSON.stringify(f)]));
 
 /** `saved`: whether the folder has project.toml and the input files as read (without, the project shows as
@@ -137,6 +161,8 @@ export function projectOpened({
   dataFiles = {},
   looseFiles = {},
   viewTexts = {},
+  networkTexts,
+  networkErrors = {},
   saved,
 }: {
   folder: string;
@@ -148,8 +174,12 @@ export function projectOpened({
   looseFiles?: Record<string, InputFile>;
   /** The chart layouts' texts, by file name. */
   viewTexts?: Record<string, string>;
+  /** Every network's text, by file name (default: the one in use, `description`). */
+  networkTexts?: Record<string, string>;
+  networkErrors?: Record<string, string>;
   saved: boolean;
 }) {
+  const texts = { ...networkTexts, [project.network]: description };
   const loose = Object.keys(looseFiles);
   const all = { ...inputFiles, ...looseFiles };
   useProject.setState((s) => ({
@@ -161,8 +191,10 @@ export function projectOpened({
     savedFile: filesJson(all),
     dataFiles,
     viewTexts,
-    savedDescription: description,
-    savedProject: saved ? JSON.stringify(project) : null,
+    networkTexts: texts,
+    savedNetworks: texts,
+    networkErrors,
+    savedProject: saved ? JSON.stringify(writableProject({ project, loose: [] })) : null,
     savedInputs: saved ? inputsKey(filesJson(inputFiles)) : null,
     recent: withRecent(s.recent, folder),
   }));
@@ -172,9 +204,11 @@ export function projectSaved({ folder, description }: { folder: string; descript
   useProject.setState((s) => {
     const listed = s.project.inputs.filter((n) => !s.loose.includes(n));
     const saved = filesJson(Object.fromEntries(listed.map((n) => [n, s.inputFiles[n] ?? emptyInputFile()])));
+    const texts = networkTextsNow(s, description);
     return {
       folder,
-      savedDescription: description,
+      networkTexts: texts,
+      savedNetworks: texts,
       savedProject: JSON.stringify(writableProject(s)),
       savedInputs: inputsKey(saved),
       savedFile: { ...s.savedFile, ...saved },
@@ -317,7 +351,7 @@ export function forgetRecent(folder: string) {
 
 export function newProjectStarted() {
   const project = newProject("untitled");
-  useProject.setState({ folder: null, project, inputFiles: freshInputs(project), dataFiles: {}, viewTexts: {}, savedDescription: null, savedProject: null, savedInputs: null, loose: [], inputPaths: {}, savedFile: {} });
+  useProject.setState({ folder: null, project, inputFiles: freshInputs(project), dataFiles: {}, viewTexts: {}, networkTexts: {}, savedNetworks: {}, networkErrors: {}, savedProject: null, savedInputs: null, loose: [], inputPaths: {}, savedFile: {} });
 }
 
 export { DEFAULT_RUN };
@@ -373,6 +407,27 @@ export function setDescription({ name, description }: { name?: string; descripti
 export function networkLoaded({ name, description }: { name: string; description: string }) {
   useSession.setState({ description, name, applied: null, errors: [] });
   usePreview.setState(noPreview); // the 3D preview showed the network before
+}
+
+/** Uses another of the project's networks. The one in use keeps its edits (applied or not), and the engine has the old
+ *  one until the new one is applied. */
+export function networkSelected(network: string) {
+  const { project, networkTexts } = useProject.getState();
+  if (network === project.network) return;
+  const text = networkTexts[network];
+  if (text === undefined) throw new Error(`the project has no network ${network} that could be read`);
+  const { name, description } = useSession.getState();
+  useProject.setState((s) => ({ networkTexts: networkTextsNow(s, description), project: { ...s.project, network } }));
+  networkLoaded({ name, description: text });
+  const { folder } = useProject.getState();
+  if (folder !== null) remember(LAST_NETWORK_KEY, { ...recall<Record<string, string>>(LAST_NETWORK_KEY, {}), [folder]: network });
+}
+
+/** Uses the network last used in this project, on this computer, if there's one (and it's still there). */
+export function lastNetworkSelected() {
+  const { folder, networkTexts } = useProject.getState();
+  const last = folder === null ? undefined : recall<Record<string, string>>(LAST_NETWORK_KEY, {})[folder];
+  if (last !== undefined && last in networkTexts) networkSelected(last);
 }
 
 export function applied({ id, description }: { id: number; description: string }) {

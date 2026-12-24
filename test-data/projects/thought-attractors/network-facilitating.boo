@@ -1,6 +1,10 @@
-// Facilitating variant: within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays
+// @doc[start]
+// # Facilitating thoughts
+//
+// Within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays
 // stable; a weak, slow threshold rise brings it to the edge, and noise decides when it lets go.
-// Spontaneous thoughts: a balanced E-I network with 8 excitatory clusters (50 cells each), 200 unclustered
+//
+// A balanced E-I network with 8 excitatory clusters (50 cells each), 200 unclustered
 // excitatory cells and 150 inhibitory cells. Within a cluster, connections are dense (0.5) and slow (an NMDA-like
 // 50 ms current), so a cluster can take over and hold itself up: an attractor, a "thought". Shared inhibition lets
 // only one cluster hold at a time. Each spike raises an excitatory cell's threshold by 0.02 mV, fading over
@@ -9,6 +13,7 @@
 // over next. Readout cells out<k> fire only while cluster k holds: their spikes trace the sequence of thoughts.
 // A cue (extra input to one cluster for 50 ms) makes the network jump to that cluster.
 // Symmetric: no cluster is linked to another more than the rest (see network-linked.boo for a train of thought).
+// @doc[end]
 //
 // Written by code/make_network.py (change the parameters there).
 (

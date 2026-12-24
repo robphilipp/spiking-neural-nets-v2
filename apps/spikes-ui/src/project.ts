@@ -6,6 +6,11 @@
 //   selected_inputs = "touch.inputs.toml"                    # the one runs use (optional: none)
 //   docs = "docs/notes.md"                                   # the project's notes, Markdown (optional)
 //
+// Several networks, each of which works with all the input files, are listed instead of `network`:
+//
+//   networks = ["network.boo", "network-linked.boo"]
+//   selected_network = "network.boo"                         # the usual one (optional: the first)
+//
 //   [[views]]            # chart layouts (see chartView.ts): the first whose network and inputs match (* matches any
 //   network = "*"        # run of characters) sets up the Run page's charts
 //   inputs = "three-assemblies.inputs.toml"
@@ -39,8 +44,12 @@ export interface Project {
   doc?: string;
   /** The project's notes: a Markdown page in the project folder (the others in its folder are read too), e.g. `docs/notes.md`. */
   docs?: string;
-  /** The network description's file, relative to the project folder. */
+  /** The file of the network in use, relative to the project folder (one of `networks`, when there are several). */
   network: string;
+  /** The project's networks, in order, when it has more than one. Each works with every input file. */
+  networks?: string[];
+  /** With `networks`: the usual one, as project.toml says (using another doesn't change it). */
+  selectedNetwork?: string;
   run: RunSettings;
   /** Input files, relative to the project folder. */
   inputs: string[];
@@ -68,6 +77,9 @@ export function globMatches(pattern: string, name: string): boolean {
 export function viewFor(project: Pick<Project, "views">, network: string, inputs: string | null): string | null {
   return project.views?.find((v) => globMatches(v.network, network) && globMatches(v.inputs, inputs ?? ""))?.file ?? null;
 }
+
+/** A network's name as shown: its file, without `.boo`. */
+export const networkLabel = (file: string): string => file.replace(/\.boo$/i, "");
 
 export const DEFAULT_RUN: RunSettings = { seed: 1, shards: 2, speed: 1, durationS: null };
 
@@ -105,6 +117,27 @@ export interface ParsedProject {
   migrated: InputFile | null;
 }
 
+/** The project's networks, and the one it starts with: `network`, or `networks` with `selected_network`. */
+function parseNetworks(toml: Record<string, unknown>): { network: string; networks: string[] } {
+  if (toml.networks === undefined) {
+    if (toml.selected_network !== undefined) throw new ProjectError("project.toml: selected_network needs a networks list");
+    const network = inFolder(typeof toml.network === "string" ? toml.network : "network.boo", "the network file");
+    return { network, networks: [network] };
+  }
+  if (toml.network !== undefined) throw new ProjectError("project.toml: give network or networks, not both");
+  if (!Array.isArray(toml.networks) || !toml.networks.length || !toml.networks.every((f) => typeof f === "string" && f)) {
+    throw new ProjectError("project.toml: networks must be a list of file names, with at least one");
+  }
+  const networks = (toml.networks as string[]).map((f) => inFolder(f, "a network file"));
+  const twice = networks.find((f, i) => networks.indexOf(f) !== i);
+  if (twice !== undefined) throw new ProjectError(`project.toml: networks lists '${twice}' twice`);
+  const selected = toml.selected_network ?? networks[0]!;
+  if (typeof selected !== "string" || !networks.includes(selected)) {
+    throw new ProjectError(`project.toml: selected_network '${String(selected)}' isn't one of networks`);
+  }
+  return { network: selected, networks };
+}
+
 /** Reads `project.toml`. */
 export function parseProject(text: string): ParsedProject {
   let toml: Record<string, unknown>;
@@ -114,7 +147,7 @@ export function parseProject(text: string): ParsedProject {
     throw new ProjectError(`project.toml: ${e instanceof Error ? e.message : String(e)}`);
   }
   const name = typeof toml.name === "string" ? toml.name : "untitled";
-  const network = inFolder(typeof toml.network === "string" ? toml.network : "network.boo", "the network file");
+  const { network, networks } = parseNetworks(toml);
   const run = (toml.run ?? {}) as Record<string, unknown>;
   const speed = run.speed === undefined ? DEFAULT_RUN.speed : run.speed === "max" ? null : number(run.speed, "run.speed", (n) => n > 0);
   let inputs: string[] = [];
@@ -171,6 +204,7 @@ export function parseProject(text: string): ParsedProject {
       ...(extractDoc(text) ? { doc: extractDoc(text)! } : {}),
       ...(typeof toml.docs === "string" && toml.docs.trim() ? { docs: inFolder(toml.docs, "the notes file") } : {}),
       network,
+      ...(networks.length > 1 ? { networks, selectedNetwork: network } : {}),
       run: {
         seed: run.seed === undefined ? DEFAULT_RUN.seed : number(run.seed, "run.seed", Number.isInteger),
         shards: run.shards === undefined ? DEFAULT_RUN.shards : number(run.shards, "run.shards", (n) => Number.isInteger(n) && n >= 1),
@@ -189,7 +223,11 @@ export function parseProject(text: string): ParsedProject {
 export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, shards: p.run.shards, speed: p.run.speed ?? "max" };
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
-  const toml: Record<string, unknown> = { name: p.name, network: p.network };
+  const toml: Record<string, unknown> = { name: p.name };
+  if (p.networks && p.networks.length > 1) {
+    toml.networks = p.networks;
+    toml.selected_network = p.selectedNetwork ?? p.networks[0]!;
+  } else toml.network = p.network;
   if (p.docs) toml.docs = p.docs;
   if (p.inputs.length) toml.inputs = p.inputs;
   if (p.selectedInputs !== null) toml.selected_inputs = p.selectedInputs;

@@ -16,7 +16,8 @@
 # @doc[end]
 
 name = "ring-jitter"
-network = "network-5-s1.boo"
+networks = [ "network-angle5-s1.boo", "network-5-s1.boo", "network-5-s2.boo", "network-5-s3.boo", "network-10-s1.boo", "network-10-s2.boo", "network-10-s3.boo" ]
+selected_network = "network-5-s1.boo"
 inputs = [ "periodic-hidden-103.inputs.toml" ]
 selected_inputs = "periodic-hidden-103.inputs.toml"
 docs = "docs/notes.md"

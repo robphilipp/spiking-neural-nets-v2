@@ -28,7 +28,7 @@ export async function selftest(): Promise<void> {
     await writeProject(
       folder,
       project,
-      "(neurons=[(name=a, position=[0, 0, 0])])",
+      { [project.network]: "(neurons=[(name=a, position=[0, 0, 0])])" },
       inputFiles,
     );
     const back = await readProject(folder);

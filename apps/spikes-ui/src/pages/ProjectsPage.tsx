@@ -19,6 +19,8 @@ import {
   inputFileChanged,
   inputFileSaved,
   inputsSelected,
+  lastNetworkSelected,
+  networkSelected,
   newProjectStarted,
   projectOpened,
   projectRenamed,
@@ -39,7 +41,7 @@ function download(name: string, content: string | Uint8Array) {
 /** Projects: a folder with project.toml and the network (desktop), or files in and out (browser). Once one is opened,
  *  it asks whether to run it (`onRun`, once it's built) or edit its network (`onEdit`). */
 export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () => void }) {
-  const { folder, project, inputFiles, dataFiles, savedDescription, recent } = useProject();
+  const { folder, project, inputFiles, dataFiles, networkTexts, networkErrors, recent } = useProject();
   const description = useSession((s) => s.description);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -60,9 +62,10 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setLaunchError(null);
     setAsking(true);
   };
-  const run = async (inputs: string | null) => {
+  const run = async (inputs: string | null, network: string) => {
     if (!client) return setLaunchError("Not connected to the engine: check the connection (Settings), then try again.");
     if (inputs !== null) inputsSelected(inputs);
+    networkSelected(network);
     setLaunchError(null);
     setLaunching(true);
     try {
@@ -105,11 +108,12 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setChoose(null);
     const read = await readProject(dir, network);
     if (read.kind === "choose") return setChoose({ folder: dir, networks: read.networks });
-    const { project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, skipped, viewTexts, saved } = read;
+    const { project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, skipped, viewTexts, networkTexts: texts, networkErrors: errors, saved } = read;
     forget(); // a new engine session is created when the network is applied
-    projectOpened({ folder: dir, project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, viewTexts, saved });
+    projectOpened({ folder: dir, project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, viewTexts, networkTexts: texts, networkErrors: errors, saved });
     for (const name of Object.keys(looseFiles)) inputFileSaved(name, await inFolderPath(dir, name));
     setDescription({ name: p.name, description: text });
+    lastNetworkSelected();
     const unlisted = Object.keys(looseFiles);
     if (unlisted.length > 0 || skipped.length > 0) {
       setMessage({
@@ -346,13 +350,18 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         names={project.inputs}
         loose={loose}
         selected={project.selectedInputs}
+        networks={project.networks}
+        network={project.network}
+        networkTexts={networkTexts}
+        networkErrors={networkErrors}
         busy={launching}
         error={launchError}
         docs={project.docs ?? null}
         hidden={notes !== null}
         onDocs={() => folder !== null && project.docs && setNotes({ folder, entry: project.docs })}
-        onRun={(inputs) => void run(inputs)}
-        onEdit={() => {
+        onRun={(inputs, network) => void run(inputs, network)}
+        onEdit={(network) => {
+          networkSelected(network);
           setAsking(false);
           onEdit();
         }}

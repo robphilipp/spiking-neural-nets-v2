@@ -43,6 +43,7 @@ Arrow/Parquet files are the durable one.
 | [04-phases.md](04-phases.md) | Milestones with deliverables and acceptance criteria |
 | [05-inputs.md](05-inputs.md) | Input files in projects, simulated and realtime sources, the Inputs view (proposed) |
 | [06-layout-editor.md](06-layout-editor.md) | The chart layout editor: a drawer with guidance, starting points and a text tab (E1–E3 done) |
+| [07-several-networks.md](07-several-networks.md) | Several networks in a project, run on the same input files: the project file, choosing one on opening, switching (planned) |
 
 ## Key decisions (proposed)
 

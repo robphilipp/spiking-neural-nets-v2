@@ -12,7 +12,31 @@ fn projects() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/projects")
 }
 
-/// (project folder, network file, input file) of every input file in a project that names one network.
+/// The project's networks, the usual one first: `network`, or `networks` with `selected_network`.
+fn networks(project: &toml::Table) -> Vec<String> {
+    let name = |key: &str| project.get(key).and_then(|n| n.as_str()).map(str::to_string);
+    let mut all: Vec<String> = match project.get("networks") {
+        Some(list) => strings(list),
+        None => name("network").into_iter().collect(),
+    };
+    if let Some(selected) = name("selected_network") {
+        let at = all
+            .iter()
+            .position(|n| *n == selected)
+            .expect("selected_network is listed");
+        all.swap(0, at);
+    }
+    all
+}
+
+fn strings(list: &toml::Value) -> Vec<String> {
+    let list = list.as_array().expect("a list");
+    list.iter()
+        .map(|v| v.as_str().expect("a file name").to_string())
+        .collect()
+}
+
+/// (project folder, network file, input file) of every input file in a project, with its usual network.
 fn cases() -> Vec<(PathBuf, String, PathBuf)> {
     let mut out = Vec::new();
     let mut dirs: Vec<_> = std::fs::read_dir(projects())
@@ -31,7 +55,7 @@ fn cases() -> Vec<(PathBuf, String, PathBuf)> {
             continue;
         };
         let project: toml::Table = project.parse().unwrap();
-        let Some(network) = project.get("network").and_then(|n| n.as_str()) else {
+        let Some(network) = networks(&project).into_iter().next() else {
             continue;
         };
         let mut inputs: Vec<_> = std::fs::read_dir(&dir)
@@ -43,6 +67,22 @@ fn cases() -> Vec<(PathBuf, String, PathBuf)> {
         out.extend(inputs.into_iter().map(|i| (dir.clone(), network.to_string(), i)));
     }
     out
+}
+
+/// Whether two JSON values are the same, numbers to within rounding: sines and cosines (of polar positions) differ in
+/// their last digit between platforms' maths libraries.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            (x - y).abs() <= 1e-12 * x.abs().max(y.abs()).max(1.0)
+        }
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y)),
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
 }
 
 #[test]
@@ -101,7 +141,48 @@ fn the_sample_projects_resolve_as_recorded() {
             .unwrap();
             // Through the same text, so float parsing is the same on both sides.
             let now: Value = serde_json::from_str(&serde_json::to_string_pretty(&value).unwrap()).unwrap();
-            assert_eq!(recorded, now, "{label}");
+            assert!(same(&recorded, &now), "{label}\nrecorded: {recorded}\nnow: {now}");
         }
     }
+}
+
+/// A project's networks are for the same experiments: every input file it lists works with every network it lists.
+/// (The usual network is checked, with its golden files, above.)
+#[test]
+fn every_listed_network_takes_every_listed_input_file() {
+    let mut pairs = 0;
+    for entry in std::fs::read_dir(projects()).unwrap() {
+        let dir = entry.unwrap().path();
+        let Ok(project) = std::fs::read_to_string(dir.join("project.toml")) else {
+            continue;
+        };
+        let project: toml::Table = project.parse().unwrap();
+        for network in networks(&project).iter().skip(1) {
+            let label = format!("{}/{network}", dir.file_name().unwrap().to_string_lossy());
+            let text = std::fs::read_to_string(dir.join(network)).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let session = Engine::new()
+                .create("t", text)
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            for inputs in project.get("inputs").map(strings).unwrap_or_default() {
+                // (A build takes its inputs once.)
+                session
+                    .build(BuildSettings {
+                        seed: 1,
+                        ..BuildSettings::default()
+                    })
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                let text = std::fs::read_to_string(dir.join(&inputs)).unwrap();
+                let (sources, trials) = input_file::parse(&text, &inputs)
+                    .and_then(|file| file.resolve_in(&dir, &session.network(), 1))
+                    .unwrap_or_else(|e| panic!("{label} with {inputs}: {e}"))
+                    .into_engine()
+                    .unwrap();
+                session
+                    .set_inputs(sources, trials)
+                    .unwrap_or_else(|e| panic!("{label} with {inputs}: {e}"));
+                pairs += 1;
+            }
+        }
+    }
+    assert!(pairs >= 5, "found only {pairs} pairs");
 }

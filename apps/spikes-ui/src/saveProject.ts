@@ -1,20 +1,23 @@
 // Saving the open project, shared by the Projects and Inputs pages.
 
 import { pickFolder, writeProject } from "./files";
-import { projectSaved, projectUnsaved, useProject, useSession, writableProject } from "./store";
+import { networkTextsNow, projectSaved, projectUnsaved, unsavedNetworks, useProject, useSession, writableProject } from "./store";
 
-/** Whether the project (its settings, network, or a listed input file) differs from what was saved or opened. */
+/** Whether the project (its settings, a network, or a listed input file) differs from what was saved or opened. */
 export function useUnsaved(): boolean {
   const state = useProject();
   const description = useSession((s) => s.description);
-  return description !== (state.savedDescription ?? "") || projectUnsaved(state);
+  return unsavedNetworks(state, description).length > 0 || projectUnsaved(state);
 }
 
-/** Writes the project into `dir`; returns where. Input files outside the project aren't written. */
+/** Writes the project into `dir`; returns where. In its own folder, only the networks that changed are written (the
+ *  others may have been edited elsewhere since they were read). Input files outside the project aren't written. */
 export async function saveProjectTo(dir: string): Promise<string> {
   const state = useProject.getState();
   const description = useSession.getState().description;
-  await writeProject(dir, writableProject(state), description, state.inputFiles);
+  const texts = networkTextsNow(state, description);
+  const names = dir === state.folder ? unsavedNetworks(state, description) : Object.keys(texts);
+  await writeProject(dir, writableProject(state), Object.fromEntries(names.map((n) => [n, texts[n]!])), state.inputFiles);
   projectSaved({ folder: dir, description });
   return dir;
 }

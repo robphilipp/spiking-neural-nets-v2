@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docComment, extractDoc } from "../src/docComment";
+import { docBrief, docComment, extractDoc, networkDoc } from "../src/docComment";
 import { parseInputFile, serializeInputFile } from "../src/inputFile";
 import { parseProject, serializeProject } from "../src/project";
 
@@ -29,5 +29,26 @@ describe("@doc comments", () => {
     const { project } = parseProject(docComment(DOC) + 'name = "p"\n');
     expect(project.doc).toBe(DOC);
     expect(parseProject(serializeProject(project)).project.doc).toBe(DOC);
+  });
+});
+
+describe("a network's documentation", () => {
+  it("is its // @doc block, keeping Markdown headings", () => {
+    const text = '// A network.\n// @doc[start]\n// # Linked thoughts\n//\n// Weak links.\n// @doc[end]\n(\nneurons=[],\n)';
+    expect(networkDoc(text)).toBe("# Linked thoughts\n\nWeak links.");
+  });
+
+  it("is otherwise the comment the file opens with", () => {
+    expect(networkDoc("\n// A ring,\n// with links.\n(\n// not this\n)")).toBe("A ring,\nwith links.");
+    expect(networkDoc("(\n// not this\n)")).toBeNull();
+    expect(networkDoc("")).toBeNull();
+  });
+});
+
+describe("a documentation text in brief", () => {
+  it("is its heading and first paragraph, as plain text", () => {
+    expect(docBrief("# Linked thoughts\n\nWeak **links** from `k`\nto [k+3](x.md).\n\nMore.")).toEqual({ title: "Linked thoughts", summary: "Weak links from k to k+3." });
+    expect(docBrief("A ring,\nwith links.\n\nMore.")).toEqual({ title: null, summary: "A ring, with links." });
+    expect(docBrief("# Only a heading")).toEqual({ title: "Only a heading", summary: "" });
   });
 });

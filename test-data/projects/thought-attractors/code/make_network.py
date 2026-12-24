@@ -66,7 +66,7 @@ def std():
     return f", short_term=(use={STD_USE:g}, facilitation_time={STF_MS:g} ms, recovery_time={STD_MS:g} ms)" if STD_USE > 0 else ""
 
 
-def network(linked=False):
+def network(linked=False, title=None, intro=""):
     step = 2 * math.pi / K
     pops, conns = [], []
     for k in range(K):
@@ -87,7 +87,11 @@ def network(linked=False):
     link_doc = (f"// Linked: each cluster also excites one other ({P_LINK:g} of pairs, {W_LINK:g} mV), so after cluster k the next thought\n"
                 f"// is likelier to be LINKS[k]: {chain} -> ... (a train of thought).\n" if linked else
                 "// Symmetric: no cluster is linked to another more than the rest (see network-linked.boo for a train of thought).\n")
-    return f"""// Spontaneous thoughts: a balanced E-I network with {K} excitatory clusters ({CLUSTER} cells each), {REST} unclustered
+    title = title or ("Linked thoughts" if linked else "Spontaneous thoughts")
+    return f"""// @doc[start]
+// # {title}
+//
+{intro}// A balanced E-I network with {K} excitatory clusters ({CLUSTER} cells each), {REST} unclustered
 // excitatory cells and {INH} inhibitory cells. Within a cluster, connections are dense ({P_IN:g}) and slow (an NMDA-like
 // {NMDA_MS:g} ms current), so a cluster can take over and hold itself up: an attractor, a "thought". Shared inhibition lets
 // only one cluster hold at a time. Each spike raises an excitatory cell's threshold by {ADAPT_MV:g} mV, fading over
@@ -95,7 +99,8 @@ def network(linked=False):
 // the whole network (balanced, chaotic: a single extra spike changes what follows) decides which cluster takes
 // over next. Readout cells out<k> fire only while cluster k holds: their spikes trace the sequence of thoughts.
 // A cue (extra input to one cluster for {CUE_MS} ms) makes the network jump to that cluster.
-{link_doc}//
+{link_doc}// @doc[end]
+//
 // Written by code/make_network.py (change the parameters there).
 (
 defaults=cortical,
@@ -184,9 +189,9 @@ def facilitating():
     saved = {k: g[k] for k in FACILITATING}
     g.update(FACILITATING)
     try:
-        return ("// Facilitating variant: within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays\n"
-                "// stable; a weak, slow threshold rise brings it to the edge, and noise decides when it lets go.\n"
-                + network(False))
+        intro = ("// Within-cluster synapses facilitate and deplete (Tsodyks-Markram) but a held cluster stays\n"
+                "// stable; a weak, slow threshold rise brings it to the edge, and noise decides when it lets go.\n//\n")
+        return network(False, "Facilitating thoughts", intro)
     finally:
         g.update(saved)
 
