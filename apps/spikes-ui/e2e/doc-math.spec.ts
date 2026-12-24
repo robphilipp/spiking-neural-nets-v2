@@ -71,7 +71,7 @@ test("the notes and the description render LaTeX math with KaTeX", async ({ page
   // Dollars in code are left alone.
   await expect(body.locator("code", { hasText: "echo $HOME" })).toHaveCount(1);
   await expect(body.locator("pre code")).toContainText("S=$HOME/x; echo $S");
-  // A formula KaTeX can't read is shown as written, in its error colour, and the rest of the page is still there.
+  // A formula KaTeX can't read is shown as written, in its error color, and the rest of the page is still there.
   await expect(body.locator(".katex-error")).toHaveCount(1);
   await expect(body.getByText("stays readable.")).toBeVisible();
 

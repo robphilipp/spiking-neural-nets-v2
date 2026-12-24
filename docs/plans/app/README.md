@@ -47,7 +47,7 @@ Arrow/Parquet files are the durable one.
 
 ## Key decisions (proposed)
 
-1. **Library first.** All behaviour lives in `spikes-session`; the server and the Tauri backend are adapters of a
+1. **Library first.** All behavior lives in `spikes-session`; the server and the Tauri backend are adapters of a
    few hundred lines each. A headless CLI (`spikes run`) uses the same engine.
 2. **One protocol, two transports.** Control is JSON request/response with ids; live data is binary frames. Over
    WebSocket: text messages for JSON, binary messages for frames. Over Tauri: one `request` command and a

@@ -8,7 +8,7 @@ SPEC lists recordings as comma-separated LABEL:JSON:RUN entries, as in step9b_fi
 seed). table= prints step9d_figures.py's table. The other three together draw seq-9e.png:
 
     completion=...  LABELs are NETWORK/CUE (e.g. "120 cells/half"): completion, (uncued - rest) / (cued - rest),
-                    during the cue to A, one dot per seed, a colour per cue size.
+                    during the cue to A, one dot per seed, a color per cue size.
     relay=...       pause-test runs (make_seq_tests.py with SEQ_PAUSE_AFTER=1): C's answer to the first pulse after
                     the pause (spikes per neuron), after a cue to A and with no cue.
     weights=...     LABEL:WEIGHTS[:RECORD_DIR] entries, saved weights files read with seq_weights.py (RECORD_DIR for

@@ -20,7 +20,7 @@ describe("membraneSeriesStyles", () => {
     expect(out.get("n1")).toBe(a);
   });
 
-  it("falls back to the default series colour", () => {
+  it("falls back to the default series color", () => {
     const out = membraneSeriesStyles(["x"], new Map(), colors);
     expect(out.get("x")?.color).toBe("#abcdef");
     expect(out.get("x")?.highlightColor).toBe("#ff0000");

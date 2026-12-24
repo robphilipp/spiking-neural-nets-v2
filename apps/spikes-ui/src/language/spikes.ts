@@ -150,7 +150,7 @@ export function scan(text: string, end = text.length): Context {
           frame.key = "";
           frame.afterEquals = false;
           pushRecord(record, parent);
-        } else frame.value += c; // e.g. a parenthesised value we don't model
+        } else frame.value += c; // e.g. a parenthesized value we don't model
       }
       i++;
       continue;

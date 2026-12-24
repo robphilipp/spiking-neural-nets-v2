@@ -765,7 +765,7 @@ def main():
         f"{', '.join(f'{d / 1000:g}' for d in WM_DELAYS_MS)} s later; the last two have no cue |",
         "",
         "Learning is on only during encoding. Step 8: does the readout reignite the assembly that was cued, and for",
-        "how long after the cue? Analysed by `../engram-ei/code/wm_stats.py`. See `docs/notes.md`.",
+        "how long after the cue? Analyzed by `../engram-ei/code/wm_stats.py`. See `docs/notes.md`.",
     ]) + '\ndescription = "Working memory: cue an assembly, then read it out after a delay."\n' + background() + body)
     write_wm_json("wm.json", trials, end_ms)
 

@@ -5,12 +5,12 @@ import { NumberField, Toggle } from "@/components/kit";
 import type { ChartView, StyleRule } from "../../chartView";
 import { darkVariant, type Neurons, paletteColor } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
-import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
+import { LabelText, OptionalNumberField, Row, Unlabeled } from "./formRow";
 import { LegendFields } from "./LegendFields";
 import { SelectorField } from "./SelectorField";
 
 /**
- * The layout's colour rules: each names some series (neurons, or a rate chart's groups) and gives them a colour.
+ * The layout's color rules: each names some series (neurons, or a rate chart's groups) and gives them a color.
  * The first rule that matches a name wins, so more specific rules go first.
  */
 export function StylesForm({ view, onChange, neurons }: { view: ChartView; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
@@ -25,14 +25,14 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
   return (
     <div className="grid gap-3" data-testid="layout-styles">
       <p className="text-sm text-muted-foreground">
-        Each rule colours the series whose names it matches: neurons in the raster and the 3D view, and a rate chart's lines by their group's name. The first matching rule wins,
-        so put the more specific ones first. The layout's groups have their own colours (in Groups), which these rules override.
+        Each rule colors the series whose names it matches: neurons in the raster and the 3D view, and a rate chart's lines by their group's name. The first matching rule wins,
+        so put the more specific ones first. The layout's groups have their own colors (in Groups), which these rules override.
       </p>
       {view.styles.map((r, i) => (
         <div key={i} className="grid gap-2 rounded-md border p-3" data-testid="layout-style">
           <Row className="gap-2">
             <label className="grid gap-1">
-              <LabelText>Colour</LabelText>
+              <LabelText>Color</LabelText>
               <input
                 type="color"
                 className="h-8 w-12 cursor-pointer rounded-md border bg-transparent p-1"
@@ -40,7 +40,7 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
                 onChange={(e) => setRule(i, { color: e.target.value })}
               />
             </label>
-            <label className="grid gap-1" title="The colour in the dark theme (empty: the same colour)">
+            <label className="grid gap-1" title="The color in the dark theme (empty: the same color)">
               <LabelText>Dark theme</LabelText>
               <div className="flex gap-1">
                 <Input className="w-24 font-mono text-xs" placeholder="same" value={r.darkColor ?? ""} onChange={(e) => setRule(i, { darkColor: e.target.value || undefined })} />
@@ -52,7 +52,7 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
               </div>
             </label>
             <OptionalNumberField label="Line width" width={90} positive placeholder="usual" value={r.width} onChange={(width) => setRule(i, { width })} title="Line width in px (rate and membrane lines); empty: the chart's usual" />
-            <Unlabelled className="ml-auto">
+            <Unlabeled className="ml-auto">
               <Button variant="ghost" size="icon-sm" disabled={i === 0} aria-label="Move up" onClick={() => move(i, -1)}>
                 <ArrowUp />
               </Button>
@@ -62,7 +62,7 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
               <Button variant="ghost" size="icon-sm" aria-label="Remove the rule" onClick={() => setRules(view.styles.filter((_, j) => j !== i))}>
                 <Trash2 />
               </Button>
-            </Unlabelled>
+            </Unlabeled>
           </Row>
           <SelectorField label="Series" value={r.select} onChange={(select) => setRule(i, { select })} neurons={neurons} testId={`layout-style-${i}`} />
         </div>
@@ -75,7 +75,7 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
         data-testid="layout-add-style"
       >
         <Plus data-icon="inline-start" />
-        Add a colour rule
+        Add a color rule
       </Button>
     </div>
   );
@@ -100,9 +100,9 @@ export function GeneralForm({ view, onChange, neurons }: { view: ChartView; onCh
           onChange={(s) => onChange({ ...view, windowMs: s === undefined ? undefined : s * 1000 })}
           title="The time charts' window; empty: not set, so the Run page keeps the window it has"
         />
-        <Unlabelled>
+        <Unlabeled>
           <Toggle label="Legends" checked={view.legend} onChange={(legend) => onChange({ ...view, legend })} title="Whether charts show a legend; a chart can say otherwise" />
-        </Unlabelled>
+        </Unlabeled>
       </Row>
       {view.legend && (
         // Where the charts' legends go, unless a chart says otherwise.
@@ -136,9 +136,9 @@ export function GeneralForm({ view, onChange, neurons }: { view: ChartView; onCh
             value={view.stream.keepMs === undefined ? undefined : view.stream.keepMs / 1000}
             onChange={(s) => stream({ keepMs: s === undefined ? undefined : s * 1000 })}
           />
-          <Unlabelled>
+          <Unlabeled>
             <Toggle label="Cadence" checked={!!view.stream.cadence} onChange={(cadence) => stream({ cadence })} title="Move the time axes every display frame, so charts scroll smoothly" />
-          </Unlabelled>
+          </Unlabeled>
         </Row>
       </div>
     </div>

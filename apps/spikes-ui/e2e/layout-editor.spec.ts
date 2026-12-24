@@ -48,10 +48,10 @@ test("the page follows the draft as it changes; Discard puts it back", async ({ 
   await rateSection(page);
   await expect(rateOf(page)).toHaveAttribute("data-series", "A,B,inh");
   await editor(page).getByTestId("layout-add-populations").click();
-  // "inh" is taken already, so only exc is added, in a colour the layout doesn't use yet.
+  // "inh" is taken already, so only exc is added, in a color the layout doesn't use yet.
   await expect(rateOf(page)).toHaveAttribute("data-series", "A,B,inh,exc");
-  const colours = (await rateOf(page).getAttribute("data-series-colors"))!.split(",");
-  expect(new Set(colours).size).toBe(4);
+  const colors = (await rateOf(page).getAttribute("data-series-colors"))!.split(",");
+  expect(new Set(colors).size).toBe(4);
   await expect(editor(page).getByTestId("layout-overlap")).toHaveText(["A and exc share 8 neurons, which count in both lines.", "B and exc share 8 neurons, which count in both lines."]);
   await expect(page.getByTestId("view-layout")).toContainText("modified");
   await editor(page).getByTestId("layout-discard").click();
@@ -142,7 +142,7 @@ test("Save from the form writes the charts and groups", async ({ page }) => {
   await editor(page).getByTestId("layout-save").click();
   const saved = await written(page, `${FOLDER}/views/assemblies.view.toml`);
   const rate = (saved.chart as any[]).find((c) => c.type === "rate");
-  // The chart's own groups as they were; the one added is the layout's, with a colour, listed by name.
+  // The chart's own groups as they were; the one added is the layout's, with a color, listed by name.
   expect(rate.groups.map((g: any) => g.name ?? g)).toEqual(["A", "B", "inh", "exc"]);
   expect(saved.group).toEqual([{ name: "exc", regex: expect.any(String), color: expect.stringMatching(/^#/) }]);
 });
@@ -167,17 +167,17 @@ group_by = "regex"
 groups = ["A", { name = "own", prefix = "exc-", color = "#333333" }]
 `;
   await openAndBuild(page, "assemblies", { [`${FOLDER}/views/assemblies.view.toml`]: VIEW });
-  const colours = async () => (await rateOf(page).getAttribute("data-series-colors"))!.split(",");
+  const colors = async () => (await rateOf(page).getAttribute("data-series-colors"))!.split(",");
   await expect(rateOf(page)).toHaveAttribute("data-series", "A,inh");
-  expect(await colours()).toEqual(["#111111", "#222222"]);
+  expect(await colors()).toEqual(["#111111", "#222222"]);
   await openEditor(page);
   const charts = editor(page).getByTestId("layout-section-chart");
   await charts.nth(1).click();
   await expect(editor(page).getByTestId("layout-group-scope")).toHaveText(["shared by 2 charts", "this chart only"]);
-  // Its colour, changed in one chart, changes in the other; the chart's own group's doesn't.
-  await editor(page).getByTestId("layout-group-colour").nth(0).fill("#00ff00");
-  await editor(page).getByTestId("layout-group-colour").nth(1).fill("#0000ff");
-  await expect.poll(colours).toEqual(["#00ff00", "#222222"]);
+  // Its color, changed in one chart, changes in the other; the chart's own group's doesn't.
+  await editor(page).getByTestId("layout-group-color").nth(0).fill("#00ff00");
+  await editor(page).getByTestId("layout-group-color").nth(1).fill("#0000ff");
+  await expect.poll(colors).toEqual(["#00ff00", "#222222"]);
   await editor(page).screenshot({ path: "test-results/layout-groups-chart.png" });
   // Out of this chart only: the other keeps it, and it can be put back.
   await editor(page).getByRole("button", { name: "Remove group A" }).click();
@@ -303,17 +303,17 @@ test("a new layout's scope: this input file, a pattern, or any; the form says wh
 test("in every section, the controls side by side line up, whatever text a field has below it", async ({ page }) => {
   await openAndBuild(page, "assemblies");
   await openEditor(page);
-  // The rows' inputs, selects, colours and unlabelled cells: their vertical centres, per visual line, within 1 px.
+  // The rows' inputs, selects, colors and unlabeled cells: their vertical centers, per visual line, within 1 px.
   const spreads = () =>
     editor(page).evaluate((root) =>
       [...root.querySelectorAll(".items-start")].flatMap((row) => {
-        const centres = [...row.querySelectorAll('input:not([type="checkbox"]), [data-slot="select-trigger"], .h-8')]
+        const centers = [...row.querySelectorAll('input:not([type="checkbox"]), [data-slot="select-trigger"], .h-8')]
           .filter((el) => el.closest(".items-start") === row && (el as HTMLElement).offsetParent !== null && !(el.tagName === "INPUT" && el.closest(".h-8")))
           .map((el) => el.getBoundingClientRect())
           .map((b) => b.top + b.height / 2)
           .sort((a, b) => a - b);
         const lines: number[][] = [];
-        for (const c of centres) {
+        for (const c of centers) {
           const line = lines.find((l) => Math.abs(l[0]! - c) < 12);
           if (line) line.push(c);
           else lines.push([c]);

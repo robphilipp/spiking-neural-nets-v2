@@ -119,7 +119,7 @@ describe("view files", () => {
     expect(bad('[[chart]]\ntype = "rate"\ngroup_by = "none"')).toThrow('group_by = "none" needs neurons');
     expect(bad('[[chart]]\ntype = "rate"\ny = { min = 5, max = 1 }')).toThrow("max must be above min");
     expect(bad('[[chart]]\ntype = "membrane"')).toThrow("needs neurons");
-    expect(bad('[[style]]\nprefix = "a"\ncolor = "not a colour!"')).toThrow("style[1].color must be a colour");
+    expect(bad('[[style]]\nprefix = "a"\ncolor = "not a color!"')).toThrow("style[1].color must be a color");
     expect(bad('[[style]]\ncolor = "red"')).toThrow("style[1] needs prefix, regex or names");
     expect(bad("window_s = -1")).toThrow("window_s isn't valid");
     expect(bad('[[chart]]\ntype = "raster"\nneurons = { regex = "(a+)+$" }')).toThrow("could take exponential time");
@@ -199,7 +199,7 @@ describe("group binning", () => {
 describe("styles", () => {
   const { styles } = parseView(ASSEMBLIES);
 
-  it("come from the first matching rule, with the dark theme's colour there", () => {
+  it("come from the first matching rule, with the dark theme's color there", () => {
     expect(styleOf(styles, "inh-0", false)).toEqual({ color: "#d62728" });
     expect(styleOf(styles, "inh-0", true)).toEqual({ color: "#ff6b6b" });
     expect(styleOf(styles, "exc-3", true)).toEqual({ color: "#1f77b4", width: 1.5 });

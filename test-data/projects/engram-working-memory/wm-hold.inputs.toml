@@ -9,7 +9,7 @@
 # | 45-125 s | **Trials**, 8 s each: cue A or B (300 ms), then a readout pulse to every exc cell 0.5, 1, 2, 4 s later; the last two have no cue |
 #
 # Learning is on only during encoding. Step 8: does the readout reignite the assembly that was cued, and for
-# how long after the cue? Analysed by `../engram-ei/code/wm_stats.py`. See `../engram-ei/docs/notes.md`.
+# how long after the cue? Analyzed by `../engram-ei/code/wm_stats.py`. See `../engram-ei/docs/notes.md`.
 # @doc[end]
 
 description = "Working memory: cue an assembly, then read it out after a delay."

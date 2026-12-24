@@ -11,7 +11,7 @@ import { useSession, useSettings } from "../store";
 import { useThemeMode } from "../theme";
 import { deploymentNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 
-/** Colour-blind-safe colours (Okabe–Ito), then evenly spaced hues. */
+/** Color-blind-safe colors (Okabe–Ito), then evenly spaced hues. */
 const PALETTE = ["#0072b2", "#e69f00", "#009e73", "#cc79a7", "#56b4e9", "#d55e00", "#f0e442", "#999999"];
 const colorOf = (k: number) => PALETTE[k] ?? `hsl(${(k * 137.5) % 360} 60% 50%)`;
 
@@ -23,7 +23,7 @@ const crossed = (n: number, cross: number, way: "from" | "to") =>
 const nodeLabel = (d: Deployment, k: number) => d.nodes[k]?.name || `node ${k}`;
 
 /** Where the built network runs: its hosts and their shards, where each population and set landed (and what it was
- *  pinned to), the network coloured by node or shard, and, on a cluster, the traffic between the nodes. */
+ *  pinned to), the network colored by node or shard, and, on a cluster, the traffic between the nodes. */
 export function DeploymentPage() {
   const { client } = useConnection();
   const { id, network, build, state } = useSession();
@@ -74,7 +74,7 @@ export function DeploymentPage() {
     };
   }, [client, id, clustered, running, build]);
 
-  // Each node's shards numbered across the cluster, for colouring by shard.
+  // Each node's shards numbered across the cluster, for coloring by shard.
   const shardBase = useMemo(() => {
     const base: number[] = [];
     let total = 0;
@@ -140,7 +140,7 @@ export function DeploymentPage() {
     const node = d.nodes[k];
     const shard = d.neuronShards[i]!;
     const pin = d.neuronPins[i];
-    const honoured = pin !== null && pin !== undefined && d.nodes.some((n) => n.name === pin);
+    const honored = pin !== null && pin !== undefined && d.nodes.some((n) => n.name === pin);
     const neuron = network.neurons[i]!;
     return (
       <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 tabular-nums" data-testid="neuron-tooltip-deployment">
@@ -157,7 +157,7 @@ export function DeploymentPage() {
         <span className="text-muted-foreground">Population</span>
         <span>{neuron.population || "—"}</span>
         <span className="text-muted-foreground">Placed</span>
-        <span data-testid="tooltip-placed">{!pin ? "automatically" : honoured ? `pinned to ${pin}` : `pinned to ${pin} (ignored: no such node)`}</span>
+        <span data-testid="tooltip-placed">{!pin ? "automatically" : honored ? `pinned to ${pin}` : `pinned to ${pin} (ignored: no such node)`}</span>
         {crossing && (
           <>
             <span className="text-muted-foreground">Incoming</span>
@@ -292,7 +292,7 @@ export function DeploymentPage() {
         <div className="flex flex-wrap items-end gap-3">
           <Heading className="flex-1 self-center">Network by {colorBy === "type" ? "type" : colorBy}</Heading>
           <Choice
-            label="Colour by"
+            label="Color by"
             width={160}
             value={colorBy}
             onChange={setColorBy}

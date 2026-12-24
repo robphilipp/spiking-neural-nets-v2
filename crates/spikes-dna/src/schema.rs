@@ -491,7 +491,7 @@ pub static RECORDS: &[RecordSchema] = &[
             key("origin", "The first neuron's position.", Value::Point).default("[0, 0, 0]"),
             key(
                 "spacing",
-                "Distance between neighbours along x, y and z: `[dx, dy, dz]`.",
+                "Distance between neighbors along x, y and z: `[dx, dy, dz]`.",
                 Value::Point,
             )
             .required(),

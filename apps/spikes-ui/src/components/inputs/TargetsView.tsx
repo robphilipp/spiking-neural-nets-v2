@@ -15,8 +15,8 @@ const HINT_HEIGHT = 40;
 const NONE: number[] = [];
 
 /**
- * The built network in 3D (the `lit` neurons lit up in the highlight colour, the rest muted) with `targets` (neuron indices) in the highlight colour and the others muted. With
- * `channels` (each channel's neurons: a source's position mapping), the targets are coloured by channel instead, with a
+ * The built network in 3D (the `lit` neurons lit up in the highlight color, the rest muted) with `targets` (neuron indices) in the highlight color and the others muted. With
+ * `channels` (each channel's neurons: a source's position mapping), the targets are colored by channel instead, with a
  * legend, so the mapping can be checked.
  */
 export function TargetsView({
@@ -30,7 +30,7 @@ export function TargetsView({
   network: Network;
   targets: number[] | null;
   channels?: number[][] | null;
-  /** Neurons to light up (the hovered channel's), over the colouring. */
+  /** Neurons to light up (the hovered channel's), over the coloring. */
   lit?: number[];
   /** Told which neuron the pointer is over (null: none). */
   onHover?: (neuron: number | null) => void;
@@ -45,7 +45,7 @@ export function TargetsView({
     const of = channels ? channelOfNeurons(channels, network.neurons.length) : null;
     const lights = new Set(lit);
     return network.neurons.map((_, i) => {
-      // While a channel is hovered, only its neurons keep a colour: the rest are muted, so they stand out.
+      // While a channel is hovered, only its neurons keep a color: the rest are muted, so they stand out.
       if (lights.size > 0) return lights.has(i) ? colors.litNeuron : colors.color;
       if (of && of[i]! >= 0) return channelColor(of[i]!, channels!.length);
       return on.has(i) ? colors.highlight : colors.color;

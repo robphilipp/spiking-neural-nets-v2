@@ -57,7 +57,7 @@ D's jitter: normal, σ = 0.94 ms on every connection delay.
   under E (a different seed): rate correlation 0.995 against D's 0.990 and E's 0.86; ISI distance 0.001 against
   0.002 and 0.007; final-weight distance 0.0035 against 0.0055 and 0.011.
 - Individual spike times do diverge once anything differs (spiking networks are chaotic), which is why D and E
-  are the yardsticks rather than A: the statistics, the network's behaviour and its learning, don't change.
+  are the yardsticks rather than A: the statistics, the network's behavior and its learning, don't change.
 - Lockstep costs speed across nodes: A′ took 18 s for 20 simulated seconds (one network round trip per window,
   about 200,000 windows), against 1.3–1.7 s for one process. Best effort ran at the requested speed.
 

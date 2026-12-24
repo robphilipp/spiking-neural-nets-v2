@@ -9,7 +9,7 @@ import { HeatmapPlot } from "../stream-charts-next/plots/HeatmapPlot";
 import { HeatmapTooltipContent } from "../stream-charts-next/tooltips/HeatmapTooltipContent";
 import type { ChartColors } from "../theme";
 
-/** The colour scales an activity chart can use (low to high). */
+/** The color scales an activity chart can use (low to high). */
 export const COLORMAPS: Record<Colormap, (t: number) => string> = {
   magma: interpolateMagma,
   viridis: interpolateViridis,
@@ -41,19 +41,19 @@ export interface HeatmapChartProps {
   chartId: number;
   /** The room for the row names (as the other time charts', so they line up). */
   labelWidth: number;
-  /** The colours, low to high (stable: a module-level function). */
+  /** The colors, low to high (stable: a module-level function). */
   colorInterpolator: (t: number) => string;
-  /** The values at the bottom and top of the colours (absent: 0 to what the data reaches). */
+  /** The values at the bottom and top of the colors (absent: 0 to what the data reaches). */
   min?: number;
   max?: number;
-  /** The values' unit (after the colour bar's top value), and how a value reads in the tooltip and the bar. */
+  /** The values' unit (after the color bar's top value), and how a value reads in the tooltip and the bar. */
   unit?: string;
   format?: (v: number) => string;
   barFormat?: (v: number) => string;
 }
 
 /**
- * A heatmap chart: a row per series, a cell per time bin coloured by its value, and a colour bar above it. Row names
+ * A heatmap chart: a row per series, a cell per time bin colored by its value, and a color bar above it. Row names
  * show while they fit; the tooltip names a hovered row. (The activity chart's rates; the learning matrix's changes.)
  */
 export function HeatmapChart(p: HeatmapChartProps) {

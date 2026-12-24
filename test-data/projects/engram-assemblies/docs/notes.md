@@ -70,7 +70,7 @@ assemblies sparse and the overlaps small, and by inhibition that lets only one a
 | pixel → long feature (each detector's 12 pixels) | 0.8 mV | no |
 | pixel → short feature (each detector's 8 pixels) | 1.2 mV | no |
 | pixel → endpoint detector: its stroke's 8 pixels | 1.2 mV | no |
-| pixel → endpoint detector: the stop cell's other neighbours (up to 28 pixels) | −2 mV | no |
+| pixel → endpoint detector: the stop cell's other neighbors (up to 28 pixels) | −2 mV | no |
 | every feature → every memory neuron | 0.05–0.15 mV at first, up to 1 mV | **yes**: +0.04 / −0.024 within 20 ms |
 | every memory neuron → every other | 0–0.1 mV at first, up to 0.6 mV | **yes**: +0.05 / −0.0375 within 20 ms |
 | memory → inhibitory | 1.0 mV | no |
@@ -383,7 +383,7 @@ Seeds 1–4, all files:
 | partial, 10 Hz noise | 72% / 86% | 83% / 91% | **85% / 92%** |
 
 - **The readout gains most**: 10–13 points on partial symbols, against 1–6 in the pool. That's the cross-talk going
-  down: the neurons shared by many assemblies are damped, so a shown symbol switches on its neighbours' readouts less.
+  down: the neurons shared by many assemblies are damped, so a shown symbol switches on its neighbors' readouts less.
 - **Training is cleaner** (89% of pool spikes inside the right assembly in the last training cycle, against 78%;
   seeds 1–4), because the most shared neurons are damped during training too, and the links inside each assembly end
   stronger (0.51 against 0.42 mV).
@@ -462,7 +462,7 @@ Seed 1 (and 2 for the first row):
 - The memory itself was unaffected (the right assembly is still the most active one for 94% of whole symbols).
 - **Why it can't work here:** this STDP only strengthens synapses between neurons that fire together. A readout that
   discounts shared neurons needs something that *weakens* synapses from neurons active for other symbols, such as
-  weight normalisation, anti-Hebbian depression, or a learning signal that also punishes mistakes. The engine has none
+  weight normalization, anti-Hebbian depression, or a learning signal that also punishes mistakes. The engine has none
   of these, except a negative `learning_rate` in three-factor learning, which could be tried with a "wrong answer"
   modulator.
 - The fixed readout stays. The option remains in the generator so the experiment can be repeated.
@@ -513,9 +513,9 @@ continues.
 
 An endpoint detector here (`ENDS=1` in `make_project.py`, now the default) has:
 
-- **excitation** from the last two cells of a stroke (the stop cell and its neighbour in one of 8 directions; 8
+- **excitation** from the last two cells of a stroke (the stop cell and its neighbor in one of 8 directions; 8
   pixels at 1.2 mV, like a short line detector);
-- **inhibition** from every other neighbour of the stop cell (up to 7 cells, 28 pixels at −2 mV), so a continuation,
+- **inhibition** from every other neighbor of the stop cell (up to 7 cells, 28 pixels at −2 mV), so a continuation,
   branch or corner there silences it.
 
 There are 212 (8 directions at every cell where the stroke fits). Symbols switch on 0–4 of them: E has three (the

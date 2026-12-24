@@ -3,7 +3,7 @@
   python3 code/waves.py RUN_DIR [--bin 250] [--volleys]
 
 A volley is a group's burst: at least half its cells firing within 6 ms. For each volley, the next volley in a
-neighbouring group (within 4-30 ms) says which way the activity went: +1 clockwise (group k to k+1), -1
+neighboring group (within 4-30 ms) says which way the activity went: +1 clockwise (group k to k+1), -1
 counter-clockwise. Per bin it prints the volleys, the clockwise and counter-clockwise steps, the number of waves
 (volleys per bin times the mean step time, divided by the bin), the background rate of the excitatory cells outside
 volleys, and the pattern:
@@ -61,7 +61,7 @@ def volleys(run, window_ms=6.0):
 
 
 def steps(vs, ng, lo=4.0, hi=30.0):
-    """For each volley, +1 or -1 if a neighbouring group's volley follows within lo-hi ms (0 if none), and that delay."""
+    """For each volley, +1 or -1 if a neighboring group's volley follows within lo-hi ms (0 if none), and that delay."""
     res = []
     for a, (ta, ka) in enumerate(vs):
         d, dt = 0, np.nan

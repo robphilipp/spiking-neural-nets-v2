@@ -223,14 +223,14 @@ export function slabCells(network: Network, targets: number[], axis: Axis, count
   return cells;
 }
 
-/** The first channel each neuron drives (−1: none), for colouring. */
+/** The first channel each neuron drives (−1: none), for coloring. */
 export function channelOfNeurons(channels: number[][], neurons: number): Int32Array {
   const out = new Int32Array(neurons).fill(-1);
   channels.forEach((list, c) => list.forEach((i) => out[i] === -1 && (out[i] = c)));
   return out;
 }
 
-/** A colour for channel `c` of `n`: hues from red through violet (not wrapping back to red). */
+/** A color for channel `c` of `n`: hues from red through violet (not wrapping back to red). */
 export function channelColor(c: number, n: number): string {
   return `hsl(${Math.round((300 * c) / Math.max(1, n - 1))}, 80%, 50%)`;
 }

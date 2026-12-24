@@ -1,6 +1,6 @@
 // Engram in a recurrent E-I network, step 9e (realistic timing): step9-combo.boo (the sequence layer carried by a
 // 100 ms slow current, no long delay; denser assemblies and more inhibition) with a slow learning window on the
-// sequence layer, 100 ms for potentiation and depression instead of 20 ms, as in behavioural-timescale plasticity.
+// sequence layer, 100 ms for potentiation and depression instead of 20 ms, as in behavioral-timescale plasticity.
 // Train with the elements 100 ms apart from onset to onset (seq-replay with SEQ_GAP_MS=70 SEQ_CUE_MS=30
 // SEQ_PULSE_OFFSET_MS=100 SEQ_PULSE_HZ=120): each element's spikes then precede the next one's by 70-130 ms, inside
 // the sequence layer's window but outside the assembly layer's (20 and 40 ms), so only the sequence layer links

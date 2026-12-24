@@ -3,7 +3,7 @@
     python3 diagrams.py            # writes ../docs/img/{network-overview,engram-detail,gate-mechanism,stdp-window}.png
     python3 diagrams.py OUT_DIR
 
-Adapted from the script that drew the `engrams` project's figures, with the same colours and layout, plus the gate
+Adapted from the script that drew the `engrams` project's figures, with the same colors and layout, plus the gate
 neuron and the `consolidate` modulator (gold) that switch learning off at 36 s.
 """
 import itertools, json, math, os, sys, textwrap
@@ -17,7 +17,7 @@ IMG = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "docs", "im
 B = json.load(open(os.path.join(HERE, "glyphs.json")))     # symbol -> lit pixel indices (pixel c: column c % 5, row c // 5)
 
 PIX = "#4C78A8"; PIXON = "#F58518"; ENG = "#54A24B"; ENGON = "#2E8B3D"; INH = "#E45756"; TEACH = "#B279A2"
-GREY = "#BBBBBB"; INK = "#222222"; BIND = "#7B4FA8"
+GRAY = "#BBBBBB"; INK = "#222222"; BIND = "#7B4FA8"
 MOD = "#C99A06"; MODFILL = "#FBF3DC"           # the gate and the consolidate modulator
 
 
@@ -38,7 +38,7 @@ def retina(ax, x0, y0, s, lit, r=None):
 
 def engram_box(ax, x, y, w, h, label, active, cols=4):
     ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.2", fc=("#E6F4E4" if active else "#F4F4F4"),
-                                ec=(ENGON if active else GREY), lw=2 if active else 1.2, zorder=2))
+                                ec=(ENGON if active else GRAY), lw=2 if active else 1.2, zorder=2))
     for i in range(8):
         cx = x + w * 0.12 + (i % cols) * (w * 0.76 / (cols - 1)); cy = y + h * 0.30 + (i // cols) * (h * 0.36)
         ax.add_patch(Circle((cx, cy), min(w, h) * 0.085, fc=(ENGON if active else "#9FC99B"), ec="white", lw=0.8, zorder=4))
@@ -92,7 +92,7 @@ def overview():
         yc = y + eh / 2; act = n == "L"
         srcs = [5, 12, 15, 20, 25, 30, 0, 2] if act else [10, 20, 30]
         for k, src in enumerate(srcs):
-            arrow(ax, (pts[src][0] + 1.7, pts[src][1]), (ex - 3.6, yc + (k - (len(srcs) - 1) / 2) * 0.7), PIXON if act else GREY,
+            arrow(ax, (pts[src][0] + 1.7, pts[src][1]), (ex - 3.6, yc + (k - (len(srcs) - 1) / 2) * 0.7), PIXON if act else GRAY,
                   lw=1.6 if act else 0.7, alpha=0.9 if act else 0.55, ms=7, z=1)
     numbered(ax, 41, 70, 1, PIXON)
     # teacher
@@ -158,7 +158,7 @@ def engram_detail():
     for src in [5, 15, 20, 25, 30, 0, 12]:
         arrow(ax, (pp[src][0] + 1.7, pp[src][1]), (bx - 0.9, by + bh / 2 + (src % 5 - 2) * 1.6), PIXON, lw=1.6, ms=8, alpha=0.9, z=1)
     for src in [3, 7, 17, 33]:
-        arrow(ax, (pp[src][0] + 1.7, pp[src][1]), (bx - 0.9, by + bh / 2 + (src % 5 - 2) * 1.6), GREY, lw=0.8, ms=6, alpha=0.7, z=1)
+        arrow(ax, (pp[src][0] + 1.7, pp[src][1]), (bx - 0.9, by + bh / 2 + (src % 5 - 2) * 1.6), GRAY, lw=0.8, ms=6, alpha=0.7, z=1)
     numbered(ax, 37, 55, 1, PIXON); numbered(ax, bx + bw - 3.5, by + bh - 9.5, 2, ENGON)
     # teacher
     tx = bx + 14
@@ -287,7 +287,7 @@ def stdp_window():
     ax.set_ylim(-0.016, 0.030); ax.grid(alpha=.25)
     ax = axs[1]
     ax.axhline(0, color="#444", lw=1); ax.axvline(0, color="#999", lw=0.8, ls=":")
-    ax.plot(dt, w, color=GREY, lw=1.2, ls="--")
+    ax.plot(dt, w, color=GRAY, lw=1.2, ls="--")
     ax.plot(dt, np.zeros_like(dt), color=MOD, lw=2.4)
     ax.set_xlabel("t(engram neuron spike) − t(pixel spike), ms")
     ax.set_title("From 36 s: the same rule × max(0, 1 − c) = 0", fontweight="bold")

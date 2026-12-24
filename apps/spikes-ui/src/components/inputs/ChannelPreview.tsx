@@ -8,7 +8,7 @@ import { compile, noiseKey, sample, SignalError } from "../../signal";
 import { useChartColors } from "../../theme";
 import { useWidth } from "../../hooks/useWidth";
 
-/** Channels shown (the rest are summarised in the caption). */
+/** Channels shown (the rest are summarized in the caption). */
 const MAX_SHOWN = 8;
 /** The most channels drawn as lines, whatever is selected (so the lines stay readable). */
 const MAX_DRAWN = 64;

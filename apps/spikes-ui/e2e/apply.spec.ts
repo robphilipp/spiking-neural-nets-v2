@@ -20,7 +20,7 @@ test("the Network page's badge says whether the network is applied, and applying
   await expect(toast).toContainText("build and start it on the Run page");
   await expect(status).toHaveText("Applied");
   expect((await editor.boundingBox())!.y).toBe(before);
-  await page.waitForTimeout(600); // (the toast slides in; the badge's colour fades)
+  await page.waitForTimeout(600); // (the toast slides in; the badge's color fades)
   await page.screenshot({ path: "test-results/applied-toast.png" });
 
   // Editing the applied network: modified, until applied again.

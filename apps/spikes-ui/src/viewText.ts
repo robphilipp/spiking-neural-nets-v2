@@ -41,13 +41,13 @@ export const KEYS: Record<string, Docs> = {
   group: {
     name: "The group's name, each used once: charts list the group by it (`groups = [\"A\"]`), and it names the group's line.",
     ...SELECTOR,
-    color: "The group's colour in every chart: its lines, and its neurons in the raster and the 3D view. `[[style]]` rules go first.",
-    dark_color: "The colour in the dark theme (default: `color`).",
+    color: "The group's color in every chart: its lines, and its neurons in the raster and the 3D view. `[[style]]` rules go first.",
+    dark_color: "The color in the dark theme (default: `color`).",
   },
   style: {
     ...SELECTOR,
-    color: "The colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a word such as `red`.",
-    dark_color: "The colour in the dark theme (default: `color`).",
+    color: "The color: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a word such as `red`.",
+    dark_color: "The color in the dark theme (default: `color`).",
     width: "Line width in px (rate and membrane lines).",
   },
   "chart.raster": {
@@ -72,7 +72,7 @@ export const KEYS: Record<string, Docs> = {
     groups: "Groups (e.g. assemblies), each the name of a `[[group]]` or `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first it matches. Without groups, classes are population pairs.",
     bin_ms: "The bin, in simulated ms (default 500).",
     relative: "With `show = \"mean\"`: each class's mean over its starting mean (default false).",
-    scale_max: "With `show = \"matrix\"`: the colours span ± this log₂ change (default 2, ×4).",
+    scale_max: "With `show = \"matrix\"`: the colors span ± this log₂ change (default 2, ×4).",
   },
   "chart.synchrony": {
     ...COMMON,
@@ -92,8 +92,8 @@ export const KEYS: Record<string, Docs> = {
     rows_of: "Cells per row (default 10).",
     order: `The order of the cells in no group: ${RASTER_ORDER_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`index\`).`,
     bin_ms: "Each cell's time bin, in simulated ms (default 50).",
-    scale_max: "The rate (Hz) at the top of the colours (default: follows the data).",
-    colormap: `The colours, low to high: ${COLORMAP_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`magma\`).`,
+    scale_max: "The rate (Hz) at the top of the colors (default: follows the data).",
+    colormap: `The colors, low to high: ${COLORMAP_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`magma\`).`,
   },
   "chart.membrane": { ...COMMON, neurons: "Whose membrane potentials to draw, a line each. Required." },
   "chart.weights": { ...COMMON },
@@ -101,14 +101,14 @@ export const KEYS: Record<string, Docs> = {
   "chart.network3d": {
     ...COMMON,
     color_by:
-      "How neurons are coloured, and the 3D view's Colour choice to start with: `none` (Type: excitatory and inhibitory in their own colours, the default), `style` (Layout: the colour rules, the first that matches, others grey; inhibitory neurons as rings) or `population` (a colour per population; inhibitory as rings).",
+      "How neurons are colored, and the 3D view's Color choice to start with: `none` (Type: excitatory and inhibitory in their own colors, the default), `style` (Layout: the color rules, the first that matches, others gray; inhibitory neurons as rings) or `population` (a color per population; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
   },
   "chart.groups": {
-    name: "The group's name: its line's name, in the legend and for colour rules.",
+    name: "The group's name: its line's name, in the legend and for color rules.",
     ...SELECTOR,
-    color: "Its line's colour, in this chart only (default: as the colour rules say).",
-    dark_color: "The colour in the dark theme (default: `color`).",
+    color: "Its line's color, in this chart only (default: as the color rules say).",
+    dark_color: "The color in the dark theme (default: `color`).",
   },
   selector: SELECTOR,
   legend: {

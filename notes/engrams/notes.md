@@ -72,7 +72,7 @@ Gathered from the engine source and confirmed by the `spikes-dev` session:
 | Need | Available | How |
 | --- | --- | --- |
 | Turn learning off (or on) during a run | **yes** | `modulators=[(name, clearance_time, reach, falloff, latency, …)]`; neurons `releases=[(modulator, amount)]` (released when they spike); receptor `plasticity_gain` (STDP × `max(0, 1 + gain·c)`, so a negative gain stops it), or `eligibility_time` + `learning_rate` (three-factor: weights change only while the modulator is present). Also the live request `ReleaseModulator`. See `test-data/projects/reward`. |
-| Learning rules | `stdp_hard`, `stdp_soft`, `stdp_alpha` | pair-based only. No triplet, voltage-based, BCM or heterosynaptic rule, and no synaptic scaling or weight normalisation |
+| Learning rules | `stdp_hard`, `stdp_soft`, `stdp_alpha` | pair-based only. No triplet, voltage-based, BCM or heterosynaptic rule, and no synaptic scaling or weight normalization |
 | Soft bounds | yes | `stdp_soft`: potentiation × (max − w), depression × (w − min) |
 | Homeostasis | yes | neuron `homeostasis=(target_rate, strength, window, min_shift, max_shift)`: an excitability shift `b`, `db/dt = strength·(target − rate)` |
 | Weight decay | yes | synapse `decay=(time=…)`, toward `equilibrium` (default: the synapse's own initial weight; can be set); `stickiness` |
@@ -341,7 +341,7 @@ coded by one winner in each group.
 
 ### Overlapping sparse assemblies
 
-Replace the labelled engrams with one pool of, say, 60–100 neurons, global inhibition tuned so about k of them fire,
+Replace the labeled engrams with one pool of, say, 60–100 neurons, global inhibition tuned so about k of them fire,
 and assign each symbol a random set of k neurons.
 
 - The same neuron belongs to several assemblies, so the fixed all-to-all `binding` inside an engram doesn't work. The

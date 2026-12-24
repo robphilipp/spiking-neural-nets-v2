@@ -14,7 +14,7 @@ const SIZE = 192;
 /** The channel values (sample-major) of the last sample of a batch. */
 const lastSample = (values: Float32Array, channels: number) => values.slice(values.length - channels);
 
-/** Draws a camera's grid: brightness as grey, or for frame differences the "on" cells green and the "off" cells red. */
+/** Draws a camera's grid: brightness as gray, or for frame differences the "on" cells green and the "off" cells red. */
 function draw(canvas: HTMLCanvasElement, s: Extract<RealtimeSource, { kind: "camera" }>, values: Float32Array) {
   const { cols, rows } = s.grid;
   const cells = cellsOf(s.grid);

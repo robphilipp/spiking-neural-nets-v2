@@ -4,7 +4,7 @@ import { AxisLocation, Chart, ContinuousAxis, type Datum, defaultLineStyle, Scat
 import { useWidth } from "../../hooks/useWidth";
 import { useChartColors } from "../../theme";
 
-/** Colours of the groups (and conditions), the same in every chart of a test. */
+/** Colors of the groups (and conditions), the same in every chart of a test. */
 export const PALETTE = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"];
 export const colorOf = (i: number) => PALETTE[i % PALETTE.length]!;
 
@@ -31,7 +31,7 @@ export interface Band {
 
 /**
  * Rates over time, a line per series (a point per bin, at the bin's middle), with bands marked behind the lines
- * (trials, in their condition's colour). The chart can't be zoomed, so the bands, drawn over the plot area, stay
+ * (trials, in their condition's color). The chart can't be zoomed, so the bands, drawn over the plot area, stay
  * aligned with it.
  */
 export function RateChart({

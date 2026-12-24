@@ -2,7 +2,7 @@
 // with the two E->E layers gated apart as in step9-split.boo: 'consolidate' freezes only the assembly layers
 // (rules=stdp_ee, which covers ee and ee_dense), and 'seqfreeze', released by the seqgate neuron, freezes only the
 // sequence layer. Train with seq-replay regenerated with SEQ_SPLIT=1, so the assembly layers learn only in encoding
-// and the sequence layer only in training: with elements back to back, neighbouring assemblies fire together, and in
+// and the sequence layer only in training: with elements back to back, neighboring assemblies fire together, and in
 // step9-combo.boo the assembly layer bound them. See ../engram-ei/docs/notes.md, step 9c.
 //
 // The rest is step9-combo.boo:

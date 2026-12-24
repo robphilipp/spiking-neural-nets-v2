@@ -24,7 +24,7 @@ export interface Views {
     /** The network `region` and `picked` were chosen in. */
     network: Network | null;
     show3d: boolean;
-    /** The 3D view's colours (see chartView.ts's `ColorBy`). */
+    /** The 3D view's colors (see chartView.ts's `ColorBy`). */
     colorBy: ColorBy;
     /** The raster's time window, ms. */
     windowMs: number;

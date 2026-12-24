@@ -22,7 +22,7 @@ export async function saveProjectTo(dir: string): Promise<string> {
   return dir;
 }
 
-/** Saves into the project's folder, asking for one if it has none yet; null if the choice was cancelled. */
+/** Saves into the project's folder, asking for one if it has none yet; null if the choice was canceled. */
 export async function saveProject(): Promise<string | null> {
   const dir = useProject.getState().folder ?? (await pickFolder("Choose a folder for the project"));
   return dir ? saveProjectTo(dir) : null;

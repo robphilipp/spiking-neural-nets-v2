@@ -3,7 +3,7 @@ import type { LegendLayout, LegendPosition } from "../chartView";
 import type { ChartColors } from "../theme";
 import { ChartLegendHorizontal } from "./ChartLegendHorizontal";
 
-/** The page's legend style: its text colour and size; no box beside the chart, a translucent one over the plot. */
+/** The page's legend style: its text color and size; no box beside the chart, a translucent one over the plot. */
 export const legendStyle = (colors: ChartColors, overPlot = false) =>
   ({
     fontSize: 12,
@@ -27,7 +27,7 @@ export const overPlot = (position: LegendPosition) => position.includes("-");
 
 /**
  * A chart's legend, inside the <Chart> (so hovering an entry highlights its series in the plot, and hovering a series
- * highlights its entry), in the page's colours and type: in a row (ChartLegendHorizontal) or a column (stream-charts'
+ * highlights its entry), in the page's colors and type: in a row (ChartLegendHorizontal) or a column (stream-charts'
  * Legend); drawn into `host` (an element above, below or beside the chart: see ChartStack's `legendHost`), or, for a
  * corner `position`, over the plot. `seriesNames`: the chart's series, when its styles map holds others too.
  */

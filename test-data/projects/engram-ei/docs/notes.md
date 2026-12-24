@@ -7,7 +7,7 @@ inhibitory (I) neurons. Neurons that fire together during an experience strength
 cue later reactivates the whole group. Inhibition keeps the network stable, makes assemblies compete, and stops recall
 from spreading.
 
-Recall is modelled as **burst-and-terminate**: a cue triggers a short burst in the assembly, which then goes quiet. The
+Recall is modeled as **burst-and-terminate**: a cue triggers a short burst in the assembly, which then goes quiet. The
 memory is kept in the synapses, not in ongoing activity. Persistent (attractor) recall is a possible follow-on.
 
 The ideas behind the design (why each part is needed, the two kinds of recall, and the synchrony measure) are in
@@ -24,7 +24,7 @@ in a project's `command-line/` folder. Paths below are from this project's folde
 [docs/reports/model-review.md](../../../../docs/reports/model-review.md)) finds that the network's stability and most
 later functions rest on fixes tuned or timed by hand: the E→E caps, the learning gate timed to the teacher drive,
 parallel synapse sets, the delay matched to the clock, step 8's wipe, and wiring that knows the assemblies. It also
-finds many results tuned on one seed and ratio measures that favour the result. Claims below should be read with it.
+finds many results tuned on one seed and ratio measures that favor the result. Claims below should be read with it.
 Phase 1 of its plan has been done: steps 9d–9f are measured again as differences, over six seeds
 ([Phase 1](#phase-1-honest-measures)). Its clock controls show that the clocked chain replays only at the
 trained timing ([Clock robustness](#clock-robustness-p8-p9)).
@@ -220,7 +220,7 @@ What working recall looks like (above: one kick each, seed 1, at 45.5 s and 35.5
   rate of the uncued cells peaks at about 45 Hz, against 5 Hz in the control); a 40% cue 0.35, a 10% cue almost
   nothing (`code/recall_stats.py`; the
   [step 4 table](#step-4-recall) has the earlier network's stronger response).
-- **Nothing else responds:** the other E cells (grey) and the I cells (red) look the same as before the kick.
+- **Nothing else responds:** the other E cells (gray) and the I cells (red) look the same as before the kick.
 - **Then it stops.** After about 25 ms the assembly is back to background. That is burst-and-terminate recall. If
   A's rows kept firing densely after the kick, the assembly would have latched on (persistent recall, as with a
   3 mV cap in step 4); if the stripe spread into the other E rows, the network would be on its way to a
@@ -356,7 +356,7 @@ the other rows show the weights at 30 s with more depression.
 
 Two things combine:
 
-- **Soft bounds favour potentiation far more than the amplitudes suggest.** `stdp_soft` scales potentiation by
+- **Soft bounds favor potentiation far more than the amplitudes suggest.** `stdp_soft` scales potentiation by
   $(w_\text{max} - w)$ and depression by $(w - w_\text{min})$. At $w = 0.2$ mV and $w_\text{max} = 2.5$ mV that is 2.3
   against 0.2, so potentiation is more than 10 times stronger. Every synapse that is paired at all is pulled toward
   roughly $w_\text{max} A_+ / (A_+ + A_-)$, whether
@@ -892,7 +892,7 @@ an assembly can hold at a gain that doesn't tip the other; or 8b with an engine 
 Coincidence instead of rate (`../engram-working-memory/command-line/step8-fast.boo`): a second E→E layer whose synapses start at 0, grow with
 pre–post coincidence (`stdp_hard`, 0.1 / 0.025 over 20 ms), and fade back to 0 with `decay=(time=2 s)`. Unlike
 facilitation (linear in the presynaptic rate) this grows only where both cells fire, roughly as the product of the
-rates, so a cued assembly should strengthen itself and not its neighbours. Learning is on through the trials
+rates, so a cued assembly should strengthen itself and not its neighbors. Learning is on through the trials
 (`WM_LEARN_TRIALS=1`, readout on, no clear pulse); 125 s, seed 1:
 
 | Fast cap (mV) | During encoding | Through the trials |
@@ -1125,7 +1125,7 @@ come just before B's and STDP strengthens A→B and weakens B→A.
 **The protocol** (`seq-learn`): encode A, B and C (60 s); test: a 100 ms cue to all of A, B or C in turn, every
 3 s, 5 each (45 s); train: the sequence shown 100 times, every 500 ms, each element 30 ms, back to back (50 s); test
 again. `code/seq_stats.py` gives each assembly's rate during the cue and in bins after it, per block and cue, and
-its timing within the cue (10 ms bins and the centre of its rise). `SEQ_STEP_MS`, `SEQ_REPS`, `SEQ_EVERY_MS`,
+its timing within the cue (10 ms bins and the center of its rise). `SEQ_STEP_MS`, `SEQ_REPS`, `SEQ_EVERY_MS`,
 `SEQ_GAP_MS` (a gap between elements) and `SEQ_SPLIT=1` (for `step9-split.boo`) give the variants.
 
 **First try: 200 ms elements** (`SEQ_STEP_MS=200 SEQ_REPS=20 SEQ_EVERY_MS=1500`; seed 1 unless noted). Rates
@@ -1176,7 +1176,7 @@ cross from one element to the next in order, as in theta sequences and replay:
 - **`step9-seq.boo` is a little stronger than `network.boo`**: C at 28–31 Hz during a cue to B, against 20–26.
 - **A drives C more than B**, in every run. Not followed up: C may get input from both A and B, or B, which has
   C after it, may be held down by `istdp` after training.
-- **Nothing replays in order.** Within the cue, B and C rise in the first 10 ms and stay up with A (the centres of
+- **Nothing replays in order.** Within the cue, B and C rise in the first 10 ms and stay up with A (the centers of
   their rises are within 5–10 ms of A's), and all three fall back to background within 50 ms of the cue's end.
   The chain is an association, A → {B, C}, not a sequence in time: a forward link adds input to the next assembly
   but can't ignite it on its own, so nothing goes on after the drive (the "recall is weak" issue).
@@ -1285,7 +1285,7 @@ the trace. The cued assembly answers more than the other in 24 of 24 trials, sti
 
 *Figure 1. `step8-forget.boo` on `wm-hold` (with the forgetter and the clear pulse). Each trial cues A or B for
 300 ms; a 30 ms readout pulse to every exc cell follows 0.5–4 s after the cue ends. Large dots: the mean over seeds
-1–3 and both cued assemblies; small dots: each seed. The grey band is the range of the two no-cue trials.*
+1–3 and both cued assemblies; small dots: each seed. The gray band is the range of the two no-cue trials.*
 
 The same network holds two items through a distractor (both answer about twice the no-cue level, whichever came
 first). It holds three items cued 1 s apart in 8 of 9 trials, with no primacy or recency (step 8's capacity tables).
@@ -1312,7 +1312,7 @@ after the drive ends.
 
 ![Step 9: timing within the cue](img/seq-timing.png)
 
-*Figure 3. The same runs, after training, cue A: each assembly's rate in 5 ms bins from the cue's start (grey: the
+*Figure 3. The same runs, after training, cue A: each assembly's rate in 5 ms bins from the cue's start (gray: the
 cue).*
 
 **Replay by a rhythm, first try: the end of the chain wins.** `../engram-sequences-compressed/step9-replay.boo` adds adaptation and follows
@@ -1342,8 +1342,8 @@ pulse 2 barely differs from the no-cue run.
 ![Step 9: the clocked chain, rates after a cue to A against no cue](img/seq-clock.png)
 
 *Figure 6. `step9-clock.boo` (sequence layer cap 1.5 mV) on `seq-replay` with a 30 ms cue and 120 Hz pulses, after
-training: each assembly's rate in 5 ms bins after a cue to A (colour) and with pulses only (grey), averaged over
-5 tests and seeds 1–3. Blue band: the cue; grey bands: the pulses.*
+training: each assembly's rate in 5 ms bins after a cue to A (color) and with pulses only (gray), averaged over
+5 tests and seeds 1–3. Blue band: the cue; gray bands: the pulses.*
 
 Figure 7 puts the handovers side by side, per seed:
 
@@ -1623,7 +1623,7 @@ voltage-gated: the gate is taken when the signal arrives, which would block the 
 trained on `seq-replay`, with elements back to back.
 
 During a 100 ms cue the order comes out in time, which the fast synapses never managed. In the training run's tests,
-the centre of each assembly's rise after the cue's start is:
+the center of each assembly's rise after the cue's start is:
 
 | Cue to | A | B | C |
 | --- | --- | --- | --- |
@@ -1640,7 +1640,7 @@ for 30–50 ms after the cue ends: a delayed, lasting handover. A cue to A gives
 ![Step 9b: A, B and C after a 30 ms cue, fast synapses against a slow current](img/seq-slow-timing.png)
 
 *Figure 9. Test runs with no pulses, on weights trained by `step9-replay.boo` (fast synapses, top) and
-`step9-slow.boo` (slow current, bottom), seed 1. Each assembly's rate in 10 ms bins from the cue's start (grey: the
+`step9-slow.boo` (slow current, bottom), seed 1. Each assembly's rate in 10 ms bins from the cue's start (gray: the
 cue), averaged over 5 cues.*
 
 So a slow current gives the right timing on a realistic scale: tens of milliseconds per element, as in compressed
@@ -1723,7 +1723,7 @@ The anti layer and the clock network alone do no better:
 
 ![Step 9b: answers to each pulse after a cue to A, with a 300 ms pause after the first](img/seq-pause.png)
 
-*Figure 11. Test runs with the second pulse 300 ms late (grey: no pulses), on each network's own weights, seed 1.
+*Figure 11. Test runs with the second pulse 300 ms late (gray: no pulses), on each network's own weights, seed 1.
 Solid lines: after a cue to A; dotted: no cue.*
 
 The handover is a 100 ms delay line, so B's spikes on pulse 1 reach C at 200 ms, when no pulse comes. The fast layer
@@ -1854,7 +1854,7 @@ back). With pulses, it is no better than `step9-slow.boo`:
 - C answers every pulse strongly whatever the cue (0.83–0.93 spikes per cell, against 0.35 for the rest).
 
 Within a cue, the B→C step is strong and comes in order. During a 100 ms cue to B, C rises from 20 to 40–50 Hz, its
-centre about 15 ms behind B's (seed 1). With a 30 ms cue and no pulses, C goes from 23 to 36 Hz during the cue and
+center about 15 ms behind B's (seed 1). With a 30 ms cue and no pulses, C goes from 23 to 36 Hz during the cue and
 stays at 24, 17 and 12 Hz in the 30 ms after it.
 
 A→B stays weak in every slow-current network: B goes from about 5 Hz to 9 Hz during a cue to A. A first guess was
@@ -1877,7 +1877,7 @@ The clocked chain learns a clean chain: A→B strongest, and no skip link. Train
 slow-current networks learn three problems:
 - **a weaker A→B than B→C;**
 - **a skip link from A straight to C;**
-- **links between neighbouring assemblies in the assembly layer itself:** B→C reaches 0.9–1.2, so C gets input from
+- **links between neighboring assemblies in the assembly layer itself:** B→C reaches 0.9–1.2, so C gets input from
   every direction. This is why C answers every pulse.
 
 `../engram-sequences-compressed/command-line/step9-combo-split.boo` gates the two layers apart, as `step9-split.boo` did in step 9. The assembly layer
@@ -1958,7 +1958,7 @@ current in place.
 
 Next:
 - train the slow current with a gap between the elements and a learning window to match (a slow STDP window of
-  about 100 ms, as in behavioural-timescale plasticity), so that each pair is one clear "before", as on the delay
+  about 100 ms, as in behavioral-timescale plasticity), so that each pair is one clear "before", as on the delay
   line;
 - for completion, inhibition that briefly lets go of an assembly once part of it fires (disinhibition), rather than
   more excitation (tried in [Step 9d](#step-9d-completion-through-disinhibition));
@@ -2042,7 +2042,7 @@ match by name). Both were tested with the same cues as `step9-byname.boo`.
 ![Step 9d: rates during a half cue, completion and the handover, by network](img/seq-disinh.png)
 
 *Figure 13. Test runs with a 30 ms cue to half of A, seeds 1–3. Left: each group's rate during the cue. Middle:
-completion. Right: B's answer to the first pulse after the cue (orange) and with no cue (grey), in spikes per cell.
+completion. Right: B's answer to the first pulse after the cue (orange) and with no cue (gray), in spikes per cell.
 "by name" is `step9-byname.boo`; "engram" is `step9-disinh.boo`'s weights without the dis cells; "engram + dis" is
 `step9-disinh.boo`. Dots are seeds, bars and lines the means.*
 
@@ -2175,7 +2175,7 @@ weights (seeds 1–3), the relay synapses being new.
 
 The sequence layer so far learns with a 20 ms STDP window: the elements of a sequence had to be presented 20–30 ms
 apart (or the 100 ms delay or slow current had to bring them together). Real sequences unfold over hundreds of ms,
-and plasticity on that timescale exists (behavioural-timescale plasticity in CA1, eligibility traces). 
+and plasticity on that timescale exists (behavioral-timescale plasticity in CA1, eligibility traces). 
 `../engram-sequences-compressed/command-line/step9-slowgap.boo` is `step9-combo.boo` (slow sequence current) with a 100 ms window for both potentiation
 and depression, trained (seed 1) with the elements 100 ms apart, onset to onset (30 ms cue, 70 ms gap).
 
@@ -2199,7 +2199,7 @@ decays within one element, so that the most recent element wins.
 
 *Figure 14. Left: completion during a 30 ms cue to half (dark) or a quarter (light) of A, for `step9-byname.boo`,
 the 120-cell assemblies and the denser ones, seeds 1–3. Middle: C's answer to the first pulse after a 300 ms pause,
-after a cue to A (green) and with no cue (grey), for `step9-disinh.boo` and `step9-relay.boo`, seeds 1–3. Right: the
+after a cue to A (green) and with no cue (gray), for `step9-disinh.boo` and `step9-relay.boo`, seeds 1–3. Right: the
 sequence layer's mean weights after training with a 20 ms window (`step9-clock-combo.boo`) and a 100 ms window
 (`step9-slowgap.boo`), seed 1. Dots are seeds, lines the means.*
 
@@ -2208,7 +2208,7 @@ sequence layer's mean weights after training with a 20 ms window (`step9-clock-c
 - **Completion needed more partners, not more inhibition or larger weights.** The per-synapse cap that keeps assemblies from latching also caps
   what each partner can give, so completion grows with the number of partners. Half again as many partners, either
   way, nearly triples completion, with no latching and no loss of selectivity. Engrams in cortex and hippocampus involve
-  thousands of cells, and pyramidal cells that share inputs connect more often than the 0.1–0.2 of neighbours at
+  thousands of cells, and pyramidal cells that share inputs connect more often than the 0.1–0.2 of neighbors at
   large, so more partners per cell is the realistic direction.
 - **The inhibitory engram can carry a sequence over a pause**, if each element releases the next one's inhibition for
   a few hundred ms. That is a working-memory-like trace in the inhibition rather than in the exc cells. It is wired by
@@ -2309,7 +2309,7 @@ loads the trained weights without `dis_seq`.
 
 *Figure 15. Left: completion during a 30 ms cue to half (dark) or a quarter (light) of A for `step9-byname.boo`,
 `step9-big.boo` and `step9-big-disinh.boo`, seeds 1–3. Middle: C's answer to the first pulse after a 300 ms pause,
-after a cue to A (green) and with no cue (grey), for `step9-big-disinh.boo` and `step9-big-relay.boo`, seeds 1–3.
+after a cue to A (green) and with no cue (gray), for `step9-big-disinh.boo` and `step9-big-relay.boo`, seeds 1–3.
 Right: the learned exc → switch weights of `step9-relay-learned.boo` (seeds 1–3), and with four times faster
 learning (seed 1): A → disB, B → disC and the mean of all other pairs. Dots are seeds, lines the means.*
 

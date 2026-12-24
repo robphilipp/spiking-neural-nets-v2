@@ -31,7 +31,7 @@ synapse_types=[
     (name=receptive, weight=0.8),
     // Pixel -> short feature: fixed; a short detector has 8 pixels, so each counts for more.
     (name=receptive_short, weight=1.2),
-    // Pixel -> endpoint detector, from the stop cell's other neighbours: any lit pixel there holds it back.
+    // Pixel -> endpoint detector, from the stop cell's other neighbors: any lit pixel there holds it back.
     (name=end_stop, weight=2, sign=inhibitory),
     // Feature -> memory: weak at first; STDP strengthens the features of the symbol shown onto its assembly.
     (name=association, weight=uniform(0.05, 0.15), learning=stdp, limits=(min=0, max=1)),

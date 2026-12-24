@@ -9,7 +9,7 @@ Contents: [The idea](#the-idea) · [The pieces and why each is needed](#the-piec
 
 ## The idea
 
-An engram is the physical trace of a memory. Here it is modelled as a **cell assembly**: a sparse group of excitatory
+An engram is the physical trace of a memory. Here it is modeled as a **cell assembly**: a sparse group of excitatory
 neurons whose connections to each other were strengthened when they fired together during an experience. Later,
 activating part of the group is enough to reignite the rest. That is recall by **pattern completion**.
 
@@ -128,7 +128,7 @@ Why χ is the better choice here:
 
 - **A fixed scale.** Values can be compared across E, I and assemblies of different sizes, and between networks.
 - **It is the standard measure** for network synchrony (Golomb 2007), so results can be compared with the literature.
-- **It is normalised per cell**, so cells with very different rates (as in assemblies after learning) don't distort it.
+- **It is normalized per cell**, so cells with very different rates (as in assemblies after learning) don't distort it.
 
 What it costs: a smoothing kernel instead of a bin, so the timescale choice moves from the bin width to the kernel's
 time constant (5 ms here, to match the fast bursts). Like any measure of this kind, a small population sits a little

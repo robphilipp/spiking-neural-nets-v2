@@ -8,7 +8,7 @@ legend = true
 [stream]
 keep_s = 200
 
-# Series styles: the first rule matching a series' name applies. Each rule colours an engram's rate line (named
+# Series styles: the first rule matching a series' name applies. Each rule colors an engram's rate line (named
 # after its symbol) and its eight neurons in the raster and the 3D view alike.
 [[style]]
 regex = "^(L|engram-L-[0-7])$"

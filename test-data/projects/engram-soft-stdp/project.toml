@@ -9,7 +9,7 @@
 #
 # **Result (200 s, seeds 1–4, accuracy at 180–200 s):** no noise 100% (`engrams`: 71%), 2.5 Hz 85% (15%), 5 Hz 17% (16%; but 90% at 94–122 s against 17%). The lead over the runner-up is smaller than in `engrams` (about 40–50 spikes per presentation instead of 140), and recall dips to about 91% in the first 30 s after training.
 #
-# Full comparison, the variants tried and recommendations (including gating learning off with a neuromodulator, which this project doesn't do): `notes/engrams/notes.md` in the repository, summarised in `docs/notes.md`.
+# Full comparison, the variants tried and recommendations (including gating learning off with a neuromodulator, which this project doesn't do): `notes/engrams/notes.md` in the repository, summarized in `docs/notes.md`.
 #
 # **Watch:** show neurons starting with `engram-` in the raster.
 # @doc[end]

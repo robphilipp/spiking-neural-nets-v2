@@ -70,8 +70,8 @@ bin_ms = 200
 scale_max = 1
 `;
 
-/** How many distinct colours a chart's canvas has drawn (a blank plot has its background and axes only). */
-const colours = (page: Page, testId: string) =>
+/** How many distinct colors a chart's canvas has drawn (a blank plot has its background and axes only). */
+const colors = (page: Page, testId: string) =>
   page.getByTestId(testId).locator("canvas").first().evaluate((canvas: HTMLCanvasElement) => {
     const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
     const seen = new Set<number>();
@@ -96,12 +96,12 @@ test("the activity, synchrony and learning charts draw a plastic network's run",
   await page.waitForTimeout(6_000);
   await page.getByTestId("pause").click();
 
-  // Each chart has drawn: the heatmaps' cells in many colours, a colour bar, and the lines.
-  await expect.poll(() => colours(page, "activity")).toBeGreaterThan(20);
+  // Each chart has drawn: the heatmaps' cells in many colors, a color bar, and the lines.
+  await expect.poll(() => colors(page, "activity")).toBeGreaterThan(20);
   await expect(page.getByTestId("activity").getByTestId("activity-color-bar")).toContainText("Hz");
-  await expect.poll(() => colours(page, "learning-matrix")).toBeGreaterThan(5);
-  // (The synchrony chart's lines: more colours than its axes', and its time axis moved on with the data.)
-  await expect.poll(() => colours(page, "synchrony")).toBeGreaterThan(6);
+  await expect.poll(() => colors(page, "learning-matrix")).toBeGreaterThan(5);
+  // (The synchrony chart's lines: more colors than its axes', and its time axis moved on with the data.)
+  await expect.poll(() => colors(page, "synchrony")).toBeGreaterThan(6);
 
   // Hovering a cell of the heatmap names its row and its bin.
   const box = (await page.getByTestId("activity").locator("canvas").first().boundingBox())!;

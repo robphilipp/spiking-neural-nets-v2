@@ -165,7 +165,7 @@ export function trialResponses(r: TestRunResult, trials: Trial[]): ConditionResp
   });
 }
 
-/** The conditions of the trials in order of first appearance (to give each a colour). */
+/** The conditions of the trials in order of first appearance (to give each a color). */
 export const conditionNames = (trials: Trial[]): string[] => [...new Set(trials.map((t) => t.condition))];
 
 /** Names what a test run was made from, to tell whether the results are still those of the file as it is now. */

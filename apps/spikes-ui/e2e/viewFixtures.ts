@@ -73,7 +73,7 @@ hz = 20
 mv = 12
 `;
 
-/** Two assemblies and the inhibitory cells, in their colours; a 20 s window and its own stream settings. */
+/** Two assemblies and the inhibitory cells, in their colors; a 20 s window and its own stream settings. */
 export const ASSEMBLIES_VIEW = `
 name = "Three assemblies"
 window_s = 20

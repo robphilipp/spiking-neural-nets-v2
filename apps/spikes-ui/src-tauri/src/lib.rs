@@ -120,7 +120,7 @@ fn selftest_report(app: tauri::AppHandle, ok: bool, report: String) {
 /// Starts the app.
 ///
 /// # Panics
-/// If the window system can't be initialised.
+/// If the window system can't be initialized.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

@@ -64,7 +64,7 @@ colormap = "viridis"
     expect(groupsOf(rows, 7)).toEqual([0]);
   });
 
-  it("name single-cell rows by the cell, keep names distinct, and honour neurons", () => {
+  it("name single-cell rows by the cell, keep names distinct, and honor neurons", () => {
     expect(activityRows(neurons, activity({ rowsOf: 1, neurons: { match: { mode: "prefix", pattern: "inh-" } } })).names).toEqual(neurons.slice(25).map((n) => n.name));
     const rows = activityRows(neurons, activity({
       groups: [

@@ -104,7 +104,7 @@ def main():
     run = sys.argv[1]
     skip = float(sys.argv[sys.argv.index("--skip") + 1]) if "--skip" in sys.argv else 1.0
     out, dur = stats(run, skip)
-    print(f"{run}  ({dur:.1f} s analysed)")
+    print(f"{run}  ({dur:.1f} s analyzed)")
     for pop, s in out.items():
         print(f"  {pop}: {s['n']} neurons, rate {s['rate']:.2f} ± {s['rate_sd']:.2f} Hz, silent {100*s['silent']:.0f}%, "
               f"CV {s['cv']:.2f}, chi {s['sync']:.3f} (independent: {1/np.sqrt(s['n']):.3f})")

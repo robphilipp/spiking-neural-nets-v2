@@ -1,4 +1,4 @@
-description = "A travelling wave around the ring, plus taps on one neuron"
+description = "A traveling wave around the ring, plus taps on one neuron"
 
 [[source]]
 name = "wave"

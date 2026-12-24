@@ -2,7 +2,7 @@
 # # Commands from any phase
 #
 # Three commands, each one input to every detector of that command, given at times that take no account of where the
-# wave is. Coincidence detectors (one per group and direction) fire only where the command meets a travelling volley,
+# wave is. Coincidence detectors (one per group and direction) fire only where the command meets a traveling volley,
 # so the command acts on the wave at whatever place it has reached; a latch then stops the command acting twice.
 #
 # - **add**: a second wave, launched 7 groups ahead of the first, going the same way.

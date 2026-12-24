@@ -28,7 +28,7 @@ from recall_stats import read
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG = os.path.join(HERE, "..", "docs", "img")
 
-# Categorical slots 1-3 for the three assemblies, a neutral grey for "no cue" and the rest of the network.
+# Categorical slots 1-3 for the three assemblies, a neutral gray for "no cue" and the rest of the network.
 COL = {"A": "#257de0", "B": "#f47230", "C": "#00b894", "rest": "#9a9a9a"}
 INK, INK2, GRID, SHADE = "#191919", "#666666", "#e6e6e6", "#f2f2f2"
 plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
@@ -241,7 +241,7 @@ def seq_clock(paths, spec):
                     xytext=(first + every + 45, axs[2].get_ylim()[1] * 0.8), fontsize=8, color=INK,
                     arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))
     fig.legend([plt.Line2D([], [], color=COL["rest"], lw=1.4), plt.Line2D([], [], color=INK, lw=2)],
-               ["no cue (pulses only)", "cue to A (each assembly in its colour)"], loc="lower center", ncol=2,
+               ["no cue (pulses only)", "cue to A (each assembly in its color)"], loc="lower center", ncol=2,
                fontsize=8, bbox_to_anchor=(0.5, -0.04))
     axs[2].set_xlabel("time from the cue's start (ms)"); axs[2].set_xlim(edges[0] * 1000, edges[-1] * 1000)
     fig.suptitle("Step 9, clocked chain: after a cue to A, B answers pulse 1 more; C barely answers pulse 2\n"

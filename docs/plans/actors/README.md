@@ -35,7 +35,7 @@ An optional strict mode extends the exact windows across nodes for reproducible 
 | [06-risks-open-questions-prior-art.md](06-risks-open-questions-prior-art.md) | Decisions, risks, remaining questions, build vs buy |
 | [07-message-types-and-dynamic-topology.md](07-message-types-and-dynamic-topology.md) | Data-plane message enum, region messages, system events, adding and pruning connections during a run |
 | [08-scaling-to-billions.md](08-scaling-to-billions.md) | What must be right now so the design can grow to 10⁹+ neurons |
-| [09-neuromodulation-and-synapse-signs.md](09-neuromodulation-and-synapse-signs.md) | Neuromodulation explained and modelled tick-free; per-synapse sign; membrane recording; fixed neuron set |
+| [09-neuromodulation-and-synapse-signs.md](09-neuromodulation-and-synapse-signs.md) | Neuromodulation explained and modeled tick-free; per-synapse sign; membrane recording; fixed neuron set |
 
 ## Key decisions (proposed)
 

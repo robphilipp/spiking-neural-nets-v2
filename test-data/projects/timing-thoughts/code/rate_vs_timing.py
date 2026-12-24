@@ -5,7 +5,7 @@
 RUN is a recording of launch.inputs.toml, where the thought is known: t_k from 0.5 + 2k s to 2 + 2k s. Each bin
 (default 50 ms) gives a rate vector (spikes per group) and a timing label. The rate decoder is a nearest-centroid
 classifier, trained on half the bins of each thought and tested on the other half; chance is 1/K. The timing
-decoder is the pair labelling in thoughts.py (no training). Also printed: how far apart the thoughts' mean rate
+decoder is the pair labeling in thoughts.py (no training). Also printed: how far apart the thoughts' mean rate
 vectors are, against the spread of the rate vectors within one thought.
 """
 import os

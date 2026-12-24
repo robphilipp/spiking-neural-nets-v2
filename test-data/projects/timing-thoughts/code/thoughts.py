@@ -3,8 +3,8 @@
   python3 code/thoughts.py RUN [--bin MS] [--volleys] [--segments]
 
 A volley is at least half of a group's cells firing within 6 ms. Two volleys HOP_MS (±4 ms) apart name the thought
-whose order has them consecutive (the orders share no pair). A bin is labelled with the thought most of its
-labelled pairs name, '-' with no volleys, and '?' when volleys come but no pair names a thought, or none has 80%.
+whose order has them consecutive (the orders share no pair). A bin is labeled with the thought most of its
+labeled pairs name, '-' with no volleys, and '?' when volleys come but no pair names a thought, or none has 80%.
 """
 import os
 import sys
@@ -64,7 +64,7 @@ def label_pairs(vs):
 
 def segments(vs, lab, min_volleys=4):
     """Thoughts as (start, end, k): runs of volleys named k, ignoring unnamed volleys and runs shorter than
-    min_volleys (a stray pair), with neighbouring runs of the same thought joined. A gap of more than 3 hops
+    min_volleys (a stray pair), with neighboring runs of the same thought joined. A gap of more than 3 hops
     without a named volley ends a thought (silence)."""
     runs = []
     for (tv, _), k in zip(vs, lab):

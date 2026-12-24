@@ -1,4 +1,4 @@
-// View files (`*.view.toml`, chart layouts) in Monaco, for the layout editor's Text tab: TOML colouring,
+// View files (`*.view.toml`, chart layouts) in Monaco, for the layout editor's Text tab: TOML coloring,
 // completions of the keys of the table the cursor is in, of a key's values and of the network's names in a
 // selector, and hover help for each key (all from viewText.ts).
 

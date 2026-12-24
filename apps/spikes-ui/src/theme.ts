@@ -1,4 +1,4 @@
-// Light and dark mode (shadcn/ui's `.dark` class on <html>), and colours for the charts and the 3D view, read from
+// Light and dark mode (shadcn/ui's `.dark` class on <html>), and colors for the charts and the 3D view, read from
 // the theme's CSS variables so they follow the mode.
 
 import { useEffect, useState } from "react";
@@ -33,7 +33,7 @@ export function useThemeMode(): "light" | "dark" {
   return mode;
 }
 
-/** A CSS variable's colour as `rgb(…)`/`rgba(…)`: the theme uses oklch(), which the chart library and three.js
+/** A CSS variable's color as `rgb(…)`/`rgba(…)`: the theme uses oklch(), which the chart library and three.js
  *  don't all understand, so it's drawn into a pixel and read back. */
 export function cssColor(variable: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(variable).trim() || "#888";
@@ -47,7 +47,7 @@ export function cssColor(variable: string): string {
   return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${((a ?? 255) / 255).toFixed(3)})`;
 }
 
-/** Colours for stream-charts, from the theme, so charts follow light and dark mode. */
+/** Colors for stream-charts, from the theme, so charts follow light and dark mode. */
 export interface ChartColors {
   color: string;
   backgroundColor: string;
@@ -69,7 +69,7 @@ function chartColors(): ChartColors {
   };
 }
 
-/** Chart colours for the current mode. */
+/** Chart colors for the current mode. */
 export function useChartColors(): ChartColors {
   const mode = useThemeMode();
   const [colors, setColors] = useState(chartColors);

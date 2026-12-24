@@ -13,7 +13,7 @@ import { useSession } from "../store";
 import { useBehavior } from "../useBehavior";
 import type { ChartColors } from "../theme";
 
-/** Okabe–Ito: distinguishable for colour-blind viewers. */
+/** Okabe–Ito: distinguishable for color-blind viewers. */
 const PALETTE = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999"];
 const MAX_PICKED = 6;
 

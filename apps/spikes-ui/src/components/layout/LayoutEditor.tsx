@@ -27,7 +27,7 @@ import { GeneralForm, StylesForm } from "./ViewForms";
 
 const STORAGE_KEY = "spikes.layoutEditorWidth";
 
-/** The section shown on the right: the layout's own settings, its colour rules, or one chart. */
+/** The section shown on the right: the layout's own settings, its color rules, or one chart. */
 type Section = { kind: "general" } | { kind: "groups" } | { kind: "styles" } | { kind: "chart"; index: number };
 
 /** Where each section is explained on the Chart layouts page (its heading's anchor). */
@@ -70,7 +70,7 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
 
 /**
  * The chart layout editor: a drawer beside the Run page, which draws from the draft as it changes, so the page is
- * the preview. On the left the layout's sections (its settings, its colour rules, its charts in order); on the right
+ * the preview. On the left the layout's sections (its settings, its color rules, its charts in order); on the right
  * the chosen one's form, with what each choice picks in the built network. A Text tab shows the same draft as the
  * view file's TOML, editable (Save then writes the text as typed). It never writes files: Save and Discard are the page's.
  */
@@ -223,7 +223,7 @@ export function LayoutEditor({
                 {warnings.some((w) => w.groups) && <span className="ml-1 text-warning">⚠</span>}
               </SectionButton>
               <SectionButton current={current.kind === "styles"} onClick={() => setSection({ kind: "styles" })} testId="layout-section-styles">
-                Colours <span className="text-xs text-muted-foreground">({view.styles.length})</span>
+                Colors <span className="text-xs text-muted-foreground">({view.styles.length})</span>
                 {warnings.some((w) => w.chart === null && !w.groups) && <span className="ml-1 text-warning">⚠</span>}
               </SectionButton>
               <div className="mt-2 px-2 text-xs font-medium text-muted-foreground">Charts, top to bottom</div>
@@ -266,7 +266,7 @@ export function LayoutEditor({
             <div className="min-w-0 flex-1 overflow-y-auto p-4">
               <div className="mb-3 flex items-center gap-2">
                 <h2 className="text-base font-semibold">
-                  {current.kind === "general" ? "General" : current.kind === "groups" ? "Groups" : current.kind === "styles" ? "Colours" : view.charts[current.index]!.title || CHART_TITLES[view.charts[current.index]!.type]}
+                  {current.kind === "general" ? "General" : current.kind === "groups" ? "Groups" : current.kind === "styles" ? "Colors" : view.charts[current.index]!.title || CHART_TITLES[view.charts[current.index]!.type]}
                 </h2>
                 <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="Help for this section" title="Help for this section" onClick={() => setHelp(HELP_ANCHOR[helpKey] ?? "charts-chart")} data-testid="layout-help">
                   <CircleHelp className="size-4" />

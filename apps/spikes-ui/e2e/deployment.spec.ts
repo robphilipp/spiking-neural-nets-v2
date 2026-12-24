@@ -16,7 +16,7 @@ async function open(page: Page, example: string, nodes: string) {
   await expect(page.getByTestId("network-status")).toHaveText("Applied");
 }
 
-test("the Deployment page shows the hosts, how populations spread over shards, and colours the view", async ({ page }) => {
+test("the Deployment page shows the hosts, how populations spread over shards, and colors the view", async ({ page }) => {
   await open(page, "populations", "");
   await page.getByTestId("nav-deployment").click();
   await expect(page.getByText("Build the network")).toBeVisible();
@@ -39,7 +39,7 @@ test("the Deployment page shows the hosts, how populations spread over shards, a
   await expect(groups.locator("tbody tr").first()).toContainText("auto");
   await expect(groups.locator("tbody tr").first()).toContainText("3,200 (100%)");
 
-  // Coloured by shard, then a population highlighted.
+  // Colored by shard, then a population highlighted.
   const view = page.getByTestId("network-3d");
   await expect(view.locator("canvas")).toBeVisible();
   await page.getByTestId("deployment-color-by").click();

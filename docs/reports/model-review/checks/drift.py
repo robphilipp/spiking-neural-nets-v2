@@ -2,7 +2,7 @@ import numpy as np
 rng=np.random.default_rng(1)
 Ap,tp,Am,tm=0.02,20.,0.012,40.
 def sim(rpre,rpost,T=4000000.):
-    # engine rule: presynaptic-centred nearest neighbour
+    # engine rule: presynaptic-centered nearest neighbor
     pre=np.cumsum(rng.exponential(1e3/rpre,int(T*rpre/1e3*1.2)+10)); pre=pre[pre<T]
     post=np.cumsum(rng.exponential(1e3/rpost,int(T*rpost/1e3*1.2)+10)); post=post[post<T]
     ev=sorted([(t,0) for t in pre]+[(t,1) for t in post])

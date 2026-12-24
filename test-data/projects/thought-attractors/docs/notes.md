@@ -77,7 +77,7 @@ on: 0 → 3 → 6 → 1 → 4 → 7 → 2 → 5 → 0. They bias the choice at e
    number below) or from the readout cells (`--from readout`, the default).
 2. The bin's state is the top cluster if it is above 15 Hz (20 Hz for readouts) and at least twice the runner-up.
    Otherwise the state is quiet (`-`) or unclear (`?`).
-3. Runs shorter than 100 ms are dropped, and neighbours that are then the same cluster are merged into one dwell.
+3. Runs shorter than 100 ms are dropped, and neighbors that are then the same cluster are merged into one dwell.
 4. Transitions count one cluster's dwell followed by another's, skipping quiet or unclear stretches in between.
 
 The two sources agree closely. Over seeds 1-5 the readout gives the same thought in 90% of the bins where the
@@ -93,7 +93,7 @@ cluster decoder sees one, and the same sequence apart from 2-4 brief extra thoug
 | `perturb.inputs.toml` | wander, plus one 20 mV input spike to cell c3-7 at 1.25 s: one extra spike |
 
 In the app, open the project and play any input with the **Thoughts** view. It shows the readout raster (a band of
-colour per thought), every cluster, the rate per cluster and an activity heatmap.
+color per thought), every cluster, the rate per cluster and an activity heatmap.
 
 On the command line:
 
@@ -146,7 +146,7 @@ c2's 17. Each seed wires every cluster differently, and some draws are stronger 
 
 ![Transition matrices](figures/transitions.png)
 
-*Counts over seeds 1-5, 120 s each. The colour is the share of each row.*
+*Counts over seeds 1-5, 120 s each. The color is the share of each row.*
 
 | | Symmetric | Linked k → k+3 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ c2's 17. Each seed wires every cluster differently, and some draws are stronger 
 | share going k → k+3 | 50/365 = 14% (chance 1/7 = 14%) | 170/396 = 43% (27-53% per seed) |
 | median dwell | 1200 ms | 1200 ms |
 
-In the symmetric network every handover is about equally likely: no row has a favourite beyond what the uneven
+In the symmetric network every handover is about equally likely: no row has a favorite beyond what the uneven
 cluster strengths give. In the linked network, k → k+3 is the most common next thought in every row, at 3-5 times
 the next most common. The sequence still wanders, though. Over half the handovers go elsewhere, so the "train of
 thought" is a habit, not a rule.
@@ -245,7 +245,7 @@ is too late to count as a hit. The cues that reach a thought 650 ms or more old 
 
 ### 5. Robustness over seeds 1-5
 
-The qualitative behaviour holds in all five seeds: wandering, both kinds of dwell, every cluster visited, the linked
+The qualitative behavior holds in all five seeds: wandering, both kinds of dwell, every cluster visited, the linked
 bias, parting within 1.4 s of one extra spike, and cues that succeed on an old thought. The quantities vary from
 seed to seed:
 
@@ -520,7 +520,7 @@ of next step 2.
 6. **A spike-level Lyapunov estimate.** Measure how the spike-train distance between the kicked and unkicked runs
    grows over the first 200 ms, to get a growth rate instead of just a parting time.
 7. **Shards.** The numbers above are from one shard. The project runs with two by default, which gives a different
-   but equivalent random realisation.
+   but equivalent random realization.
 
 ## Reproducing
 

@@ -163,7 +163,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own color."
       },
       {
         "key": "threshold",
@@ -477,7 +477,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own color."
       },
       {
         "key": "threshold",
@@ -809,7 +809,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own color."
       },
       {
         "key": "threshold",
@@ -1193,7 +1193,7 @@
           "type": "bool"
         },
         "default": "false",
-        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour."
+        "details": "**Inhibitory neuron:** a neuron whose spikes make the neurons it connects to less likely to fire (in the brain, mostly by releasing the neurotransmitter GABA), as opposed to an excitatory neuron, whose spikes push them toward firing.\n\nMakes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.\n\nIt only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own color."
       },
       {
         "key": "threshold",
@@ -1545,7 +1545,7 @@
           "type": "point"
         },
         "required": true,
-        "details": "The ball's centre, in µm."
+        "details": "The ball's center, in µm."
       },
       {
         "key": "radius",
@@ -1575,12 +1575,12 @@
       },
       {
         "key": "spacing",
-        "doc": "Distance between neighbours along x, y and z: `[dx, dy, dz]`.",
+        "doc": "Distance between neighbors along x, y and z: `[dx, dy, dz]`.",
         "value": {
           "type": "point"
         },
         "required": true,
-        "details": "The distance between neighbouring neurons along x, y and z, in µm: `[dx, dy, dz]`.\n\n**Note:** a spacing of 0 stacks that axis's neurons in the same place."
+        "details": "The distance between neighboring neurons along x, y and z, in µm: `[dx, dy, dz]`.\n\n**Note:** a spacing of 0 stacks that axis's neurons in the same place."
       },
       {
         "key": "shape",
@@ -1628,7 +1628,7 @@
           "type": "point"
         },
         "default": "[0, 0, 0]",
-        "details": "The circle's centre (default `[0, 0, 0]`)."
+        "details": "The circle's center (default `[0, 0, 0]`)."
       },
       {
         "key": "radius",
@@ -2076,7 +2076,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2229,7 +2229,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2609,7 +2609,7 @@
           "quantity": "length",
           "unit": "µm"
         },
-        "details": "Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbours.\n\n**Note:** for `fan_in` and `random`, the random choice is made only among senders within range.\n\n**Values:** default: any distance."
+        "details": "Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.\n\n**Note:** for `fan_in` and `random`, the random choice is made only among senders within range.\n\n**Values:** default: any distance."
       },
       {
         "key": "self",
@@ -2666,7 +2666,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2789,7 +2789,7 @@
           ]
         },
         "required": true,
-        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). These rules are variants of it.\n\nWhich spike-timing rule to use. All but `istdp` follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came; only the receiver's most recent spike counts.\n\nThis is **nearest-neighbour** pairing: each spike pairs with the other neuron's spikes back to the previous one of its own. `stdp_triplet` pairs every spike with every other (all-to-all). A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n- `stdp_mu`: Gütig et al.'s (2003) **μ soft bounds**: each change is scaled by the room left before the limit it moves toward, as a fraction of the range between the limits, to the power `mu`. `mu=0` is `stdp_hard`; `mu=1` is multiplicative; values in between (0.02 to 0.1 in the paper) let weights spread out instead of piling up at the limits. Unlike `stdp_soft`, the scale doesn't depend on the units of the weights. Needs finite `limits` (without them it behaves like `stdp_hard`).\n- `stdp_triplet`: the **triplet rule** (Pfister & Gerstner 2006), all-to-all: potentiation grows with how much the receiver fired recently (`triplet_potentiation`, `triplet_time`), which captures the frequency dependence of real STDP. With `homeostatic_rate`, depression scales with the square of the receiver's recent rate over that rate, so a learning neuron settles near it (sliding threshold, as in Clopath et al. 2010). Changes stop at the `limits`.\n- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone."
+        "details": "**Spike-timing-dependent plasticity (STDP):** learning in which a synapse's change in strength depends on the timing of the presynaptic neuron's (the sender's) and the postsynaptic neuron's (the receiver's) spikes. A presynaptic spike shortly before a postsynaptic one strengthens the synapse (potentiation); one shortly after weakens it (depression). These rules are variants of it.\n\nWhich spike-timing rule to use. All but `istdp` follow the same idea: a synapse that helped make the receiver fire gets stronger, and one whose spike came just after the receiver fired gets weaker. The fourth, `istdp`, is for inhibitory synapses and works differently (see below).\n\n- **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.\n- **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came; only the receiver's most recent spike counts.\n\nThis is **nearest-neighbor** pairing: each spike pairs with the other neuron's spikes back to the previous one of its own. `stdp_triplet` pairs every spike with every other (all-to-all). A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.\n\nThe rules differ in their timing windows and in how they treat the weight limits:\n\n- `stdp_hard`: exponential windows; changes simply stop at the synapse's `limits`.\n- `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.\n- `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).\n- `stdp_mu`: Gütig et al.'s (2003) **μ soft bounds**: each change is scaled by the room left before the limit it moves toward, as a fraction of the range between the limits, to the power `mu`. `mu=0` is `stdp_hard`; `mu=1` is multiplicative; values in between (0.02 to 0.1 in the paper) let weights spread out instead of piling up at the limits. Unlike `stdp_soft`, the scale doesn't depend on the units of the weights. Needs finite `limits` (without them it behaves like `stdp_hard`).\n- `stdp_triplet`: the **triplet rule** (Pfister & Gerstner 2006), all-to-all: potentiation grows with how much the receiver fired recently (`triplet_potentiation`, `triplet_time`), which captures the frequency dependence of real STDP. With `homeostatic_rate`, depression scales with the square of the receiver's recent rate over that rate, so a learning neuron settles near it (sliding threshold, as in Clopath et al. 2010). Changes stop at the `limits`.\n- `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.\n\n**Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone."
       },
       {
         "key": "depression",
@@ -3034,7 +3034,7 @@
           "quantity": "length",
           "unit": "µm"
         },
-        "details": "How far a release spreads, in µm. Neurons farther than this from the releasing neuron aren't affected at all. Use it for local signalling.\n\n**Values:** default: everywhere."
+        "details": "How far a release spreads, in µm. Neurons farther than this from the releasing neuron aren't affected at all. Use it for local signaling.\n\n**Values:** default: everywhere."
       },
       {
         "key": "speed",

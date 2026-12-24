@@ -2,7 +2,7 @@
 # # Ring waves
 #
 # **Attractors that move: a ring of 12 groups whose stable states are spiking patterns going round it, and inputs
-# that switch between them.** Each group excites both its neighbours, so a volley can travel either way; the
+# that switch between them.** Each group excites both its neighbors, so a volley can travel either way; the
 # refractory tail a wave leaves behind (spike-frequency adaptation) stops it turning back. A wave therefore keeps its
 # own direction, with nothing else holding it.
 #

@@ -25,7 +25,7 @@ import realistic as R  # noqa: E402
 DATA, FIG = os.path.join(HERE, "..", "docs", "data"), os.path.join(HERE, "..", "docs", "figures")
 STATES = {"silent": ("#d9dce1", "silent (the wave dies)"), "one": ("#257de0", "one wave (about 4 Hz)"),
           "few": ("#f2b84b", "a few waves (6-20 Hz)"), "many": ("#c8452d", "saturated (above 20 Hz)")}
-COLOURS = ["#257de0", "#e07b25", "#2e9e5b", "#9a4fc4", "#c8452d"]
+COLORS = ["#257de0", "#e07b25", "#2e9e5b", "#9a4fc4", "#c8452d"]
 
 
 def state(hz):
@@ -111,12 +111,12 @@ def network(work, size=10, seed=1):
                                       (jit, f"A jittered ring: ±{size}° and ±{size} mm (seed {seed})")]):
         ax = fig.add_subplot(gs[0, k], projection="3d")
         for a, b in EDGES:
-            ax.plot(*zip(pos[a], pos[b]), c=COLOURS[int(a[7]) - 1], lw=.5, alpha=.35)
+            ax.plot(*zip(pos[a], pos[b]), c=COLORS[int(a[7]) - 1], lw=.5, alpha=.35)
         for n in NAMES:
-            ax.scatter(*pos[n], s=45, c=COLOURS[int(n[7]) - 1], edgecolors="white", linewidths=.6, depthshade=False)
+            ax.scatter(*pos[n], s=45, c=COLORS[int(n[7]) - 1], edgecolors="white", linewidths=.6, depthshade=False)
         for c in range(1, 6):
             x, y, _ = np.mean([pos[f"hidden-{c}0{z}"] for z in range(1, 6)], 0)
-            ax.text(x * 1.25, y * 1.25, 50, f"column {c}", ha="center", color=COLOURS[c - 1], fontsize=9)
+            ax.text(x * 1.25, y * 1.25, 50, f"column {c}", ha="center", color=COLORS[c - 1], fontsize=9)
         ax.set(xlim=(-45, 45), ylim=(-45, 45), zlim=(0, 50), title=title)
         ax.set_box_aspect((1, 1, .6))
         ax.view_init(32, -60)
@@ -126,7 +126,7 @@ def network(work, size=10, seed=1):
     th = np.linspace(0, 2 * np.pi, 200)
     ax.plot(40 * np.cos(th), 40 * np.sin(th), c="#cccccc", lw=1)
     for n in NAMES:
-        c = COLOURS[int(n[7]) - 1]
+        c = COLORS[int(n[7]) - 1]
         ax.plot([even[n][0], jit[n][0]], [even[n][1], jit[n][1]], c=c, lw=.6, alpha=.6)
         ax.scatter(*jit[n][:2], s=32, c=c)
     for c in range(5):
@@ -148,10 +148,10 @@ def network(work, size=10, seed=1):
         ax = fig.add_subplot(gs[1, k])
         for a, b in EDGES:
             c, v = int(a[7]), w[(a, b)]
-            ax.plot([c, c + 1], [jit[a][2], jit[b][2]], c=COLOURS[c - 1], lw=.9 * v, alpha=min(1, .06 + v / 5 * .85))
+            ax.plot([c, c + 1], [jit[a][2], jit[b][2]], c=COLORS[c - 1], lw=.9 * v, alpha=min(1, .06 + v / 5 * .85))
         for c in range(1, 7):
             for z in range(1, 6):
-                ax.scatter(c, 10 * (z - 1), s=60, c=COLOURS[(c - 1) % 5], edgecolors="white", zorder=5)
+                ax.scatter(c, 10 * (z - 1), s=60, c=COLORS[(c - 1) % 5], edgecolors="white", zorder=5)
         ax.set_xticks(range(1, 7), ["1", "2", "3", "4", "5", "1 again"])
         ax.set(xlabel="column (the ring unrolled)", ylabel="height (mm)", title=title)
         ax.spines[["top", "right"]].set_visible(False)

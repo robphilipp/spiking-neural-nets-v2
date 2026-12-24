@@ -32,7 +32,7 @@ Associate inputs (letters and digits) with outputs (memories) in a spiking netwo
 its memory fire, including when the symbol is incomplete or has extra noise. This is a small model of an *engram*, a
 group of neurons that together hold a memory.
 
-The six symbols were picked from a set of twelve glyphs to minimise overlap between them (at most 55% of the smaller
+The six symbols were picked from a set of twelve glyphs to minimize overlap between them (at most 55% of the smaller
 glyph's pixels are shared with another):
 
 ![The six symbols on the 5 by 7 retina](img/glyphs.png)
@@ -48,7 +48,7 @@ How to read it:
 * **Retina to engrams.** Each of the 35 pixel neurons connects to all 48 engram neurons through a plastic
   `association` synapse (1,680 in all). The picture shows "L" being shown: its 11 pixels (orange) fire, and their
   synapses onto engram-L are the strong ones (heavy lines). Their synapses onto the other engrams are weak (thin
-  grey lines).
+  gray lines).
 * **The teacher** (training only) drives engram-L's neurons directly at the same time as "L" is shown. It is what
   makes the engram fire before its synapses are strong enough to do it themselves.
 * **Engrams to the inhibitory pool and back.** Every engram neuron excites every one of the 12 inhibitory neurons

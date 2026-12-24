@@ -33,10 +33,10 @@ if "--out" in ARGS:
     i = ARGS.index("--out"); IMG = ARGS[i + 1]; del ARGS[i:i + 2]
 REC, CTL = ARGS[0], ARGS[1]
 
-# The engram projects' colours (blue background, green engram, red inhibition, purple stimulus, gold gate).
+# The engram projects' colors (blue background, green engram, red inhibition, purple stimulus, gold gate).
 PIX = "#4C78A8"; ENGON = "#2E8B3D"; ENGLT = "#A9CFA5"; INH = "#E45756"; INHLT = "#F4C1BE"; TEACH = "#B279A2"
-CUE = "#F58518"; GREY = "#BBBBBB"; INK = "#222222"; MOD = "#C99A06"; MODFILL = "#FBF3DC"; EXCFILL = "#F1F7F0"
-# The app's 3D view colours (Network3D.tsx): excitatory, inhibitory, and a spike's flash.
+CUE = "#F58518"; GRAY = "#BBBBBB"; INK = "#222222"; MOD = "#C99A06"; MODFILL = "#FBF3DC"; EXCFILL = "#F1F7F0"
+# The app's 3D view colors (Network3D.tsx): excitatory, inhibitory, and a spike's flash.
 APP_EXC = "#8fb3cf"; APP_INH = "#d3a6c3"; APP_FLASH = "#ff8c00"
 
 A = range(0, 80)            # assembly A: exc-0 ... exc-79
@@ -334,7 +334,7 @@ def recall_3d(run, ctl):
         ax.view_init(elev=22, azim=-58)
         ax.set_box_aspect((1, 1, 1))
     fig.suptitle("Recall in the 3D view barely shows: an assembly is scattered through the cube, and 25 ms of background firing lights over 100 other cells anyway\n"
-                 "(colours as in the app: blue E, pink I, orange = fired in the 25 ms of simulated time)", fontsize=11, fontweight="bold", color=INK)
+                 "(colors as in the app: blue E, pink I, orange = fired in the 25 ms of simulated time)", fontsize=11, fontweight="bold", color=INK)
     save(fig, "recall-3d.png")
 
 

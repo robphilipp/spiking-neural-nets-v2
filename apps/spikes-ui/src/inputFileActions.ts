@@ -27,7 +27,7 @@ export const canAddToProject = (name: string | null): boolean => {
   return inTauri() && name !== null && s.folder !== null && s.loose.includes(name);
 };
 
-/** Writes the file where it is, or asks where (and remembers). Returns where it went; null if cancelled. */
+/** Writes the file where it is, or asks where (and remembers). Returns where it went; null if canceled. */
 export async function saveInputFile(name: string): Promise<string | null> {
   const s = useProject.getState();
   const text = serializeInputFile(s.inputFiles[name] ?? emptyInputFile());

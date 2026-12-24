@@ -240,7 +240,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
 - **`spikes-signal`** (new crate): the formula language in Rust (the UI's grammar and functions, `round` as
   JavaScript rounds), `rand()` and `gauss()` (counter-based: a hash of the key, channel, sample and call site, so
   values don't depend on order, threads or shards), and the sample encoders, now shared with sensors (`sensors.rs`
-  uses them; same behaviour and random draws). `tests/parity.rs` writes samples of 14 formulas, noise included, to
+  uses them; same behavior and random draws). `tests/parity.rs` writes samples of 14 formulas, noise included, to
   `apps/spikes-ui/test/fixtures/signal-parity.json`; `signal.test.ts` checks `signal.ts` against them (equal, up to
   the last bit of `sin`, `log` and the like). `signal.ts` has the same noise in BigInt.
 - **Engine**: `PulseInput` and `SignalInput` actors (the signal samples its formula in simulated time, `t` from the
@@ -261,7 +261,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
   `inputFile.test.ts`, `project.test.ts` (with every sample project), the parity test; e2e `input-files.spec.ts`
   (the background input as a file's source, downloaded; `setInputs` and `fire` through the server); the desktop
   self-test writes and reads an input file.
-- `test-data/projects/ring` uses input files (`background.inputs.toml`, and `wave.inputs.toml`: a travelling wave
+- `test-data/projects/ring` uses input files (`background.inputs.toml`, and `wave.inputs.toml`: a traveling wave
   and taps).
 - **Not yet**: trials (I2), the Inputs view (I3), realtime sources (I4), `data(…)` and file sources (I5). Fire has
   no button until the Inputs view; Stimulate stays on the Run page until then.
@@ -314,7 +314,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
     and marked across the rows, the run's current time as a red line; to the run's duration if the project has one,
     else to the end of what is scheduled; the trials are drawn with the run's seed, as `expandTrials` gives them to
     the run); the selected signal's **channels** over time (the old page's chart; noise keyed as the engine keys it);
-    the selected source's **targets in 3D** (`Network3D` with the targets coloured), or "build the network to see the
+    the selected source's **targets in 3D** (`Network3D` with the targets colored), or "build the network to see the
     selected source's targets".
   - **Locked while a run is open** (running or paused): every editor is read-only (a `<fieldset disabled>`), with a
     note. Then each source row shows its **state** (scheduled, on, done; "off", "manual" for a pulse source without
@@ -431,7 +431,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
     does it (`expandTrials`, `engineSources`) and the seed itself, so the same file and seed give the same result.
     Realtime sources are left out, with a note.
   - Results: a table (group, neurons, spikes, mean rate in Hz per neuron; the whole network last), a rate-per-neuron
-    chart over time with the trials shaded and numbered in their conditions' colours (an overlay on a chart with fixed
+    chart over time with the trials shaded and numbered in their conditions' colors (an overlay on a chart with fixed
     margins and no zoom, so it stays aligned), and, when the file has trials, the **trial-averaged response** per
     condition (or all trials): the group rates from each trial's start over the trial's length, averaged, one chart per
     condition. A trial the run didn't finish (budget) is left out, and the budget stop is stated. Results are marked
@@ -454,7 +454,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
   (the ring with a Poisson and a pulse source, no network built: counts per source group and the whole network,
   repeatable, session list unchanged, stale after an edit, a custom group, disabled while running, session time
   untouched when built; a trials file: bands and a chart per condition).
-- **Not done**: the test can't be cancelled from the UI while it runs (the connection answers when it's done, up to
+- **Not done**: the test can't be canceled from the UI while it runs (the connection answers when it's done, up to
   the budget); the budget is a fixed 30 s (the request has `budgetMs`, the panel has no field); a test on a
   cluster session runs on this engine alone; no raster of the groups' spikes; the exact (sub-bin) trial alignment.
 
@@ -511,7 +511,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
     shows it, Build and the realtime manager refuse it. Under `grid`, `axis` and `name` there is no "needs N target
     neurons" error except for `name` without a pattern (it takes one neuron per channel). The microphone has no `grid`.
   - The realtime manager and the engine sources use it; the old `channelPlan` is replaced by `channelTargets`.
-  - **Preview**: the Inputs page's 3D targets view colours the selected source's targets by channel (hues from red to
+  - **Preview**: the Inputs page's 3D targets view colors the selected source's targets by channel (hues from red to
     violet, the first channel a neuron drives) with a legend "channel 0 … n−1", for every layout but `order`.
 - **UI**: data files panel (Open, Remove; name, path, channels, duration, rate or errors per file), a file source editor
   (data picker, gain, sample interval, channel limit, encoding, what the file holds, errors in place for a missing or
@@ -531,7 +531,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
   `inputData.test.ts` (`[[data]]` and file sources read and written, path rules, `engineSources` for files, loading,
   what is sent). e2e `data-inputs.spec.ts`: a CSV opened in the browser, a file source, build and run: the targets spike
   in the data's pattern; unreadable data; layouts name, grid (and a finer grid's warning), axis and an invalid pattern on
-  the line-sensor sheet, with the 3D channel colouring (screenshots `test-results/layout-name.png` and `layout-grid.png`).
+  the line-sensor sheet, with the 3D channel coloring (screenshots `test-results/layout-name.png` and `layout-grid.png`).
 - **Not done**: **`recording` sources** (replaying a recorded run's sensor inputs through `setInputs`): the engine's
   `replay_sensor_inputs` injects events once into a ready session, and it would need the recordings folder in the session,
   an input kind that survives Reset and saved runs, and a start offset; not small, so left out. A WAV is not resampled or

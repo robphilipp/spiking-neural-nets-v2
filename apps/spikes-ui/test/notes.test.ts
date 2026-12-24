@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { docHeadings, normalizeDocPath, orderPages, pageTitle, resolveDocFile, resolveDocLink } from "../src/notes";
 
 describe("doc paths", () => {
-  it("are normalised, and refused outside the project", () => {
+  it("are normalized, and refused outside the project", () => {
     expect(normalizeDocPath("docs/./a/../b.md")).toBe("docs/b.md");
     expect(normalizeDocPath("../x.md")).toBeNull();
     expect(normalizeDocPath("docs//img\\p.png")).toBe("docs/img/p.png");

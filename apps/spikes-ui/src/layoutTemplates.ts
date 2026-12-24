@@ -1,5 +1,5 @@
 // Starting points for a new chart layout (the layout editor's "New layout"), built from the network's names: the
-// default layout, a line and a colour per population, or per member of a name family set (engram-L-, engram-T-, …).
+// default layout, a line and a color per population, or per member of a name family set (engram-L-, engram-T-, …).
 // Each gives a whole ChartView; the editor shows it at once, and it can be changed from there.
 
 import { type ChartSpec, type ChartView, DEFAULT_VIEW, type GroupSpec, type LayoutGroup, MAX_ROWS } from "./chartView";
@@ -18,7 +18,7 @@ function groupRates(title: string, groups: GroupSpec[]): ChartSpec {
   return { type: "rate", title, groupBy: "regex", groups, aggregate: "mean", binMs: 50, y: { min: 0, max: 20, auto: true }, legend: true };
 }
 
-/** A layout of these groups, each with a colour: a raster, a rate line per group, the weights and the 3D view. */
+/** A layout of these groups, each with a color: a raster, a rate line per group, the weights and the 3D view. */
 function grouped(name: string, title: string, specs: GroupSpec[]): ChartView {
   const groups: LayoutGroup[] = specs.map((g, i) => ({ name: g.name, select: g.select, color: paletteColor(i) }));
   return {
@@ -64,7 +64,7 @@ export function templates(neurons: Neurons): Template[] {
     out.push({
       id: "populations",
       title: "By population",
-      description: `A rate line and a colour for each of the ${pops.length} populations (${pops
+      description: `A rate line and a color for each of the ${pops.length} populations (${pops
         .slice(0, 4)
         .map((p) => p.name)
         .join(", ")}${pops.length > 4 ? ", …" : ""}).`,
@@ -76,7 +76,7 @@ export function templates(neurons: Neurons): Template[] {
     out.push({
       id: `family:${set.parent}`,
       title: `By ${set.parent.replace(/[-_.]$/, "")}`,
-      description: `A rate line and a colour for each ${set.parent}… family: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}.`,
+      description: `A rate line and a color for each ${set.parent}… family: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ", …" : ""}.`,
       build: () => grouped(`By ${set.parent.replace(/[-_.]$/, "")}`, `Rate per ${set.parent.replace(/[-_.]$/, "")} (Hz per neuron)`, familyGroups(set)),
     });
   }

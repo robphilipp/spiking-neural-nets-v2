@@ -4,7 +4,7 @@ The [ring attractor](../../ring-attractor/docs/notes.md) holds still: each of it
 cells firing steadily. This project asks for attractors in the *dynamics*: stable spiking **patterns** in time, the
 same cells taking part in each, in a different order, with inputs that move the network from one pattern to another.
 Like the [evenly spaced ring](../../ring-even-spaced/network.boo), it is a ring of groups that passes a volley from
-one group to the next. Unlike it, each group excites both of its neighbours, so a volley could go either way, and
+one group to the next. Unlike it, each group excites both of its neighbors, so a volley could go either way, and
 which way it goes is up to the pattern.
 
 Contents: [Summary](#summary) · [The network](#the-network) · [Why a wave keeps its direction](#why-a-wave-keeps-its-direction) ·
@@ -48,7 +48,7 @@ Bottom row: transitions, with the input marked.*
 
 Written by `code/make_network.py` (every parameter is a constant at its top, with environment overrides).
 - **12 groups** (`g0`–`g11`) of 20 excitatory cells, around a ring.
-- **Neighbours:** every cell of a group excites every cell of both neighbouring groups (1.5 mV at rest), with an
+- **Neighbors:** every cell of a group excites every cell of both neighboring groups (1.5 mV at rest), with an
   8 ms synaptic delay. One group's volley fires the next group, so the wave moves one group every 8.5 ms and goes
   round in 102 ms (about 10 Hz).
 - **Within a group:** weak excitation (0.3 mV), which tightens a volley.
@@ -65,14 +65,14 @@ Written by `code/make_network.py` (every parameter is a constant at its top, wit
 
 ## Why a wave keeps its direction
 
-When group *k* fires, its volley reaches both neighbours 8 ms later.
+When group *k* fires, its volley reaches both neighbors 8 ms later.
 - **The group ahead** last fired a whole turn ago (102 ms). Its threshold has recovered (60 · e^(−102/25) ≈ 1 mV),
   so it fires and the wave moves on.
 - **The group behind** fired only two hops ago (17 ms). Its threshold is still about 30 mV up, more than the volley
   can make up, so it stays silent and the wave can't turn back.
 
 So the direction is held by the pattern itself, in its own wake: no other population stores it. The same tail
-explains the other behaviours.
+explains the other behaviors.
 - **Two waves going opposite ways** each arrive at the other's recently fired cells. Where they meet, both die.
 - **Two waves going the same way, half a ring apart**, each reach cells that fired 51 ms before. Their thresholds
   are 9 mV up at most, so the waves pass and both survive.
@@ -183,7 +183,7 @@ waves away. Switch, collide and hold give the same patterns as before with the d
   had no effect at all (the recordings were identical at weights 15 and 120), and stronger local blocks (W_LOCAL 8
   or 12) broke even plain launches. Latch and local blocks are plain synapses, and the detectors reach the local
   cells through an *excitatory* slow current, which keeps them firing (about 8 spikes each) and holds the group
-  down. This is an engine artefact worth fixing: a conductance-based slow current should keep its own driving force
+  down. This is an engine artifact worth fixing: a conductance-based slow current should keep its own driving force
   up to date.
 - *Block two groups ahead, not one.* The group just ahead fires before a block can reach it; blocking groups k+1
   and k+2 let about half the waves through, blocking k+2 and k+3 stops them.
@@ -210,7 +210,7 @@ not tested.
 - **Launches and stops depend on the wave's phase** (see [Moving between them](#moving-between-them)). The
   commands don't, but removing one of two uneven waves is unreliable (see
   [Commands from any phase](#commands-from-any-phase)).
-- **Hand-wired, no learning.** The ring and its timing are built in. A next step could learn the neighbour
+- **Hand-wired, no learning.** The ring and its timing are built in. A next step could learn the neighbor
   connections from rehearsed sequences in either direction. The clock-robustness result for engram-ei shows why
   the delays would then have to be learned too, or spread over a range.
 - **The tail is a big threshold rise.** 60 mV fading over 25 ms is strong. It acts like a relative refractory
@@ -245,7 +245,7 @@ python3 code/command_trials.py check runs/trials.inputs.toml runs/t1     # per c
 ```
 
 A **volley** is at least half of a group's cells firing within 6 ms. Its **direction** is +1 if the next volley in
-a neighbouring group, 4–30 ms later, is in group k+1, and −1 if it is in group k−1. The **number of waves** is the
+a neighboring group, 4–30 ms later, is in group k+1, and −1 if it is in group k−1. The **number of waves** is the
 volleys per bin times the mean hop time, divided by the bin. A bin is a pattern (cw1, ccw2, …) when at least 80% of
 its volleys step one way and none step the other way. It is `-` with no volleys, and `?` otherwise (transitions,
 stray volleys).

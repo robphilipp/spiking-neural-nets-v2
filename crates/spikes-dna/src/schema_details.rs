@@ -6,7 +6,7 @@
 //! Each entry follows the same shape: for a key named for a term of art (potentiation, refractory period, eligibility
 //! trace, …), first the term in bold and what it is, in neuroscience; then what the setting is for and what changing
 //! it does, in plain words; then, where it helps, the equation (on its own line, symbols explained); then short
-//! labelled notes — **Values**, **Ignored**, **Tip**, **Note**.
+//! labeled notes — **Values**, **Ignored**, **Tip**, **Note**.
 //!
 //! Every key has an entry (a test checks), so a new key can't go undocumented. Keep the text true to the model:
 //! the equations are the ones `spikes-model` computes.
@@ -149,7 +149,7 @@ Integrators add up their inputs; resonators respond to their rhythm. Monostable 
 
 Makes this neuron's outgoing connections inhibitory: its spikes push the neurons it connects to *away* from firing instead of toward it.
 
-It only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own colour.",
+It only sets the default; a connection's `sign=` can override it. It doesn't change how this neuron reacts to its own inputs. In the 3D view, inhibitory neurons have their own color.",
     ),
     (
         "neuronSettings",
@@ -696,7 +696,7 @@ Makes this neuron release a modulator each time it spikes, from where it is. The
 
 **Values:** none negative. A length of 0 flattens the box (a sheet or a line).",
     ),
-    ("ball", "center", r"The ball's centre, in µm."),
+    ("ball", "center", r"The ball's center, in µm."),
     (
         "ball",
         "radius",
@@ -712,7 +712,7 @@ Makes this neuron release a modulator each time it spikes, from where it is. The
     (
         "grid",
         "spacing",
-        r"The distance between neighbouring neurons along x, y and z, in µm: `[dx, dy, dz]`.
+        r"The distance between neighboring neurons along x, y and z, in µm: `[dx, dy, dz]`.
 
 **Note:** a spacing of 0 stacks that axis's neurons in the same place.",
     ),
@@ -725,7 +725,7 @@ Makes this neuron release a modulator each time it spikes, from where it is. The
     ),
     ("line", "from", r"Where the first neuron is."),
     ("line", "to", r"Where the last neuron is (when `count` is 2 or more)."),
-    ("ring", "center", r"The circle's centre (default `[0, 0, 0]`)."),
+    ("ring", "center", r"The circle's center (default `[0, 0, 0]`)."),
     ("ring", "radius", r"The circle's radius, in µm."),
     (
         "ring",
@@ -1161,7 +1161,7 @@ The time a spike takes to cross the synapse. The total time from spike to arriva
 
 and never less than 100 µs (the build's minimum delay).
 
-Delays shape timing-dependent behaviour: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.
+Delays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.
 
 **Values:** default 0.5 ms; not negative.",
     ),
@@ -1470,7 +1470,7 @@ How quickly used vesicles are replaced (time constant). Longer means a burst lea
     (
         "connection",
         "within",
-        r"Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbours.
+        r"Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.
 
 **Note:** for `fan_in` and `random`, the random choice is made only among senders within range.
 
@@ -1506,7 +1506,7 @@ Which spike-timing rule to use. All but `istdp` follow the same idea: a synapse 
 - **Strengthening**, when the receiver fires: every spike that arrived through the synapse since the receiver last fired counts, more the closer it was to this spike.
 - **Weakening**, when a spike arrives soon after the receiver fired: more the sooner it came; only the receiver's most recent spike counts.
 
-This is **nearest-neighbour** pairing: each spike pairs with the other neuron's spikes back to the previous one of its own. `stdp_triplet` pairs every spike with every other (all-to-all). A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.
+This is **nearest-neighbor** pairing: each spike pairs with the other neuron's spikes back to the previous one of its own. `stdp_triplet` pairs every spike with every other (all-to-all). A spike that makes the receiver fire again is weakened for the earlier spike and strengthened for the new one.
 
 The rules differ in their timing windows and in how they treat the weight limits:
 
@@ -1737,7 +1737,7 @@ and the concentration is the sum of all of them. Longer clearance lets releases 
     (
         "modulator",
         "reach",
-        r"How far a release spreads, in µm. Neurons farther than this from the releasing neuron aren't affected at all. Use it for local signalling.
+        r"How far a release spreads, in µm. Neurons farther than this from the releasing neuron aren't affected at all. Use it for local signaling.
 
 **Values:** default: everywhere.",
     ),

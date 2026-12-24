@@ -14,7 +14,7 @@ the recording directory. The figures, written to docs/img (or DIR):
     pause=...     seq-pause.png: answers to each pulse after a cue to A, with a pause after the first pulse.
     seeds=...     seq-combo.png: the handover by network, one dot per seed (repeat a LABEL for each seed).
 
-Colours as step89_figures.py: A blue, B orange, C green, the rest grey.
+Colors as step89_figures.py: A blue, B orange, C green, the rest gray.
 """
 import json
 import os
@@ -173,7 +173,7 @@ def fig_timing(spec, out):
             ax.set_title(f"{label}: cue to {cued}", loc="left")
             ax.set_ylabel("Hz")
             if i == len(rs) - 1:
-                ax.set_xlabel("ms from the cue's start (grey: the cue)")
+                ax.set_xlabel("ms from the cue's start (gray: the cue)")
     axes[0][1].legend(loc="upper right", ncol=3)
     fig.tight_layout()
     fig.savefig(os.path.join(out, "seq-slow-timing.png"), dpi=150)
