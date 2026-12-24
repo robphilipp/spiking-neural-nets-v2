@@ -8,21 +8,30 @@ update_ms = 50
 keep_s = 300
 cadence = true
 
-[[style]]
-regex = "^col-1$|^hidden-1"
-color = "#0433ff"
+[[group]]
+name = "col-1"
+prefix = "hidden-1"
+color = "#ff7f0e"
 
-[[style]]
-regex = "^col-5$|^hidden-5"
-color = "#d62728"
+[[group]]
+name = "col-2"
+prefix = "hidden-2"
+color = "#9467bd"
 
-[[style]]
-regex = "^col-4$|^hidden-4"
-color = "#2ca02c"
+[[group]]
+name = "col-3"
+prefix = "hidden-3"
+color = "#8c564b"
 
-[[style]]
-regex = "^col-3$|^hidden-3"
-color = "#1f77b4"
+[[group]]
+name = "col-4"
+prefix = "hidden-4"
+color = "#e377c2"
+
+[[group]]
+name = "col-5"
+prefix = "hidden-5"
+color = "#7f7f7f"
 
 [[chart]]
 type = "network3d"
@@ -50,26 +59,6 @@ type = "modulators"
 [[chart]]
 type = "activity"
 rows_of = 5
-
-[[chart.groups]]
-name = "col-1"
-prefix = "hidden-1"
-
-[[chart.groups]]
-name = "col-2"
-prefix = "hidden-2"
-
-[[chart.groups]]
-name = "col-3"
-prefix = "hidden-3"
-
-[[chart.groups]]
-name = "col-4"
-prefix = "hidden-4"
-
-[[chart.groups]]
-name = "col-5"
-prefix = "hidden-5"
 
 [[chart]]
 type = "synchrony"
