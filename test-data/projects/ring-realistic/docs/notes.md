@@ -152,8 +152,8 @@ and matplotlib.
 
 ## Next steps
 
-1. **Inhibition**, the largest missing piece. Inhibitory cells reached by the whole ring might limit it to one wave, or
-   let waves compete, and could remove the saturated state.
+1. **Inhibition:** done in [ring-inhibition](../../ring-inhibition). It limits the even ring to three or four waves and
+   makes waves keep fixed distances. It mostly removes saturation, but irregular rings fall silent more often.
 2. **Size:** more cells and more, weaker inputs per neuron. Do the borders between states get sharper, as they would at
    a phase transition? Is wandering a small-ring effect?
 3. **Writing the number:** add or remove one wave with a brief input, to use the ring as a counter.

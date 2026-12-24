@@ -1,0 +1,14 @@
+# @doc[start]
+# # Two waves, close together
+#
+# Two volleys of column 1, 50 ms apart. Without inhibition the waves stay about that close. With local inhibition they
+# push each other apart. With lateral inhibition they lock a third of a lap (about 83 ms) apart within a minute.
+# @doc[end]
+
+[[source]]
+name = "volleys"
+kind = "periodic"
+neurons = { prefix = "hidden-10" }
+duration = "75 ms"
+period = "50 ms"
+mv = 6
