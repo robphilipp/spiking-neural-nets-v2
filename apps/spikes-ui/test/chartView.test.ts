@@ -180,6 +180,25 @@ describe("group binning", () => {
     expect(new GroupBinner(groups, "count", 0).add(0, 20, spikes)).toEqual([{ t: 20, values: [2, 1] }]);
   });
 
+  it("gives the same rates at any speed of ×1 or slower: a point covers simulated time, not a frame", () => {
+    // A burst of 4 spikes every 32 ms, in frames of 16 ms of wall-clock time.
+    const peaks = (speed: number) => {
+      const b = new GroupBinner(groups, "sum", 0);
+      const frame = 16 * speed;
+      const out: number[] = [];
+      for (let k = 0; k * frame < 320; k++) {
+        const burst = (k * frame) % 32 === 0;
+        out.push(...b.add(k * frame, (k + 1) * frame, burst ? [0, 0, 0, 0] : []).map((p) => p.values[0]!));
+      }
+      return out;
+    };
+    const real = peaks(1);
+    expect(real).toHaveLength(20);
+    expect(Math.max(...real)).toBe(250);
+    expect(peaks(1 / 2)).toEqual(real);
+    expect(peaks(1 / 8)).toEqual(real);
+  });
+
   it("gathers frames into bins, and starts again when time goes back", () => {
     const b = new GroupBinner(groups, "sum", 50);
     expect(b.add(0, 20, [0])).toEqual([]);

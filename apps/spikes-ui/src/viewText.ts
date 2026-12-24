@@ -63,7 +63,7 @@ export const KEYS: Record<string, Docs> = {
     capture: "With `group_by = \"capture\"`: a regular expression; each distinct value of its first `(…)` is a line.",
     neurons: "Only these neurons count (with `group_by = \"none\"`: one line each).",
     aggregate: `Each point: ${AGGREGATE_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`, Hz per neuron).`,
-    bin_ms: "The bin length in simulated ms; 0 gives a point per frame.",
+    bin_ms: "The bin length in simulated ms; 0 picks about 16 ms (longer when the run is faster than ×1).",
     y: "The y axis: `{ min = …, max = …, auto = true }`.",
   },
   "chart.learning": {

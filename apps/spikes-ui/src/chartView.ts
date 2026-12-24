@@ -34,7 +34,7 @@
 //   groups = [{ name = "A", regex = "^exc-[0-7]?[0-9]$" }, { name = "inh", prefix = "inh-" }]
 //                                # (groups may overlap: a neuron counts in every group it matches)
 //   aggregate = "mean"           # mean (Hz per neuron) | sum (spikes/s) | count (cells active per bin)
-//   bin_ms = 50                  # 0: one point per frame
+//   bin_ms = 50                  # 0: about 16 simulated ms
 //   y = { min = -1, max = 20, auto = true }
 //
 //   [[chart]]
@@ -851,9 +851,21 @@ export function activityRows(neurons: Pick<Neuron, "name" | "index" | "populatio
   return packGroups(names, of);
 }
 
+/** The simulated time a rate chart's point covers without a `bin_ms` (a 16 ms frame's, at speed ×1). */
+const AUTO_BIN_MS = 16;
+
+/**
+ * Whether a rate chart's bin is complete: `spanMs` of simulated time gathered, the last `frameMs` of it by the latest
+ * frame. Frames come at a wall-clock pace, so the slower the run, the less simulated time each covers: a point per
+ * frame would make the same burst a higher peak at ×1/8 than at ×1. Without a bin (`binMs` 0), frames gather until
+ * another would take them further from {@link AUTO_BIN_MS} (at ×1 and faster that's every frame).
+ */
+export const binComplete = (spanMs: number, frameMs: number, binMs: number): boolean =>
+  spanMs > 0 && (binMs > 0 ? spanMs >= binMs : spanMs + frameMs / 2 >= AUTO_BIN_MS);
+
 /**
  * Bins spikes into a rate chart's groups. Frames go in (their span, and the neuron of each spike); a point per group
- * comes out whenever a bin's worth of simulated time has gathered (`binMs` 0: every frame): the mean rate per neuron
+ * comes out whenever a bin's worth of simulated time has gathered (see {@link binComplete}): the mean rate per neuron
  * (Hz), the total (spikes/s), or the number of the group's cells that spiked in the bin.
  */
 export class GroupBinner {
@@ -887,7 +899,7 @@ export class GroupBinner {
       for (let k = start[n]!; k < start[n + 1]!; k++) this.counts[groups[k]!]!++;
     }
     const span = t1Ms - this.start!;
-    if (span <= 0 || span < this.binMs) return [];
+    if (!binComplete(span, t1Ms - t0Ms, this.binMs)) return [];
     const values = this.counts.map((c, g) =>
       this.aggregate === "count" ? c : this.aggregate === "sum" ? (c * 1000) / span : this.groups.sizes[g]! > 0 ? ((c / this.groups.sizes[g]!) * 1000) / span : 0,
     );

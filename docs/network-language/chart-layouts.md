@@ -334,7 +334,7 @@ A rate chart sorts neurons into groups and draws one line per group: the group's
 | `capture` | | With `group_by = "capture"`, required (not empty), and allowed only then: a regular expression |
 | `neurons` | every neuron | A [selector](#neuron-selectors): only these neurons count, in any grouping. With `group_by = "none"`, required: one line each |
 | `aggregate` | `"mean"` | What each point is: `"mean"`, `"sum"` or `"count"` (below) |
-| `bin_ms` | 0 | The bin length, in simulated ms; 0 gives a point per frame of data from the engine |
+| `bin_ms` | 0 | The bin length, in simulated ms; 0 picks about 16 ms, or a frame of data from the engine when that covers more (a run faster than ×1) |
 | `y` | `{ min = -1, max = 10, auto = true }` | The y axis: its range from `min` to `max` (`max` above `min`), and with `auto`, scaled to the data |
 
 Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left out, `max` is the larger of 10 and
@@ -351,7 +351,7 @@ Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left o
 | `"capture"` | One per distinct value of `capture`'s first parenthesized group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
 
 A rate chart of the whole network (`group_by = "all"`, no `neurons`, `aggregate = "mean"`, `bin_ms = 0`, as in
-the [default layout](#the-default-layout)) draws the rate the engine sends with every frame, so it works at every
+the [default layout](#the-default-layout)) uses only how many spikes each frame of data has, so it works at every
 level of detail. Every other rate chart counts each spike against its neuron's groups, so it needs frames that say
 which neuron fired: for a network large enough that the engine sends only spike counts per spatial cell (its
 coarsest level of detail), those charts get no points.
@@ -364,7 +364,7 @@ For example, `group_by = "capture"` with `capture = "^(exc|inh)-"` makes a line 
 #### Aggregates: `aggregate`
 
 Spikes are gathered into bins. A bin starts where the last one ended and closes at the end of the first frame of data
-that makes it at least `bin_ms` long (every frame, with `bin_ms = 0`); its point is drawn at the bin's end. When
+that makes it at least `bin_ms` long (about 16 ms, with `bin_ms = 0`); its point is drawn at the bin's end. When
 simulated time goes back (a new run), the bin being gathered is dropped and a new one starts.
 
 For a bin of length $T$ (ms) and a group $g$, let

@@ -16,7 +16,7 @@ import {
   TimeSeriesDataSource,
 } from "stream-charts";
 import { create } from "zustand";
-import { type Aggregate, GroupBinner, type RateGroups } from "./chartView";
+import { type Aggregate, binComplete, GroupBinner, type RateGroups } from "./chartView";
 import { SynchronyMeter, type SynchronySettings } from "./synchrony";
 import { RunGate } from "./runGate";
 import { chartSettings, useChartSettings } from "./chartSettings";
@@ -188,6 +188,8 @@ export class LiveView {
   private readonly frameTimes: number[] = [];
   private readonly spikeTimes: Array<[number, number]> = [];
   private lastRateMs = -1;
+  /** The spikes and simulated time gathered for the rate's next point. */
+  private rateBin = { spikes: 0, spanMs: 0 };
   /** Simulated time of the last spike (or of the first frame); null before any frame. */
   private lastSpikeMs: number | null = null;
   private readonly unfollow: () => void;
@@ -355,8 +357,14 @@ export class LiveView {
     const points = new Map<string, Datum[]>();
     const span = t1Ms - Math.max(t0Ms, this.lastRateMs);
     if (span > 0 && this.neurons > 0) {
-      points.set("rate", [{ x: t1Ms, y: (spikeCount(frame) / this.neurons) * (1000 / span) }]);
+      const bin = this.rateBin;
+      bin.spikes += spikeCount(frame);
+      bin.spanMs += span;
       this.lastRateMs = t1Ms;
+      if (binComplete(bin.spanMs, span, 0)) {
+        points.set("rate", [{ x: t1Ms, y: (bin.spikes / this.neurons) * (1000 / bin.spanMs) }]);
+        this.rateBin = { spikes: 0, spanMs: 0 };
+      }
     }
     return chartData(["rate"], t1Ms, points);
   }

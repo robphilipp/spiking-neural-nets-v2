@@ -242,7 +242,7 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           ]}
           onChange={(aggregate) => setChart({ aggregate })}
         />
-        <NumberField label="Bin (ms)" width={100} min={0} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help="0: a point per frame" />
+        <NumberField label="Bin (ms)" width={100} min={0} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help="0: about 16 ms" />
         <NumberField label="y from" width={90} value={chart.y.min} onChange={(min) => setChart({ y: { ...chart.y, min } })} />
         <NumberField label="y to" width={90} value={chart.y.max} onChange={(max) => setChart({ y: { ...chart.y, max } })} />
         <Unlabeled>
