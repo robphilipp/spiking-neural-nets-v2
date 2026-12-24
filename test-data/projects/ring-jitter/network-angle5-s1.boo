@@ -1,4 +1,11 @@
-// The evenly spaced ring (ring-even-spaced) with angles +-5 degrees at random (seed 1).
+// @doc[start]
+// # Jittered ring: ±5°, angles only (seed 1)
+//
+// Behaves like the even ring: one wave, with spike times moved by a few ms. Still one wave after 1200 s.
+//
+// The evenly spaced ring (ring-even-spaced) with every neuron's angle moved by up to ±5°, at random.
+// @doc[end]
+//
 // Written by code/make_networks.py.
 // basic ring structure
 (
