@@ -1,6 +1,12 @@
-"""Writes the engram-ei input files. Edit this and run it again rather than editing the .inputs.toml files.
+"""Writes the input files of engram-ei and of the projects split from it. Edit this and run it again rather than
+editing the .inputs.toml files.
 
-    python code/make_inputs.py
+    code/make_all_inputs.sh           every project's files, each with its settings
+    python code/make_inputs.py        engram-ei's files, and the wm-* and seq-* files with the settings in the environment
+
+OUT=DIR writes the files into DIR instead (and their test JSONs into DIR/code), and ONLY=PREFIX,... writes only the files
+whose names start with one of the prefixes. By default wm-* go to ../engram-working-memory and seq-* to
+../engram-sequences-compressed.
 
 - baseline.inputs.toml: background only, learning off (step 1).
 - encode-and-recall.inputs.toml: encode assembly A (exc-0 to exc-79) for 20 s with learning on only while it is
@@ -21,6 +27,27 @@ import random
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
+OUT = os.environ.get("OUT", "")
+ONLY = tuple(p for p in os.environ.get("ONLY", "").split(",") if p)
+FILE_PREFIX = os.environ.get("FILE_PREFIX", "")   # put before every file's name (engram-core's files: core-)
+HOMES = {"wm": "../engram-working-memory", "seq": "../engram-sequences-compressed"}
+
+
+def home(name):
+    """The project folder a file belongs in."""
+    return OUT or os.path.normpath(os.path.join(PROJECT, HOMES.get(name.split("-")[0].split(".")[0], ".")))
+
+
+def wanted(name):
+    return not ONLY or name.startswith(ONLY)
+
+
+def write_json(name, value):
+    if wanted(name):
+        folder = os.path.join(home(name), "code")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "w") as f:
+            json.dump(value, f, indent=1)
 
 ASSEMBLY = range(0, 80)          # assembly A: exc-0 to exc-79
 ENCODE_END_MS = 20000            # 10 presentations, 1 s on, 1 s off
@@ -34,19 +61,24 @@ def regex(cells):
     return "^exc-(" + "|".join(str(i) for i in cells) + ")$"
 
 
+# The neurons that get the inhibitory background. INH_PREFIX=inh includes inhA, inhB and inhC, for networks with an
+# inhibitory engram per assembly (step9-disinh.boo); in the others it means the same cells.
+INH_PREFIX = os.environ.get("INH_PREFIX", "inh-")
+
+
 def background():
-    return '''
+    return f'''
 [[source]]
 name = "background-exc"
 kind = "poisson"
-neurons = { prefix = "exc-" }
+neurons = {{ prefix = "exc-" }}
 hz = 200
 mv = 2.5
 
 [[source]]
 name = "background-inh"
 kind = "poisson"
-neurons = { prefix = "inh-" }
+neurons = {{ prefix = "{INH_PREFIX}" }}
 hz = 200
 mv = 2.5
 '''
@@ -408,7 +440,7 @@ encoding = {{ kind = "rate", max_hz = {r["max_hz"]}, mv = {r["mv"]} }}
     if WM_HOLD:
         out.append(f'''
 # Hold: the holder neuron fires at about 100 Hz from {trials_from / 1000:g} s to the end, releasing "hold", which turns up
-# E->E transmission (variants/step8-persistent.boo). Off during encoding.
+# E->E transmission (step8-persistent.boo). Off during encoding.
 [[source]]
 name = "holder"
 kind = "signal"
@@ -422,7 +454,7 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
         opens = [t for _, _, cues, _ in trials for _, t in cues]
         out.append(f'''
 # Freeze: the freezer neuron fires at about 100 Hz except for {WM_FREEZE_OPEN_MS} ms from each cue's start, releasing "freeze", which
-# stops the fast E->E layer learning (variants/step8-gated.boo): it learns only from what a cue sets going.
+# stops the fast E->E layer learning (step8-gated.boo): it learns only from what a cue sets going.
 [[source]]
 name = "freezer"
 kind = "signal"
@@ -435,7 +467,7 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
     if WM_FREEZE_ENCODING:
         out.append(f'''
 # Freeze: the freezer neuron fires at about 100 Hz until the trials start at {trials_from / 1000:g} s, releasing "freeze", which
-# stops the fast E->E layer learning (variants/step8-gated.boo) during encoding; through the trials it learns all the time.
+# stops the fast E->E layer learning (step8-gated.boo) during encoding; through the trials it learns all the time.
 [[source]]
 name = "freezer"
 kind = "signal"
@@ -449,7 +481,7 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
         forgets = [t0 + WM_SLOT_MS - 1000 for _, t0, _, _ in trials]
         out.append(f'''
 # Forget: the forgetter neuron fires at about 100 Hz for {WM_FORGET_MS} ms, 1 s before each trial ends, releasing "forget",
-# which wipes the fast E->E and anti-Hebbian I->E layers (variants/step8-forget.boo): each trial starts clean.
+# which wipes the fast E->E and anti-Hebbian I->E layers (step8-forget.boo): each trial starts clean.
 [[source]]
 name = "forgetter"
 kind = "signal"
@@ -482,13 +514,12 @@ encoding = {{ kind = "rate", max_hz = {WM_CLEAR["max_hz"]}, mv = {WM_CLEAR["mv"]
 
 def write_wm_json(name, trials, end_ms, assemblies=WM):
     """The trials of a wm-* input file, for wm_stats.py: per trial its label, first cue, all cues and readout."""
-    with open(os.path.join(HERE, name), "w") as f:
-        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in assemblies.items()}, "cue_ms": WM_CUE_MS,
+    write_json(name, {"assemblies": {n: [c.start, c.stop - 1] for n, c in assemblies.items()}, "cue_ms": WM_CUE_MS,
                    "readout_ms": WM_READOUT["ms"], "end_ms": end_ms, "slot_ms": WM_SLOT_MS,
                    "clear_ms": WM_CLEAR_MS,
                    "trials": [dict({"cued": label, "cue": cues[0][1] if cues else t0, "readout": tr},
                                    **({"cues": [{"name": n, "at": t} for n, t in cues]} if len(cues) > 1 else {}))
-                              for label, t0, cues, tr in trials]}, f, indent=1)
+                              for label, t0, cues, tr in trials]})
 
 
 # Step 9: sequences. A, B and C are encoded as in wm-capacity; each is cued on its own (the test before training);
@@ -608,7 +639,7 @@ encoding = {{ kind = "rate", max_hz = {p["max_hz"]}, mv = {p["mv"]} }}
                         "Learning gate: the gate fires except while an assembly is being encoded, so the slow layer doesn't learn the sequence."))
         out.append(f'''
 # Sequence gate: the seqgate neuron fires at about 100 Hz except while the sequence is being shown, releasing "seqfreeze",
-# which stops the sequence layer learning (variants/step9-split.boo): it learns only in training.
+# which stops the sequence layer learning (../engram-sequences-compressed/command-line/step9-split.boo): it learns only in training.
 [[source]]
 name = "seqgate"
 kind = "signal"
@@ -621,13 +652,12 @@ encoding = {{ kind = "rate", max_hz = 100, mv = 10 }}
     else:
         out.append(gate(f"1 - ({encoding}) * pulse(t, 2000, 1000) - ({training})", end_ms // 1000,
                         "Learning gate: the gate fires except while an assembly is being encoded or the sequence is being shown."))
-    with open(os.path.join(HERE, "seq-replay.json" if replay else "seq.json"), "w") as f:
-        json.dump({"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
+    write_json("seq-replay.json" if replay else "seq.json", {"assemblies": {n: [c.start, c.stop - 1] for n, c in SEQ.items()}, "cue_ms": SEQ_CUE_MS,
                    **({"pulses": SEQ_PULSES, "pulse_every_ms": SEQ_PULSE_EVERY_MS, "pulse_ms": SEQ_PULSE["ms"],
                        "first_pulse_ms": first} if replay else {}),
                    **({"cue_fraction": SEQ_CUE_FRACTION} if SEQ_CUE_FRACTION < 1 else {}),
                    "step_ms": SEQ_STEP_MS, **({"gap_ms": SEQ_GAP_MS} if SEQ_GAP_MS else {}), "order": names, "train": shows, "end_ms": end_ms,
-                   "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]}, f, indent=1)
+                   "tests": [{"block": b, "cued": n, "at": t} for b, n, t in tests]})
     return "".join(out), end_ms
 
 
@@ -646,8 +676,11 @@ PROTOCOL = [
 
 
 def write(name, text):
-    with open(os.path.join(PROJECT, name), "w") as f:
-        f.write(text)
+    if wanted(name):
+        if home(name) != PROJECT:   # the notes and the analysis scripts stay in engram-ei
+            text = text.replace("`docs/notes.md`", "`../engram-ei/docs/notes.md`")
+        with open(os.path.join(home(name), FILE_PREFIX + name), "w") as f:
+            f.write(text)
 
 
 def main():
@@ -732,7 +765,7 @@ def main():
         f"{', '.join(f'{d / 1000:g}' for d in WM_DELAYS_MS)} s later; the last two have no cue |",
         "",
         "Learning is on only during encoding. Step 8: does the readout reignite the assembly that was cued, and for",
-        "how long after the cue? Run with `variants/step8-silent.boo` (or `network.boo`). See `docs/notes.md`.",
+        "how long after the cue? Analysed by `../engram-ei/code/wm_stats.py`. See `docs/notes.md`.",
     ]) + '\ndescription = "Working memory: cue an assembly, then read it out after a delay."\n' + background() + body)
     write_wm_json("wm.json", trials, end_ms)
 
@@ -746,8 +779,7 @@ def main():
         "twice each; the last two have no cue |",
         "",
         "Learning is on only during encoding. Step 8: after a distractor, which assembly does the readout reignite:",
-        "the first, the distractor, or both? Run with `variants/step8-gated.boo` and `WM_FREEZE_OPEN_MS=1000`. See",
-        "`docs/notes.md`.",
+        "the first, the distractor, or both? See `docs/notes.md`.",
     ]) + '\ndescription = "Working memory: a cue, then a distractor, then the readout."\n' + background() + body)
     write_wm_json("wm-distractor.json", trials, end_ms)
 
@@ -761,8 +793,7 @@ def main():
         f"and a readout pulse to every exc cell at {WM_CAPACITY_READ_MS / 1000:g} s: A B C, C B A, B C A; then A, B and C alone; the last two have no cue |",
         "",
         "Learning is on only during encoding. Step 8: after three cues, does the readout reignite all three",
-        "assemblies, or only the last ones? Run with `variants/step8-gated.boo` and `WM_FREEZE_OPEN_MS=1000`. See",
-        "`docs/notes.md`.",
+        "assemblies, or only the last ones? See `docs/notes.md`.",
     ]) + '\ndescription = "Working memory: three cues, then the readout."\n' + background() + body)
     write_wm_json("wm-capacity.json", trials, end_ms, WM3)
     body, end_ms = seq_inputs()
@@ -776,8 +807,8 @@ def main():
         f"| {after // 1000}-{end_ms // 1000} s | **Test after**: as before |",
         "",
         "Learning is on only during encoding and training. Step 9: after training, does a cue to A set B and then C",
-        "going, in order, and not the other way round? Trials in `code/seq.json`, for `code/seq_stats.py`. See",
-        "`docs/notes.md`.",
+        "going, in order, and not the other way round? Trials in `code/seq.json`, for",
+        "`../engram-ei/code/seq_stats.py`. See `docs/notes.md`.",
     ]) + '\ndescription = "Sequences: encode A, B, C; train the order A, B, C; cue each before and after."\n' + background() + body)
     body, end_ms = seq_inputs(replay=True)
     before, train, after, _ = seq_layout(len(SEQ) + 1)
@@ -792,11 +823,10 @@ def main():
         f"| {after // 1000}-{end_ms // 1000} s | **Test after**: as before |",
         "",
         "Learning is on only during encoding and training. Step 9: after a cue to A, do the pulses that follow ignite",
-        "B, then C, one per pulse? Run with `variants/step9-replay.boo`. Tests in `code/seq-replay.json`, for",
-        "`code/seq_stats.py` (`SEQ_JSON=code/seq-replay.json`). See `docs/notes.md`.",
+        "B, then C, one per pulse? Tests in `code/seq-replay.json`, for `../engram-ei/code/seq_stats.py` (`SEQ_JSON`).",
+        "See `docs/notes.md`.",
     ]) + '\ndescription = "Sequences: train A, B, C; then a cue and a train of pulses: does the chain replay in order?"\n' + background() + body)
-    with open(os.path.join(HERE, "pools.json"), "w") as f:
-        json.dump(metas, f, indent=1)
+    write_json("pools.json", metas)
 
 
 if __name__ == "__main__":

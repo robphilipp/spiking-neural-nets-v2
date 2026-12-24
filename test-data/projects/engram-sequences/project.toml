@@ -1,0 +1,33 @@
+# @doc[start]
+# # Engrams: sequences, clocked
+#
+# **After learning the order A, B, C, does a cue to A replay the rest, one element per pulse?** Eleven networks
+# trained with the elements 130 ms apart, matching the sequence layer's 100 ms delay.
+#
+# - **seq-replay:** encode A, B and C; test; show the sequence 100 times; test again. Each test is a 30 ms cue to one
+#   assembly, or none, then 6 weak pulses to every exc cell, 100 ms apart.
+#
+# **Result:** B answers the first pulse after a cue to A, on every seed. The second step, to C, is weak: each element
+# passes on only part of its drive. Denser assemblies and more inhibition add up (`step9-clock-combo`). The chain
+# replays only at the timing it was trained with.
+#
+# More in `docs/notes.md`; the full notes are `engram-ei`'s, `../engram-ei/docs/notes.md`, steps 9b-9f.
+# @doc[end]
+
+name = "engram-sequences"
+networks = [ "step9-clock.boo", "step9-clock-combo.boo", "step9-inh.boo", "step9-anti.boo", "step9-dense.boo", "step9-denser.boo", "step9-pools.boo", "step9-nmda.boo", "step9-byname.boo", "step9-disinh.boo", "step9-relay-learned.boo" ]
+selected_network = "step9-clock-combo.boo"
+inputs = [ "seq-replay.inputs.toml" ]
+selected_inputs = "seq-replay.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 245
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/sequence.view.toml"

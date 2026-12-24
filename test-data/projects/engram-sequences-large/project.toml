@@ -1,0 +1,32 @@
+# @doc[start]
+# # Engrams: sequences, larger assemblies
+#
+# **Do larger assemblies complete a partial cue, and carry a sequence further?** The networks of `engram-sequences`
+# with 120 cells per assembly instead of 80.
+#
+# - **seq-replay:** as in `engram-sequences`, with A = exc-0 to exc-119, B = exc-120 to exc-239 and C = exc-240 to
+#   exc-359.
+#
+# **Result:** Measured on six seeds: larger assemblies complete, and giving each one its own inhibition about doubles
+# C's extra answer to the second pulse, at some cost to completion.
+#
+# More in `docs/notes.md`; the full notes are `engram-ei`'s, `../engram-ei/docs/notes.md`, phase 1.
+# @doc[end]
+
+name = "engram-sequences-large"
+networks = [ "step9-big.boo", "step9-big-disinh.boo" ]
+selected_network = "step9-big-disinh.boo"
+inputs = [ "seq-replay.inputs.toml" ]
+selected_inputs = "seq-replay.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 245
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/sequence.view.toml"

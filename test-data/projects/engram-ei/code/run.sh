@@ -19,7 +19,7 @@ inputs="$1"; rec="$2"; seed="${3:-1}"; py="${PYTHON:-python3}"
 case "$(basename "$inputs")" in
     baseline*) dur=30s ;; three-assemblies*) dur=95s ;; link-short*) dur=57s ;; link-long*) dur=115s ;;
     continual-610*) dur=610s ;; continual-*) dur=310s ;;
-    wm-*) dur="$(python3 -c "import json; print(json.load(open('$(dirname "$0")/wm.json'))['end_ms'] // 1000)")s" ;; *) dur=50s ;;
+    wm-*) dur="$(python3 -c "import json; print(json.load(open('$(dirname "$0")/../../engram-working-memory/code/wm.json'))['end_ms'] // 1000)")s" ;; *) dur=50s ;;
 esac
 net="$project/${NET:-network.boo}"
 rm -rf "$rec"

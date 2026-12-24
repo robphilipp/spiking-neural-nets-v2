@@ -14,6 +14,12 @@ The ideas behind the design (why each part is needed, the two kinds of recall, a
 [background.md](background.md). The inhibitory plasticity rule, `istdp`, has its own page: [istdp.md](istdp.md). How realistic each change
 is, step by step: [realism.md](realism.md).
 
+**Split into projects (2026-12-24).** The networks and input files of steps 8, 9 and phase 4 now have projects of
+their own, so that each project's networks all take the same input files: `engram-working-memory` (step 8),
+`engram-sequences-compressed`, `engram-sequences` and `engram-sequences-large` (step 9), and `engram-core` (phase 4).
+These notes, the figures and the scripts cover them all. Networks that need trained weights or inputs of their own are
+in a project's `command-line/` folder. Paths below are from this project's folder.
+
 **Read with the review.** An adversarial review of the engine and of this project (2026-12-18,
 [docs/reports/model-review.md](../../../../docs/reports/model-review.md)) finds that the network's stability and most
 later functions rest on fixes tuned or timed by hand: the E→E caps, the learning gate timed to the teacher drive,
@@ -785,7 +791,7 @@ neither decay nor rehearsal is.
 
 ## Step 8: working memory
 
-*Done*: the best network is `variants/step8-forget.boo` (see *Forgetting* below). Steps 1–7 store memories in learned weights, recalled as a burst that ends by itself
+*Done*: the best network is `../engram-working-memory/step8-forget.boo` (see *Forgetting* below). Steps 1–7 store memories in learned weights, recalled as a burst that ends by itself
 ([burst-and-terminate](background.md#two-kinds-of-recall-burst-and-terminate-and-persistent)). Working memory holds
 an item for seconds after one cue, with no new learning, until it is replaced or cleared. Two mechanisms, tried apart
 on the same network and assemblies:
@@ -799,7 +805,7 @@ ignition from the background, and an assembly that can't be switched off.
 synapses stay facilitated for about a second (Mongillo, Barak and Tsodyks 2008). A weak pulse to all E cells then
 reignites the facilitated assembly and not the others. The engine has this already, as `release`, with no change:
 the release probability is `1 − e^(−C·V)`, and C rises by `facilitation_step` with each arriving spike (released or not), decaying
-with `facilitation_time`. Facilitation only matters when release at rest is unreliable, so `variants/step8-silent.boo` sets
+with `facilitation_time`. Facilitation only matters when release at rest is unreliable, so `../engram-working-memory/step8-silent.boo` sets
 `facilitation_base` 0.01 and `facilitation_step` 0.006 (p ≈ 0.25 at the background rate), `facilitation_time` 1 s,
 depletion as usual (`depletion_time` 200 ms) so each burst still ends, and a higher cap on E→E (3 mV, `potentiation`
 0.03) to make up for the lower release. Learning happens as in steps 2–5, with release on; A→A reaches about 2.6 mV.
@@ -829,7 +835,7 @@ to the tipping point; 8a, persistent holding, likely more robust here; or a faci
 background firing barely touches (Tsodyks–Markram's utilization), to be agreed first.
 
 First results for 8a (`wm-hold` with a clear pulse, `WM_CLEAR_MS=200`: 400 Hz × 2.5 mV to every inh cell for 200
-ms, 1 s before each trial ends; seed 1). `variants/step8-persistent.boo` raises the E→E cap and speeds up STDP:
+ms, 1 s before each trial ends; seed 1). `../engram-working-memory/step8-persistent.boo` raises the E→E cap and speeds up STDP:
 
 | E→E cap, `stdp_ee` potentiation / depression | Encoding | Trials |
 | --- | --- | --- |
@@ -862,7 +868,7 @@ table above: the 2.3–2.7 mV rows count rates during the encoding pulses; betwe
 Latching sets in at about 3 mV, and so does binding: an assembly that holds on its own is also active enough to bind
 with the next one encoded.
 
-So, learning and holding apart (`variants/step8-hold.boo`): `network.boo` learns as usual (A→A 1.64, B→B 1.58, A↔B
+So, learning and holding apart (`../engram-working-memory/step8-hold.boo`): `network.boo` learns as usual (A→A 1.64, B→B 1.58, A↔B
 0.28 mV: separate), and a `hold` modulator, released by a holder neuron only through the trials, turns up excitatory
 input from other neurons with a receptor `excitatory_gain` (background input isn't affected). Per trial, A / B rate
 (Hz) from 1 s to 6.9 s after the cue, with no readout (`WM_READOUT_HZ=1`) and the clear pulse at 5 mV:
@@ -883,7 +889,7 @@ Ways on: learned E→I, so that each assembly recruits inhibition that falls on 
 assembly); larger or denser assemblies (80 cells with p = 0.1 gives each cell about 8 partners in its assembly), so
 an assembly can hold at a gain that doesn't tip the other; or 8b with an engine facilitation model.
 
-Coincidence instead of rate (`variants/step8-fast.boo`): a second E→E layer whose synapses start at 0, grow with
+Coincidence instead of rate (`../engram-working-memory/command-line/step8-fast.boo`): a second E→E layer whose synapses start at 0, grow with
 pre–post coincidence (`stdp_hard`, 0.1 / 0.025 over 20 ms), and fade back to 0 with `decay=(time=2 s)`. Unlike
 facilitation (linear in the presynaptic rate) this grows only where both cells fire, roughly as the product of the
 rates, so a cued assembly should strengthen itself and not its neighbours. Learning is on through the trials
@@ -909,7 +915,7 @@ network, with all 264 million weight changes, now peaks at 340 MB, with the same
 Adding competition. The diagnosis says A and B must compete; with fixed random inhibition they can't. Learned E→I
 alone (`stdp_hard` on `ei`, gated like E→E) keeps A and B apart during encoding (A stays at 8–12 Hz through B's) but
 nothing holds: with `istdp`, inhibition learned from A falls back on A, not on B. So an anti-Hebbian I→E layer
-(`ie_anti`, `variants/step8-compete.boo`): synapses that weaken when the inh and exc cells fire together (`stdp_hard`
+(`ie_anti`, `../engram-working-memory/command-line/step8-compete.boo`): synapses that weaken when the inh and exc cells fire together (`stdp_hard`
 with negative potentiation; the upper limit above the start, since the rule stops at its limit) and recover over
 3 s, so an inh cell driven by A ends up inhibiting B more than A. Same protocol as above, 125 s, seed 1; per trial
 A / B rate (Hz) 0.3–1 s after the cue:
@@ -932,7 +938,7 @@ fast layer learn only just after a cue, so A↔B links never grow during the del
 the uncued assembly down. That needs the engine to gate one learning rule apart from the others (now only `istdp`
 can ignore the gate).
 
-Gating the fast layer to the cues (`variants/step8-gated.boo`). Receptors can now name the learning rules they gate
+Gating the fast layer to the cues (`../engram-working-memory/step8-gated.boo`). Receptors can now name the learning rules they gate
 (`rules=…`), so the fast layer gets its own gate: a "freezer" neuron fires except for 1 s from each cue's start
 (`WM_FREEZE_OPEN_MS=1000`), and its receptor names only `stdp_fast`. The `consolidate` receptor names only `stdp_ee`,
 so the slow layer learns during encoding as in step 5 (the gate fires through the trials again), and the anti layer
@@ -1035,7 +1041,7 @@ the trace has had 3 s to fade (wm-hold shows the same at 2–4 s; wiping the lay
 change it). So the limit here isn't how many traces fit (they add) but how cleanly they stay apart: overlapping
 learning windows bind items, and binding is what fails.
 
-**Forgetting** (`variants/step8-forget.boo`). A new receptor effect in the engine, `decay_gain`: a decaying
+**Forgetting** (`../engram-working-memory/step8-forget.boo`). A new receptor effect in the engine, `decay_gain`: a decaying
 synapse relaxes toward its starting weight `1 + decay_gain·c` times faster while the modulator is present (with
 `rules`, only synapses with those rules; exact, from the integral of the releases). The network adds a "forgetter"
 neuron that releases `forget`, and an exc receptor `(modulator=forget, decay_gain=50, rules=[stdp_fast, anti])`:
@@ -1082,15 +1088,25 @@ exc-0 to exc-79, B exc-80 to exc-159, and C exc-160 to exc-239 when there is one
 | Input file | After encoding | Status |
 | --- | --- | --- |
 | `wm-hold` | trials of 8 s: a 300 ms drive to all of A or B (the cue), then a readout pulse to every exc cell 0.5, 1, 2 or 4 s later. The last two trials have no cue: what a pulse ignites on its own | **exists** |
-| `wm-distractor` | trials of 8 s: a cue (300 ms), the other assembly as a distractor 1 s later, the readout at 2.3 s (1 s after the distractor); A then B, B then A, A alone, B alone, twice each, then two with no cue. Replaced, or both held? Trials in `code/wm-distractor.json` (`WM_JSON=code/wm-distractor.json` for `wm_stats.py`) | **exists** |
-| `wm-capacity` | trials of 8 s: three cues (300 ms) 1 s apart, the readout at 3.3 s (1 s after the last cue ends); A B C, C B A, B C A, then A, B and C alone, then two with no cue. Which come back, and in what order? Trials in `code/wm-capacity.json` | **exists** |
+| `wm-distractor` | trials of 8 s: a cue (300 ms), the other assembly as a distractor 1 s later, the readout at 2.3 s (1 s after the distractor); A then B, B then A, A alone, B alone, twice each, then two with no cue. Replaced, or both held? Trials in `../engram-working-memory/code/wm-distractor.json` (set `WM_JSON` to it for `wm_stats.py`) | **exists** |
+| `wm-capacity` | trials of 8 s: three cues (300 ms) 1 s apart, the readout at 3.3 s (1 s after the last cue ends); A B C, C B A, B C A, then A, B and C alone, then two with no cue. Which come back, and in what order? Trials in `../engram-working-memory/code/wm-capacity.json` | **exists** |
 
-(A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) `code/run.sh wm-hold.inputs.toml
-DIR` runs it and prints `code/wm_stats.py`'s table; `NET=variants/step8-silent.boo` for 8b,
-`NET=variants/step8-persistent.boo` or `NET=variants/step8-hold.boo` for 8a (regenerate first with `WM_CLEAR_MS=200`
-for the clear pulse, and `WM_HOLD=1` for step8-hold), `NET=variants/step8-fast.boo` or `NET=variants/step8-compete.boo` with `WM_LEARN_TRIALS=1`, `NET=variants/step8-gated.boo` with `WM_FREEZE_OPEN_MS=1000` (`WM_FREEZE_OPEN_MS=500` for `wm-capacity`;
-`WM_FREEZE_ENCODING=1` instead freezes the fast layer only during encoding), and `NET=variants/step8-forget.boo`
-with `WM_FREEZE_OPEN_MS=1000 WM_FORGET_MS=200 WM_CLEAR_MS=200`.
+(A separate `wm-control` isn't needed: `wm-hold`'s no-cue trials are the control.) From this folder,
+`NET=../engram-working-memory/step8-forget.boo code/run.sh ../engram-working-memory/wm-hold.inputs.toml DIR` runs one
+network and prints `code/wm_stats.py`'s table.
+
+`engram-working-memory`'s files drive every control neuron, so its five networks share them; the results hold
+([the comparison](../../engram-working-memory/docs/notes.md#one-set-of-inputs-for-all-five)). The results in this step
+were measured with each network's own settings of `make_inputs.py` (`OUT=DIR ONLY=wm` writes them elsewhere):
+
+| Network | Settings |
+| --- | --- |
+| `step8-silent` | none |
+| `step8-persistent` | `WM_CLEAR_MS=200` for the clear pulse |
+| `step8-hold` | `WM_CLEAR_MS=200 WM_HOLD=1` |
+| `command-line/step8-fast`, `command-line/step8-compete` | `WM_LEARN_TRIALS=1` |
+| `step8-gated` | `WM_FREEZE_OPEN_MS=1000` (500 for `wm-capacity`); `WM_FREEZE_ENCODING=1` instead freezes the fast layer only during encoding |
+| `step8-forget` | `WM_FREEZE_OPEN_MS=1000 WM_FORGET_MS=200 WM_CLEAR_MS=200` |
 
 **Measures.** Each assembly's rate through the delay (persistent: high; silent: background); its response to the
 readout pulse against the delay (the trace's decay, compared with `facilitation_time`); with a distractor, which
@@ -1165,7 +1181,7 @@ cross from one element to the next in order, as in theta sequences and replay:
   The chain is an association, A → {B, C}, not a sequence in time: a forward link adds input to the next assembly
   but can't ignite it on its own, so nothing goes on after the drive (the "recall is weak" issue).
 
-**Replay, first try: pulses and adaptation** (`seq-replay`, `variants/step9-replay.boo`). Since nothing here
+**Replay, first try: pulses and adaptation** (`seq-replay`, `../engram-sequences-compressed/step9-replay.boo`). Since nothing here
 keeps firing by itself (step 8), the idea was to step through the chain with a rhythm instead, like theta cycles:
 after the cue, 6 weak pulses to every exc cell (200 Hz × 2.5 mV for 20 ms), 100 ms apart, each igniting whichever
 assembly is most primed. Adaptation would hold back the assembly that just fired, while the sequence links prime
@@ -1195,7 +1211,7 @@ just as much with no cue; A and B fall to about the background. Two things are m
   the learned links, so C wins every pulse: the chain's end is a sink. Adaptation only lowers everything; it
   can't tell the elements apart without a trace of which one came last.
 
-**Replay, second try: a clocked chain** (`variants/step9-clock.boo`). Marking the cued element with step 8's fast
+**Replay, second try: a clocked chain** (`../engram-sequences/step9-clock.boo`). Marking the cued element with step 8's fast
 layer would make the pulses reignite it, which isn't what's wanted, and wouldn't stop the chain running to its end
 within one pulse. Instead the handover is timed by a delay: the sequence layer gets a 100 ms synaptic delay, the
 same as the pulse period, so A's spikes on the cue reach B at pulse 1, B's spikes on pulse 1 reach C at pulse 2, and
@@ -1253,7 +1269,7 @@ otherwise, and are drawn by `code/step89_figures.py` (commands at the end of thi
 
 ### Results
 
-**Working memory is held in synapses, not in firing.** The best network, `variants/step8-forget.boo`, has three
+**Working memory is held in synapses, not in firing.** The best network, `../engram-working-memory/step8-forget.boo`, has three
 parts:
 
 - **A fast E→E layer.** Its synapses start at 0 and grow with pre–post coincidence. It learns only for 1 s after each
@@ -1299,7 +1315,7 @@ after the drive ends.
 *Figure 3. The same runs, after training, cue A: each assembly's rate in 5 ms bins from the cue's start (grey: the
 cue).*
 
-**Replay by a rhythm, first try: the end of the chain wins.** `variants/step9-replay.boo` adds adaptation and follows
+**Replay by a rhythm, first try: the end of the chain wins.** `../engram-sequences-compressed/step9-replay.boo` adds adaptation and follows
 each cue with 6 weak pulses to every exc cell, 100 ms apart, like theta cycles. Each pulse was meant to ignite the
 next element. Instead C answers every pulse most, just as much with no cue as after a cue to A (figure 4).
 
@@ -1309,7 +1325,7 @@ next element. Instead C answers every pulse most, just as much with no cue as af
 each pulse (spikes per cell from the pulse's start to 30 ms after its end), after a cue to A (left) and with no
 cue (right).*
 
-**Replay, second try: a clocked chain hands over one step.** `variants/step9-clock.boo` gives the sequence layer a
+**Replay, second try: a clocked chain hands over one step.** `../engram-sequences/step9-clock.boo` gives the sequence layer a
 100 ms synaptic delay, equal to the pulse period, and spaces the training elements 130 ms apart to match (figure 5).
 A's spikes from the cue then arrive at B at pulse 1; B's spikes at pulse 1 arrive at C at pulse 2. Nothing can run
 ahead within a pulse.
@@ -1454,10 +1470,10 @@ settings given. The runs use `--shards 1 --no-weights` and the run lengths given
 
 | Figure | Network | Inputs (regenerate with) | Run | Test file |
 | --- | --- | --- | --- | --- |
-| 1 | `variants/step8-forget.boo` | `wm-hold` (`WM_FREEZE_OPEN_MS=1000 WM_FORGET_MS=200 WM_CLEAR_MS=200`) | 125 s | `code/wm.json` |
-| 2, 3 | `variants/step9-seq.boo` | `seq-learn` (defaults) | 215 s | `code/seq.json` |
-| 4 | `variants/step9-replay.boo` | `seq-replay` (defaults), seed 1 only | 245 s | `code/seq-replay.json` |
-| 6, 7 | `variants/step9-clock.boo` | `seq-replay` (`SEQ_GAP_MS=100 SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100 SEQ_PULSE_HZ=120`) | 245 s | `code/seq-replay.json` |
+| 1 | `../engram-working-memory/step8-forget.boo` | `wm-hold` (`WM_FREEZE_OPEN_MS=1000 WM_FORGET_MS=200 WM_CLEAR_MS=200`) | 125 s | `../engram-working-memory/code/wm.json` |
+| 2, 3 | `../engram-sequences-compressed/step9-seq.boo` | `seq-learn` (defaults) | 215 s | `../engram-sequences-compressed/code/seq.json` |
+| 4 | `../engram-sequences-compressed/step9-replay.boo` | `seq-replay` (defaults), seed 1 only | 245 s | `../engram-sequences-compressed/code/seq-replay.json` |
+| 6, 7 | `../engram-sequences/step9-clock.boo` | `seq-replay` (`SEQ_GAP_MS=100 SEQ_CUE_MS=30 SEQ_PULSE_OFFSET_MS=100 SEQ_PULSE_HZ=120`) | 245 s | `../engram-sequences/code/seq-replay.json` |
 
 Copy each test file after regenerating, since the next run of `make_inputs.py` overwrites it. Then draw the figures
 into `docs/img/`:
@@ -1480,7 +1496,7 @@ The write-up above ended with six next steps. Step 6, the engine features, came 
 - **Saving and reloading learned weights** (`spikes run --save-weights FILE`, `--load-weights FILE`). With these,
   a network is trained once and then tested in short runs.
 
-This section covers steps 1–5 on the clocked chain, `variants/step9-clock.boo`. The answer to a pulse is measured as
+This section covers steps 1–5 on the clocked chain, `../engram-sequences/step9-clock.boo`. The answer to a pulse is measured as
 in figure 6: spikes per cell from the pulse's start to 30 ms after it ends. It is compared with the same pulse in the
 tests with no cue (×). Unless noted, a figure or number is seed 1 with 5 tests per cue.
 
@@ -1555,7 +1571,7 @@ This differs from step 4, where a 50% cue recruited the uncued half strongly. Th
 
 ### 2. Amplification
 
-**Replay gain** (`variants/step9-clock-gain.boo`). The exc cells' excitatory input from other neurons is multiplied
+**Replay gain** (`../engram-sequences/command-line/step9-clock-gain.boo`). The exc cells' excitatory input from other neurons is multiplied
 by 1 + g·c while `consolidate` is present (receptor `excitatory_gain`). In a test run the gate fires throughout, so
 the gain stands for an offline state with less acetylcholine, as in Hasselmo's account of CA3 during rest and sleep.
 It is a receptor on an existing modulator, not a new gate neuron, so the clock network's saved weights still fit.
@@ -1577,7 +1593,7 @@ With a half cue and g = 0.5, completion rises to 0.35 and B to 2.18×. That happ
 near ignition: the rest of the network fires at 11.5 Hz during the cue, not 5. The gain amplifies, but it isn't
 selective, as step 8 found for holding.
 
-**Denser assemblies** (`variants/step9-dense.boo`). Extra E→E connections within each assembly, with probability
+**Denser assemblies** (`../engram-sequences/step9-dense.boo`). Extra E→E connections within each assembly, with probability
 0.2, give each assembly cell about 24 partners in its assembly instead of 8. They are trained with the clocked
 protocol.
 
@@ -1601,7 +1617,7 @@ But the wiring here knows the assemblies in advance, and the second step, C on p
 
 ### 3. Timing without the 100 ms delay
 
-**A slow current on the sequence layer** (`variants/step9-slow.boo`). This is `step9-replay.boo` with `ee_seq`
+**A slow current on the sequence layer** (`../engram-sequences-compressed/step9-slow.boo`). This is `step9-replay.boo` with `ee_seq`
 carried by a 100 ms current (`current=(time=100 ms)`), short delays only, and the cap raised to 1.5 mV. It is not
 voltage-gated: the gate is taken when the signal arrives, which would block the priming of a resting cell. It is
 trained on `seq-replay`, with elements back to back.
@@ -1636,7 +1652,7 @@ ignite the next on its own.
 
 ### 4. Competition through inhibition
 
-**Inhibitory pools** (`variants/step9-pools.boo`). These are hand-wired:
+**Inhibitory pools** (`../engram-sequences/step9-pools.boo`). These are hand-wired:
 - Inh cells 0–19, 20–39 and 40–59 form one pool per assembly.
 - Each pool is driven by its assembly (probability 0.3, 1.5 mV) and inhibits the other two (0.3, 4 mV).
 
@@ -1649,12 +1665,12 @@ But the pools inhibit all the time, so every assembly sits below the rest of the
 against 0.41. With a half cue nothing is left (1.11×). Halving the pool's inhibition (2 mV) gives back most of the
 level but none of the order (1.92×, 1.32×).
 
-**Anti-Hebbian inhibition** (`variants/step9-anti.boo`). This is step 8's anti layer added to the clock network: a
+**Anti-Hebbian inhibition** (`../engram-sequences/step9-anti.boo`). This is step 8's anti layer added to the clock network: a
 second set of I→E synapses (1.5 mV, probability 0.1) that grows onto cells that have just fired and fades over 3 s.
 It is not gated. It came up by accident. The combined network for item 5 (`step9-wm.boo`) has it, and in training,
 with its fast layer frozen at 0, it replayed better than anything so far.
 
-The control is the same layer with learning off (`variants/step9-inh.boo`): extra inhibition, nothing learned.
+The control is the same layer with learning off (`../engram-sequences/step9-inh.boo`): extra inhibition, nothing learned.
 
 | Network (seed 1, training) | B on pulse 1 | C on pulse 2 | C on pulse 1 after a cue to B | Rest (no cue) |
 | --- | --- | --- | --- | --- |
@@ -1692,7 +1708,7 @@ and C's to the second (green), against the same pulses with no cue (dashed outli
 
 ### 5. Interruption, a middle start, and backward replay
 
-**Interruption** (`variants/step9-wm.boo`). The clock network plus step 8's fast layer (open from each cue to the end
+**Interruption** (`../engram-sequences/command-line/step9-wm.boo`). The clock network plus step 8's fast layer (open from each cue to the end
 of its pulses, wiped before the next test) and anti layer. Trained with the fast layer frozen, it is tested on its
 saved weights with the second pulse 300 ms late (`SEQ_PAUSE_AFTER=1 SEQ_PAUSE_MS=300`).
 
@@ -1791,7 +1807,7 @@ are unchanged, and runs are no slower.
 
 ### Denser assemblies and more inhibition add up
 
-`variants/step9-clock-combo.boo` is the clocked chain with both changes:
+`../engram-sequences/step9-clock-combo.boo` is the clocked chain with both changes:
 - **denser assemblies:** within-assembly connections at probability 0.2, capped at 0.3 mV, as in `step9-dense.boo`;
 - **more inhibition:** the extra fixed I→E synapses of `step9-inh.boo`.
 
@@ -1831,7 +1847,7 @@ second, over the same pulses with no cue. Each dot is a seed, bars are the means
 
 ### With the slow current instead of the delay: no better
 
-`variants/step9-combo.boo` is `step9-slow.boo` with the same two changes, trained on `seq-replay` (elements back to
+`../engram-sequences-compressed/step9-combo.boo` is `step9-slow.boo` with the same two changes, trained on `seq-replay` (elements back to
 back). With pulses, it is no better than `step9-slow.boo`:
 - B on pulse 1: 0.95–1.31×;
 - C on pulse 2: 0.90–1.25× (seeds 1–3);
@@ -1864,7 +1880,7 @@ slow-current networks learn three problems:
 - **links between neighbouring assemblies in the assembly layer itself:** B→C reaches 0.9–1.2, so C gets input from
   every direction. This is why C answers every pulse.
 
-`variants/step9-combo-split.boo` gates the two layers apart, as `step9-split.boo` did in step 9. The assembly layer
+`../engram-sequences-compressed/command-line/step9-combo-split.boo` gates the two layers apart, as `step9-split.boo` did in step 9. The assembly layer
 learns only in encoding and the sequence layer only in training (`seq-replay` with `SEQ_SPLIT=1`). That removes the
 assembly layer's links (0.2, the starting weight), and C stops answering every pulse (0.52–0.59 spikes per cell with
 no cue, against 0.83–0.93). The sequence layer's imbalance and skip link stay, though, and so the handover stays weak:
@@ -1880,7 +1896,7 @@ learns a clean one because it sees each pair, A then B, as one clear "before".
 
 ### NMDA-like assemblies: too weak as tried
 
-`variants/step9-nmda.boo` is `step9-clock-combo.boo` with the extra within-assembly connections carried as a gated
+`../engram-sequences/step9-nmda.boo` is `step9-clock-combo.boo` with the extra within-assembly connections carried as a gated
 slow current:
 - time constant 100 ms;
 - half open at 6 mV, with a 2 mV slope;
@@ -1976,7 +1992,7 @@ engine now has `wiring=by_name`, which seeds the connections from the population
 matches synapses by name. A network wired by name can grow and keep the weights it learned: `spikes run
 --load-weights` sets the synapses it finds and leaves the new ones at their initial weights.
 
-`variants/step9-byname.boo` is `step9-clock-combo.boo` wired by name, retrained on seeds 1–3. It behaves like the
+`../engram-sequences/step9-byname.boo` is `step9-clock-combo.boo` wired by name, retrained on seeds 1–3. It behaves like the
 original:
 
 | Seeds 1–3 | Completion, half cue | Completion, quarter cue | B on pulse 1, full cue | C on pulse 2, full cue |
@@ -2013,7 +2029,7 @@ around it, before it could be tested.
 
 ### The inhibitory engram, trained
 
-`variants/step9-disinh.boo` is `step9-byname.boo` plus, for each assembly X:
+`../engram-sequences/step9-disinh.boo` is `step9-byname.boo` plus, for each assembly X:
 - `inhX`: 20 inhibitory cells driven by the exc cells (as `inh`), inhibiting only X (probability 0.3, 4 mV, fixed:
   `istdp` acts only on the shared inhibition);
 - `disX`: 15 dis cells driven by X through depressing synapses, with adaptation, inhibiting `inhX` (probability 0.5,
@@ -2101,9 +2117,9 @@ Step 9d's conclusion was that completion is limited by excitation, not inhibitio
 
 The cap on each synapse stops the weights from making up the difference: raising it made assemblies latch (step 9b).
 More partners can, at the same cap. Two variants of `step9-byname.boo`, each retrained from scratch:
-- `variants/step9-big.boo`: assemblies of 120 cells instead of 80 (A = exc 0–119, B = 120–239, C = 240–359), trained
+- `../engram-sequences-large/step9-big.boo`: assemblies of 120 cells instead of 80 (A = exc 0–119, B = 120–239, C = 240–359), trained
   and tested on inputs made with `SEQ_SIZE=120`;
-- `variants/step9-denser.boo`: `ee_dense` with probability 0.4 instead of 0.2, so about 32 partners in A.
+- `../engram-sequences/step9-denser.boo`: `ee_dense` with probability 0.4 instead of 0.2, so about 32 partners in A.
 
 Both add about half again as much input per volley (estimated 10 and 8.6 mV). Neither latched.
 
@@ -2133,7 +2149,7 @@ In step 9b's pause test the sequence is cued to A, B answers the first pulse, th
 question is whether C answers the first pulse after the pause more after a cue to A than with no cue. In every network
 so far it didn't: the trace of B is gone by then.
 
-`variants/step9-relay.boo` is `step9-disinh.boo` plus a relay: each element's dis cells inhibit the *next*
+`../engram-sequences/command-line/step9-relay.boo` is `step9-disinh.boo` plus a relay: each element's dis cells inhibit the *next*
 element's inhibitory engram (`disA` → `inhB`, `disB` → `inhC`) through a slow inhibitory synapse (300 ms, like
 GABA-B), probability 0.5, 12 mV. So when A starts, B's inhibition is lowered for a few hundred ms, and when B starts,
 C's. The order is wired by hand, not learned, and the network is test-only: it loads `step9-disinh.boo`'s trained
@@ -2160,7 +2176,7 @@ weights (seeds 1–3), the relay synapses being new.
 The sequence layer so far learns with a 20 ms STDP window: the elements of a sequence had to be presented 20–30 ms
 apart (or the 100 ms delay or slow current had to bring them together). Real sequences unfold over hundreds of ms,
 and plasticity on that timescale exists (behavioural-timescale plasticity in CA1, eligibility traces). 
-`variants/step9-slowgap.boo` is `step9-combo.boo` (slow sequence current) with a 100 ms window for both potentiation
+`../engram-sequences-compressed/command-line/step9-slowgap.boo` is `step9-combo.boo` (slow sequence current) with a 100 ms window for both potentiation
 and depression, trained (seed 1) with the elements 100 ms apart, onset to onset (30 ms cue, 70 ms gap).
 
 It learns the wrong thing. The sequence layer's mean weights (seed 1):
@@ -2236,9 +2252,9 @@ Step 9e's next steps:
 
 ### 1. Larger assemblies with the inhibitory engram and relay
 
-`variants/step9-big-disinh.boo` is `step9-disinh.boo` with 120-cell assemblies (as `step9-big.boo`), trained from
+`../engram-sequences-large/step9-big-disinh.boo` is `step9-disinh.boo` with 120-cell assemblies (as `step9-big.boo`), trained from
 scratch (seeds 1–3) on the clocked inputs made with `SEQ_SIZE=120`, inhibitory background prefix `inh`.
-`variants/step9-big-relay.boo` adds step 9e's hand-wired relay (disA → inhB, disB → inhC, slow, 12 mV), test-only on
+`../engram-sequences-large/command-line/step9-big-relay.boo` adds step 9e's hand-wired relay (disA → inhB, disB → inhC, slow, 12 mV), test-only on
 the same weights.
 
 | Seeds 1–3 | Completion, half cue | Completion, quarter cue | B on pulse 1, half cue | C on pulse 2, half cue | B, C on pulse 1/2, full cue |
@@ -2263,7 +2279,7 @@ the same weights.
 
 ### 2. A learned relay
 
-`variants/step9-relay-learned.boo` is `step9-disinh.boo` (80-cell assemblies) with the relay's order learned:
+`../engram-sequences/step9-relay-learned.boo` is `step9-disinh.boo` (80-cell assemblies) with the relay's order learned:
 - every exc cell reaches every assembly's switch cells through `dis_seq`: weight 0 to start, the sequence layer's
   100 ms delay, learning with its rule (`stdp_seq`, 20 ms windows), gated like the exc cells. A's delayed spikes reach
   disB just before B fires during training, so A → disB should grow, and B → disC;
@@ -2543,7 +2559,7 @@ python3 code/phase1_figure.py name=clock-robustness "clock.csv:dB1:B on pulse 1 
 
 The review ([model-review.md](../../../../docs/reports/model-review.md)) asked for the core to be rebuilt on the
 engine's new models, with learning always on, no gate, and caps only as safety bounds, on seeds 1–5. That network is
-`variants/core.boo`:
+`../engram-core/core.boo`:
 - the step 1 network (1000 exc, 250 inh, p = 0.1);
 - `defaults=cortical`;
 - real potentials, with excitatory and inhibitory reversal potentials;
@@ -2552,7 +2568,7 @@ engine's new models, with learning always on, no gate, and caps only as safety b
 - I→E: `istdp` toward 5 Hz.
 
 It has no gate neuron, no assembly-specific wiring, and no homeostasis standing in for adaptation. Its input files
-are the `core-*.inputs.toml` files. They are the step 2, 5 and 7 protocols without the gate's source, so learning
+are `engram-core`'s `core-*.inputs.toml` files. They are the step 2, 5 and 7 protocols without the gate's source, so learning
 runs through encoding, background and recall alike.
 
 Getting there took one change from `test-data/examples/cortical-ei.boo`. The triplet rule's sliding depression
@@ -2631,7 +2647,7 @@ cell, 0–25 ms after a cue to half of the assembly.
 ### The large-scale charts on the core
 
 The run page's new charts (activity, synchrony per assembly, and the learning matrix,
-`views/assemblies.view.toml`), on `variants/core.boo` with `core-three-assemblies`, seed 1. Snapshots at 19 s
+`views/assemblies.view.toml`), on `../engram-core/core.boo` with `core-three-assemblies`, seed 1. Snapshots at 19 s
 (end of A's encoding) and 64 s (after C's).
 
 ![Learning matrix at 19 s: A→A strengthens while every input into A weakens](img/phase4-learning-19s.png)
@@ -2716,29 +2732,30 @@ and beyond.
 | File | What |
 | --- | --- |
 | `network.boo` | The current network: learning on E→E (cap 1.8 mV), the `consolidate` gate, `istdp` on I→E |
-| `variants/step1-baseline.boo` | The step 1 network: no learning, no gate |
-| `variants/core.boo`, `core-*.inputs.toml` | Phase 4's core: the step 1 network on the principled models (cortical defaults, reversal potentials, triplet E→E with normalization, `istdp`), always learning, no gate; with the step 2, 5 and 7 protocols without the gate |
+| `variants/step1-baseline.boo` | The step 1 network: no learning, no gate. Not listed in the project; run it on a baseline made with `NO_GATE=1 ONLY=baseline OUT=DIR code/make_inputs.py` |
+| `../engram-core/core.boo`, `../engram-core/core-*.inputs.toml` | Phase 4's core: the step 1 network on the principled models (cortical defaults, reversal potentials, triplet E→E with normalization, `istdp`), always learning, no gate; with the step 2, 5 and 7 protocols without the gate |
 | `variants/step4-one-assembly.boo` | The step 2–4 network: cap 2.5 mV, no `istdp` |
 | `variants/step6-excitability.boo` | `network.boo` plus LTP-IE excitability (0.02 mV, 10 s), for the link protocols |
 | `variants/step7-normalize.boo` | `network.boo` with synaptic normalization on E→E, for continual learning (step 7) |
 | `variants/step7-decay.boo` | `network.boo` with E→E weights decaying toward 0.2 mV (300 s), for the continual protocols |
-| `variants/step8-*.boo` | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
-| `variants/step9-seq.boo`, `variants/step9-split.boo`, `variants/step9-replay.boo`, `variants/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
-| `variants/step9-clock-gain.boo`, `variants/step9-dense.boo`, `variants/step9-slow.boo`, `variants/step9-pools.boo`, `variants/step9-anti.boo`, `variants/step9-inh.boo`, `variants/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
-| `variants/step9-clock-combo.boo`, `variants/step9-combo.boo`, `variants/step9-combo-split.boo`, `variants/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
-| `variants/step9-byname.boo`, `variants/step9-disinh.boo` | Step 9d: `step9-clock-combo.boo` wired by name, and the same with an inhibitory engram (`inhA`–`inhC`) and VIP-like disinhibitory cells (`disA`–`disC`) per assembly |
-| `variants/step9-big.boo`, `variants/step9-denser.boo`, `variants/step9-relay.boo`, `variants/step9-slowgap.boo` | Step 9e: `step9-byname.boo` with 120-cell assemblies (inputs with `SEQ_SIZE=120`) and with twice the `ee_dense` probability; `step9-disinh.boo` plus a hand-wired slow relay from each element's dis cells to the next one's inhibition (test runs only); `step9-combo.boo` with a 100 ms STDP window on the sequence layer (inputs with `SEQ_GAP_MS=70`) |
-| `variants/step9-big-disinh.boo`, `variants/step9-big-relay.boo`, `variants/step9-relay-learned.boo` | Step 9f: `step9-disinh.boo` with 120-cell assemblies, the same with the hand-wired relay (test runs only), and `step9-disinh.boo` with a relay learned onto the switch cells (`dis_seq`) and a slow self-release |
+| `../engram-working-memory/step8-*.boo` (`fast` and `compete` in its `command-line/`) | Step 8's working-memory networks: `silent`, `persistent`, `hold`, `fast`, `compete`, `gated`, and the best, `forget` (a fast E→E layer gated to the cues, an anti-Hebbian I→E layer, both wiped between trials) |
+| `../engram-sequences-compressed/step9-seq.boo`, `../engram-sequences-compressed/command-line/step9-split.boo`, `../engram-sequences-compressed/step9-replay.boo`, `../engram-sequences/step9-clock.boo` | `network.boo` plus a sequence layer (`ee_seq`, `stdp_seq`) for step 9; `split` gates the slow and sequence layers apart; `replay` adds adaptation to the exc cells; `clock` delays the sequence layer by the pulse period |
+| `../engram-sequences/command-line/step9-clock-gain.boo`, `../engram-sequences/step9-dense.boo`, `../engram-sequences-compressed/step9-slow.boo`, `../engram-sequences/step9-pools.boo`, `../engram-sequences/step9-anti.boo`, `../engram-sequences/step9-inh.boo`, `../engram-sequences/command-line/step9-wm.boo` | Step 9b: the clocked chain with a replay gain (test runs only), denser assemblies, a slow current on the sequence layer (from `step9-replay.boo`), inhibitory pools per assembly, step 8's anti-Hebbian layer, the same layer fixed (control), and step 8's fast and anti layers together |
+| `../engram-sequences/step9-clock-combo.boo`, `../engram-sequences-compressed/step9-combo.boo`, `../engram-sequences-compressed/command-line/step9-combo-split.boo`, `../engram-sequences/step9-nmda.boo` | Step 9c: denser assemblies and more inhibition on the clocked chain (the best so far), the same with the slow current instead of the delay (and with the layers gated apart), and with NMDA-like (gated, slow) connections within each assembly |
+| `../engram-sequences/step9-byname.boo`, `../engram-sequences/step9-disinh.boo` | Step 9d: `step9-clock-combo.boo` wired by name, and the same with an inhibitory engram (`inhA`–`inhC`) and VIP-like disinhibitory cells (`disA`–`disC`) per assembly |
+| `../engram-sequences-large/step9-big.boo`, `../engram-sequences/step9-denser.boo`, `../engram-sequences/command-line/step9-relay.boo`, `../engram-sequences-compressed/command-line/step9-slowgap.boo` | Step 9e: `step9-byname.boo` with 120-cell assemblies (inputs with `SEQ_SIZE=120`) and with twice the `ee_dense` probability; `step9-disinh.boo` plus a hand-wired slow relay from each element's dis cells to the next one's inhibition (test runs only); `step9-combo.boo` with a 100 ms STDP window on the sequence layer (inputs with `SEQ_GAP_MS=70`) |
+| `../engram-sequences-large/step9-big-disinh.boo`, `../engram-sequences-large/command-line/step9-big-relay.boo`, `../engram-sequences/step9-relay-learned.boo` | Step 9f: `step9-disinh.boo` with 120-cell assemblies, the same with the hand-wired relay (test runs only), and `step9-disinh.boo` with a relay learned onto the switch cells (`dis_seq`) and a slow self-release |
 | `baseline.inputs.toml` | Background only, learning off (step 1's statistics with the current network) |
 | `encode-and-recall.inputs.toml` | Encode A for 20 s, then cue 10–80% of it (steps 2–4) |
 | `control.inputs.toml` | The same, learning off throughout |
 | `three-assemblies.inputs.toml` | Encode A, B and C (B and C share 20 cells), then cue each (step 5) |
 | `link-short.inputs.toml`, `link-long.inputs.toml` | Encode A and B (random pools of 200) 2 s or 60 s apart, then cue each (step 6) |
 | `continual-310.inputs.toml`, `continual-610.inputs.toml`, `continual-rehearse.inputs.toml` | The three assemblies with learning always on, 310 s or 610 s, the last with rehearsal (step 7) |
-| `wm-hold.inputs.toml`, `wm-distractor.inputs.toml`, `wm-capacity.inputs.toml` | Working memory: cue, delay and readout; with a distractor; three items (step 8). Trials in `code/wm*.json` |
-| `seq-learn.inputs.toml` | Encode A, B and C, train the order A, B, C (compressed: 30 ms each), and cue each before and after (step 9). Tests in `code/seq.json` |
-| `seq-replay.inputs.toml` | As `seq-learn`, but each test is a cue and then 6 weak pulses to every exc cell, 100 ms apart, with pulse-only tests as the control (step 9). Tests in `code/seq-replay.json` |
+| `../engram-working-memory/wm-*.inputs.toml` | Working memory: cue, delay and readout; with a distractor; three items (step 8). Trials in `../engram-working-memory/code/wm*.json` |
+| `../engram-sequences-compressed/seq-learn.inputs.toml` | Encode A, B and C, train the order A, B, C (compressed: 30 ms each), and cue each before and after (step 9). Tests in `../engram-sequences-compressed/code/seq.json` |
+| `../engram-sequences-compressed/seq-replay.inputs.toml`; with the clocked settings, `../engram-sequences/seq-replay.inputs.toml` and (120 cells) `../engram-sequences-large/seq-replay.inputs.toml` | As `seq-learn`, but each test is a cue and then 6 weak pulses to every exc cell, 100 ms apart, with pulse-only tests as the control (step 9). Tests in each project's `code/seq-replay.json` |
 | `code/pools.json` | The step 6 pools, cues and timing (written by `make_inputs.py`) |
+| `code/make_all_inputs.sh` | Writes the input files of this project and the ones split from it, each with its settings |
 | `code/make_inputs.py` | Writes the input files; edit it rather than the files (`WM_*` and `SEQ_*` environment variables give the variants) |
 | `code/run.sh` | Runs a protocol from the command line and prints its statistics |
 | `code/baseline_stats.py`, `code/assembly_stats.py`, `code/recall_stats.py`, `code/crosstalk_stats.py`, `code/link_stats.py`, `code/wm_stats.py`, `code/seq_stats.py` | The analyses |

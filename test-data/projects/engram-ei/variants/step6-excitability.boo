@@ -1,3 +1,10 @@
+// @doc[start]
+// # Excitability
+//
+// The usual network plus intrinsic excitability (LTP-IE) on the exc cells: each spike makes a cell easier to fire for
+// about 10 s, so memories encoded close in time link more. With three assemblies in turn, they merge.
+// @doc[end]
+//
 // Engram in a recurrent E-I network, step 6 variant: network.boo plus intrinsic excitability (LTP-IE) on the exc
 // cells. Used with link-short / link-long.inputs.toml (code/run.sh: NET=variants/step6-excitability.boo).
 // Memories encoded close in time link more; but with three assemblies encoded in turn they merge again

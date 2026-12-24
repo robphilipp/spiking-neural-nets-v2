@@ -13,13 +13,16 @@
 #   1.65 mV and leaves the rest of the network unchanged. Afterwards a 20 ms kick to part of A makes the rest of A fire
 #   within 25 ms, in proportion to the cue, and the burst ends by itself. Three assemblies encoded one after another
 #   stay separate: a cue recalls its own.
+# - **Networks:** the usual one, and one for each change tried in steps 4, 6 and 7. Later steps have their own projects:
+#   `engram-core`, `engram-working-memory`, `engram-sequences`, `engram-sequences-large`, `engram-sequences-compressed`.
 #
 # **Watch:** neurons starting with `exc-` in the raster; A is exc-0 to exc-79.
 # @doc[end]
 
 name = "engram-ei"
-network = "network.boo"
-inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "continual-310.inputs.toml", "continual-rehearse.inputs.toml", "continual-610.inputs.toml", "baseline.inputs.toml", "wm-hold.inputs.toml", "core-encode-and-recall.inputs.toml", "core-three-assemblies.inputs.toml", "core-continual-310.inputs.toml", "core-continual-610.inputs.toml" ]
+networks = [ "network.boo", "variants/step4-one-assembly.boo", "variants/step6-excitability.boo", "variants/step7-decay.boo", "variants/step7-normalize.boo" ]
+selected_network = "network.boo"
+inputs = [ "encode-and-recall.inputs.toml", "control.inputs.toml", "three-assemblies.inputs.toml", "link-short.inputs.toml", "link-long.inputs.toml", "continual-310.inputs.toml", "continual-rehearse.inputs.toml", "continual-610.inputs.toml", "baseline.inputs.toml" ]
 selected_inputs = "encode-and-recall.inputs.toml"
 docs = "docs/notes.md"
 
@@ -31,32 +34,16 @@ duration_s = 50
 
 # Chart layouts (views/): which charts the Run page shows for a network and input file.
 [[views]]
-network = "network.boo"
+network = "*"
 inputs = "three-assemblies.inputs.toml"
 file = "views/assemblies.view.toml"
 
 [[views]]
-network = "network.boo"
+network = "*"
 inputs = "encode-and-recall.inputs.toml"
 file = "views/assembly-a.view.toml"
 
 [[views]]
-network = "network.boo"
+network = "*"
 inputs = "control.inputs.toml"
 file = "views/assembly-a.view.toml"
-
-[[views]]
-network = "*"
-inputs = "wm-*.inputs.toml"
-file = "views/working-memory.view.toml"
-
-# Phase 4's core (variants/core.boo), with its gate-less input files.
-[[views]]
-network = "*"
-inputs = "core-encode-and-recall.inputs.toml"
-file = "views/assembly-a.view.toml"
-
-[[views]]
-network = "*"
-inputs = "core-*.inputs.toml"
-file = "views/assemblies.view.toml"

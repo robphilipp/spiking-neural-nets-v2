@@ -1,3 +1,10 @@
+// @doc[start]
+// # Weight decay
+//
+// The usual network with E->E weights decaying toward 0.2 mV over 300 s. With learning always on it stops the slow
+// merging, but the memories fade too.
+// @doc[end]
+//
 // Engram in a recurrent E-I network, step 7 variant: network.boo with the E->E weights decaying toward their
 // starting 0.2 mV with a 300 s time constant. Used with the continual-*.inputs.toml protocols (learning always on;
 // code/run.sh: NET=variants/step7-decay.boo DECAY=300). It stops the slow merging, but the memories fade too

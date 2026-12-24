@@ -1,0 +1,85 @@
+// @doc[start]
+// # Persistent firing, by a gain
+//
+// A holder neuron turns up recurrent excitation through the trials, so that learned assemblies act like stronger
+// ones. It lifts all of them together: not a memory of the cue.
+// @doc[end]
+//
+// Engram in a recurrent E-I network, step 8a variant (working memory, persistent, by a gain): network.boo, which
+// learns as before (A and B stay separate), plus a "hold" modulator released by the holder neuron through the trials
+// (WM_HOLD=1 in make_inputs.py). It turns up excitatory input from other neurons: x1.9 on exc cells (recurrent E->E
+// only; background input isn't affected) and x1.5 on inh cells, so learned assemblies at about 1.65 mV act like
+// stronger ones during the trials. It doesn't hold items yet: a cue raises both A and B, A always ahead, and the
+// clear pulse doesn't end it. See ../engram-ei/docs/notes.md, step 8.
+//
+// The rest is network.boo:
+// Engram in a recurrent E-I network (steps 2-5: learning assemblies and recalling them from partial cues).
+//
+// 1,000 excitatory and 250 inhibitory neurons, randomly placed in a 500 µm cube and randomly wired with
+// probability 0.1 between every pair of populations, with independent Poisson background input. Without learning it
+// fires asynchronously and irregularly at about 4.5 Hz (step 1; that network is kept in ../engram-ei/variants/step1-baseline.boo).
+//
+// E->E synapses learn with stdp_hard. The depression window (40 ms) is twice the potentiation window (20 ms), so a
+// synapse strengthens only when its target fires fast (above about 12 Hz) and weakens slowly otherwise. Learning is
+// gated: the "gate" neuron releases "consolidate", which switches STDP off on the exc cells, and the input files make
+// it fire whenever no stimulus is being encoded.
+//
+// I->E synapses learn with inhibitory STDP (istdp, Vogels et al. 2011) toward a 5 Hz target, all the time (it
+// ignores the gate). It holds an assembly that has been encoded near the background rate while the next one is
+// encoded, so the two don't bind (step 5). See ../engram-ei/docs/notes.md.
+(
+// Switches learning off while present (exc receptors below). Clears in about 30 ms once the gate stops firing.
+modulators=[(name=consolidate, clearance_time=30 ms, latency=1 ms),
+    // Turns up E->E transmission while present (exc receptors below). The holder fires at about 100 Hz through the
+    // trials; with amount 0.05 and 200 ms clearance the concentration there is about 1.
+    (name=hold, clearance_time=200 ms, latency=1 ms)],
+neuron_types=[
+    // Excitatory (pyramidal-like). Resting at -10 mV so that inhibition can pull the potential below 0
+    // (integrators leak toward 0 mV and are floored at the resting potential).
+    (name=exc, threshold=10 mV, decay_time=20 ms, refractory_period=2 ms, resting_potential=-10 mV,
+        membrane_noise=0 mV, conduction_speed=1 m/s,
+        // STDP on this neuron's incoming synapses is scaled by max(0, 1 - c): off while the gate is firing.
+        receptors=[(modulator=consolidate, plasticity_gain=-1, rules=stdp_ee), (modulator=hold, excitatory_gain=0.9)]),
+    // Inhibitory (fast-spiking, basket-like).
+    (name=inh, inhibitory=true, threshold=10 mV, decay_time=10 ms, refractory_period=1 ms, resting_potential=-10 mV,
+        membrane_noise=0 mV, conduction_speed=1 m/s,
+        receptors=[(modulator=hold, excitatory_gain=0.5)]),
+    // The learning gate: each spike releases "consolidate".
+    (name=gate, threshold=5 mV, membrane_noise=0 mV, refractory_period=2 ms, conduction_speed=1 m/s,
+        releases=(modulator=consolidate, amount=1)),
+    // Releases "hold" (step 8a).
+    (name=holder, threshold=5 mV, membrane_noise=0 mV, refractory_period=2 ms, conduction_speed=1 m/s,
+        releases=(modulator=hold, amount=0.05)),
+    // Not used here: the project's input files drive these for its other networks. They release and reach nothing.
+    (name=freezer, threshold=5 mV, membrane_noise=0 mV, refractory_period=2 ms, conduction_speed=1 m/s),
+    (name=forgetter, threshold=5 mV, membrane_noise=0 mV, refractory_period=2 ms, conduction_speed=1 m/s),
+],
+synapse_types=[
+    // E->E starts weak: if the average rises to 0.4 mV or more, the network falls into network-wide bursts.
+    // The cap keeps a learned assembly well below the point where it latches on (about 3 mV), and keeps an encoded
+    // assembly's idle rate low enough not to bind to the next one (1.8 mV; see ../engram-ei/docs/notes.md, steps 4 and 5).
+    (name=ee, weight=0.2, learning=stdp_ee, limits=(min=0, max=1.8)),
+    (name=ei, weight=0.5),
+    // Inhibitory plasticity toward the 5 Hz target (istdp below).
+    (name=ie, weight=6, learning=istdp, limits=(min=0, max=30)),
+    (name=ii, weight=6),
+],
+populations=[
+    (name=exc, type=exc, count=1000, random=(box=(corner=[0, 0, 0], size=[500, 500, 500]))),
+    (name=inh, type=inh, count=250, random=(box=(corner=[0, 0, 0], size=[500, 500, 500])), seed=2),
+],
+neurons=[(name=gate, type=gate, position=[250, 250, 600]), (name=holder, type=holder, position=[250, 250, 650]),
+    (name=freezer, type=freezer, position=[250, 250, 650]),
+    (name=forgetter, type=forgetter, position=[250, 250, 700])],
+connections=[
+    (from=exc, to=exc, pattern=random, probability=0.1, type=ee),
+    (from=exc, to=inh, pattern=random, probability=0.1, type=ei),
+    (from=inh, to=exc, pattern=random, probability=0.1, type=ie),
+    (from=inh, to=inh, pattern=random, probability=0.1, type=ii),
+],
+learning_rules=[
+    // Inhibitory STDP: holds each exc cell near 5 Hz by adjusting the inhibition it receives. Not gated (the receptor names only the E→E rules).
+    (name=istdp, rule=istdp, rate=0.02, time=20 ms, target_rate=5 Hz),
+    (name=stdp_ee, rule=stdp_hard, potentiation=0.02, potentiation_time=20 ms, depression=0.012, depression_time=40 ms),
+],
+)

@@ -3,7 +3,7 @@
     python step9b_figures.py [--out DIR] FIGURE=SPEC ...
 
 Each FIGURE names a figure and SPEC lists its recordings as comma-separated LABEL:JSON:RUN entries, where JSON is
-the test file the run used (code/seq-replay.json, or one written by make_inputs.py or make_seq_tests.py) and RUN is
+the test file the run used (a project's code/seq-replay.json, or one written by make_inputs.py or make_seq_tests.py) and RUN is
 the recording directory. The figures, written to docs/img (or DIR):
 
     partial=...   seq-partial.png: completion and the handover for full and partial cues. LABEL is the cue fraction

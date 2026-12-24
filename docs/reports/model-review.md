@@ -212,7 +212,7 @@ every 10 s window (CV 0.88, χ 0.055), inh 2.7 Hz. E→E weights spread unimodal
 0.08, 0.6 % at 0, maximum 1.2 against a safety limit of 3), and I→E weights settle near 2.9. No cap is an operating
 point.
 
-**Phase 4 (the core rebuilt): done for steps 2, 5 and 7.** `variants/core.boo` in engram-ei is the step 1 network
+**Phase 4 (the core rebuilt): done for steps 2, 5 and 7.** `engram-core/core.boo` (split from engram-ei) is the step 1 network
 on the principled models: cortical defaults, reversal potentials, the triplet rule with multiplicative
 normalization on E→E (no sliding depression, which blocked learning), and `istdp`. Learning is always on, with no
 gate, no cap as an operating point (the 10 mV limit is reached by 3–11 of 100,246 synapses), and no homeostasis as

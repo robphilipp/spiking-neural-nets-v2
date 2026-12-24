@@ -1,0 +1,39 @@
+# @doc[start]
+# # Engrams: the rebuilt core
+#
+# **The learning-and-recall network of `engram-ei`, rebuilt on the engine's newer models: learning is always on, with
+# no gate.** The assemblies' strength comes from synaptic normalization, not a weight cap.
+#
+# - **core-encode-and-recall:** encode assembly A (exc-0 to exc-79), then cue 10-80% of it.
+# - **core-three-assemblies:** encode A, B and C, then cue each. B and C share 20 cells.
+# - **core-continual-310, core-continual-610:** the three assemblies, then background, then the cues, over 310 s or
+#   610 s.
+#
+# **Result:** Recall is two to eight times stronger than in the gated network, depending on the test, and an assembly
+# that shares no cells stays separate for 10 minutes. Two assemblies that share a quarter of their cells don't stay
+# apart, because learning never stops.
+#
+# More in `docs/notes.md`; the full notes are `engram-ei`'s, `../engram-ei/docs/notes.md`, phase 4.
+# @doc[end]
+
+name = "engram-core"
+network = "core.boo"
+inputs = [ "core-encode-and-recall.inputs.toml", "core-three-assemblies.inputs.toml", "core-continual-310.inputs.toml", "core-continual-610.inputs.toml" ]
+selected_inputs = "core-encode-and-recall.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 50
+
+[[views]]
+network = "*"
+inputs = "core-encode-and-recall.inputs.toml"
+file = "views/assembly-a.view.toml"
+
+[[views]]
+network = "*"
+inputs = "core-*.inputs.toml"
+file = "views/assemblies.view.toml"

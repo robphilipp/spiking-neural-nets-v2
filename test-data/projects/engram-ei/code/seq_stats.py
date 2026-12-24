@@ -3,7 +3,7 @@ going, in order?
 
     python seq_stats.py RECORD_DIR
 
-Reads the tests from code/seq.json (written by make_inputs.py), or from the file SEQ_JSON names. For each block
+Reads the tests from ../engram-sequences-compressed/code/seq.json (written by make_inputs.py), or from the file SEQ_JSON names. For each block
 (before and after training) and each cued assembly, averaged over its cues: each assembly's rate (Hz) in time bins
 from the cue's start: during the cue, then after it ends. A learned chain shows as the next assembly firing in the
 bins just after the cue, then the one after it; the previous ones should stay at background.
@@ -32,7 +32,7 @@ BINS_MS = [(0, None), (0, 50), (50, 100), (100, 150), (150, 200), (200, 300), (3
 
 def main():
     run = sys.argv[1]
-    seq = json.load(open(os.environ.get("SEQ_JSON", os.path.join(HERE, "seq.json"))))
+    seq = json.load(open(os.environ.get("SEQ_JSON", os.path.join(HERE, "../../engram-sequences-compressed/code/seq.json"))))
     neurons = read(f"{run}/neurons.arrow", False).to_pydict()
     idx = {n: int(name.split("-")[1]) for n, name in zip(neurons["neuron"], neurons["name"]) if name.startswith("exc-")}
     sp = read(f"{run}/spikes.arrows", True)

@@ -1,3 +1,10 @@
+// @doc[start]
+// # Three assemblies
+//
+// The usual network: learning on E->E while the gate is quiet (cap 1.8 mV), and inhibitory plasticity (`istdp`)
+// holding every exc cell near 5 Hz. Assemblies encoded one after another stay separate.
+// @doc[end]
+//
 // Engram in a recurrent E-I network (steps 2-5: learning assemblies and recalling them from partial cues).
 //
 // 1,000 excitatory and 250 inhibitory neurons, randomly placed in a 500 µm cube and randomly wired with

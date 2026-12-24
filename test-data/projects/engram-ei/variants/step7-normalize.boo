@@ -1,3 +1,10 @@
+// @doc[start]
+// # Synaptic normalization
+//
+// The usual network with each cell's total incoming E->E weight held fixed. With learning always on, the assemblies
+// stay separate for 10 minutes; with the gate, recall is weaker.
+// @doc[end]
+//
 // Engram in a recurrent E-I network, step 7 variant: network.boo with synaptic normalization on E->E
 // (normalize=true): at each spike, a cell shifts its incoming E->E weights so that their total stays at its
 // initial total. With learning always on (continual-*.inputs.toml) it keeps the assemblies from capturing their

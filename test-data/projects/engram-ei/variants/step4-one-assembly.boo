@@ -1,3 +1,10 @@
+// @doc[start]
+// # One assembly
+//
+// Steps 2-4: a higher cap on E->E (2.5 mV) and no inhibitory plasticity. One assembly is recalled about twice as
+// strongly, but several merge.
+// @doc[end]
+//
 // Engram in a recurrent E-I network (steps 2-4: learning one assembly, and recalling it from a partial cue).
 //
 // 1,000 excitatory and 250 inhibitory neurons, randomly placed in a 500 µm cube and randomly wired with

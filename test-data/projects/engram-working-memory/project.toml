@@ -1,0 +1,34 @@
+# @doc[start]
+# # Engrams: working memory
+#
+# **Can a network hold what it was just cued with, for a few seconds?** Five answers on `engram-ei`'s network, from
+# holding by firing to a silent trace in fast synapses.
+#
+# - **wm-hold:** cue A or B, then a weak readout pulse to every exc cell 0.5-4 s later.
+# - **wm-distractor:** the other assembly is shown between the cue and the readout.
+# - **wm-capacity:** three cues, then the readout.
+#
+# **Result:** Holding by firing fails: assemblies strong enough to latch also bind together. Facilitation fails too:
+# background firing keeps every synapse facilitated. What works is a fast E->E layer that learns only just after a
+# cue, inhibition that makes the assemblies compete, and a signal that wipes both between trials (`step8-forget`).
+#
+# More in `docs/notes.md`; the full notes are `engram-ei`'s, `../engram-ei/docs/notes.md`, step 8.
+# @doc[end]
+
+name = "engram-working-memory"
+networks = [ "step8-forget.boo", "step8-gated.boo", "step8-silent.boo", "step8-persistent.boo", "step8-hold.boo" ]
+selected_network = "step8-forget.boo"
+inputs = [ "wm-hold.inputs.toml", "wm-distractor.inputs.toml", "wm-capacity.inputs.toml" ]
+selected_inputs = "wm-hold.inputs.toml"
+docs = "docs/notes.md"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 125
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/working-memory.view.toml"
