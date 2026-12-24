@@ -4,7 +4,8 @@
 
 Runs (into WORK_DIR, default a temporary folder) the evenly spaced ring and jittered copies with
 periodic-hidden-103.inputs.toml, for 5 s and 60 s, and draws into docs/figures:
-angle-5s.png, angle-radius-5s.png, 60s.png, size10-60s.png and, from docs/data/sweep-*.txt, threshold.png.
+angle-5s.png, angle-radius-5s.png, 60s.png, size10-60s.png and, from docs/data/sweep-*.txt and trained.txt, threshold.png
+and no-learning.png.
 """
 import collections
 import os
@@ -207,12 +208,48 @@ def threshold():
     plt.close(fig)
 
 
+def no_learning():
+    """What learning does: the sweep with and without it, and one wave started on trained or initial weights."""
+    many = lambda v: np.mean([x > 6 for x in v])  # noqa: E731
+    fig, axs = plt.subplots(1, 3, figsize=(16, 4.8))
+    for name, c, lab in [("sweep-300s.txt", "#257de0", "with learning"), ("sweep-300s-no-learning.txt", "#333333", "without learning")]:
+        by = collections.defaultdict(list)
+        for line in open(os.path.join(DATA, name)):
+            if line[0] != "#":
+                a, _, _, last = line.split()
+                by[float(a)].append(float(last))
+        a = sorted(by)
+        axs[0].plot(a, [many(by[x]) for x in a], "o-", c=c, label=lab)
+        dx = 0.2 if c == "#257de0" else -0.2
+        axs[1].scatter([x + dx for x in a for _ in by[x]], [y for x in a for y in by[x]], s=10, c=c, label=lab)
+    axs[0].set(title="Rings that end with many waves (300 s, usual input)", ylabel="fraction of 20 rings")
+    axs[1].set(title="How far they go: rate over the last 10 s", ylabel="Hz per neuron", ylim=(0, 42))
+    by = collections.defaultdict(list)
+    for line in open(os.path.join(DATA, "trained.txt")):
+        if line[0] != "#":
+            head, trained, initial, _ = line.split("|")
+            by[float(head.split()[0])].append((float(trained.split()[0]), float(initial.split()[0])))
+    a = sorted(by)
+    axs[2].plot(a, [many([r[0] for r in by[x]]) for x in a], "o-", c="#257de0", label="weights learned in 60 s, then fixed")
+    axs[2].plot(a, [many([r[1] for r in by[x]]) for x in a], "o-", c="#333333", label="initial weights, fixed")
+    axs[2].set(title="Started with exactly one wave, learning off (300 s)", ylabel="fraction of 20 rings with many waves")
+    for ax in axs:
+        ax.set_xlabel("jitter size A (angles ±A°, radii ±A mm)")
+        ax.legend(fontsize=8)
+    for ax in (axs[0], axs[2]):
+        ax.set_ylim(-0.03, 1.03)
+    fig.tight_layout()
+    fig.savefig(os.path.join(FIG, "no-learning.png"), dpi=110)
+    plt.close(fig)
+
+
 def main():
     work = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()
     short_runs(work, "angle", 0, "angle-5s.png", "ring with angles ±5°")
     short_runs(work, "five", 5, "angle-radius-5s.png", "ring with angles ±5° and radii ±5 mm")
     long_runs(work)
     threshold()
+    no_learning()
 
 
 if __name__ == "__main__":
