@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import inhibition as I  # noqa: E402
 
-CHORD = 2 * 40 * math.sin(math.pi / 5)  # mm between neighbouring columns
+CHORD = 2 * 40 * math.sin(math.pi / 5)  # mm between neighboring columns
 
 
 def ring(n, g=1, extra=0):
