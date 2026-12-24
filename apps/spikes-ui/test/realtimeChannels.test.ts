@@ -57,7 +57,7 @@ describe("camera grids", () => {
     expect([...rows]).toEqual([1, 1].map((v) => expect.closeTo(v, 5)));
   });
 
-  it("weigh colours as brightness does (green most)", () => {
+  it("weigh colors as brightness does (green most)", () => {
     const red = lumaGrid(solid(1, 1, [255, 0, 0]), 1, 1, { cols: 1, rows: 1 })[0]!;
     const green = lumaGrid(solid(1, 1, [0, 255, 0]), 1, 1, { cols: 1, rows: 1 })[0]!;
     const blue = lumaGrid(solid(1, 1, [0, 0, 255]), 1, 1, { cols: 1, rows: 1 })[0]!;

@@ -4,9 +4,9 @@ import * as d3 from "d3";
 import { defaultLegendStyle, type LegendProps, type LegendStyle, useChart, useHoveredSeries, usePlotDimensions } from "stream-charts";
 
 /**
- * stream-charts' Legend, laid out in a row (wrapping) instead of a column. Same props, same behaviour: placed among
+ * stream-charts' Legend, laid out in a row (wrapping) instead of a column. Same props, same behavior: placed among
  * a <Chart>'s children; drawn into `container` when given, else over the plot at `location` (+ `offset`); its series
- * are the chart's, through the chart's `seriesFilter`, coloured by its `seriesStyles`; hovering an entry highlights
+ * are the chart's, through the chart's `seriesFilter`, colored by its `seriesStyles`; hovering an entry highlights
  * its series in the plot (through the chart's shared hovered-series state), and hovering a series highlights its
  * entry, fading the others.
  *

@@ -3,7 +3,7 @@ import { Choice, Field, NumberField, Toggle } from "@/components/kit";
 import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
 import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
 import type { LayoutWarning, Neurons } from "../../layoutHelpers";
-import { OptionalNumberField, Row, Unlabelled } from "./formRow";
+import { OptionalNumberField, Row, Unlabeled } from "./formRow";
 import { GroupsField } from "./GroupFields";
 import { LegendFields } from "./LegendFields";
 import { SelectorField } from "./SelectorField";
@@ -23,23 +23,23 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
 export const CHART_HELP: Record<ChartSpec["type"], string> = {
   raster: "A row per neuron, a dot per spike.",
   rate: "Firing rates over time: one line per group of neurons.",
-  activity: "The whole network's activity at a glance: a row per few cells, coloured by their mean rate in each time bin.",
+  activity: "The whole network's activity at a glance: a row per few cells, colored by their mean rate in each time bin.",
   learning:
     "Learning and unlearning: the weights by class of synapse (within and between groups, into and out of them, the rest, inhibitory), as each class's mean, its turnover, or a matrix of each block's change.",
   synchrony: "How much each group's cells fire together (Golomb's χ over a sliding window): 1 in lockstep, about 1/√N for N independent cells.",
   membrane: "The membrane potential of chosen neurons over time.",
   weights: "The weight histogram and synapse traces.",
-  network3d: "The network in 3D, optionally coloured by the colour rules.",
+  network3d: "The network in 3D, optionally colored by the color rules.",
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
 };
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
 
-/** What each 3D colouring does (as the 3D view's Colour choice explains it). */
+/** What each 3D coloring does (as the 3D view's Color choice explains it). */
 const COLOR_BY_HELP: Record<"none" | "style" | "population", string> = {
-  none: "Type: excitatory and inhibitory neurons in their own colours.",
-  style: "Layout: the layout's colour rules, then its groups' colours (the first that matches; others grey), with inhibitory neurons as rings.",
-  population: "Population: a colour per population, with inhibitory neurons as rings.",
+  none: "Type: excitatory and inhibitory neurons in their own colors.",
+  style: "Layout: the layout's color rules, then its groups' colors (the first that matches; others gray), with inhibitory neurons as rings.",
+  population: "Population: a color per population, with inhibitory neurons as rings.",
 };
 
 /** The form for one chart: its own settings, and the settings every chart has. */
@@ -87,9 +87,9 @@ export function ChartForm({
           />
         )}
         {TIME_CHARTS.has(chart.type) && (
-          <Unlabelled>
+          <Unlabeled>
             <Toggle label="Input bands" checked={!!chart.bands} onChange={(on) => set({ bands: on || undefined })} title="Shade when each input source is on, behind the time axis" />
-          </Unlabelled>
+          </Unlabeled>
         )}
       </Row>
       {hasLegend && legendOf(view, chart).show && (
@@ -141,10 +141,10 @@ export function ChartForm({
       {chart.type === "network3d" && (
         <Row>
           <Choice
-            label="Colour"
+            label="Color"
             width={160}
             value={chart.colorBy}
-            // As the 3D view's own Colour choice names them.
+            // As the 3D view's own Color choice names them.
             options={[
               { value: "none", label: "Type" },
               { value: "style", label: "Layout" },
@@ -152,14 +152,14 @@ export function ChartForm({
             ]}
             onChange={(colorBy) => set({ colorBy })}
           />
-          <Unlabelled>
+          <Unlabeled>
             <Toggle label="Shown at first" checked={chart.shown} onChange={(shown) => set({ shown })} />
-          </Unlabelled>
+          </Unlabeled>
         </Row>
       )}
       {chart.type === "network3d" && (
         <p className="text-xs text-muted-foreground" data-testid="layout-color-by-help">
-          {COLOR_BY_HELP[chart.colorBy]} The 3D view's own Colour choice starts from this, and Save layout keeps what it's set to.
+          {COLOR_BY_HELP[chart.colorBy]} The 3D view's own Color choice starts from this, and Save layout keeps what it's set to.
         </p>
       )}
     </div>
@@ -199,9 +199,9 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
             })
           }
         />
-        <Unlabelled className="min-w-0 flex-1">
+        <Unlabeled className="min-w-0 flex-1">
           <p className="text-xs text-muted-foreground">{groupBy.help}</p>
-        </Unlabelled>
+        </Unlabeled>
       </Row>
       {chart.groupBy === "regex" && <GroupsField view={view} index={index} onChange={onChange} neurons={neurons} />}
       {chart.groupBy === "capture" && (
@@ -245,9 +245,9 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
         <NumberField label="Bin (ms)" width={100} min={0} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help="0: a point per frame" />
         <NumberField label="y from" width={90} value={chart.y.min} onChange={(min) => setChart({ y: { ...chart.y, min } })} />
         <NumberField label="y to" width={90} value={chart.y.max} onChange={(max) => setChart({ y: { ...chart.y, max } })} />
-        <Unlabelled>
+        <Unlabeled>
           <Toggle label="Scale to the data" checked={chart.y.auto} onChange={(auto) => setChart({ y: { ...chart.y, auto } })} />
-        </Unlabelled>
+        </Unlabeled>
       </Row>
       )}
     </>
@@ -257,7 +257,7 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
 const LEARNING_SHOW: { value: LearningShow; label: string; help: string }[] = [
   { value: "mean", label: "Mean weight per class", help: "A line per class: its mean weight (or, relative, its mean over its starting mean)." },
   { value: "turnover", label: "Turnover per class", help: "Two lines per class: potentiation (+) and depression (−), per synapse per second." },
-  { value: "matrix", label: "Change per block", help: "A row per block (A→B), coloured by log₂ of its mean weight over its start: red learned, blue unlearned." },
+  { value: "matrix", label: "Change per block", help: "A row per block (A→B), colored by log₂ of its mean weight over its start: red learned, blue unlearned." },
 ];
 
 function LearningForm({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
@@ -268,21 +268,21 @@ function LearningForm({ view, index, onChange, neurons }: { view: ChartView; ind
     <>
       <Row>
         <Choice<LearningShow> label="Shows" width={220} value={chart.show} options={LEARNING_SHOW.map(({ value, label }) => ({ value, label }))} onChange={(s) => setChart({ show: s })} />
-        <Unlabelled className="min-w-0 flex-1">
+        <Unlabeled className="min-w-0 flex-1">
           <p className="text-xs text-muted-foreground">{show.help}</p>
-        </Unlabelled>
+        </Unlabeled>
       </Row>
       <p className="text-xs text-muted-foreground">Groups (e.g. assemblies): a cell goes in the first group it matches. Without groups, the classes are the populations' pairs.</p>
       <GroupsField view={view} index={index} onChange={onChange} neurons={neurons} />
       <Row>
         <NumberField label="Bin (ms)" width={100} min={1} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help={`default ${LEARNING_DEFAULT.binMs}`} />
         {chart.show === "mean" && (
-          <Unlabelled>
+          <Unlabeled>
             <Toggle label="Relative to the start" checked={chart.relative} onChange={(relative) => setChart({ relative })} />
-          </Unlabelled>
+          </Unlabeled>
         )}
         {chart.show === "matrix" && (
-          <NumberField label="Colours span ± (log₂)" width={150} min={0.1} value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} help={`default ${LEARNING_DEFAULT.scaleMax} (×${2 ** LEARNING_DEFAULT.scaleMax})`} />
+          <NumberField label="Colors span ± (log₂)" width={150} min={0.1} value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} help={`default ${LEARNING_DEFAULT.scaleMax} (×${2 ** LEARNING_DEFAULT.scaleMax})`} />
         )}
       </Row>
     </>
@@ -316,8 +316,8 @@ function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; ind
           onChange={(order) => setChart({ order })}
         />
         <NumberField label="Bin (ms)" width={100} min={1} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help={`default ${ACTIVITY_DEFAULT.binMs}`} />
-        <OptionalNumberField label="Top colour (Hz)" width={130} min={0} placeholder="the data's" value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} />
-        <Choice<Colormap> label="Colours" width={130} value={chart.colormap} options={COLORMAP_CHOICES.map((c) => ({ value: c, label: c }))} onChange={(colormap) => setChart({ colormap })} />
+        <OptionalNumberField label="Top color (Hz)" width={130} min={0} placeholder="the data's" value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} />
+        <Choice<Colormap> label="Colors" width={130} value={chart.colormap} options={COLORMAP_CHOICES.map((c) => ({ value: c, label: c }))} onChange={(colormap) => setChart({ colormap })} />
       </Row>
     </>
   );

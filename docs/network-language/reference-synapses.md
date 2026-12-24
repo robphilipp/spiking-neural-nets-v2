@@ -249,7 +249,7 @@ less any pairs a neuron would make with itself (unless `self=true`) and any fart
 
 **Purpose:** spike-timing-dependent plasticity (STDP): a rule for how synapses that use it (`learning=<name>`) strengthen and weaken with the timing of spikes.
 
-**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts (nearest-neighbour pairing; `stdp_triplet` is all-to-all). Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
+**What it does:** a synapse changes when its receiver fires (potentiation, from the inputs since the receiver's previous spike) and when an input arrives after the receiver fired (depression; an input that causes a spike gets both). Only the receiver's most recent spike counts (nearest-neighbor pairing; `stdp_triplet` is all-to-all). Below, $d_k$ is how long before the receiver's spike input $k$ arrived, and $\Delta$ the time from the receiver's last spike to an input's arrival.
 
 `stdp_hard` and `stdp_soft`:
 

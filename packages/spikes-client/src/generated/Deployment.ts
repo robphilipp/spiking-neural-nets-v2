@@ -19,7 +19,7 @@ neuronNodes: Array<number>,
  */
 neuronShards: Array<number>, 
 /**
- * The node each neuron is pinned to (`node=`), if any, whether or not the pin could be honoured.
+ * The node each neuron is pinned to (`node=`), if any, whether or not the pin could be honored.
  */
 neuronPins: Array<string | null>, 
 /**
@@ -31,6 +31,6 @@ groups: Array<DeployedGroup>,
  */
 declaredNodes: Array<string>, 
 /**
- * What doesn't fit (pins that weren't honoured, named nodes no agent is).
+ * What doesn't fit (pins that weren't honored, named nodes no agent is).
  */
 warnings: Array<string>, };

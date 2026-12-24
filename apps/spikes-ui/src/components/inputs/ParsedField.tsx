@@ -5,7 +5,7 @@ import { InputFileError, type Random } from "../../inputFile";
 import { parseSetting, settingText } from "../../inputEdit";
 
 /**
- * A labelled text field for a value typed in a notation (a time like "500 ms", a list of times, a random value):
+ * A labeled text field for a value typed in a notation (a time like "500 ms", a list of times, a random value):
  * the text is kept as typed, and the value changes only when it parses; until then the field says why it doesn't.
  * Leaving it shows the value again. Changes made elsewhere show too.
  */

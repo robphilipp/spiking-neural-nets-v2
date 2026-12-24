@@ -85,7 +85,7 @@ const speedLabel = (v: number) => (v >= 0 ? `×${speedOf(v)}` : `×1/${2 ** -v}`
 /** How many raster rows at most. */
 const MAX_ROWS = 300;
 
-/** Room the 3D view's colour key takes under the full-window view. */
+/** Room the 3D view's color key takes under the full-window view. */
 const KEY_HEIGHT = 28;
 
 /** Room a legend on a chart's right takes (its host's width and the gap: see ChartStack). */
@@ -104,14 +104,14 @@ const RATE_UNIT = { mean: "Hz per neuron", sum: "spikes/s", count: "cells" } as 
 /** A regular expression matching exactly these names. */
 const exactly = (names: string[]) => new RegExp(`^(?:${names.map((n) => n.replace(/[.*+?^$|()[\]{}\\]/g, "\\$&")).join("|")})$`);
 
-/** The 3D view's colour modes, as the page names and explains them. */
+/** The 3D view's color modes, as the page names and explains them. */
 const COLOR_LABELS: Record<ColorBy, string> = { none: "Type", style: "Layout", population: "Population" };
 const COLOR_TIPS: Record<ColorBy, string> = {
-  none: "Excitatory and inhibitory neurons in their own colours",
-  style: "The layout's colour rules (the first that matches; others grey), with inhibitory neurons as rings",
-  population: "A colour per population, with inhibitory neurons as rings",
+  none: "Excitatory and inhibitory neurons in their own colors",
+  style: "The layout's color rules (the first that matches; others gray), with inhibitory neurons as rings",
+  population: "A color per population, with inhibitory neurons as rings",
 };
-/** An entry of the 3D view's colour key: a colour (a ring for inhibitory neurons), and the neurons it stands for. */
+/** An entry of the 3D view's color key: a color (a ring for inhibitory neurons), and the neurons it stands for. */
 interface KeyGroup {
   name: string;
   color: string;
@@ -119,11 +119,11 @@ interface KeyGroup {
   members: Set<number>;
 }
 
-/** Neurons no colour rule matches: a grey that lets the coloured groups stand out. */
+/** Neurons no color rule matches: a gray that lets the colored groups stand out. */
 const NEUTRAL_LIGHT = "#b4b8bd";
 const NEUTRAL_DARK = "#5c6166";
 
-/** A colour per population, in the order populations first appear. */
+/** A color per population, in the order populations first appear. */
 function populationColors(neurons: Array<{ population: string; name: string }>): string[] {
   const order = new Map<string, number>();
   return neurons.map((n) => {
@@ -363,9 +363,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     live?.setMembranes(membraneSpecs).catch((e: Error) => setError(e.message));
   }, [live, membraneSpecs]);
   const membraneSources = useBehavior(live?.membranes);
-  // The 3D view's colours: by type (excitatory or inhibitory), or by the layout's colour rules (the first matching
-  // rule; neurons no rule matches in a neutral grey) or population. Then inhibitory neurons are rings, so the type
-  // still shows. The key under the view names each colour's neurons; hovering an entry picks them out.
+  // The 3D view's colors: by type (excitatory or inhibitory), or by the layout's color rules (the first matching
+  // rule; neurons no rule matches in a neutral gray) or population. Then inhibitory neurons are rings, so the type
+  // still shows. The key under the view names each color's neurons; hovering an entry picks them out.
   const styles = useMemo(() => drawnStyles({ styles: view.styles, groups: view.groups }), [view.styles, view.groups]);
   const colorMode: ColorBy = colorBy === "style" && styles.length === 0 ? "none" : colorBy;
   const colorKey = useMemo(() => {
@@ -383,20 +383,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         const rule = styles[ruleOf[i]!];
         return (rule && ((dark && rule.darkColor) || rule.color)) || neutral;
       });
-      // A rule is named by the series it colours (e.g. a rate group "A"), else by its selector.
+      // A rule is named by the series it colors (e.g. a rate group "A"), else by its selector.
       const series = rateSpecs.flatMap((r) => r.groups.names);
       const layoutGroups = (view.groups ?? []).filter((g) => g.color);
       styles.forEach((rule, k) => {
         const members = new Set(ruleOf.flatMap((r, i) => (r === k ? [i] : [])));
         if (!members.size) return;
-        // (The groups' rules follow the colour rules, in order: see drawnStyles.)
+        // (The groups' rules follow the color rules, in order: see drawnStyles.)
         const group = layoutGroups[k - view.styles.length];
         const named = group ? [group.name] : series.filter((n) => tests[k]!(n));
         const name = named.length ? [...new Set(named)].join(", ") : describeSelector(rule.select);
         groups.push({ name: groups.some((g) => g.name === name) ? `${name} (${k + 1})` : name, color: neuronColors[[...members][0]!]!, members });
       });
       const unmatched = new Set(ruleOf.flatMap((r, i) => (r < 0 ? [i] : [])));
-      if (unmatched.size) groups.push({ name: "no colour rule", color: neutral, members: unmatched });
+      if (unmatched.size) groups.push({ name: "no color rule", color: neutral, members: unmatched });
     } else {
       neuronColors = populationColors(neurons);
       const byPopulation = new Map<string, KeyGroup>();
@@ -434,7 +434,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     () => (wantsBands && inputs ? inputBands(inputs, trials.length ? trials : null, run.durationS === null ? 3_600_000 : run.durationS * 1000, seed) : []),
     [wantsBands, inputs, trials, run.durationS, seed],
   );
-  // A band takes the colour of the first colour rule matching its source's name (e.g. `prefix = "cue-"`), else grey.
+  // A band takes the color of the first color rule matching its source's name (e.g. `prefix = "cue-"`), else gray.
   const bands = useMemo(
     () => rawBands.map((b) => ({ ...b, ...(b.color ? {} : { color: styleOf(styles, b.label, dark).color }) })),
     [rawBands, styles, dark],
@@ -492,7 +492,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // (An activity chart's row names show up to 60 rows.)
   const named = [...chartRows.flatMap((list) => (list.length <= 100 ? list : [])), ...activitySpecs.flatMap((a) => (a.groups.names.length <= 60 ? a.groups.names : []))];
   const labelWidth = named.length ? 24 + 7 * Math.max(4, ...named.map((n) => n.length)) : 48;
-  // The series' styles: the layout's rules, else the page's colour.
+  // The series' styles: the layout's rules, else the page's color.
   const rateNames = (index: number, chart: Extract<ChartSpec, { type: "rate" }>) =>
     wholeRate(chart) ? [ALL_SERIES] : (rateSpecs.find((r) => r.key === `rate-${index}`)?.groups.names ?? []);
   const learningNames = (index: number) => {
@@ -502,7 +502,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const synchronyNames = (index: number) => synchronySpecs.find((r) => r.key === `synchrony-${index}`)?.groups.names ?? [];
   const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : c.type === "synchrony" ? synchronyNames(i) : c.type === "learning" && c.show !== "matrix" ? learningNames(i) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
   const lineStyles = seriesStyles(allNames, styles, dark, { color: colors.series, highlight: colors.highlight });
-  /** The styles with a chart's own groups' colours in, which only its lines have. */
+  /** The styles with a chart's own groups' colors in, which only its lines have. */
   const stylesIn = (chart: ChartSpec): typeof lineStyles => {
     const own = chart.type === "rate" || chart.type === "synchrony" ? chart.groups.filter((g) => !g.shared && g.color) : [];
     if (own.length === 0) return lineStyles;
@@ -557,12 +557,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       title="Show the name, position and state of the neuron under the pointer"
     />
   );
-  /** The 3D view's Colour choice (in its panel's header, and in the full-window view's strip). */
+  /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
   const colorChoice = (testId: string) => (
     <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
-      <span className="text-muted-foreground">Colour</span>
+      <span className="text-muted-foreground">Color</span>
       <Select value={colorMode} onValueChange={(v) => setColorBy(v as ColorBy)}>
-        <SelectTrigger size="sm" className="w-32" aria-label="Colour the neurons by" data-testid={testId}>
+        <SelectTrigger size="sm" className="w-32" aria-label="Color the neurons by" data-testid={testId}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -575,7 +575,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       </Select>
     </div>
   );
-  /** The key to the 3D view's colours (when they aren't by type): hovering an entry picks out its neurons. */
+  /** The key to the 3D view's colors (when they aren't by type): hovering an entry picks out its neurons. */
   const colorKeyLegend = (testId: string) =>
     colorMode !== "none" && (
       <div data-testid={testId}>

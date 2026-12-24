@@ -120,10 +120,10 @@ test("a data file that can't be read says why; one in use can be removed", async
   await expect(page.getByTestId("data-row-pulse")).toHaveCount(0);
 });
 
-test("positions map channels onto a sheet of neurons, coloured by channel in 3D", async ({ page, baseURL }) => {
+test("positions map channels onto a sheet of neurons, colored by channel in 3D", async ({ page, baseURL }) => {
   test.setTimeout(150_000);
   await openLineSensor(page);
-  // The network must be built for the Inputs page to colour its targets.
+  // The network must be built for the Inputs page to color its targets.
   await page.getByTestId("nav-run").click();
   await page.getByTestId("build").click();
   await expect(page.getByText("69 neurons")).toBeVisible();
@@ -134,7 +134,7 @@ test("positions map channels onto a sheet of neurons, coloured by channel in 3D"
   await editor.getByLabel("Hz at 1").fill("300");
   await editor.getByLabel("mV per event").fill("15");
   await page.getByTestId("formula").fill("c == 24"); // channel 24 of a 7x7 grid: column 3, row 3 (from 0)
-  await expect(page.getByTestId("channel-legend")).toHaveCount(0); // the default order isn't coloured
+  await expect(page.getByTestId("channel-legend")).toHaveCount(0); // the default order isn't colored
 
   // By name: input-<column><row>, counted from 1, in a 7x7 grid.
   await choose(page, "layout", "by name");

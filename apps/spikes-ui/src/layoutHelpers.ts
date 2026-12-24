@@ -1,6 +1,6 @@
 // Help for building chart layouts (the layout editor): what a selector picks in this network, the network's name
 // families (engram-L-0..7, exc-0..999), regular expressions for picked names and ranges, how rate groups overlap,
-// colours from a palette, and warnings about a layout. Pure functions over the network's neuron names; the format
+// colors from a palette, and warnings about a layout. Pure functions over the network's neuron names; the format
 // itself is chartView.ts's.
 
 import type { Neuron } from "@spikes/client";
@@ -206,15 +206,15 @@ export function checkGroups(neurons: Neurons, groups: GroupSpec[]): GroupCheck {
   return { sizes: members.map((m) => m.size), overlaps, empty: groups.filter((_, i) => members[i]!.size === 0).map((g) => g.name) };
 }
 
-// ----- colours -----
+// ----- colors -----
 
 /** A categorical palette (Tableau 10), distinguishable in both themes. */
 export const PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
 
-/** The palette's colour for the i-th series, cycling. */
+/** The palette's color for the i-th series, cycling. */
 export const paletteColor = (i: number) => PALETTE[i % PALETTE.length]!;
 
-/** The next `n` palette colours not in `used` (cycling through the palette once they've all been used). */
+/** The next `n` palette colors not in `used` (cycling through the palette once they've all been used). */
 export function freshColors(used: Iterable<string | undefined>, n: number): string[] {
   const taken = new Set([...used].filter(Boolean).map((c) => c!.toLowerCase()));
   const free = PALETTE.filter((c) => !taken.has(c));
@@ -222,8 +222,8 @@ export function freshColors(used: Iterable<string | undefined>, n: number): stri
 }
 
 /**
- * A lighter colour for the dark theme: mixes a `#rrggbb` colour 35% toward white. Other forms come back unchanged
- * (the dark theme then uses the colour as it is).
+ * A lighter color for the dark theme: mixes a `#rrggbb` color 35% toward white. Other forms come back unchanged
+ * (the dark theme then uses the color as it is).
  */
 export function darkVariant(color: string): string {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
@@ -239,7 +239,7 @@ export function darkVariant(color: string): string {
 export interface LayoutWarning {
   /** The chart it's about (index in the view's charts), or null for the whole layout. */
   chart: number | null;
-  /** About the layout's groups (`chart` null), rather than its colour rules. */
+  /** About the layout's groups (`chart` null), rather than its color rules. */
   groups?: true;
   message: string;
 }
@@ -272,25 +272,25 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
     if (c.type === "membrane" && summarize(neurons, c.neurons).count > 20) out.push({ chart: i, message: "draws more than 20 traces, which are hard to tell apart" });
   });
   for (const name of checkGroups(neurons, view.groups ?? []).empty) out.push({ chart: null, groups: true, message: `group ${name} picks no neurons` });
-  // A colour rule goes before the groups' colours, so one that matches a group's line or its neurons hides its colour.
-  const rules = view.styles.map((r) => ({ colours: r.color !== undefined, test: selectorTest(r.select) }));
-  const ruled = (name: string) => rules.find((r) => r.test(name))?.colours ?? false;
+  // A color rule goes before the groups' colors, so one that matches a group's line or its neurons hides its color.
+  const rules = view.styles.map((r) => ({ colors: r.color !== undefined, test: selectorTest(r.select) }));
+  const ruled = (name: string) => rules.find((r) => r.test(name))?.colors ?? false;
   for (const g of view.groups ?? []) {
     if (!g.color) continue;
     const cells = selectNeurons(neurons, g.select);
     const hidden = cells.length > 0 && cells.every((n) => ruled(n.name));
     if (ruled(g.name) || hidden) {
       const what = ruled(g.name) ? (hidden ? "its line and neurons" : "its line") : "its neurons";
-      out.push({ chart: null, groups: true, message: `group ${g.name}: a colour rule colours ${what} instead (Colours go before the groups' colours)` });
+      out.push({ chart: null, groups: true, message: `group ${g.name}: a color rule colors ${what} instead (Colors go before the groups' colors)` });
     }
   }
-  // A colour rule may name neurons or a rate chart's lines (its groups, populations, "rate", "selected").
+  // A color rule may name neurons or a rate chart's lines (its groups, populations, "rate", "selected").
   const lines = new Set<string>(["rate", "selected", ...neurons.map((n) => n.population).filter(Boolean)]);
   for (const c of view.charts) if (c.type === "rate") for (const g of c.groups) lines.add(g.name);
   view.styles.forEach((r, i) => {
     const test = selectorTest(r.select);
     if (summarize(neurons, r.select).count === 0 && ![...lines].some(test)) {
-      out.push({ chart: null, message: `colour rule ${i + 1} matches no neuron and no rate line` });
+      out.push({ chart: null, message: `color rule ${i + 1} matches no neuron and no rate line` });
     }
   });
   return out;

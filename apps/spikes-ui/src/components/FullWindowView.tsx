@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 /** Room left under the view for the 3D view's help line. */
 const CAPTION = 40;
 
-/** One item of the strip of run data: a label and its value (in the warning colour when `warn`). */
+/** One item of the strip of run data: a label and its value (in the warning color when `warn`). */
 export interface StripItem {
   label: string;
   value: ReactNode;

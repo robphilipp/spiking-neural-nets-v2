@@ -78,7 +78,7 @@ trials per condition.
 | N6, N13, N16 | v1 legacies: a singular `−η₀/s` refractoriness whose documented "area" is infinite; a bistable cap at threshold; defaults of τm 250 ms, refractory 20 ms, floor 0 mV (inhibition can't hyperpolarize). | Exponential kernel or none; cortical defaults. |
 | S12 | `--load-weights` restores weights only (not equilibria, intrinsic state, STP, modulators), and `istdp` keeps learning in "learning-off" tests. | Restore per-synapse equilibria and intrinsic state, warn on clamped weights, add a run-level "freeze plasticity" switch. |
 
-### Modelling shortcuts in the engine: replace with standard models
+### Modeling shortcuts in the engine: replace with standard models
 
 | ID | Shortcut | Principled model |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ trials per condition.
 | P10–P12 | Step 8's write window, wipe, clear pulse, anti-Hebbian layer | Harmful: working memory is orchestrated. Rebuild with always-on fast plasticity or facilitation |
 | P14–P16 | `ee_dense`, inhibitory engram and relay wired from assembly labels | Harmful: the wiring knows the answer. Learn E–I assemblies (plastic E→I + iSTDP, Mackwood et al. 2021) |
 | P19 | Whether the new inh cells get background depends on writing `inh` rather than `inh-` | Ad hoc, and it flips a result. Declare background per population |
-| P20 | Test-only runs add untrained parts to trained weights | Fine as acute perturbations, if labelled so |
+| P20 | Test-only runs add untrained parts to trained weights | Fine as acute perturbations, if labeled so |
 | P21, P22 | Imposed patterns; compressed timescales | Defensible simplifications |
 | P26, P27 | Seed-1 tuning; ratio measures with falling denominators; seeds × trials counted as trials | Fix the measures before any new claim |
 
@@ -148,7 +148,7 @@ Step 7 (`variants/step7-normalize.boo`, ungated) already meets most of this: thr
   the project's input files need changing.
 
 Phases 0–2 can be done without retuning the project. Phase 3 is the decision point: it makes the existing results
-non-reproducible on the new engine (keep the current engine behaviour available, e.g. as the default with the new
+non-reproducible on the new engine (keep the current engine behavior available, e.g. as the default with the new
 models opt-in, so the notebook still runs).
 
 ## Status
@@ -171,7 +171,7 @@ gets is now bounded by `0.1·√(τ/2)` instead of growing with the gap.
 **Phase 2 (engine special cases): done.**
 - S9: no rule ignores neuromodulation. A receptor without `rules` acts on every rule, `istdp` included, and
   three-factor learning respects `rules` too. The engram-ei networks now name their E→E rules in the gating
-  receptor (`rules=stdp_ee` or `rules=[stdp_seq, stdp_ee]`), which keeps `istdp` ungated as before: same behaviour,
+  receptor (`rules=stdp_ee` or `rules=[stdp_seq, stdp_ee]`), which keeps `istdp` ungated as before: same behavior,
   now stated in the network.
 - S7: the input that makes a neuron fire is depressed for the previous spike like any other input, then potentiated
   at the new spike. This changes learning slightly wherever a neuron fires soon after a previous spike.
@@ -184,7 +184,7 @@ gets is now bounded by `0.1·√(τ/2)` instead of growing with the gap.
   `ceiling`, a soft bound in mV. engram-ei still uses homeostasis as adaptation; switching it is a retune (phase 4).
 - S12: `--freeze-plasticity` builds a test run with no learning of any kind (decay and noise stay). Weights files
   carry equilibria and intrinsic and homeostatic shifts, and loading warns about weights outside the limits.
-- N13 (the bistable cap at threshold) is left as v1 behaviour, as documented.
+- N13 (the bistable cap at threshold) is left as v1 behavior, as documented.
 
 **Phase 3 (engine models): done, all opt-in.** Every new model is off unless a description asks for it, so
 existing networks, the engram-ei notebook included, run as before.
@@ -197,7 +197,7 @@ existing networks, the engram-ei notebook included, run as before.
 - N12: `current=(…, magnesium=1)` is the Jahr–Stevens Mg²⁺ block (slope about 16 mV), for real potentials.
 - S3, S16: `rule=stdp_mu` (Gütig et al. 2003), with changes scaled by the fraction of the range left, to the
   power μ, so units no longer matter.
-- S4, P3: the other rules are documented as nearest-neighbour. `rule=stdp_triplet` is the all-to-all triplet rule
+- S4, P3: the other rules are documented as nearest-neighbor. `rule=stdp_triplet` is the all-to-all triplet rule
   (Pfister & Gerstner 2006), with optional sliding depression toward a target rate (`homeostatic_rate`). With
   `triplet_potentiation=0` it is all-to-all pair STDP.
 - S8: `normalization=(mode=multiplicative, target=…, time=…)`; synapses with the same settings form a group.

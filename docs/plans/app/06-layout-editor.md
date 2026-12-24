@@ -10,19 +10,19 @@ Recommendation B + C + D was chosen. Builds on chart layouts (views): the format
   opens it beside the Run page.
   - It's not modal, and is at most half the window wide, so the page (which draws from the draft) stays in view as
     the preview.
-  - The left side lists General, Colours, and the charts in order, which can be moved, removed and added.
+  - The left side lists General, Colors, and the charts in order, which can be moved, removed and added.
   - The right side shows the chosen section's form, with a **?** that opens the Chart layouts help at that section.
   - The footer has Save and Discard. A new layout's name is asked for there.
 - **Guidance:**
   - Every selector shows what it picks in the built network (`12 neurons: inhibitory-0, …`), and has a **Pick**
     menu of populations and numbered name families (`SelectorField.tsx`).
-  - A rate chart's groups show their sizes and name their overlaps. Each has a colour that colours its line and
+  - A rate chart's groups show their sizes and name their overlaps. Each has a color that colors its line and
     neurons alike.
-  - Groups can be added one per population or one per name family, and coloured by palette, in colours the layout
+  - Groups can be added one per population or one per name family, and colored by palette, in colors the layout
     doesn't use yet (`ChartForm.tsx`).
   - Warnings are marked on their charts (`layoutHelpers.ts`).
 - **Starting points:** **Start from** offers the default, by population, and one per family set: for engrams, *By
-  engram* gives a line and colour per symbol (`layoutTemplates.ts`).
+  engram* gives a line and color per symbol (`layoutTemplates.ts`).
 - **The Text tab** (E4): the draft as TOML in Monaco (`language/viewLanguage.ts`, over the pure `viewText.ts`):
   - It's applied as soon as it's valid. Save writes the text as typed, comments and all, until the form changes
     something.
@@ -62,9 +62,9 @@ stream settings, but not charts, groups or styles. Writing one means knowing:
 
 - the format
 - the network's neuron names
-- regular expressions, for groups and colours
+- regular expressions, for groups and colors
 
-The engram layouts show what that costs. Colouring an assembly's cells and its rate line alike takes
+The engram layouts show what that costs. Coloring an assembly's cells and its rate line alike takes
 `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"`, and nothing tells you whether a group caught the cells you meant until you
 run it.
 
@@ -91,7 +91,7 @@ The page is the preview: change a group and the line appears.
 ### B. A layout editor drawer
 
 **Edit layout** opens a drawer, like the help and notes drawers, beside the Run page, laid out like the Inputs page:
-- **A list on the left:** the layout's charts in order, plus *Colours* and *Stream* entries. Drag to reorder;
+- **A list on the left:** the layout's charts in order, plus *Colors* and *Stream* entries. Drag to reorder;
   *Add chart* at the bottom.
 - **The selected item's form on the right**, with guidance (below).
 - **The Run page stays visible**, drawn from the draft, so every change shows at once.
@@ -117,9 +117,9 @@ The view file in Monaco, as the Network page edits `.boo`:
 
 A new layout shouldn't start empty. *New layout* offers:
 - **Default:** today's charts.
-- **By population:** a rate line and a colour per population, and a raster of all of them.
+- **By population:** a rate line and a color per population, and a raster of all of them.
 - **By name pattern:** the app finds a numbered family in the names (`engram-L-0..7`, `engram-T-0..7`, … →
-  `engram-(L|T|…)-`). It proposes one group and one colour per member: the engrams layout in one step.
+  `engram-(L|T|…)-`). It proposes one group and one color per member: the engrams layout in one step.
 - **Assemblies from the input file:** groups from the input sources' targets (encode-A's neurons become group
   A), with bands for those sources.
 - **Copy from another layout** in the project.
@@ -150,9 +150,9 @@ What makes it an editor that helps, rather than a form of the file's keys:
   - a group that matches nothing is flagged
 - **Pick, don't type:** selectors can be picked from the network's populations and name families. The regular
   expression is built for you and shown, so it can be edited if wanted.
-- **Colours:** a colour picker per rule, and *Colour by palette* to give each group the next colour of a
-  categorical palette. Optionally a dark-theme colour, suggested automatically.
-  - **One colour for a group and its neurons:** a group can be coloured directly, and the editor writes the
+- **Colors:** a color picker per rule, and *Color by palette* to give each group the next color of a
+  categorical palette. Optionally a dark-theme color, suggested automatically.
+  - **One color for a group and its neurons:** a group can be colored directly, and the editor writes the
     combined rule (`^(A|exc-…)$`), so nobody writes that by hand.
 - **Warnings that explain:**
   - a raster with more neurons than its row limit, and which are left out
@@ -182,12 +182,12 @@ What makes it an editor that helps, rather than a form of the file's keys:
 ## Phases
 
 - **E1: the drawer with forms.**
-  - **What it does:** charts list (add, remove, reorder), each chart type's form, the colours and stream sections,
+  - **What it does:** charts list (add, remove, reorder), each chart type's form, the colors and stream sections,
     live preview from the draft, Save and Discard. Errors attached to their fields.
   - **Tests:** e2e tests that build a layout from the default one and save it.
 - **E2: guidance.**
   - **What it adds:** live counts, group sizes and overlaps, pickers for populations and name families, palette
-    colouring, colouring a group and its neurons together, the warnings, and **?** links into the help.
+    coloring, coloring a group and its neurons together, the warnings, and **?** links into the help.
   - **Tests:** unit tests for the selector helpers.
 - **E3: starting points.**
   - **What it adds:** *New layout* with the templates, and *Add groups by …* at any time.

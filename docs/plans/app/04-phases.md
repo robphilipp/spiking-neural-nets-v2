@@ -109,7 +109,7 @@ Acceptance:
 
 - `apps/spikes-ui`: Tauri v2 + React + Vite; `TauriClient` (IPC + Channel) and `WebSocketClient` behind one
   interface; settings for local vs remote.
-- Material UI shell and theme (light/dark), the theme → `stream-charts` colour adapter.
+- Material UI shell and theme (light/dark), the theme → `stream-charts` color adapter.
 - Projects screen, Monaco editor with the ported `spikes` language and engine diagnostics, Run screen with the
   speed slider and timing-health panel, `stream-charts` raster of the selection plus population rates.
 - **Accept**:
@@ -129,7 +129,7 @@ by `spikes-server --ui`) and a Tauri desktop app (`src-tauri`, crate `spikes-des
   and the network; desktop: New / Open folder / Save / Save as, recent projects; browser: open a `.boo` file,
   download the network and `project.toml`. (v1 `.spikes` import dropped: v1 compatibility isn't a goal.)
 - **Network page**: Monaco with the `spikes` language generated from the parser's schema
-  (`spikes-dna::schema`, which the parser now validates keys against): colouring, completions that follow the
+  (`spikes-dna::schema`, which the parser now validates keys against): coloring, completions that follow the
   record and its kind, names defined in the document, hover help; parse errors as markers.
 - **Run page**: build, start/pause/resume/step/stop, speed ×1/64…×64 or max, run duration, stimulus, background
   input (applied on build), timing-health panel, stream-charts raster (exact spikes of up to 300 selected neurons)

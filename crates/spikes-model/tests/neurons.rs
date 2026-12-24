@@ -1,4 +1,4 @@
-//! Behaviour of each neuron class, checked against hand-computed values.
+//! Behavior of each neuron class, checked against hand-computed values.
 
 use rand_core::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
@@ -156,7 +156,7 @@ fn pre_before_post_potentiates_and_post_before_pre_depresses() {
 
 #[test]
 fn the_input_that_makes_it_fire_is_depressed_too() {
-    // Nearest-neighbour pairing: a signal 25 ms after a spike pairs with that spike (depression), and with the
+    // Nearest-neighbor pairing: a signal 25 ms after a spike pairs with that spike (depression), and with the
     // spike it causes (potentiation). The last straw used to skip the first.
     let mut rig = learning_rig();
     assert!(rig.external(5.0, 20.0).spike.is_some());
@@ -726,7 +726,7 @@ fn the_triplet_rule_pairs_every_spike_and_keeps_its_traces() {
 }
 
 #[test]
-fn multiplicative_normalization_scales_and_a_target_and_time_constant_are_honoured() {
+fn multiplicative_normalization_scales_and_a_target_and_time_constant_are_honored() {
     // Multiplicative, to an explicit total of 3: weights 1, 0.5, 0.5 → total 2 (+ synapse 0's potentiation),
     // scaled by the same factor.
     let mut rig = Rig::new(NeuronParams::monostable_integrator(10.0));

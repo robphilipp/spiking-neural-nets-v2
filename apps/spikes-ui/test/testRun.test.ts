@@ -158,7 +158,7 @@ describe("rates", () => {
     expect(rates(r, [0, 0, 0, 0, 0, 0, 0, 0, 0, 5], 1)[9]).toBe(100);
   });
 
-  it("are summarised per group, with the network last", () => {
+  it("are summarized per group, with the network last", () => {
     const rows = summarize(result(), 6);
     expect(rows.map((x) => [x.name, x.neurons, x.spikes])).toEqual([["g", 2, 40], ["h", 4, 0], ["whole network", 6, 60]]);
     expect(rows[0]!.meanHz).toBe(20);

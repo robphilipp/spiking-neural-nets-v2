@@ -23,7 +23,7 @@ interface DocContext {
 const Ctx = createContext<DocContext | null>(null);
 
 /**
- * A page of a project's notes: Markdown (GitHub's flavour, with HTML, highlighted code, Mermaid diagrams and LaTeX math:
+ * A page of a project's notes: Markdown (GitHub's flavor, with HTML, highlighted code, Mermaid diagrams and LaTeX math:
  * `$…$` inline, `$$…$$` displayed, drawn by KaTeX), rendered
  * with react-markdown as the stream-charts examples do. Links to other pages and to headings go to `onLink`; images
  * that are files of the project are read through `loadImage`.
@@ -130,7 +130,7 @@ function DocPre(props: ComponentProps<"pre"> & ExtraProps) {
 
 let mermaidModule: Promise<typeof import("mermaid")> | null = null;
 
-/** A Mermaid diagram (the library loads when the first one is shown), in the app's light or dark colours. */
+/** A Mermaid diagram (the library loads when the first one is shown), in the app's light or dark colors. */
 function Mermaid({ code }: { code: string }) {
   const mode = useThemeMode();
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");

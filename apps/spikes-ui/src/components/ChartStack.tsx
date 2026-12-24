@@ -11,7 +11,7 @@ export interface StackItem {
   index: number;
   type: ChartType;
   title?: string;
-  /** The series it draws, in order, with their colours (rate and membrane charts): for its legend and its section's
+  /** The series it draws, in order, with their colors (rate and membrane charts): for its legend and its section's
    *  data-series and data-series-colors. */
   series?: Array<{ name: string; color: string; width?: number }>;
   legend?: boolean;

@@ -1,5 +1,5 @@
 /**
- * A compact legend for a chart view: one entry per series, a short line in the series' colour (its thickness
+ * A compact legend for a chart view: one entry per series, a short line in the series' color (its thickness
  * follows the drawn width) and the series name. With onToggle, each entry is a button that calls it with the name,
  * so a click can hide or show that series. Renders nothing when there are no items.
  */
@@ -14,7 +14,7 @@ export function ViewLegend({
   onToggle?: (name: string) => void;
   /** The entry under the pointer (null: none), e.g. to pick out what it stands for. */
   onHover?: (name: string | null) => void;
-  /** The hovered entry: it's emphasised and the others fade, as in stream-charts' legends. */
+  /** The hovered entry: it's emphasized and the others fade, as in stream-charts' legends. */
   hovered?: string | null;
 }) {
   if (items.length === 0) return null;

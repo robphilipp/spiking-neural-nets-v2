@@ -13,7 +13,7 @@
 //   cadence = false
 //
 //   [[group]]                    # groups of neurons, defined once: charts list them by name (groups = ["A"]), and the
-//   name = "A"                   # colour is the group's line's and its neurons', everywhere (after the [[style]] rules)
+//   name = "A"                   # color is the group's line's and its neurons', everywhere (after the [[style]] rules)
 //   regex = "^exc-[0-7]?[0-9]$"
 //   color = "#1f77b4"            # (and dark_color, optional)
 //
@@ -79,12 +79,12 @@ export interface GroupSpec {
   select: NeuronSelector;
   /** One of the layout's groups (its `[[group]]` of this name), which the file names; else the chart's own. */
   shared?: true;
-  /** A chart's own group: its line's colour, in this chart only. */
+  /** A chart's own group: its line's color, in this chart only. */
   color?: string;
   darkColor?: string;
 }
 
-/** A group defined for the whole layout (`[[group]]`): charts list it by name, and its colour is used everywhere. */
+/** A group defined for the whole layout (`[[group]]`): charts list it by name, and its color is used everywhere. */
 export interface LayoutGroup {
   name: string;
   select: NeuronSelector;
@@ -165,7 +165,7 @@ export type ChartSpec =
       binMs: number;
       /** show = "mean": each class's mean over its starting mean. */
       relative: boolean;
-      /** show = "matrix": the colours span ±this log₂ change. */
+      /** show = "matrix": the colors span ±this log₂ change. */
       scaleMax: number;
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
@@ -224,7 +224,7 @@ export const LEARNING_SHOW_CHOICES: readonly LearningShow[] = ["mean", "turnover
 export const LEARNING_DEFAULT = { binMs: 500, scaleMax: 2 };
 /** A synchrony chart's defaults (see synchrony.ts). */
 export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, sample: 300 };
-/** What colours the 3D view's neurons: their type (excitatory or inhibitory), the colour rules, or their population. */
+/** What colors the 3D view's neurons: their type (excitatory or inhibitory), the color rules, or their population. */
 export type ColorBy = "none" | "style" | "population";
 export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
 
@@ -360,7 +360,7 @@ class Reader {
   color(value: unknown, at: string): string | undefined {
     if (value === undefined) return undefined;
     const s = this.string(value, at);
-    if (!/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) && !/^[a-z]+$/i.test(s)) this.fail(`${at} must be a colour like "#1f77b4" or "red" (got ${s})`);
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) && !/^[a-z]+$/i.test(s)) this.fail(`${at} must be a color like "#1f77b4" or "red" (got ${s})`);
     return s;
   }
 
@@ -912,7 +912,7 @@ export function styleOf(rules: StyleRule[], name: string, dark: boolean): { colo
   return { ...opt("color", (dark && rule.darkColor) || rule.color), ...opt("width", rule.width) };
 }
 
-/** stream-charts' styles for these series: each rule's colour and width, or the `fallback` colours. */
+/** stream-charts' styles for these series: each rule's color and width, or the `fallback` colors. */
 export function seriesStyles(names: string[], rules: StyleRule[], dark: boolean, fallback: { color: string; highlight: string }): Map<string, SeriesLineStyle> {
   const tests = rules.map((r) => ({ r, test: selectorTest(r.select) }));
   return new Map(
@@ -932,7 +932,7 @@ export interface PageSettings {
   windowMs: number;
   filter: NeuronMatch;
   show3d: boolean;
-  /** The 3D view's colours: by type (none), the layout's colour rules (style), or population. */
+  /** The 3D view's colors: by type (none), the layout's color rules (style), or population. */
   colorBy: ColorBy;
   stream: Required<StreamSettings>;
 }

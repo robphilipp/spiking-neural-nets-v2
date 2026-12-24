@@ -99,13 +99,13 @@ export function InputsPage() {
   );
 
   const loaded = useMemo(() => loadData(file, dataFiles), [file, dataFiles]);
-  // The selected source's channel mapping, when it isn't the default (to colour the targets by channel).
+  // The selected source's channel mapping, when it isn't the default (to color the targets by channel).
   const mapped = useMemo(() => {
     if (!network || !source || layoutKind(source) === "order") return null;
     const r = sourceChannels(source, network, loaded);
     return "result" in r && r.result?.ok ? r.result.channels : null;
   }, [network, source, loaded]);
-  // Every channel's neurons, whatever the layout (the channel grid names them; `mapped` only colours the non-default ones).
+  // Every channel's neurons, whatever the layout (the channel grid names them; `mapped` only colors the non-default ones).
   const allChannels = useMemo(() => {
     if (!network || !source || !hasChannels(source)) return null;
     const r = sourceChannels(source, network, loaded);

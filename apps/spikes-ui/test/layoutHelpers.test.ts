@@ -107,7 +107,7 @@ describe("checkGroups", () => {
 });
 
 describe("groupStyleRule", () => {
-  it("colours the group's line and its neurons alike", () => {
+  it("colors the group's line and its neurons alike", () => {
     const rule = groupStyleRule({ name: "L", select: { match: { mode: "prefix", pattern: "engram-L-" } } }, PALETTE[0]!);
     for (const name of ["L", "engram-L-0", "engram-L-7"]) expect(styleOf([rule], name, false).color).toBe(PALETTE[0]);
     for (const name of ["T", "engram-T-0", "Lx"]) expect(styleOf([rule], name, false).color).toBeUndefined();
@@ -120,7 +120,7 @@ describe("groupStyleRule", () => {
 });
 
 describe("freshColors", () => {
-  it("skips colours in use, then cycles", () => {
+  it("skips colors in use, then cycles", () => {
     expect(freshColors([PALETTE[0], PALETTE[3]?.toUpperCase(), undefined], 2)).toEqual([PALETTE[1], PALETTE[2]]);
     expect(freshColors(PALETTE, 2)).toEqual([PALETTE[0], PALETTE[1]]);
   });
@@ -144,9 +144,9 @@ describe("layoutWarnings", () => {
     const w = layoutWarnings(view(`[[chart]]\ntype = "rate"\ngroup_by = "regex"\ngroups = [{ name = "Q", prefix = "q-" }]`), ENGRAMS);
     expect(w.map((x) => x.message)).toEqual(["group Q picks no neurons"]);
   });
-  it("doesn't warn of a colour rule for a rate line, only of one that matches nothing", () => {
+  it("doesn't warn of a color rule for a rate line, only of one that matches nothing", () => {
     const v = view(`[[style]]\nnames = ["L"]\ncolor = "red"\n[[style]]\nprefix = "nope-"\ncolor = "blue"\n[[chart]]\ntype = "rate"\ngroup_by = "regex"\ngroups = [{ name = "L", prefix = "engram-L-" }]`);
-    expect(layoutWarnings(v, ENGRAMS).map((w) => w.message)).toEqual(["colour rule 2 matches no neuron and no rate line"]);
+    expect(layoutWarnings(v, ENGRAMS).map((w) => w.message)).toEqual(["color rule 2 matches no neuron and no rate line"]);
   });
   it("warns of grouped rates on a large network, not of the whole-network rate", () => {
     const big = net([["exc", "exc-", 100_001]]);

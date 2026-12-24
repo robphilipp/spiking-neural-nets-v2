@@ -65,9 +65,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut values = Vec::with_capacity(10 * usize::from(CHANNELS));
         for s in 0..10u64 {
             let t = (batch * 10 + s) as f64 / 1000.0;
-            let centre = (t % 1.0) * f64::from(CHANNELS);
+            let center = (t % 1.0) * f64::from(CHANNELS);
             for c in 0..CHANNELS {
-                let d = (f64::from(c) - centre) / 4.0;
+                let d = (f64::from(c) - center) / 4.0;
                 values.push((-d * d).exp() as f32);
             }
         }

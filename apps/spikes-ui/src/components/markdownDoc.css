@@ -1,4 +1,4 @@
-/* A rendered notes page (MarkdownDoc.tsx), in the app's colours. */
+/* A rendered notes page (MarkdownDoc.tsx), in the app's colors. */
 .doc-md { font-size: 0.875rem; line-height: 1.6; color: var(--foreground); overflow-wrap: anywhere; }
 .doc-md > * + * { margin-top: 0.75rem; }
 .doc-md h1 { font-size: 1.6rem; font-weight: 650; margin-top: 1.5rem; line-height: 1.25; }

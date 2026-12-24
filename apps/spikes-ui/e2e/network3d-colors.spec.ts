@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { FOLDER, openAndBuild, written } from "./viewFixtures";
 
-// The 3D view's colours (viewFixtures' project: exc 16, inh 4). "Colour" in its header: Type (excitatory and
-// inhibitory in their own colours), Layout (the layout's colour rules, the first that matches; others grey) or
+// The 3D view's colors (viewFixtures' project: exc 16, inh 4). "Color" in its header: Type (excitatory and
+// inhibitory in their own colors), Layout (the layout's color rules, the first that matches; others gray) or
 // Population; in the last two, inhibitory neurons are rings. It starts from the layout's network3d color_by, counts
 // towards "modified", and Save layout writes it back.
 
@@ -16,19 +16,19 @@ async function pick(page: Page, label: string) {
   await expect(colorBy(page)).toHaveText(label);
 }
 
-test("the 3D view takes the layout's colours, and the choice is a page setting the layout saves", async ({ page }) => {
-  // The "full" layout colours its 3D view by its rules (exc- blue, inh- red).
+test("the 3D view takes the layout's colors, and the choice is a page setting the layout saves", async ({ page }) => {
+  // The "full" layout colors its 3D view by its rules (exc- blue, inh- red).
   await openAndBuild(page, "full");
   await expect(colorBy(page)).toHaveText("Layout");
   const key = page.getByTestId("color-key");
   await expect(key).toContainText("excitatory");
   await expect(key).toContainText("inhibitory");
-  // An entry per colour rule (named by the series it colours, else by its selector); every neuron here matches one,
-  // so there's no "no colour rule" entry.
+  // An entry per color rule (named by the series it colors, else by its selector); every neuron here matches one,
+  // so there's no "no color rule" entry.
   await expect(key.getByTestId("view-legend-item")).toHaveText(["starts with exc-", "starts with inh-", "excitatory", "inhibitory"]);
   await expect(page.getByTestId("view-layout")).not.toContainText("modified");
 
-  // By type: the usual colours, no key; the page differs from the layout.
+  // By type: the usual colors, no key; the page differs from the layout.
   await pick(page, "Type");
   await expect(key).toHaveCount(0);
   await expect(page.getByTestId("view-layout")).toContainText("modified");
@@ -54,15 +54,15 @@ test("the 3D view takes the layout's colours, and the choice is a page setting t
   await expect(page.getByTestId("view-layout")).not.toContainText("modified");
 });
 
-test("without colour rules, Layout can't be chosen", async ({ page }) => {
-  await openAndBuild(page, "other"); // the default layout: no colour rules
+test("without color rules, Layout can't be chosen", async ({ page }) => {
+  await openAndBuild(page, "other"); // the default layout: no color rules
   await expect(colorBy(page)).toHaveText("Type");
   await expect(page.getByTestId("color-key")).toHaveCount(0);
   await colorBy(page).click();
   await expect(page.getByRole("option", { name: "Layout", exact: true })).toBeDisabled();
 });
 
-test("the full-window 3D view has the same Colour choice and key", async ({ page }) => {
+test("the full-window 3D view has the same Color choice and key", async ({ page }) => {
   await openAndBuild(page, "full");
   await page.getByTestId("full-window").click();
   const full = page.getByTestId("full-window-view");

@@ -31,7 +31,7 @@ All public, through the OpenWorm project:
 ## How the data became a network
 
 - **Names**: the edge list zero-pads motor neuron numbers (`AS01`, `VB03`); the neuron table doesn't (`AS1`,
-  `VB3`). Names were normalised to the neuron table's.
+  `VB3`). Names were normalized to the neuron table's.
 - **Neurons only**: 1,573 of the edge list's 7,379 rows connect to muscles (`dBWML1`, …) or other end organs
   (`anal`, `hyp`, …). There are no muscles in the network, so they were left out.
 - **Chemical synapses** (3,638 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
@@ -86,7 +86,7 @@ set at 20 Hz per neuron, 12 mV per event; 5 s of simulated time):
 |---|---|
 | 1.0 / 0.5 | Runaway: whatever was driven, every group fired at about 70 Hz (all but the pharynx). |
 | 0.5 / 0.25 | Still widespread: noxious input drove every group to 20–80 Hz. |
-| 0.3 / 0.15 | Contained, and noxious input favoured backward movement (backward motor 28 Hz, forward 9 Hz), but touch reached nothing. |
+| 0.3 / 0.15 | Contained, and noxious input favored backward movement (backward motor 28 Hz, forward 9 Hz), but touch reached nothing. |
 | 0.2 / 0.1 | Specific (noxious: command interneurons 27 Hz, backward motor 6.5 Hz, forward 0.5 Hz), but odours and touch barely got through. |
 | √count scaling (several scales) | Didn't help touch. |
 | 0.2 / 0.6 to 1.0 | Touch got through, but strong gap junctions made the whole worm fire together: forward and backward alike. |
@@ -221,7 +221,7 @@ For steady or tonic activity:
 
 Some real C. elegans sensory neurons do signal tonically; the oxygen-sensing URX neurons are the usual example,
 while oxygen stays high. But most of the worm's neurons use graded potentials rather than spikes, so tonic firing
-here would be a modelling choice, not something the connectome provides.
+here would be a modeling choice, not something the connectome provides.
 
 ## Spikes and graded potentials
 
@@ -234,7 +234,7 @@ Most C. elegans neurons don't signal with all-or-nothing electrical pulses the w
 - **Graded-potential neurons** have no threshold or pulse: their membrane potential rises and falls smoothly with
   their input, and they release transmitter continuously, more the more depolarized they are. The signal is the
   voltage level itself, an analogue signal rather than a train of pulses. C. elegans has no classic voltage-gated
-  sodium channels, and recordings from most of its neurons show this graded behaviour.
+  sodium channels, and recordings from most of its neurons show this graded behavior.
 - **Exceptions**: some C. elegans neurons have been recorded firing all-or-none spikes. The best known is the
   odour-sensing AWA, which fires calcium-based action potentials (Liu et al., *Cell*, 2018); the body-wall muscles
   fire action potentials too. Hence "most", not "all".
@@ -253,11 +253,11 @@ Most C. elegans neurons don't signal with all-or-nothing electrical pulses the w
   nerve). In the inner ear, the hair cells (sound and balance) are graded too; the auditory nerve fibres they drive
   spike.
 
-Graded signalling is common in invertebrates generally (insects, crustaceans), not just worms; vertebrates use it
+Graded signaling is common in invertebrates generally (insects, crustaceans), not just worms; vertebrates use it
 mostly where signals are local and short-range. Spikes take over where a signal must travel far along an axon,
 because a spike doesn't fade with distance.
 
-**What it means for this network**: the wiring is the worm's, the signalling isn't, which explains some of what the
+**What it means for this network**: the wiring is the worm's, the signaling isn't, which explains some of what the
 tests showed:
 
 - **Weak inputs don't spread.** In the worm, a small depolarization of PLM passes on to PVC through gap junctions
@@ -268,7 +268,7 @@ tests showed:
   spike rate here. Rates are the closest analogue, so the useful readout is how fast the command interneurons and
   motor neurons fire, not exact spike timing.
 
-The language has no graded (non-spiking) neurons. For more graded-like behaviour in a spiking model, signalling can
+The language has no graded (non-spiking) neurons. For more graded-like behavior in a spiking model, signaling can
 be made more rate-like (lower thresholds, more membrane noise, weaker but more numerous inputs); a non-spiking
 neuron type would be a change to the language and engine.
 
@@ -340,7 +340,7 @@ neuron's output is continuous. Most of the work follows from turning a continuou
 - Frames need a way to carry levels (today: spikes, and membrane traces for selected neurons).
 - Graded neurons never spike, so they'd be blank in the raster and rate chart: they need another display (e.g. a
   heat map of levels).
-- The 3D view flashes neurons on spikes: graded ones would need colouring by voltage.
+- The 3D view flashes neurons on spikes: graded ones would need coloring by voltage.
 - Small adjustments to the network preview, Deployment page and Inspector (its membrane chart already works).
 
 **8. Tests and documentation**
@@ -352,17 +352,17 @@ neuron's output is continuous. Most of the work follows from turning a continuou
 
 **9. A phased order**
 
-1. Graded neurons and graded chemical synapses (send on change), with 3D colouring by voltage and inspection.
+1. Graded neurons and graded chemical synapses (send on change), with 3D coloring by voltage and inspection.
 2. True gap junctions (the delay and stability questions).
 3. Recordings, replay and cluster support.
 4. Learning and modulation for graded synapses.
 
-Phase 1 holds most of the hard modelling (the closed-form solutions, threshold crossings under steady current,
+Phase 1 holds most of the hard modeling (the closed-form solutions, threshold crossings under steady current,
 self-scheduled updates); gap junctions are the riskiest for speed, because they need short delays.
 
 ## Gap junctions as tonic spikes?
 
-Could a gap junction current be modelled with tonic spikes arriving at a receiving neuron that has no refractory
+Could a gap junction current be modeled with tonic spikes arriving at a receiving neuron that has no refractory
 period? Partly: it's a known way to approximate a continuous signal with spikes (rate coding), and it would reuse
 most of the engine. But it has costs, and on its own it covers only half of the current.
 
@@ -412,13 +412,13 @@ give the same, more accurately and at a fraction of the traffic, for about the s
   and graded potentials). This is a spiking abstraction of the real wiring, not a model of the worm's physiology.
 - **Signs.** Only the GABAergic neurons inhibit. In the worm, many glutamatergic (and some cholinergic) synapses
   inhibit through chloride channels, depending on the receiving neuron's receptors, which the connectome doesn't
-  give. So direction choices that depend on inhibition aren't reproduced: touching the tail doesn't favour forward
+  give. So direction choices that depend on inhibition aren't reproduced: touching the tail doesn't favor forward
   movement the way it does in the worm, and noxious input drives forward motor neurons too, if less.
 - **Gap junctions** are approximated as fast excitatory synapses both ways: no electrical coupling, no
   rectification.
 - **No neuromodulation** (dopamine, serotonin, neuropeptides) and **no muscles or body**: motor neuron activity is
   the output.
-- **Weights** are one number per synapse count, tuned for the behaviour above; nothing in the connectome gives
+- **Weights** are one number per synapse count, tuned for the behavior above; nothing in the connectome gives
   real synaptic strengths.
 
 ## Regenerating
@@ -431,7 +431,7 @@ it:
    `CElegans/generatedNeuroML2/`.
 2. For each neuron: its type and transmitters from `neuron_info`; its soma from segment 0's `proximal` point;
    position `[y, z, x]` of the morphology's `(x, y, z)`.
-3. For each edge between two neurons (names normalised): a `chemical` connection weighing 0.2 mV × count (≤ 12), or
+3. For each edge between two neurons (names normalized): a `chemical` connection weighing 0.2 mV × count (≤ 12), or
    a `gap` connection weighing 0.3 mV × count (≤ 6); mirror gap junctions listed one way only; `self=true` for
    autapses.
 4. Neurons with GABA among their transmitters get the `gabaergic` type.

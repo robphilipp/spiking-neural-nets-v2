@@ -196,7 +196,7 @@ async function unlistedInputs(folder: string, listed: string[]): Promise<{ loose
   return { looseFiles, skipped };
 }
 
-/** Asks where to save an input file (starting at `defaultPath`); null if cancelled. */
+/** Asks where to save an input file (starting at `defaultPath`); null if canceled. */
 export async function pickSavePath(defaultPath: string): Promise<string | null> {
   return (await save({ title: "Save the input file", defaultPath, filters: [{ name: "Input file", extensions: ["toml"] }] })) ?? null;
 }

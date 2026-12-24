@@ -182,7 +182,7 @@ They are numbered with $i$ changing fastest, then $j$, then $k$. No `count`: the
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
 | `origin` | point | `[0, 0, 0]` | The first neuron's position. |
-| `spacing` | point | *required* | Distance between neighbours along x, y and z: `[dx, dy, dz]`. |
+| `spacing` | point | *required* | Distance between neighbors along x, y and z: `[dx, dy, dz]`. |
 | `shape` | point | *required* | How many along x, y and z: `[nx, ny, nz]`. |
 
 ## Record: line

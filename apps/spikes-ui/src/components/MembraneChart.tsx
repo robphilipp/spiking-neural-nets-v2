@@ -16,7 +16,7 @@ import { ChartLegend } from "./ChartLegend";
 
 const ms = (v: number) => `${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ms`;
 
-/** One line style per name, in order: the given style, or the default series colour when there is none. */
+/** One line style per name, in order: the given style, or the default series color when there is none. */
 export function membraneSeriesStyles(names: string[], styles: Map<string, SeriesLineStyle>, colors: ChartColors): Map<string, SeriesLineStyle> {
   return new Map(
     names.map((name) => [name, styles.get(name) ?? { ...defaultLineStyle(), color: colors.series, highlightColor: colors.highlight }]),

@@ -21,7 +21,7 @@ describe("ViewLegend", () => {
     expect(names).toEqual(["Excitatory", "Inhibitory"]);
   });
 
-  it("uses the colour and width for each swatch", () => {
+  it("uses the color and width for each swatch", () => {
     const html = renderToStaticMarkup(<ViewLegend items={ITEMS} />);
     const [first, second] = itemsOf(html);
     expect(first).toContain("height:3px");

@@ -56,19 +56,19 @@ v1's code differs from its documented equations (the wiki, `dna-defs.md` and the
 | 4 | `BistableIntegrator`, `Spiking` state | only handles its own tonic-spike timer; incoming signals fall through to "invalid message" and are dropped | the prototype README: "while in the spiking state, incoming signals are added to the membrane potential" | inputs lost during tonic firing |
 | 5 | `BistableIntegrator` | no noise, no intrinsic plasticity, no stochastic release | same features as the monostable integrator (the paper treats them as shared) | bistable neurons were noise-free and always released |
 | 6 | Weight stickiness (`CST=sig`) | parsed and defined (`SigmoidWeightStickiness`) but never applied | slows weight decay to equilibrium | `cst=` had no effect |
-| 7 | `Neuron.weightUpdatedForNoise` | decays a synapse's weight by the time since the *neuron's* last input (from any synapse), and again by the inter-spike interval during STDP | decay over the time since that synapse was last updated | rarely-active synapses barely decayed while their neighbours were busy |
+| 7 | `Neuron.weightUpdatedForNoise` | decays a synapse's weight by the time since the *neuron's* last input (from any synapse), and again by the inter-spike interval during STDP | decay over the time since that synapse was last updated | rarely-active synapses barely decayed while their neighbors were busy |
 | 8 | `Neuron.refractorinessAdjusted` | subtracts `η₀/(s − τr)` from the *stored* potential at every input (and applies it before the first spike) | `u(t) = u_ε + u_η(t)`: a kernel evaluated at the event, not stored | refractoriness accumulated with each input |
 
 **Decided**: implement the documented model, fixing all eight, and record the differences in
 `notes/02-neuron-model.md`. Exact reproduction of v1 runs isn't possible anyway (v1's timing came from the wall
-clock), so validation compares behaviour (below).
+clock), so validation compares behavior (below).
 
 ## Validation
 
 - **Unit tests per equation** against hand-computed values from the wiki and paper formulas: membrane decay,
   refractoriness, rise-time delay, weight decay and limits, stickiness, each STDP rule (including the alpha rule's
   zero offset, found by Newton's method in v1), release probability, intrinsic plasticity, noise statistics.
-- **Behavioural tests** using v1's own test networks (`application/old-code/spikes/test_data/*.boo`):
+- **Behavioral tests** using v1's own test networks (`application/old-code/spikes/test_data/*.boo`):
   - ring and spiral networks: spikes travel around the ring with the expected period (wiki 2017-04-22 and later)
   - winner-take-all (`simple-wta.boo`): one output wins and inhibition suppresses the others
   - STDP test (`stdp-test.boo`): weight changes have the expected sign and size for pre-before-post and post-before-pre
@@ -157,7 +157,7 @@ Validation on v1 networks:
 - A bistable neuron fires tonically at 50 Hz through runtime wake-ups and returns to rest when predicted.
 - `line-sensor.boo` with Poisson and periodic input: identical spikes and weight changes on 1, 2 and 4 shards.
 
-**Finding: v1's ring results were probably delivery artefacts.** With `ring.boo`'s parameters, a lap takes about
+**Finding: v1's ring results were probably delivery artifacts.** With `ring.boo`'s parameters, a lap takes about
 1 ms, inside the 20 ms refractory period, so activity stops after one lap (25 spikes). The wiki (2017-04-22)
 recorded ~50 ms per hop and sustained circulation. That timing matches v1's millisecond-rounded, wall-clock
 message delivery rather than the model. For sustained circulation in v2, the ring needs longer delays (larger

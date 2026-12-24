@@ -32,7 +32,7 @@ function activeRuns(signal: Signal, s: Extract<Source, { kind: "signal" }>, key:
 
 /**
  * The bands for a chart's `bands = true`: with `trials`, one per trial; else one per enabled source's on-period
- * (the Inputs timeline's periods, see inputPeriods.ts), labelled with the source name, open-ended ones cut at
+ * (the Inputs timeline's periods, see inputPeriods.ts), labeled with the source name, open-ended ones cut at
  * `endMs`, overlapping periods of one source merged. Sorted by start. `seed` only matters for random settings.
  */
 export function inputBands(file: InputFile, trials: Trial[] | null, endMs: number, seed = 0): Band[] {

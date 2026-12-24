@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 // The layout forms' rows: fields side by side, aligned at the top, so their labels line up and their inputs line up
 // (all 32 px tall), whatever help text a field has below it. A toggle, button or note in a row goes in an
-// `Unlabelled` cell, which leaves the label's line empty and centres it on the inputs' line.
+// `Unlabeled` cell, which leaves the label's line empty and centers it on the inputs' line.
 
 /** Fields side by side, wrapping, aligned at the top. */
 export function Row({ children, className }: { children: ReactNode; className?: string }) {
@@ -16,8 +16,8 @@ export function LabelText({ children }: { children: ReactNode }) {
   return <span className="text-xs text-muted-foreground">{children}</span>;
 }
 
-/** A cell without a label: an empty label line, then its content centred on the inputs' line. */
-export function Unlabelled({ children, className }: { children: ReactNode; className?: string }) {
+/** A cell without a label: an empty label line, then its content centered on the inputs' line. */
+export function Unlabeled({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cn("grid gap-1", className)}>
       <span aria-hidden className="text-xs">

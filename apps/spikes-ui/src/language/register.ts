@@ -1,4 +1,4 @@
-// The network description language in Monaco: colouring, completions and hover help (from spikes.ts).
+// The network description language in Monaco: coloring, completions and hover help (from spikes.ts).
 
 import type * as Monaco from "monaco-editor";
 import { hover, suggestions } from "./spikes";

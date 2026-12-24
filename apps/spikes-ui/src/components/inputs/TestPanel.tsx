@@ -273,7 +273,7 @@ function Results({ outcome, stale }: { outcome: Outcome; stale: boolean }) {
       {result.groups.length > 0 && (
         <div className="grid gap-1">
           <div className="text-xs text-muted-foreground">
-            Rate per neuron over time, in bins of {result.binMs} ms{trials.length ? "; trials are shaded, in their conditions' colours" : ""}.
+            Rate per neuron over time, in bins of {result.binMs} ms{trials.length ? "; trials are shaded, in their conditions' colors" : ""}.
           </div>
           <RateChart series={series} binMs={result.binMs} domainMs={horizon} bands={bands} testId="test-rate-chart" />
           <Legend names={names} />

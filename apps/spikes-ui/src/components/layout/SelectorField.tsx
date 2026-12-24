@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import type { NeuronSelector } from "../../chartView";
 import { describeSummary, familySelector, type Neurons, nameFamilies, populationSelector, summarize } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
-import { LabelText, Unlabelled } from "./formRow";
+import { LabelText, Unlabeled } from "./formRow";
 
 /** The network's populations, with their sizes, in network order. */
 export function populationsOf(neurons: Neurons): { name: string; count: number }[] {
@@ -60,7 +60,7 @@ export function SelectorField({
             <NeuronMatchField label={label} value={value.match} onChange={(match) => onChange({ match })} neurons={neurons ?? undefined} testId={testId && `${testId}-match`} />
           )}
         </div>
-        <Unlabelled className="shrink-0">
+        <Unlabeled className="shrink-0">
         <Button
           variant="ghost"
           size="sm"
@@ -97,7 +97,7 @@ export function SelectorField({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        </Unlabelled>
+        </Unlabeled>
       </div>
       {/* (A pattern's error shows in the match field itself.) */}
       {summary && !(summary.error && !byNames) && (

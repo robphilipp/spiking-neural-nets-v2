@@ -3,7 +3,7 @@
 *Part of [the network language](README.md).*
 
 A **chart layout**, or **view**, sets up the Run page's charts for a network and an input file: which charts are
-shown and in what order, which neurons each one shows, how spikes are grouped into rates, the colours and widths of
+shown and in what order, which neurons each one shows, how spikes are grouped into rates, the colors and widths of
 the series, legends, the time window and how the charts take in data. It is a TOML file in the project folder whose
 name ends in `.view.toml`, for example `views/assemblies.view.toml`. You can write one by hand, or save the Run page's
 charts as one.
@@ -69,7 +69,7 @@ Errors in `[[views]]` stop the project from loading:
 The engram-ei project (in `test-data/projects/engram-ei/`, as `views/assemblies.view.toml`) encodes three assemblies
 one after another, then cues each one: A is `exc-0` to `exc-79`, B is `exc-80` to `exc-159`, and C is `exc-140` to
 `exc-219`, so B and C share 20 cells. This view shows the assemblies' cells and some inhibitory cells in a raster,
-each assembly's rate in its own colour, the input's on-times shaded behind both, and the 3D view coloured like the
+each assembly's rate in its own color, the input's on-times shaded behind both, and the 3D view colored like the
 rates:
 
 ```toml
@@ -82,7 +82,7 @@ filter = { prefix = "exc-" }  # the Run page's "Show neurons" filter to start wi
 keep_s = 100                  # the whole 95 s run
 
 # Series styles: the first rule matching a series' name applies. They match neuron names (raster, 3D view) and
-# the rate chart's group names (A, B, C, inh) alike. The shared cells exc-140..159 take B's colour (B comes first).
+# the rate chart's group names (A, B, C, inh) alike. The shared cells exc-140..159 take B's color (B comes first).
 [[style]]
 regex = "^(A|exc-([0-9]|[1-7][0-9]))$"
 color = "#257de0"
@@ -151,7 +151,7 @@ Every key is optional.
 | `legend` | `false` | The charts' legends: `true`, `false`, or [a table](#legends) saying how they're laid out and where. A chart's own `legend` overrides it |
 | `filter` | the page's own | The Run page's "Show neurons" filter to start with: `{ prefix = "…" }` or `{ regex = "…" }` (not `names`) |
 | `[stream]` | | How the charts take in data (below) |
-| `[[group]]` | none | [Groups](#groups-group) of neurons, with a colour each, that the charts share (below) |
+| `[[group]]` | none | [Groups](#groups-group) of neurons, with a color each, that the charts share (below) |
 | `[[style]]` | none | Series styles (below) |
 | `[[chart]]` | the default layout's | The charts, in order (below). With none, the view has the [default layout](#the-default-layout)'s charts |
 
@@ -209,7 +209,7 @@ In a group or a style rule, its key sits beside the other keys.
 
 ## Groups: `[[group]]`
 
-Each `[[group]]` table names some neurons and gives them a colour, once for the whole layout. Charts list the groups
+Each `[[group]]` table names some neurons and gives them a color, once for the whole layout. Charts list the groups
 they show by name:
 
 ```toml
@@ -238,15 +238,15 @@ groups = ["A", { name = "first ten", regex = "^exc-[0-9]$", color = "#f47230" }]
 | --- | --- | --- |
 | `name` | *required* | The group's name; no two `[[group]]` tables may share one |
 | `prefix`, `regex` or `names` | *required* | Its neurons (a [selector](#neuron-selectors)) |
-| `color` | none | Its colour in every chart: its line in a rate or synchrony chart, and its neurons in the raster, membrane charts and the 3D view |
-| `dark_color` | `color` | The colour in the dark theme |
+| `color` | none | Its color in every chart: its line in a rate or synchrony chart, and its neurons in the raster, membrane charts and the 3D view |
+| `dark_color` | `color` | The color in the dark theme |
 
 Changing a `[[group]]` changes it in every chart that lists it. A chart can also have a group of **its own**, a table
 in its `groups` with the same keys, like `first ten` above: other charts don't have it, and its `color` is used for
 its line in that chart and nowhere else. Without a `color`, its line follows the style rules.
 
-The [style rules](#series-styles-style) go first: a group's colour applies to what no rule matches. A neuron in two
-groups takes the colour of the one defined first. A group of every neuron (`prefix = ""` or `regex = ""`) colours
+The [style rules](#series-styles-style) go first: a group's color applies to what no rule matches. A neuron in two
+groups takes the color of the one defined first. A group of every neuron (`prefix = ""` or `regex = ""`) colors
 only its line.
 
 ## Series styles: `[[style]]`
@@ -254,20 +254,20 @@ only its line.
 Each `[[style]]` table is a rule: a [selector](#neuron-selectors), required, and how to draw what it picks. A rule is
 tested against each series' name: a rate chart's group name (`A`, `inh`, `rate`…), or a neuron's name where a chart
 shows neurons. Rules are tried in order, and the **first** that matches gives the series its style; a series no rule
-matches takes its [group's colour](#groups-group), or the page's usual colour.
+matches takes its [group's color](#groups-group), or the page's usual color.
 
 | Key | Default | What it is |
 | --- | --- | --- |
 | `prefix`, `regex` or `names` | *required* | Which series (one of them) |
-| `color` | the page's colour | `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` (hex digits), or a single word of letters such as `"red"`; a word isn't checked against the CSS colour names, and one the browser doesn't know isn't drawn as intended |
-| `dark_color` | `color` | The colour in the dark theme |
+| `color` | the page's color | `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"` (hex digits), or a single word of letters such as `"red"`; a word isn't checked against the CSS color names, and one the browser doesn't know isn't drawn as intended |
+| `dark_color` | `color` | The color in the dark theme |
 | `width` | 1 | Line width, px; above 0 |
 
 A rule has one selector. A [`[[group]]`](#groups-group) with a `color` is the simplest way to give a group's rate line
-and its cells the same colour. With a rule, match both names with one regular expression: `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"` matches the group `A` and the cells `exc-0` to
+and its cells the same color. With a rule, match both names with one regular expression: `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"` matches the group `A` and the cells `exc-0` to
 `exc-79`.
 
-Since the first matching rule wins, a cell in two overlapping groups takes one colour in the raster and the 3D view,
+Since the first matching rule wins, a cell in two overlapping groups takes one color in the raster and the 3D view,
 that of the first rule that matches it, though it counts in both groups' rates.
 
 ## Charts: `[[chart]]`
@@ -278,7 +278,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | --- | --- |
 | `raster` | A spike raster: a row per neuron, a dot per spike |
 | `rate` | Firing rates over time, one line per group |
-| `activity` | A heatmap of the whole network's activity: a row per few cells, coloured by their rate in each time bin |
+| `activity` | A heatmap of the whole network's activity: a row per few cells, colored by their rate in each time bin |
 | `synchrony` | How much each group's cells fire together over time (Golomb's χ), one line per group |
 | `learning` | Learning and unlearning: the weights by class of synapse, as means, turnover, or each block's change |
 | `membrane` | Membrane potentials of chosen neurons over time |
@@ -303,10 +303,10 @@ Every chart takes these keys too, all optional:
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
 
 `weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
-`synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a colour bar instead), so it ignores `legend`.
+`synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a color bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
-labelled with its name; with trials, each trial is a band instead. A `signal` source
+labeled with its name; with trials, each trial is a band instead. A `signal` source
 is on where its formula is non-zero, so a formula that switches on and off gives a band for each stretch, such as
 engram-ei's 1 s encoding blocks and 20 ms recall cues. A formula that doesn't compile shades the source's whole span.
 The bands are worked out once for each input file, set of trials and run length. A source with no end is cut off at
@@ -348,7 +348,7 @@ Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left o
 | `"none"` | One per neuron that `neurons` picks, named after it, in network order (in the list's order for `names`) |
 | `"population"` | One per population, named after it (a single neuron outside any population is its own group) |
 | `"regex"` | One per entry of `groups`, in the order listed, named by its `name`. Each entry is the name of a [`[[group]]`](#groups-group), or a table with a `name` and one of `prefix`, `regex` or `names`. A group that matches no neuron still gets a line |
-| `"capture"` | One per distinct value of `capture`'s first parenthesised group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
+| `"capture"` | One per distinct value of `capture`'s first parenthesized group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
 
 A rate chart of the whole network (`group_by = "all"`, no `neurons`, `aggregate = "mean"`, `bin_ms = 0`, as in
 the [default layout](#the-default-layout)) draws the rate the engine sends with every frame, so it works at every
@@ -388,10 +388,10 @@ The factor 1000 turns per-ms into per-s. `"count"` isn't divided by $T$, so it g
 ### `activity`
 
 An activity chart shows what a raster can't at the scale of a whole network: thousands of cells, over seconds. It
-pools the cells into rows of a few each (`rows_of`) and colours each row's mean rate (Hz per neuron, as a rate chart's
+pools the cells into rows of a few each (`rows_of`) and colors each row's mean rate (Hz per neuron, as a rate chart's
 `"mean"`) in each time bin, dark for silent and bright for busy. An assembly firing together shows as a bright band
 across its rows; a network-wide burst as a bright column across them all; a slow drift in the background rate as the
-colour of the rest changing.
+color of the rest changing.
 
 | Key | Default | What it is |
 | --- | --- | --- |
@@ -400,8 +400,8 @@ colour of the rest changing.
 | `rows_of` | 10 | Cells per row, a whole number from 1 to 10000 |
 | `order` | `"index"` | The order of the cells in no group, as a raster's `order` |
 | `bin_ms` | 50 | Each cell's time bin, in simulated ms (at least 1) |
-| `scale_max` | follows the data | The rate (Hz) at the top of the colours. Left out, the top is the 99th percentile of the rates in view, rising at once and easing down |
-| `colormap` | `"magma"` | The colours, low to high: `"magma"`, `"viridis"`, `"inferno"`, `"plasma"`, `"cividis"` or `"greys"` (white to black) |
+| `scale_max` | follows the data | The rate (Hz) at the top of the colors. Left out, the top is the 99th percentile of the rates in view, rising at once and easing down |
+| `colormap` | `"magma"` | The colors, low to high: `"magma"`, `"viridis"`, `"inferno"`, `"plasma"`, `"cividis"` or `"greys"` (white to black) |
 
 The rows: each group's cells (in network order), `rows_of` to a row, named by the group and their places in it
 (`A 1–10`, `A 11–20`, …); then the other cells in `order`, a row never mixing two populations, named the same way by
@@ -474,7 +474,7 @@ drifting? It sorts the synapses into classes and follows each class as the engin
 | `groups` | none | Groups (e.g. the assemblies), `["A", …]` ([shared](#groups-group)) or `[{ name = "A", regex = "…" }, …]`. A cell goes in the first group it matches |
 | `bin_ms` | 500 | The bin, in simulated ms: a point (or a column of the matrix) per bin |
 | `relative` | `false` | With `show = "mean"`, allowed only then: each class's mean over its starting mean |
-| `scale_max` | 2 | With `show = "matrix"`, allowed only then: the colours span ± this log₂ change (2: from a quarter to four times) |
+| `scale_max` | 2 | With `show = "matrix"`, allowed only then: the colors span ± this log₂ change (2: from a quarter to four times) |
 
 **The classes.** With groups, an excitatory synapse is `within` (both its cells in one group), `between` (in two
 groups), `into groups` (from a cell in none to a cell in a group), `out of groups` (the other way) or `rest` (neither
@@ -485,7 +485,7 @@ the classes are the populations' pairs: `exc→exc`, `inh→exc`, and so on.
 | --- | --- |
 | `"mean"` | A line per class: its mean weight (mV), or with `relative`, its mean over its mean at the start |
 | `"turnover"` | Two lines per class: `within +`, its potentiation, and `within −`, its depression (as a negative), each summed over the bin, per synapse per second |
-| `"matrix"` | A heatmap with a row per block, `A→B` for the synapses from A's cells to B's (a cell in no group is in its population: `exc→A`, `inh→A`), coloured by $\log_2$ of the block's mean weight over its mean at the start: white unchanged, red learned (stronger), blue unlearned (weaker) |
+| `"matrix"` | A heatmap with a row per block, `A→B` for the synapses from A's cells to B's (a cell in no group is in its population: `exc→A`, `inh→A`), colored by $\log_2$ of the block's mean weight over its mean at the start: white unchanged, red learned (stronger), blue unlearned (weaker) |
 
 Learning and unlearning read off directly: in `"mean"`, a class's line rising or falling; in `"turnover"`, whether
 potentiation outweighs depression or the two balance (much turnover with no net change is a class churning in
@@ -517,13 +517,13 @@ known; for a bigger network it says so instead. It has its own stream of the wei
 | `neurons` | *required* | Whose membrane potentials to draw: a [selector](#neuron-selectors) |
 
 A membrane chart draws a line per neuron, named after it, in the selector's order: network order for `prefix` and
-`regex`, and the list's order for `names`. Its line colours come from the [style rules](#series-styles-style).
+`regex`, and the list's order for `names`. Its line colors come from the [style rules](#series-styles-style).
 
 ### `network3d`
 
 | Key | Default | What it is |
 | --- | --- | --- |
-| `color_by` | `"none"` | How the neurons are coloured, and the 3D view's **Colour** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colours), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are grey), or `"population"` (**Population**: a colour per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
+| `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), or `"population"` (**Population**: a color per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
 
 ## The default layout
@@ -579,7 +579,7 @@ line and column. Every other error names the setting by its key path instead: `c
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
 | `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators (got pie)` |
 | `chart[1].type is missing (one of …)` | a chart without `type` |
-| `… must be a colour like "#1f77b4" or "red" (got …)` | a colour that is neither `#` and 3, 6 or 8 hex digits nor a word |
+| `… must be a color like "#1f77b4" or "red" (got …)` | a color that is neither `#` and 3, 6 or 8 hex digits nor a word |
 | `… needs prefix, regex or names` | a style rule, group or `neurons` without a selector |
 | `… needs prefix or regex` | `filter` without either |
 | `… has prefix and regex: give one` | more than one selector key (also in `filter`) |
@@ -600,14 +600,14 @@ line and column. Every other error names the setting by its key path instead: `c
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
 lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view and sets its
-**Colour** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+**Color** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
 
 Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
-hovering a line highlights its entry. Under the 3D view, a key explains its colours (one entry per colour rule and per group, or per
-population, then "no colour rule" for the grey neurons, and the excitatory and inhibitory marks); hovering an entry
-picks out its neurons and fades the rest. The full-window 3D view has the same Colour choice, in its figures' strip,
+hovering a line highlights its entry. Under the 3D view, a key explains its colors (one entry per color rule and per group, or per
+population, then "no color rule" for the gray neurons, and the excitatory and inhibitory marks); hovering an entry
+picks out its neurons and fades the rest. The full-window 3D view has the same Color choice, in its figures' strip,
 and the same key; it and the panel share one setting.
 
 ### Modified, and Revert
@@ -615,7 +615,7 @@ and the same key; it and the panel share one setting.
 The layout note, at the foot of the run panel (open the panel with its arrow, if it's collapsed), reads **Layout:
 assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
-these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown and its Colour
+these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown and its Color
 choice, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
 until they're saved or discarded.
 
@@ -625,7 +625,7 @@ you leave the page and come back; the view file is unchanged until you save.
 ### Save layout
 
 **Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
-`filter` when the layout or the page has one, and the 3D view's `shown` and `color_by` (its Colour choice). The charts, styles and other keys are the
+`filter` when the layout or the page has one, and the 3D view's `shown` and `color_by` (its Color choice). The charts, styles and other keys are the
 file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
 controls).
 
@@ -674,7 +674,7 @@ layout note says **modified**, **Save layout** (in the panel or on the page) wri
 **Revert**) drops it. Closing the panel keeps the draft.
 
 On the left, the panel lists **General** (the name, window, legend, "Show neurons" filter and `[stream]`),
-**Groups** (the [groups](#groups-group) the charts share), **Colours** (the [series styles](#series-styles-style), first match wins), and the charts, top to bottom. Each chart
+**Groups** (the [groups](#groups-group) the charts share), **Colors** (the [series styles](#series-styles-style), first match wins), and the charts, top to bottom. Each chart
 can be moved up or down or removed, and **Add a chart** adds one of each type. The **?** beside a section's title
 opens this page at that section.
 
@@ -687,17 +687,17 @@ The forms help you pick neurons:
   lines.`) and whether they're **shared** or for **this chart only**. Editing a shared group, here or in Groups,
   changes it in every chart; removing it here only leaves it out of this chart. **The layout's other groups** adds
   the ones this chart doesn't show yet. **Add a group**, **One per population** and **one per family** make shared
-  groups, skipping names already taken, in colours the layout doesn't use yet. **For this chart only** adds a group
+  groups, skipping names already taken, in colors the layout doesn't use yet. **For this chart only** adds a group
   other charts don't have, and **Share with the other charts** makes the chart's own groups the layout's. In Groups,
-  **Colour by palette** recolours them all.
-- A warning sign marks a chart, Groups or Colours when something won't show as you'd expect: a selector or group that picks
+  **Color by palette** recolors them all.
+- A warning sign marks a chart, Groups or Colors when something won't show as you'd expect: a selector or group that picks
   no neuron, a raster that picks more neurons than its `max_rows`, a membrane chart with more than 20 traces, a rate
-  chart on a very large network (which may get only per-region counts), or a colour rule that matches no neuron and
-  no rate line, or that hides a group's colour. Hovering the notes at the panel's foot lists them all.
+  chart on a very large network (which may get only per-region counts), or a color rule that matches no neuron and
+  no rate line, or that hides a group's color. Hovering the notes at the panel's foot lists them all.
 
 **Start from** replaces the draft with a starting point: the [default layout](#the-default-layout), **By
-population** (a rate line and colour per population, when there are two or more), or **By** a name family's parent,
-such as **By engram** for `engram-L-…`, `engram-T-…` and so on (a rate line and colour per family).
+population** (a rate line and color per population, when there are two or more), or **By** a name family's parent,
+such as **By engram** for `engram-L-…`, `engram-T-…` and so on (a rate line and color per family).
 
 With no view for this network and input file yet, Save in the panel asks for the new layout's name, and what it
 applies to, in the panel's foot, then creates it as [Save layout](#save-layout) does.

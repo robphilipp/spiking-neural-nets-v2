@@ -102,18 +102,18 @@ describe("engram-ei assemblies view", () => {
     expect(namesOf("gate")).toEqual([]);
   });
 
-  it("colours the groups and cells as in the project's figures", () => {
-    const colour = (name: string) => styleOf(view.styles, name, false).color;
-    for (const [name, c] of [["A", "#257de0"], ["B", "#f47230"], ["C", "#00a888"]] as const) expect(colour(name)).toBe(c);
-    expect(colour("exc-0")).toBe("#257de0");
-    expect(colour("exc-79")).toBe("#257de0");
-    expect(colour("exc-80")).toBe("#f47230");
-    expect(colour("exc-159")).toBe("#f47230");
-    expect(colour("exc-160")).toBe("#00a888");
-    expect(colour("exc-219")).toBe("#00a888");
-    expect(colour("exc-220")).toBe("#8c8c8c");
-    expect(colour("inh-3")).toBe(colour("inh"));
-    expect(colour("inh-3")).not.toBe("#8c8c8c");
+  it("colors the groups and cells as in the project's figures", () => {
+    const color = (name: string) => styleOf(view.styles, name, false).color;
+    for (const [name, c] of [["A", "#257de0"], ["B", "#f47230"], ["C", "#00a888"]] as const) expect(color(name)).toBe(c);
+    expect(color("exc-0")).toBe("#257de0");
+    expect(color("exc-79")).toBe("#257de0");
+    expect(color("exc-80")).toBe("#f47230");
+    expect(color("exc-159")).toBe("#f47230");
+    expect(color("exc-160")).toBe("#00a888");
+    expect(color("exc-219")).toBe("#00a888");
+    expect(color("exc-220")).toBe("#8c8c8c");
+    expect(color("inh-3")).toBe(color("inh"));
+    expect(color("inh-3")).not.toBe("#8c8c8c");
   });
 
   it("rasters 220 exc and 40 inh cells, within max_rows", () => {
@@ -158,12 +158,12 @@ describe("engrams views", () => {
         expect(groupsOf(engrams, idx("pixel-0"))).toEqual([]);
       });
 
-      it("colours each engram's line and neurons alike, each engram differently", () => {
-        const colour = (name: string) => styleOf(view.styles, name, false).color;
-        for (const s of SYMBOLS) expect(colour(`engram-${s}-5`)).toBe(colour(s));
-        expect(new Set(SYMBOLS.map(colour)).size).toBe(SYMBOLS.length);
-        expect(colour("inhibitory-11")).toBe(colour("inhibitory"));
-        expect(colour("pixel-34")).toBe(colour("pixels"));
+      it("colors each engram's line and neurons alike, each engram differently", () => {
+        const color = (name: string) => styleOf(view.styles, name, false).color;
+        for (const s of SYMBOLS) expect(color(`engram-${s}-5`)).toBe(color(s));
+        expect(new Set(SYMBOLS.map(color)).size).toBe(SYMBOLS.length);
+        expect(color("inhibitory-11")).toBe(color("inhibitory"));
+        expect(color("pixel-34")).toBe(color("pixels"));
       });
 
       it("rasters every neuron, within max_rows", () => {

@@ -226,7 +226,7 @@ export function WeightsPanel(props: {
       {
         ...defaultLineStyle(),
         color: SERIES_COLORS[i]!,
-        // Hovered (in the plot or the legend): the same colour, bolder, as the rate charts' lines.
+        // Hovered (in the plot or the legend): the same color, bolder, as the rate charts' lines.
         highlightColor: SERIES_COLORS[i]!,
         lineWidth: i < 2 ? 2 : 1,
         highlightWidth: (i < 2 ? 2 : 1) + 2,

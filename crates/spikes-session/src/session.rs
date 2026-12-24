@@ -376,7 +376,7 @@ struct Shared {
     id: SessionId,
     name: String,
     inner: Mutex<Inner>,
-    /// Signalled when a run ends.
+    /// Signaled when a run ends.
     changed: Condvar,
     listeners: Mutex<Vec<Sender<SessionNotice>>>,
     hub: Arc<Hub>,

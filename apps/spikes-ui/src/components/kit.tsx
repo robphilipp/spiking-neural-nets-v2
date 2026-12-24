@@ -1,4 +1,4 @@
-// The app's building blocks on top of shadcn/ui: labelled fields and switches, panels, stats, notices and a neuron
+// The app's building blocks on top of shadcn/ui: labeled fields and switches, panels, stats, notices and a neuron
 // combobox. Labels are real <label>s tied to their controls, so they're accessible (and tests find them by label).
 
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from "lucide-react";
@@ -29,7 +29,7 @@ export function Row({ className, ...props }: ComponentProps<"div">) {
   return <div className={cn("flex flex-wrap items-end gap-3", className)} {...props} />;
 }
 
-/** A labelled text or number input. */
+/** A labeled text or number input. */
 export function Field({
   label,
   className,
@@ -51,7 +51,7 @@ export function Field({
 }
 
 /**
- * A labelled number, typed freely: the text is kept as it's typed (it can be emptied, or be "-" or "0." on the way
+ * A labeled number, typed freely: the text is kept as it's typed (it can be emptied, or be "-" or "0." on the way
  * to a number), and the value changes only when the text is a valid number within the limits. Until then the field
  * shows it's invalid; leaving it shows the last valid value again. Changes made elsewhere (e.g. a reset) show too.
  */
@@ -118,7 +118,7 @@ export function NumberField({
   );
 }
 
-/** A labelled choice from a list. */
+/** A labeled choice from a list. */
 export function Choice<T extends string | number>({
   label,
   value,
@@ -162,7 +162,7 @@ export function Choice<T extends string | number>({
   );
 }
 
-/** A labelled switch. */
+/** A labeled switch. */
 export function Toggle({
   label,
   checked,
@@ -189,7 +189,7 @@ export function Toggle({
   );
 }
 
-/** A small labelled figure. */
+/** A small labeled figure. */
 export function Stat({ label, value, warn, info, testId }: { label: string; value: ReactNode; warn?: boolean; info?: string; testId?: string }) {
   // Right-aligned, the value in a monospace font with its spaces kept: a figure padded to a fixed width (statFormat.ts)
   // keeps its place as it changes. `info`: markdown shown on hovering (or focusing) the ⓘ beside the label.

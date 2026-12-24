@@ -6,7 +6,7 @@ import { parse } from "smol-toml";
 // before the implementation, phase by phase (the plan's phases 2 to 4), against this DOM contract:
 //   - each chart is a `<section data-testid="view-chart" data-chart-type="...">`, in the file's order, with its
 //     title in `view-chart-title`;
-//   - a rate or membrane section has `data-series` (names) and `data-series-colors` (resolved colours), in order;
+//   - a rate or membrane section has `data-series` (names) and `data-series-colors` (resolved colors), in order;
 //   - a raster section has `data-rows`;
 //   - the legend is drawn into `view-legend` (stream-charts' Legend: a row per series);
 //   - `view-layout` names the view file, and says "modified" when the page differs from it; `view-save`,
@@ -67,8 +67,8 @@ test.describe("phase 2: raster and rate charts from the view", () => {
     await expect(page.getByTestId("view-legend")).toHaveCount(0);
   });
 
-  // Plan item (2): series styles, first matching rule wins; the rate series take the colours of the rules.
-  test("rate series colours match the style rules", async ({ page }) => {
+  // Plan item (2): series styles, first matching rule wins; the rate series take the colors of the rules.
+  test("rate series colors match the style rules", async ({ page }) => {
     await openAndBuild(page, "assemblies");
     const rate = rateOf(page);
     await expect(rate).toHaveAttribute("data-series", "A,B,inh");
@@ -136,7 +136,7 @@ test.describe("phase 2: raster and rate charts from the view", () => {
 test.describe("phase 3: membrane, weights, 3D and bands", () => {
   test.setTimeout(90_000);
 
-  // Plan item (3): a membrane chart's series are the named neurons, coloured by the style rules.
+  // Plan item (3): a membrane chart's series are the named neurons, colored by the style rules.
   test("a membrane chart shows the named neurons", async ({ page }) => {
     await openAndBuild(page, "full");
     const membrane = sections(page).and(page.locator('[data-chart-type="membrane"]'));
@@ -156,10 +156,10 @@ test.describe("phase 3: membrane, weights, 3D and bands", () => {
     await expect(sections(page).nth(3).getByTestId("weight-trend")).toBeAttached();
   });
 
-  // A band takes the colour of the first colour rule matching its source's name; others stay grey.
-  test("bands take the colour rules' colours, by their sources' names", async ({ page }) => {
-    const coloured = `${FULL_VIEW}\n[[style]]\nregex = "^cue A"\ncolor = "#123456"\n`;
-    await openAndBuild(page, "full", { [`${FOLDER}/views/full.view.toml`]: coloured });
+  // A band takes the color of the first color rule matching its source's name; others stay gray.
+  test("bands take the color rules' colors, by their sources' names", async ({ page }) => {
+    const colored = `${FULL_VIEW}\n[[style]]\nregex = "^cue A"\ncolor = "#123456"\n`;
+    await openAndBuild(page, "full", { [`${FOLDER}/views/full.view.toml`]: colored });
     const bands = sections(page).and(page.locator('[data-chart-type="membrane"]')).getByTestId("view-band");
     await expect(bands).toHaveCount(2);
     await expect(bands.nth(0)).toHaveAttribute("fill", "#123456"); // cue A

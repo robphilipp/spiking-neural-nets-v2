@@ -24,7 +24,7 @@ describe("layout templates", () => {
 
   it("the default is the default layout", () => expect(all[0]!.build().charts).toEqual(DEFAULT_VIEW.charts));
 
-  it("by engram gives the engrams layout: a line per symbol of its 8 neurons, line and neurons in one colour", () => {
+  it("by engram gives the engrams layout: a line per symbol of its 8 neurons, line and neurons in one color", () => {
     const v = all.find((t) => t.id === "family:engram-")!.build();
     const rate = v.charts.find((c) => c.type === "rate");
     if (rate?.type !== "rate") throw new Error("no rate chart");

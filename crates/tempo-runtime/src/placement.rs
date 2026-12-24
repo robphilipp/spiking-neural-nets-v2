@@ -4,7 +4,7 @@
 //! is built (by default 64). Actor IDs are allocated per partition, and partitions are mapped onto however many
 //! shards the runtime has, as contiguous ranges. So the same network gets the same IDs, and therefore the same
 //! random streams and the same results, on 1 shard or 16. Spatial placement puts nearby neurons in the same or
-//! neighbouring partitions, which keeps most connections inside a shard and makes cross-shard delays longer.
+//! neighboring partitions, which keeps most connections inside a shard and makes cross-shard delays longer.
 
 /// A placement group. See the module documentation.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

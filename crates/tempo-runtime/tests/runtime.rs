@@ -1,4 +1,4 @@
-//! Behavioural tests for the single-threaded runtime.
+//! Behavioral tests for the single-threaded runtime.
 
 use rand::RngExt;
 use tempo_runtime::{
@@ -208,7 +208,7 @@ fn rearming_and_cancelling_timers_suppresses_stale_ticks() {
     let at = |us| SimTime::from_start(SimDuration::from_micros(us));
     rt.inject(t, at(0), TickMsg::Arm(100)); // would fire at 100, but is re-armed...
     rt.inject(t, at(10), TickMsg::Arm(30)); // ...to fire at 40
-    rt.inject(t, at(200), TickMsg::Arm(50)); // would fire at 250, but is cancelled
+    rt.inject(t, at(200), TickMsg::Arm(50)); // would fire at 250, but is canceled
     rt.inject(t, at(220), TickMsg::Cancel);
     rt.run();
     let fired: Vec<_> = rt.take_events().into_iter().map(|e| e.event).collect();

@@ -215,7 +215,7 @@ grid = "3x2"
   });
 });
 
-describe("colouring", () => {
+describe("coloring", () => {
   it("gives each neuron its first channel, and channels distinct hues", () => {
     expect(Array.from(channelOfNeurons([[2], [0, 2], []], 4))).toEqual([1, -1, 0, -1]);
     expect(channelColor(0, 5)).not.toBe(channelColor(4, 5));

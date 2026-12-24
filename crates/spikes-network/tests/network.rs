@@ -1,4 +1,4 @@
-//! Behaviour of networks built from `.boo` descriptions.
+//! Behavior of networks built from `.boo` descriptions.
 
 use std::path::Path;
 
@@ -64,7 +64,7 @@ fn the_ring_fires_group_by_group() {
         assert!((0.65..1.0).contains(&hop), "group {a} → {b}: {hop} ms");
     }
     // One lap takes ~4 ms, inside group 1's 20 ms refractory period, so activity stops after 25 spikes. (v1's
-    // ring kept circulating with ~50 ms hops, an artefact of its millisecond-rounded, wall-clock delivery.)
+    // ring kept circulating with ~50 ms hops, an artifact of its millisecond-rounded, wall-clock delivery.)
     assert_eq!(spikes.len(), 25);
 }
 

@@ -37,10 +37,10 @@ pub struct EdgeIdx(pub u32);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RouteId(pub u32);
 
-/// A handle for a cancellable, re-armable self-scheduled timer, with no framework cost.
+/// A handle for a cancelable, re-armable self-scheduled timer, with no framework cost.
 ///
 /// Cancellation is lazy: the timer message carries a [`TimerToken`], and when it arrives the actor checks it with
-/// [`Timer::fire`]. Arming the timer again or cancelling it makes earlier tokens stale, so their messages are
+/// [`Timer::fire`]. Arming the timer again or canceling it makes earlier tokens stale, so their messages are
 /// ignored. One `Timer` tracks one pending timer; use several for independent timers.
 ///
 /// ```
