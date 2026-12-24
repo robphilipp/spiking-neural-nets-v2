@@ -33,7 +33,13 @@ happens to that wave. In short:
     100 s and broke again.
   - The even ring (20 simulation seeds) had 3 clear episodes of extra waves, lasting 5-99 s, plus 2 one-second
     blips. Every one merged back into one wave.
-- **The cause is the learning rule.** In the even ring, STDP turns each neuron's five inputs into one strong input
+- **The cause is the learning rule: tested by turning it off.**
+  - Without learning, half the rings end with many waves only at about ±13 (300 s), against about ±6 with it.
+  - Below ±11, those are only rings where the starting pulses launched two waves. They stay at two.
+  - Started with exactly one wave, none of 160 jittered rings (±2 to ±10) breaks on its initial weights. On the weights learned
+    in 60 s, held fixed, 88 of the same 160 do.
+  - Very uneven rings (from about ±11) can break without learning, but reach only about 15 Hz, not 38.
+- **How learning does it.** In the even ring, STDP turns each neuron's five inputs into one strong input
   (at the 5 mV maximum, enough to fire it alone) and prunes the others. The ring becomes five one-to-one chains,
   still one spike per lap. In a ring that breaks, some neurons end up with two strong inputs that arrive at
   different times, so either one fires the neuron and it fires twice a lap.
@@ -172,6 +178,59 @@ runs got long.
 
 The raw results are in `docs/data/sweep-60s.txt`, `sweep-300s.txt` and `sweep-1200s.txt`.
 
+### Without learning
+
+![Without learning](figures/no-learning.png)
+
+The same rings, input and simulation seed, for 300 s with STDP off (`code/sweep.py --no-learning`). Every weight stays
+at 1.5 mV, so a neuron always needs about 4 of its 5 inputs. Rings ending with many waves, out of 20:
+
+| A | 0-5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 16 | 18 | 20-30 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| with learning | 0-7 | 10 | 15 | 19 | 20 | 20 | 20 | 20 | 20 | 20 | | | |
+| without | 0 | 1 | 1 | 5 | 5 | 4 | 7 | 9 | 10 | 13 | 17 | 19 | 20 |
+
+- **The halfway point moves from about ±6 to about ±13.**
+- **Up to ±10, only the start goes wrong.** Every ring that ends with many waves had two within the first second,
+  launched by the five input pulses. It stays at exactly two (7-8 Hz) for the whole 300 s. With learning, two waves
+  multiply.
+- **From about ±11, geometry alone can do it.** Some rings break later in the run, more and sooner as A grows. With
+  the delays this uneven, 4 of 5 inputs can apparently line up more than once per lap (not checked directly).
+- **They don't go as far.** Their rates end between 7 and 18 Hz (about 15 Hz from ±20), against about 38 Hz for
+  most rings with learning.
+- **Other simulation seeds:** the launch depends on the random release, the rest hardly does.
+
+  | A, without learning | 0-6 | 8 | 10 | 12 | 14 | 16 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | simulation seed 1 | 0-1 | 5 | 4 | 9 | 13 | 17 |
+  | simulation seed 2 | 0 | 0 | 0 | 5 | 11 | 16 |
+  | simulation seed 3 | 0 | 0 | 1 | 3 | 11 | 13 |
+
+  With seed 3, the wave never started, or died, in 41 of the 200 runs.
+
+**Are the learned weights enough?** `code/trained.py` trains each ring for 60 s, then restarts it from rest with its
+weights fixed. The start is one pulse to all of column 1, which launches exactly one wave. (The usual five pulses
+launch two waves in a trained ring, even the even one: its synapses are now strong.) Rings with many waves after
+300 s, out of 20:
+
+| A | 0 | 2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| initial weights, fixed | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 11 |
+| weights after 60 s of learning, fixed | 0 | 0 | 4 | 4 | 9 | 15 | 17 | 20 | 19 | 20 | 20 |
+| at the end of those 60 s | 0 | 0 | 0 | 0 | 2 | 3 | 8 | 12 | 14 | 19 | 20 |
+| learning for 300 s | 0 | 0 | 4 | 7 | 10 | 15 | 19 | 20 | 20 | 20 | 20 |
+
+- **Yes.** The weights alone turn one wave into many. All 78 rings that had broken by 60 s break again from a single
+  wave, to about the same rate (33 Hz, against 30 Hz at 60 s).
+- **The weights are ready before the ring breaks.** 57 rings still had one wave at 60 s but broke by 300 s with
+  learning. With their 60 s weights fixed, 43 of them break anyway. So for most, learning has already set up the
+  second strong input, and the extra wave just needs a chance event to start it.
+- **Continued learning takes it further.** Those 43 average 14 Hz on fixed weights, against 35-39 Hz for most rings
+  that keep learning.
+- **The even ring stays at one wave** on its trained weights.
+
+Raw results: `docs/data/sweep-300s-no-learning.txt` (`-sim2`, `-sim3` for the other seeds) and `trained.txt`.
+
 ### Do extra waves last? Even ring against jittered rings
 
 In the first 1200 s sweep, the even ring (A = 0) had an episode of extra firing at 957 s, then went back to one
@@ -265,6 +324,8 @@ This fits the weights recorded at ±10: neurons left with two or more strong inp
 python3 code/make_networks.py .                     # the networks in this folder
 python3 code/make_networks.py --one OUT.boo 7 8 8   # any other: seed 7, angles ±8°, radii ±8 mm
 python3 code/sweep.py 0,1,2,3,4,5,6 20 300 out.txt  # breakdown sweep (about half a second per 60 s run)
+python3 code/sweep.py 6,8,10 20 300 out.txt --no-learning   # the same with STDP off (--sim-seed N: another seed)
+python3 code/trained.py [WORK_DIR]                  # one wave on trained or initial weights, fixed (2 min)
 python3 code/episodes.py [WORK_DIR]                 # the episode runs (about 20 min on 4 cores)
 python3 code/plots.py [WORK_DIR]                    # reruns the 5 s and 60 s runs and redraws docs/figures
 python3 code/patterns.py [WORK_DIR]                 # broken-ring patterns: docs/data/patterns.txt, figures/patterns.png
@@ -276,8 +337,8 @@ All need the engine (`target/release/spikes`) and Python with pyarrow, numpy and
 
 1. **Record weights through an episode** in the even ring (simulation seed 10, the first 100 s) and in a breaking
    jittered ring. This would show what makes the extra wave die out in one and stick in the other.
-2. **Without learning:** turn STDP off and repeat the sweep. If breakdown needs learning, the threshold should
-   move far up.
+2. **A learning rule that doesn't break the ring:** done in [ring-realistic](../../ring-realistic), with a realistic
+   membrane leak. With capped, competing, weight-dependent synapses, rings hold one wave to about ±10.
 3. **The wave that never starts:** 5 of 20 even-ring runs never got going. Measure how the start depends on the
    input strength and the release probability.
 4. **Separate angle and radius:** sweep each alone to see which one drives the breakdown.

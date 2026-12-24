@@ -1,0 +1,14 @@
+# @doc[start]
+# # Start four waves
+#
+# Four volleys of column 1, a quarter of a lap (62.5 ms) apart. The even ring keeps all four; irregular rings lose or
+# gain some.
+# @doc[end]
+
+[[source]]
+name = "volleys"
+kind = "periodic"
+neurons = { prefix = "hidden-10" }
+duration = "250 ms"
+period = "62.5 ms"
+mv = 6

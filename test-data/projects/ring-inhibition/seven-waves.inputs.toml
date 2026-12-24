@@ -1,0 +1,14 @@
+# @doc[start]
+# # Start seven waves
+#
+# Seven volleys of column 1, spread over one lap. The even ring without inhibition keeps all seven. With inhibition only
+# three or four (sometimes two) are left within a minute or two, and fewer in irregular rings.
+# @doc[end]
+
+[[source]]
+name = "volleys"
+kind = "periodic"
+neurons = { prefix = "hidden-10" }
+duration = "240 ms"
+period = "35.7 ms"
+mv = 6

@@ -1,0 +1,14 @@
+# @doc[start]
+# # Noise only
+#
+# Every excitatory neuron gets independent 1 mV events, 50 per second, and nothing else. Waves start by themselves.
+# The even ring gets four or five without inhibition, and three with lateral inhibition. The very irregular ring
+# (`network-15-s8-local`) fills up to about seven anyway.
+# @doc[end]
+
+[[source]]
+name = "background"
+kind = "poisson"
+neurons = { prefix = "hidden" }
+hz = 50
+mv = 1

@@ -1,0 +1,40 @@
+# @doc[start]
+# # A ring with inhibition
+#
+# **What does inhibition do to waves going round a ring?** The rings of ring-realistic with one inhibitory interneuron
+# in each column. It inhibits only its own column. "Local" interneurons listen to their own column; "lateral" ones
+# listen to the whole ring.
+#
+# - Inhibition limits the number of waves: to three or four in the even ring, instead of eight.
+# - It makes waves interact. Local inhibition pushes them apart; lateral inhibition locks them a third of a lap apart.
+#
+# **Try** `two-close-waves` on the three even networks, and watch the gap between the volleys in the raster change.
+# Then `seven-waves`, and watch the rate chart fall in steps of 4 Hz. Results: `docs/notes.md`.
+# @doc[end]
+
+name = "ring-inhibition"
+networks = [ "network-even-none.boo", "network-even-local.boo", "network-even-lateral.boo", "network-10-s3-lateral.boo", "network-15-s8-local.boo" ]
+selected_network = "network-even-lateral.boo"
+docs = "docs/notes.md"
+inputs = [ "two-close-waves.inputs.toml", "one-wave.inputs.toml", "seven-waves.inputs.toml", "noise.inputs.toml" ]
+selected_inputs = "two-close-waves.inputs.toml"
+
+[run]
+seed = 1
+shards = 1
+speed = 1
+duration_s = 300
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/ring-inhibition.view.toml"
+name = "ring-inhibition"
+window_s = 5
+legend = false
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 300
+cadence = true

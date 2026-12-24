@@ -1,0 +1,34 @@
+# @doc[start]
+# # A more realistic ring
+#
+# **Which collective states can the ring hold?** The rings of ring-jitter with more realistic neurons (a 20 ms leak) and
+# learning (synapses capped below threshold, competing for a fixed total, weight-dependent STDP).
+#
+# The number of waves going round is the state of the ring. One wave is about 4 Hz per neuron, and each further wave
+# adds about 4 Hz. The even ring keeps any number from one to eight. Irregular rings lose waves, grow to about
+# seven, or wander.
+#
+# - **one-wave**, **four-waves:** start that many waves.
+# - **noise:** only background input. The ring stays silent, though the same input doesn't stop a wave that is going.
+#
+# **Watch** the rate chart: it moves in steps of 4 Hz. Try `network-10-s6` (bursts, then calms
+# down) and `network-15-s8` (doesn't settle). Results: `docs/notes.md`.
+# @doc[end]
+
+name = "ring-realistic"
+networks = [ "network-even.boo", "network-5-s1.boo", "network-10-s4.boo", "network-10-s6.boo", "network-15-s8.boo" ]
+selected_network = "network-even.boo"
+docs = "docs/notes.md"
+inputs = [ "one-wave.inputs.toml", "four-waves.inputs.toml", "noise.inputs.toml" ]
+selected_inputs = "one-wave.inputs.toml"
+
+[run]
+seed = 1
+shards = 1
+speed = 1
+duration_s = 300
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/ring-realistic.view.toml"
