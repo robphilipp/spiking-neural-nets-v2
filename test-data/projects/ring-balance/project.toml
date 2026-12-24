@@ -7,13 +7,14 @@
 # - With background noise the ring settles at the same number of waves, wherever it starts. The target rate sets it.
 # - Three times the noise doesn't raise it beyond three. With fixed inhibition the ring fills up to seven.
 # - Irregular rings with strong coupling no longer fire without pause.
+# - With synaptic scaling, rings whose coupling is too weak come alive (`network-weak-balanced`; `docs/scaling.md`).
 #
 # **Try** `noise-steps` on the two even networks, for 600 s, and compare the rate charts. Then `one-wave` on the two
 # irregular ones. Results: `docs/notes.md`.
 # @doc[end]
 
 name = "ring-balance"
-networks = [ "network-even-learning.boo", "network-even-fixed.boo", "network-irregular-learning.boo", "network-irregular-fixed.boo" ]
+networks = [ "network-even-learning.boo", "network-even-fixed.boo", "network-irregular-learning.boo", "network-irregular-fixed.boo", "network-weak-balanced.boo", "network-weak-learning.boo" ]
 selected_network = "network-even-learning.boo"
 docs = "docs/notes.md"
 inputs = [ "noise-steps.inputs.toml", "noise.inputs.toml", "one-wave.inputs.toml", "seven-waves.inputs.toml" ]

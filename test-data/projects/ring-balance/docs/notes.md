@@ -15,6 +15,8 @@ strength of inhibition decided how many waves a ring keeps, and someone had to c
 - **Learning ends runaway firing.** Of 72 irregular rings with strong coupling, 45 fire without pause with inhibition fixed at
   0.5 mV, 31 at 1 mV, and none when it learns.
 - **It doesn't save weakly coupled rings.** They fall silent as before, because less inhibition than none isn't possible.
+- **Scaling saves them.** With a rule that strengthens excitation in quiet cells every ring lives, and together the two rules
+  also hold when excitation learns by spike timing. See [scaling.md](scaling.md).
 - **One wave predicts the balance.** The wake model gives the target rate at which inhibition stops changing, for one to four
   waves, within 0.5 Hz.
 
@@ -122,7 +124,7 @@ Each square shows six rings, started with one wave, without noise, after 200 s.
   against 4 with inhibition fixed at 1 mV.
 - **Weak coupling (2-2.5 mV):** learning is better than fixed inhibition, but not better than none: 64 of
   126 rings end silent, against 74 (0.5 mV), 96 (1 mV) and 49 (none). The rule can take inhibition away, but it
-  can't add excitation. Real cells have ways to do that, for example homeostatic scaling of excitatory synapses.
+  can't add excitation. Real cells have ways to do that; [scaling.md](scaling.md) adds one.
 
 Fixed inhibition needs a different strength for each ring. The learning ring finds it: about 0 where coupling is weak, 0.7 mV
 at 3 mV, 1.6 mV at 3.5 mV and 2.7 mV at 4 mV (medians at ±7 or more).
@@ -160,7 +162,8 @@ too. So two learning rules that pull in opposite directions can both end at thei
 ## Limits
 
 - The noise-free scan has only 2 seeds, and its output isn't saved. The other studies have 4 to 10, or six rings for each square.
-- In irregular rings "waves" is only a firing rate. That the spikes form waves was checked for even rings.
+- In irregular rings "waves" is a firing rate. That balanced irregular rings carry real waves was checked later
+  ([scaling.md](scaling.md#every-ring-finds-two-waves)); runaway ones don't.
 - A target of 13 Hz was used for most tests. It was chosen from the first scan, and not tuned for irregular rings.
 - Only lateral inhibition was tested over long runs.
 
@@ -172,6 +175,8 @@ too. So two learning rules that pull in opposite directions can both end at thei
 | `network-even-fixed.boo` | The same, fixed at 0.5 mV |
 | `network-irregular-learning.boo` | ±15° and mm (ring 1), excitatory weight 3.5 mV, learning inhibition |
 | `network-irregular-fixed.boo` | The same, fixed at 0.5 mV: fires without pause |
+| `network-weak-balanced.boo` | The same ring at 1 mV, learning inhibition and [scaling](scaling.md) |
+| `network-weak-learning.boo` | The same, learning inhibition only: stays silent |
 
 Inputs: `noise-steps` (for 600 s), `noise`, `one-wave`, `seven-waves`. All work with every network.
 
@@ -187,7 +192,7 @@ This needs numpy, pyarrow, matplotlib and `target/release/spikes`. `both` takes 
 
 ## Next steps
 
-1. **Keep weakly coupled rings alive:** add a rule that strengthens excitation in quiet cells (synaptic scaling).
+1. **Keep weakly coupled rings alive:** done, see [scaling.md](scaling.md).
 2. **Do balanced rings still store a number of waves,** if inhibition learns much more slowly than the waves change?
 3. **Size:** more cells with weaker synapses, to see whether the balance gets smoother.
 

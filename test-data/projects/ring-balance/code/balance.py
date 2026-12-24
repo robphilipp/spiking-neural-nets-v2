@@ -2,7 +2,8 @@
 
     python3 balance.py PART [WORKDIR] > ../docs/data/PART.txt
 
-PART: drift, dial, noise, real, steps, phase, speed, both (see each function). --networks writes the project's networks. Needs numpy, pyarrow and target/release/spikes. The
+PART: drift, dial, noise, real, steps, phase, speed, both, and with synaptic scaling: rescue, agree, scaled_steps,
+scaled_speed, waves, learned, freed, fast (see each function). --networks writes the project's networks. Needs numpy, pyarrow and target/release/spikes. The
 networks come from ../../ring-inhibition/code/inhibition.py, plus istdp (Vogels et al. 2011) on the inhibitory synapses.
 """
 import os
@@ -27,9 +28,14 @@ from seq_weights import load  # noqa: E402
 ENGINE, LAP = I.ENGINE, I.LAP
 
 
-def network(target, size=0, seed=1, wiring="lateral", g=0.5, eta=0.01, window=20, excitatory=False, weight=2.5):
+def network(target, size=0, seed=1, wiring="lateral", g=0.5, eta=0.01, window=20, excitatory=False, weight=2.5, scaling=None,
+            most=4, held=True):
     """A ring of ring-inhibition whose inhibitory synapses learn (istdp) toward `target` Hz; None: they stay fixed.
-    excitatory: whether the synapses between columns learn too (the realistic rule), or stay at `weight` mV."""
+    excitatory: whether the synapses between columns learn too (the realistic rule), or stay at `weight` mV.
+    scaling: (target rate in Hz, time constant in s) of synaptic scaling on those synapses, which start at `weight` and go up
+    to `most` mV.
+    held: with excitatory, whether weight decay and normalization also pull the weights to their starting values, as in
+    ring-realistic."""
     text = I.network(wiring, g, size, seed, weight=weight)
     if target is not None:
         a, b = "(name=from_inh, ", f"(name=from_inh, learning=istdp, limits=(min=0, max=3.3), "
@@ -39,6 +45,15 @@ def network(target, size=0, seed=1, wiring="lateral", g=0.5, eta=0.01, window=20
     if not excitatory:
         text, k = re.subn(r"\(name=stdp, decay=.*\n", "(name=stdp, limits=(min=0, max=4), release=()),\n", text)
         assert k == 1
+    if excitatory and not held:
+        for a in ("decay=(time=100 s), ", "normalization=(mode=multiplicative, time=10 s), "):
+            assert text.count(a) == 1
+            text = text.replace(a, "")
+    if scaling:
+        a = "(name=stdp, "
+        assert text.count(a) == 2  # the synapse type and the learning rule
+        text = text.replace(a, f"{a}scaling=(target_rate={scaling[0]:g} Hz, time={scaling[1]:g} s), ", 1)
+        text = text.replace("limits=(min=0, max=4)", f"limits=(min=0, max={most:g})", 1)
     return text
 
 
@@ -245,8 +260,116 @@ def both(work):
         line(j, ("target", "g", "noise_hz", "size", "waves", "seed"), k, w, 1)
 
 
-PARTS = {f.__name__: f for f in (drift, dial, noise, real, steps, phase, speed, both)}
 
+
+SCALING = (8, 100)  # target rate in Hz, time constant in s
+RULES = [("fixed", None, None), ("istdp", 13, None), ("scaling", None, SCALING), ("both", 13, SCALING)]  # the inhibition's
+# target and the scaling. Inhibition starts at 0.5 mV, excitation goes up to 6 mV.
+
+
+def table(jobs, res, n, heads, last):
+    """One line for n seeds: waves over the last `last` bins, then the final inhibitory and excitatory weights."""
+    for i in range(0, len(jobs), n):
+        print(*heads[i // n], "|", " ".join(f"{k[-last:].mean():.1f}" for k, _ in res[i:i + n]), "|",
+              " ".join(f"{w[0]:.2f}" for _, w in res[i:i + n]), "|", " ".join(f"{w[1]:.2f}" for _, w in res[i:i + n]), flush=True)
+
+
+def rescue(work):
+    """Initial coupling against jitter, with noise (50 events per s and cell), 500 s, 6 rings each. Waves in the last 200 s."""
+    heads = [(name, c, a) for name, _, _ in RULES for c in (1, 2, 2.5, 3, 4) for a in (0, 5, 10, 15, 20)]
+    rule = {name: dict(target=x, scaling=y) for name, x, y in RULES}
+    jobs = [dict(seconds=500, step=100, noise_hz=50, final=True, most=6, weight=c, size=a, seed=s, sim=s, **rule[name])
+            for name, c, a in heads for s in range(1, 7)]
+    print("# rules initial_weight_mv size | waves, rings 1-6 (= simulation seeds) | inhibitory weight (mV) | excitatory weight (mV)")
+    table(jobs, all_runs(work, jobs), 6, heads, 2)
+
+
+def agree(work):
+    """Targets of the two rules that agree or not: ring of jitter 10, noise 50, 1500 s, 4 rings. Waves in the last 300 s."""
+    heads = [(x, y) for x in (None, 10, 13, 18) for y in (4, 6, 8, 10, 12, 16)]
+    jobs = [dict(seconds=1500, step=100, noise_hz=50, final=True, most=6, size=10, seed=s, sim=s, target=x, scaling=(y, 100))
+            for x, y in heads for s in range(1, 5)]
+    print("# istdp_target_hz scaling_target_hz | waves, rings 1-4 | inhibitory weight (mV) | excitatory weight (mV)")
+    table(jobs, all_runs(work, jobs), 4, heads, 3)
+
+
+def scaled_steps(work):
+    """`steps` for all rules: the noise triples from 200 to 400 s. Even ring, 6 seeds."""
+    jobs = [dict(seconds=600, step=10, final=True, most=6, target=x, scaling=y, sim=s,
+                 inputs=os.path.join(HERE, "..", "noise-steps.inputs.toml")) for _, x, y in RULES for s in range(1, 7)]
+    print("# rules seed | waves in each 10 s | final weights (mV): inhibitory, excitatory")
+    for i, (j, (k, w)) in enumerate(zip(jobs, all_runs(work, jobs))):
+        print(RULES[i // 6][0], end=" ")
+        line(j, ("sim",), k, w, 1)
+
+
+def scaled_speed(work):
+    """Time constant of scaling, with and without istdp: jitter 10, noise 50, 1500 s, 4 rings, from a weight of 2 mV."""
+    jobs = [dict(seconds=1500, step=20, noise_hz=50, final=True, most=6, weight=2, size=10, seed=s, sim=s, target=x, scaling=(8, y))
+            for x in (None, 13) for y in (3, 10, 30, 100, 300) for s in range(1, 5)]
+    print("# istdp_target_hz time_constant_s ring | waves in each 20 s | final weights (mV): inhibitory, excitatory")
+    for j, (k, w) in zip(jobs, all_runs(work, jobs)):
+        print(j["target"], j["scaling"][1], end=" ")
+        line(j, ("sim",), k, w, 1)
+
+
+def waves(work):
+    """Do irregular rings carry waves? How the spike counts of neighboring columns (10 ms bins) correlate 30-70 ms later, along
+    the ring and against it, over the last 200 of 400 s. A wave gives a high value along and a low one against."""
+    print("# rules initial_weight_mv size | firing rate in waves, 4 rings | correlation along the ring | against it")
+
+    def one(j):
+        (_, x, y), c, a, s = j
+        t, who = I.run(work, f"waves-{x}-{y}-{c}-{a}-{s}", 400, noise_hz=50, sim=s,
+                       make=lambda: network(x, a, s, weight=c, scaling=y, most=6))
+        keep = (who < 25) & (t > 200)
+        n = np.array([np.histogram(t[keep & (who // 5 == c)], np.arange(200, 400.001, .01))[0] for c in range(5)], float)
+        n -= n.mean(1, keepdims=True)
+        n /= np.maximum(n.std(1, keepdims=True), 1e-9)
+
+        def corr(step):
+            return max(np.mean([(n[c][:-d] * n[(c + step) % 5][d:]).mean() for c in range(5)]) for d in range(3, 8))
+
+        return keep.sum() / 25 / 200 * LAP, corr(1), corr(-1)
+
+    heads = [(rule, c, a) for rule in (RULES[0], RULES[3]) for c in (2.5, 3, 4) for a in (0, 10, 15, 20)]
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(one, [(*h, s) for h in heads for s in range(1, 5)]))
+    for i, (rule, c, a) in enumerate(heads):
+        v = np.array(res[i * 4:i * 4 + 4]).T
+        print(rule[0], c, a, "|", " | ".join(" ".join(f"{y:.2f}" for y in x) for x in v), flush=True)
+
+
+def learned(work):
+    """The excitatory synapses also learn by spike timing (the realistic rule). Noise 50, 800 s, 6 rings. Waves in the last 200 s."""
+    heads = [(name, c, a) for name, _, _ in RULES for c in (1, 2.5, 4) for a in (0, 10, 15, 20)]
+    rule = {name: dict(target=x, scaling=y) for name, x, y in RULES}
+    jobs = [dict(seconds=800, step=100, noise_hz=50, final=True, most=6, weight=c, size=a, seed=s, sim=s, excitatory=True,
+                 **rule[name]) for name, c, a in heads for s in range(1, 7)]
+    print("# rules initial_weight_mv size | waves, rings 1-6 (= simulation seeds) | inhibitory weight (mV) | excitatory weight (mV)")
+    table(jobs, all_runs(work, jobs), 6, heads, 2)
+
+
+def freed(work):
+    """`learned` without weight decay and normalization, which hold the weights at their starting values. 500 s, 4 rings."""
+    heads = [(name, c, a) for name, _, _ in RULES for c in (1, 2.5, 4) for a in (0, 10, 20)]
+    rule = {name: dict(target=x, scaling=y) for name, x, y in RULES}
+    jobs = [dict(seconds=500, step=100, noise_hz=50, final=True, most=6, weight=c, size=a, seed=s, sim=s, excitatory=True,
+                 held=False, **rule[name]) for name, c, a in heads for s in range(1, 5)]
+    print("# rules initial_weight_mv size | waves, rings 1-4 (= simulation seeds) | inhibitory weight (mV) | excitatory weight (mV)")
+    table(jobs, all_runs(work, jobs), 4, heads, 2)
+
+
+def fast(work):
+    """`freed` with faster scaling and fixed inhibition: must scaling be faster than STDP? 500 s, jitter 10 and 20, 4 rings."""
+    heads = [(y, c, a) for y in (1, 3, 10, 30, 100) for c in (1, 4) for a in (10, 20)]
+    jobs = [dict(seconds=500, step=100, noise_hz=50, final=True, most=6, weight=c, size=a, seed=s, sim=s, excitatory=True,
+                 held=False, target=None, scaling=(8, y)) for y, c, a in heads for s in range(1, 5)]
+    print("# scaling_time_s initial_weight_mv size | waves, rings 1-4 (= simulation seeds) | inhibitory weight | excitatory weight (mV)")
+    table(jobs, all_runs(work, jobs), 4, heads, 2)
+
+
+PARTS = {f.__name__: f for f in (drift, dial, noise, real, steps, phase, speed, both, rescue, agree, scaled_steps, scaled_speed, waves, learned, freed, fast)}
 
 FIXED = "**Inhibition is fixed** at 0.5 mV: the network to compare with."
 LEARNS = ("**Inhibition learns** with `istdp` (Vogels et al. 2011) toward 13 Hz, between 0 and 3.3 mV: it grows when a cell fires "
@@ -260,6 +383,13 @@ RINGS = [  # file, title, what to see, network
     ("network-irregular-learning.boo", "Irregular ring with strong coupling, learning inhibition",
      LEARNS + "\n\nThe cells are up to 15° and 15 mm away from their places, and the excitatory synapses are at 3.5 mV. The same ring "
      "with fixed inhibition fires without pause.", dict(target=13, size=15, seed=1, weight=3.5)),
+    ("network-weak-balanced.boo", "Irregular ring with weak coupling, inhibition and scaling",
+     LEARNS + "\n\n**Excitatory synapses scale** toward 8 Hz: they grow while a cell fires less, and shrink while it fires more "
+     "(Turrigiano et al. 1998). They start at 1 mV, too weak for any wave.\n\nWith `noise` the ring is silent at first. Its "
+     "synapses grow to about 2.7 mV, and it settles at two waves.", dict(target=13, size=15, seed=1, weight=1, scaling=SCALING, most=6)),
+    ("network-weak-learning.boo", "Irregular ring with weak coupling, learning inhibition only",
+     LEARNS + "\n\nThe synapses between columns stay at 1 mV, and with `noise` the ring stays silent: the network to compare with.",
+     dict(target=13, size=15, seed=1, weight=1)),
     ("network-irregular-fixed.boo", "Irregular ring with strong coupling, fixed inhibition",
      FIXED + "\n\nThe cells are up to 15° and 15 mm away from their places, and the excitatory synapses are at 3.5 mV. One wave is "
      "enough to set off firing without pause, at about 35 Hz.", dict(target=None, size=15, seed=1, weight=3.5))]
@@ -268,7 +398,8 @@ RINGS = [  # file, title, what to see, network
 def described(title, what, net):
     """The network's text with an @doc block for the app."""
     wired = "Lateral wiring: one interneuron in each column listens to the whole ring and inhibits its own column. "
-    lines = ["# " + title, "", *what.split("\n"), "", wired + "The synapses between columns don't learn."]
+    lines = ["# " + title, "", *what.split("\n"), "", wired + ("Scaling is the only thing that changes the "
+             "synapses between columns." if net.get("scaling") else "The synapses between columns don't learn.")]
     return ("// @doc[start]\n" + "".join("//" + (" " + y if y else "") + "\n" for x in lines for y in (textwrap.wrap(x, 112) or [""]))
             + "// @doc[end]\n//\n// Written by code/balance.py.\n" + network(**net).split("// Written by code/make_networks.py.\n", 1)[-1])
 

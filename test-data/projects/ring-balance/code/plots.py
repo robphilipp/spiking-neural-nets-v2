@@ -1,6 +1,6 @@
-"""Draws docs/figures from docs/data: dial.png, noise.png, phase.png.
+"""Draws docs/figures from docs/data: dial.png, noise.png, phase.png, rescue.png, scaling.png.
 
-  python3 code/plots.py [dial|noise|phase ...]
+  python3 code/plots.py [dial|noise|phase|rescue|scaling ...]
 """
 import os
 import sys
@@ -122,7 +122,73 @@ def phase():
     save(fig, "phase")
 
 
+RULES = {"fixed": ("#e07b25", "nothing (inhibition 0.5 mV)"), "istdp": ("#1b5fb0", "inhibition"), "scaling": ("#2e9e5b", "scaling"),
+         "both": ("#111111", "inhibition and scaling")}
+
+
+def rescue():
+    """Initial coupling against jitter for each set of rules, with noise."""
+    color = [(.3, "#e8eaee", "silent"), (1.5, "#6fb1f5", "0.3-1.5 waves"), (2.5, "#1b5fb0", "1.5-2.5 waves"),
+             (4.5, "#9a7fd1", "2.5-4.5 waves"), (99, "#c8452d", "more: runaway")]
+    cells = {tuple(h): v[0] for h, v in rows("rescue")}
+    cs, sizes = ("1", "2", "2.5", "3", "4"), ("0", "5", "10", "15", "20")
+    fig, axs = plt.subplots(1, 4, figsize=(17, 4.2), sharey=True)
+    for ax, rule in zip(axs, RULES):
+        for i, c in enumerate(cs):
+            for j, a in enumerate(sizes):
+                for n, x in enumerate(np.sort(cells[rule, c, a])):
+                    ax.add_patch(Rectangle((i + (n % 3) * .3 + .05, j + (n // 3) * .45 + .05), .3, .45, lw=0,
+                                           fc=next(f for lim, f, _ in color if x < lim)))
+        ax.set(xlim=(0, 5), ylim=(0, 5), xlabel="excitatory weight at the start (mV)", title="What adapts: " + RULES[rule][1])
+        ax.set_xticks(np.arange(5) + .5, cs)
+        ax.set_yticks(np.arange(5) + .5, sizes)
+    axs[0].set_ylabel("jitter (± degrees and mm)")
+    fig.legend(handles=[Patch(fc=f, label=n) for _, f, n in color], loc="lower center", ncol=5, bbox_to_anchor=(.5, -.09), frameon=False)
+    save(fig, "rescue")
+
+
+def scaling():
+    """Targets that agree or not, the noise step, and rings whose excitatory synapses learn by spike timing."""
+    fig, axs = plt.subplots(2, 2, figsize=(16, 10), gridspec_kw=dict(hspace=.3))
+    (ax, bx), (cx, dx) = axs
+    g = defaultdict(list)
+    for h, (k, i, e) in rows("agree"):
+        g[h[0]].append((float(h[1]), k.mean(), i.mean()))
+    names = {"None": ("#e07b25", "fixed inhibition"), "10": ("#0b2e5c", "inhibition learns, target 10 Hz"),
+             "13": ("#1b5fb0", "target 13 Hz"), "18": ("#6fb1f5", "target 18 Hz")}
+    ax.plot([0, 17], [0, 17 / 4.05], c="#bbbbbb", lw=1, ls=":", label="target reached")
+    for key, v in g.items():
+        x, k, i = np.array(v).T
+        ax.plot(x, k, "o-", c=names[key][0], label=names[key][1], ms=6)
+        bx.plot(x, i, "o-", c=names[key][0], label=names[key][1], ms=6)
+    ax.set(title="Scaling sets the number of waves, whatever inhibition does", xlabel="target of scaling (Hz)", ylabel="waves",
+           xlim=(3, 17), ylim=(0, 4.5))
+    bx.set(title="Inhibition settles only where the targets are compatible", xlabel="target of scaling (Hz)",
+           ylabel="inhibitory weight after 25 minutes (mV)", ylim=(-.1, 3.5))
+    ax.legend(fontsize=9)
+    bx.legend(fontsize=9)
+    g = defaultdict(list)
+    for h, (k, _) in rows("scaled-steps"):
+        g[h[0]].append(k)
+    for rule, v in g.items():
+        cx.plot(np.arange(len(v[0])) * 10 + 5, np.mean(v, 0), c=RULES[rule][0], lw=2, label=RULES[rule][1])
+    cx.axvspan(200, 400, color="#dddddd", alpha=.45, zorder=0, lw=0)
+    cx.set(title="The noise triples from 200 to 400 s (mean of 6 seeds)", xlabel="seconds", ylabel="waves", xlim=(0, 600), ylim=(0, 7.6))
+    cx.legend(fontsize=9, title="what adapts", loc="center right", bbox_to_anchor=(1, .66))
+    g = defaultdict(list)
+    for h, (k, _, _) in rows("freed"):
+        g[h[0]].append((h[1], h[2], k))
+    for n, rule in enumerate(RULES):
+        for m, (c, a, k) in enumerate(g[rule]):
+            dx.plot(n - .35 + m * .085 + np.linspace(-.02, .02, len(k)), k, "o", ms=5, c=RULES[rule][0], alpha=.75, mew=0)
+    dx.axhspan(1.5, 4, color="#dff0e4", zorder=0, lw=0)
+    dx.set(title="Excitation also learns by spike timing: only both rules together work", ylabel="waves", ylim=(-.3, 9.8))
+    dx.set_xticks(range(4), ["nothing else", "inhibition", "scaling", "inhibition\nand scaling"])
+    dx.set_xlabel("what else adapts (9 kinds of ring each, from regular and weak to irregular and strong)")
+    save(fig, "scaling")
+
+
 if __name__ == "__main__":
     os.makedirs(FIG, exist_ok=True)
-    for name in sys.argv[1:] or ["dial", "noise", "phase"]:
-        {"dial": dial, "noise": noise, "phase": phase}[name]()
+    for name in sys.argv[1:] or ["dial", "noise", "phase", "rescue", "scaling"]:
+        {"dial": dial, "noise": noise, "phase": phase, "rescue": rescue, "scaling": scaling}[name]()
