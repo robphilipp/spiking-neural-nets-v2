@@ -1,0 +1,1 @@
+# rule weight_mv size | Hz at the end, rings 1-6
