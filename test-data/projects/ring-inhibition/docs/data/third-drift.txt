@@ -1,0 +1,150 @@
+# lap 250.5 ms; fitted a = 2.18 ms per mV and lap; correlation of model and runs 0.747
+# mean_gap_ms | change per lap in the runs (ms): median, quartiles, runs | change per lap in the model
+32.3 | 1.18 1.07 1.97 12 | 0.49
+38.9 | 1.57 1.18 2.14 12 | 0.72
+41.3 | 1.54 0.58 1.80 12 | 0.67
+47.1 | 1.33 1.04 1.84 12 | 0.74
+52.0 | 1.14 0.84 1.31 12 | 0.87
+55.6 | 0.65 0.48 7.20 12 | 0.80
+58.2 | 0.28 0.16 0.48 12 | 0.80
+60.9 | 0.11 -0.18 0.23 12 | 0.84
+66.4 | 0.16 0.01 0.44 12 | 0.71
+71.9 | 0.40 0.14 0.54 12 | 0.62
+76.5 | 0.23 -0.03 0.62 12 | 0.43
+80.8 | 0.05 -0.01 0.13 12 | 0.25
+85.2 | 0.03 -0.03 0.11 12 | 0.08
+89.8 | -0.06 -0.09 0.05 12 | -0.10
+94.7 | -0.08 -0.22 0.00 12 | -0.28
+98.5 | -0.33 -0.43 -0.14 12 | -0.44
+103.0 | -0.35 -0.40 -0.20 12 | -0.50
+109.4 | -0.17 -0.39 0.28 12 | -0.61
+114.3 | -0.30 -0.62 -0.14 12 | -0.48
+116.0 | -0.77 -0.90 -0.60 12 | -0.45
+126.4 | 0.22 -0.53 0.59 12 | 0.09
+# the trail of one wave: time after it passes (ms), mV held down
+trail 0 0.000
+trail 2 0.000
+trail 4 0.000
+trail 6 0.000
+trail 8 0.000
+trail 10 0.000
+trail 12 0.000
+trail 14 0.000
+trail 16 0.000
+trail 18 0.000
+trail 20 0.015
+trail 22 0.159
+trail 24 0.329
+trail 26 0.479
+trail 28 0.584
+trail 30 0.646
+trail 32 0.691
+trail 34 0.771
+trail 36 0.847
+trail 38 0.888
+trail 40 0.898
+trail 42 0.887
+trail 44 0.885
+trail 46 0.887
+trail 48 0.875
+trail 50 0.848
+trail 52 0.811
+trail 54 0.768
+trail 56 0.721
+trail 58 0.673
+trail 60 0.625
+trail 62 0.578
+trail 64 0.533
+trail 66 0.490
+trail 68 0.449
+trail 70 0.411
+trail 72 0.376
+trail 74 0.343
+trail 76 0.312
+trail 78 0.284
+trail 80 0.259
+trail 82 0.235
+trail 84 0.213
+trail 86 0.194
+trail 88 0.176
+trail 90 0.159
+trail 92 0.145
+trail 94 0.131
+trail 96 0.119
+trail 98 0.108
+trail 100 0.106
+trail 102 0.128
+trail 104 0.150
+trail 106 0.168
+trail 108 0.181
+trail 110 0.203
+trail 112 0.267
+trail 114 0.324
+trail 116 0.369
+trail 118 0.400
+trail 120 0.430
+trail 122 0.496
+trail 124 0.549
+trail 126 0.586
+trail 128 0.607
+trail 130 0.611
+trail 132 0.600
+trail 134 0.580
+trail 136 0.554
+trail 138 0.524
+trail 140 0.491
+trail 142 0.458
+trail 144 0.425
+trail 146 0.393
+trail 148 0.362
+trail 150 0.333
+trail 152 0.305
+trail 154 0.279
+trail 156 0.255
+trail 158 0.232
+trail 160 0.212
+trail 162 0.193
+trail 164 0.175
+trail 166 0.159
+trail 168 0.145
+trail 170 0.131
+trail 172 0.119
+trail 174 0.108
+trail 176 0.098
+trail 178 0.091
+trail 180 0.107
+trail 182 0.132
+trail 184 0.154
+trail 186 0.169
+trail 188 0.181
+trail 190 0.229
+trail 192 0.292
+trail 194 0.344
+trail 196 0.379
+trail 198 0.400
+trail 200 0.451
+trail 202 0.511
+trail 204 0.556
+trail 206 0.581
+trail 208 0.587
+trail 210 0.578
+trail 212 0.560
+trail 214 0.536
+trail 216 0.507
+trail 218 0.477
+trail 220 0.445
+trail 222 0.413
+trail 224 0.382
+trail 226 0.352
+trail 228 0.326
+trail 230 0.321
+trail 232 0.329
+trail 234 0.334
+trail 236 0.333
+trail 238 0.330
+trail 240 0.363
+trail 242 0.413
+trail 244 0.454
+trail 246 0.478
+trail 248 0.490
+trail 250 0.537
