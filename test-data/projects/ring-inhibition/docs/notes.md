@@ -25,6 +25,9 @@ ring. Both inhibit only their own column.
 - **It doesn't replace a good learning rule.** With the original STDP, lateral inhibition helps a lot at ±10 but doesn't
   match the realistic rule.
 
+The models that explain the spacing and the number of waves are described in full, with equations and limits, in
+[model.md](model.md).
+
 ## The interneurons
 
 | | Here | Cortex (typical) |
