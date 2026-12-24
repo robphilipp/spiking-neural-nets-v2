@@ -1,15 +1,12 @@
-import { Palette, Plus, Trash2 } from "lucide-react";
-import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
-import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, GroupSpec, NeuronSelector, RasterOrder, StyleRule } from "../../chartView";
-import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, styleOf, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
-import { checkGroups, escapeRegex, familySets, freshColors, groupStyleRule, type LayoutWarning, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
-import { familyGroups } from "../../layoutTemplates";
-import { populationsOf, SelectorField } from "./SelectorField";
-import { LabelText, OptionalNumberField, Row, Unlabelled } from "./formRow";
+import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
+import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
+import type { LayoutWarning, Neurons } from "../../layoutHelpers";
+import { OptionalNumberField, Row, Unlabelled } from "./formRow";
+import { GroupsField } from "./GroupFields";
 import { LegendFields } from "./LegendFields";
+import { SelectorField } from "./SelectorField";
 
 export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   raster: "Raster",
@@ -38,18 +35,10 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
 
-/** The style rules the editor wrote for a group (its name, or its neurons): they start `^<name>$|`. */
-const isGroupRule = (r: StyleRule, name: string) => "match" in r.select && r.select.match.pattern.startsWith(`^${escapeRegex(name)}$|`);
-
-/** The view with `group` coloured `color` (its line and its neurons), replacing any colour the editor gave it. */
-export function colourGroup(view: ChartView, group: GroupSpec, color: string): ChartView {
-  return { ...view, styles: [groupStyleRule(group, color), ...view.styles.filter((r) => !isGroupRule(r, group.name))] };
-}
-
 /** What each 3D colouring does (as the 3D view's Colour choice explains it). */
 const COLOR_BY_HELP: Record<"none" | "style" | "population", string> = {
   none: "Type: excitatory and inhibitory neurons in their own colours.",
-  style: "Layout: the layout's colour rules (the first that matches; others grey), with inhibitory neurons as rings.",
+  style: "Layout: the layout's colour rules, then its groups' colours (the first that matches; others grey), with inhibitory neurons as rings.",
   population: "Population: a colour per population, with inhibitory neurons as rings.",
 };
 
@@ -203,7 +192,8 @@ function RateForm({ view, index, onChange, neurons }: { view: ChartView; index: 
           onChange={(g) =>
             setChart({
               groupBy: g,
-              groups: g === "regex" ? chart.groups : [],
+              // (The layout's groups to start with, if it has any.)
+              groups: g !== "regex" ? [] : chart.groups.length ? chart.groups : (view.groups ?? []).map((x) => ({ name: x.name, select: x.select, shared: true })),
               capture: g === "capture" ? (chart.capture ?? "^([a-z]+)") : undefined,
               neurons: g === "none" ? (chart.neurons ?? { match: { mode: "prefix", pattern: "" } }) : chart.neurons,
             })
@@ -331,118 +321,4 @@ function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; ind
       </Row>
     </>
   );
-}
-
-/** A rate (or activity) chart's groups: each with its name, neurons, size and colour; overlaps named; groups added in bulk. */
-function GroupsField({ view, index, onChange, neurons }: { view: ChartView; index: number; onChange: (v: ChartView) => void; neurons: Neurons | null }) {
-  const chart = view.charts[index] as Extract<ChartSpec, { type: "rate" | "synchrony" | "activity" | "learning" }>;
-  const groups = chart.groups;
-  const withGroups = (gs: GroupSpec[], v: ChartView = view): ChartView => ({ ...v, charts: v.charts.map((c, i) => (i === index ? { ...chart, groups: gs } : c)) });
-  const check = useMemo(() => (neurons ? checkGroups(neurons, groups) : null), [neurons, groups]);
-  const sets = useMemo(() => (neurons ? familySets(nameFamilies(neurons)) : []), [neurons]);
-  const pops = useMemo(() => (neurons ? populationsOf(neurons) : []), [neurons]);
-  const setGroup = (i: number, g: GroupSpec) => {
-    // Keep the group's colour when its name or neurons change.
-    const old = groups[i]!;
-    const color = styleOf(view.styles, old.name, false).color;
-    let v = withGroups(groups.map((x, j) => (j === i ? g : x)));
-    if (color && view.styles.some((r) => isGroupRule(r, old.name))) v = colourGroup({ ...v, styles: v.styles.filter((r) => !isGroupRule(r, old.name)) }, g, color);
-    onChange(v);
-  };
-  const addAll = (all: GroupSpec[]) => {
-    // A group whose name is taken already is left out (two lines of one name can't be told apart).
-    const taken = new Set(groups.map((g) => g.name));
-    const gs = all.filter((g) => !taken.has(g.name));
-    let v = withGroups([...groups, ...gs]);
-    // Colours the layout doesn't use yet, so a new line doesn't look like an old one.
-    const colours = freshColors(view.styles.map((r) => r.color), gs.length);
-    gs.forEach((g, i) => (v = colourGroup(v, g, colours[i]!)));
-    onChange(v);
-  };
-  return (
-    <div className="grid gap-3" data-testid="layout-groups">
-      {groups.map((g, i) => (
-        <div key={i} className="grid gap-2 rounded-md border p-3" data-testid="layout-group">
-          <Row className="gap-2">
-            <label className="grid gap-1">
-              <LabelText>Name</LabelText>
-              <Input className="w-32" value={g.name} onChange={(e) => setGroup(i, { ...g, name: e.target.value })} data-testid="layout-group-name" />
-            </label>
-            <label className="grid gap-1" title="The colour of its line, and of its neurons in the raster and the 3D view">
-              <LabelText>Colour</LabelText>
-              <input
-                type="color"
-                className="h-8 w-12 cursor-pointer rounded-md border bg-transparent p-1"
-                value={toHex(styleOf(view.styles, g.name, false).color) ?? "#888888"}
-                onChange={(e) => onChange(colourGroup(view, g, e.target.value))}
-                data-testid="layout-group-colour"
-              />
-            </label>
-            {check && (
-              <Unlabelled>
-                <span className="text-xs text-muted-foreground tabular-nums" data-testid="layout-group-size">
-                  {check.sizes[i]?.toLocaleString()} neurons
-                </span>
-              </Unlabelled>
-            )}
-            <Unlabelled className="ml-auto">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Remove group ${g.name}`}
-              onClick={() => onChange({ ...withGroups(groups.filter((_, j) => j !== i)), styles: view.styles.filter((r) => !isGroupRule(r, g.name)) })}
-            >
-              <Trash2 />
-            </Button>
-            </Unlabelled>
-          </Row>
-          <SelectorField label="Neurons" value={g.select} onChange={(select: NeuronSelector) => setGroup(i, { ...g, select })} neurons={neurons} testId={`layout-group-${i}`} />
-        </div>
-      ))}
-      {check?.overlaps.map((o) => (
-        <p key={`${o.a}|${o.b}`} className="text-xs text-muted-foreground" data-testid="layout-overlap">
-          {o.a} and {o.b} share {o.shared.toLocaleString()} neurons, {chart.type === "activity" || chart.type === "learning" ? `which go in ${o.a}` : "which count in both lines"}.
-        </p>
-      ))}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => addAll([{ name: `group ${groups.length + 1}`, select: { match: { mode: "prefix", pattern: "" } } }])} data-testid="layout-add-group">
-          <Plus data-icon="inline-start" />
-          Add a group
-        </Button>
-        {pops.length > 1 && (
-          <Button variant="outline" size="sm" onClick={() => addAll(pops.map((p) => ({ name: p.name, select: populationSelector(p.name) })))} data-testid="layout-add-populations">
-            <Plus data-icon="inline-start" />
-            One per population
-          </Button>
-        )}
-        {sets.map((s) => (
-          <Button key={s.parent} variant="outline" size="sm" onClick={() => addAll(familyGroups(s))} data-testid={`layout-add-family-${s.parent}`}>
-            <Plus data-icon="inline-start" />
-            One per {s.parent}… ({s.members.length})
-          </Button>
-        ))}
-        {groups.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onChange(groups.reduce((v, g, i) => colourGroup(v, g, paletteColor(i)), view))}
-            title="Give each group the next colour of a categorical palette"
-            data-testid="layout-palette"
-          >
-            <Palette data-icon="inline-start" />
-            Colour by palette
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** A colour as `#rrggbb` for a colour input, if it's in a hex form (named colours can't be shown there). */
-function toHex(c: string | undefined): string | undefined {
-  if (!c) return undefined;
-  if (/^#[0-9a-f]{6}$/i.test(c)) return c;
-  if (/^#[0-9a-f]{3}$/i.test(c)) return `#${[...c.slice(1)].map((d) => d + d).join("")}`;
-  if (/^#[0-9a-f]{8}$/i.test(c)) return c.slice(0, 7);
-  return undefined;
 }

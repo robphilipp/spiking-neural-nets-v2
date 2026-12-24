@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ASSEMBLIES_VIEW, FOLDER, openAndBuild, rateOf, written } from "./viewFixtures";
+import { ASSEMBLIES_VIEW, FOLDER, NETWORK, openAndBuild, PROJECT, rateOf, written } from "./viewFixtures";
 
 // The layout editor (docs/plans/app/06-layout-editor.md): a drawer beside the Run page that edits a draft of the
 // chart layout, which the page draws from as it changes; a Text tab; starting points; Save and Discard. The project
@@ -142,8 +142,102 @@ test("Save from the form writes the charts and groups", async ({ page }) => {
   await editor(page).getByTestId("layout-save").click();
   const saved = await written(page, `${FOLDER}/views/assemblies.view.toml`);
   const rate = (saved.chart as any[]).find((c) => c.type === "rate");
-  expect(rate.groups.map((g: any) => g.name)).toEqual(["A", "B", "inh", "exc"]);
-  expect((saved.style as any[]).some((s) => String(s.regex ?? "").startsWith("^exc$|"))).toBe(true);
+  // The chart's own groups as they were; the one added is the layout's, with a colour, listed by name.
+  expect(rate.groups.map((g: any) => g.name ?? g)).toEqual(["A", "B", "inh", "exc"]);
+  expect(saved.group).toEqual([{ name: "exc", regex: expect.any(String), color: expect.stringMatching(/^#/) }]);
+});
+
+test("groups are the layout's: a change reaches every chart, and leaving one out of a chart leaves the others alone", async ({ page }) => {
+  const VIEW = `
+[[group]]
+name = "A"
+regex = "^exc-[0-7]$"
+color = "#111111"
+[[group]]
+name = "inh"
+prefix = "inh-"
+color = "#222222"
+[[chart]]
+type = "rate"
+group_by = "regex"
+groups = ["A", "inh"]
+[[chart]]
+type = "synchrony"
+group_by = "regex"
+groups = ["A", { name = "own", prefix = "exc-", color = "#333333" }]
+`;
+  await openAndBuild(page, "assemblies", { [`${FOLDER}/views/assemblies.view.toml`]: VIEW });
+  const colours = async () => (await rateOf(page).getAttribute("data-series-colors"))!.split(",");
+  await expect(rateOf(page)).toHaveAttribute("data-series", "A,inh");
+  expect(await colours()).toEqual(["#111111", "#222222"]);
+  await openEditor(page);
+  const charts = editor(page).getByTestId("layout-section-chart");
+  await charts.nth(1).click();
+  await expect(editor(page).getByTestId("layout-group-scope")).toHaveText(["shared by 2 charts", "this chart only"]);
+  // Its colour, changed in one chart, changes in the other; the chart's own group's doesn't.
+  await editor(page).getByTestId("layout-group-colour").nth(0).fill("#00ff00");
+  await editor(page).getByTestId("layout-group-colour").nth(1).fill("#0000ff");
+  await expect.poll(colours).toEqual(["#00ff00", "#222222"]);
+  await editor(page).screenshot({ path: "test-results/layout-groups-chart.png" });
+  // Out of this chart only: the other keeps it, and it can be put back.
+  await editor(page).getByRole("button", { name: "Remove group A" }).click();
+  await expect(rateOf(page)).toHaveAttribute("data-series", "A,inh");
+  await expect(editor(page).getByTestId("layout-include-group")).toHaveText(["A", "inh"]);
+  await editor(page).getByTestId("layout-include-group").first().click();
+  // A name in use is refused; a new one is the group's everywhere.
+  await editor(page).getByTestId("layout-section-groups").click();
+  const name = editor(page).getByTestId("layout-group-name").first();
+  await name.fill("inh");
+  await expect(editor(page).getByText("already used")).toBeVisible();
+  await name.fill("first");
+  await expect(rateOf(page)).toHaveAttribute("data-series", "first,inh");
+  await editor(page).screenshot({ path: "test-results/layout-groups.png" });
+  await editor(page).getByTestId("layout-save").click();
+  const saved = await written(page, `${FOLDER}/views/assemblies.view.toml`);
+  expect((saved.group as any[]).map((g) => [g.name, g.color])).toEqual([["first", "#00ff00"], ["inh", "#222222"]]);
+  expect((saved.chart as any[]).map((c) => c.groups.map((g: any) => g.name ?? g))).toEqual([["first", "inh"], ["own", "first"]]);
+});
+
+test("a project's first layout can be named and saved, on the page and in the editor", async ({ page }) => {
+  // (With no [[views]] at all, opening the form once blanked the page.)
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openAndBuild(page, "other", { [`${FOLDER}/project.toml`]: PROJECT.slice(0, PROJECT.indexOf("[[views]]")) });
+  await openEditor(page);
+  await editor(page).getByTestId("layout-save").click();
+  await expect(editor(page).getByTestId("layout-new-name")).toBeVisible();
+  await editor(page).getByRole("button", { name: "Cancel" }).click();
+  await editor(page).getByTestId("layout-close").click();
+  await page.getByTestId("view-save").click();
+  // (One network: nothing to choose.)
+  await expect(page.getByTestId("view-networks")).toHaveCount(0);
+  await page.getByTestId("view-name").fill("first");
+  await page.getByTestId("view-name-ok").click();
+  await expect(page.getByTestId("view-layout")).toContainText("first.view.toml");
+  expect((await written(page, `${FOLDER}/project.toml`)).views).toEqual([{ network: "network.boo", inputs: "other.inputs.toml", file: "views/first.view.toml" }]);
+  expect(errors).toEqual([]);
+});
+
+test("in a project with several networks, a new layout is for any of them, one, or a pattern", async ({ page }) => {
+  const project = PROJECT.slice(0, PROJECT.indexOf("[[views]]")).replace('network = "network.boo"', 'networks = ["network.boo", "network-2.boo", "big.boo"]');
+  const files = { [`${FOLDER}/project.toml`]: project, [`${FOLDER}/network-2.boo`]: NETWORK, [`${FOLDER}/big.boo`]: NETWORK };
+  await openAndBuild(page, "other", files);
+  await page.getByTestId("view-save").click();
+  await page.getByTestId("view-name").fill("all");
+  const note = page.getByTestId("view-networks-note");
+  await expect(note).toHaveText("On 3 networks: network.boo, network-2.boo, big.boo, and any added later.");
+  await page.getByTestId("view-networks").click();
+  await page.getByRole("option", { name: /networks like it/ }).click();
+  await page.getByTestId("view-networks-pattern").fill("big*");
+  await expect(note).toContainText("doesn't match network.boo");
+  await expect(page.getByTestId("view-name-ok")).toBeDisabled();
+  await page.getByTestId("view-networks-pattern").fill("network*");
+  await expect(note).toHaveText("On 2 networks: network.boo, network-2.boo.");
+  await page.getByTestId("view-networks").click();
+  await page.getByRole("option", { name: "on any network" }).click();
+  await page.getByTestId("view-name-ok").click();
+  const saved = await written(page, `${FOLDER}/project.toml`);
+  expect(saved.views).toEqual([{ network: "*", inputs: "other.inputs.toml", file: "views/all.view.toml" }]);
 });
 
 test("with no layout yet, Save from the editor asks for a name and creates it", async ({ page }) => {

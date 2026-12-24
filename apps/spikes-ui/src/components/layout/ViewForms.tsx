@@ -26,7 +26,7 @@ export function StylesForm({ view, onChange, neurons }: { view: ChartView; onCha
     <div className="grid gap-3" data-testid="layout-styles">
       <p className="text-sm text-muted-foreground">
         Each rule colours the series whose names it matches: neurons in the raster and the 3D view, and a rate chart's lines by their group's name. The first matching rule wins,
-        so put the more specific ones first. A rate chart's groups can also be coloured from the chart itself.
+        so put the more specific ones first. The layout's groups have their own colours (in Groups), which these rules override.
       </p>
       {view.styles.map((r, i) => (
         <div key={i} className="grid gap-2 rounded-md border p-3" data-testid="layout-style">

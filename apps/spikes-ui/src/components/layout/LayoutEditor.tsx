@@ -14,11 +14,13 @@ import { useThemeMode } from "../../theme";
 import { lineOfError } from "../../viewText";
 import { languageHelpPages } from "../../languageHelp";
 import { layoutWarnings, type Neurons } from "../../layoutHelpers";
+import { includeGroups } from "../../layoutGroups";
 import { templates } from "../../layoutTemplates";
 import type { InputFile } from "../../inputFile";
 import { HelpDrawer } from "../HelpDrawer";
 import { useDrawerWidth } from "../useDrawerWidth";
 import { CHART_HELP, CHART_TITLES, ChartForm } from "./ChartForm";
+import { GroupsForm } from "./GroupFields";
 import { NewLayoutForm } from "./NewLayoutForm";
 import { populationsOf } from "./SelectorField";
 import { GeneralForm, StylesForm } from "./ViewForms";
@@ -26,11 +28,12 @@ import { GeneralForm, StylesForm } from "./ViewForms";
 const STORAGE_KEY = "spikes.layoutEditorWidth";
 
 /** The section shown on the right: the layout's own settings, its colour rules, or one chart. */
-type Section = { kind: "general" } | { kind: "styles" } | { kind: "chart"; index: number };
+type Section = { kind: "general" } | { kind: "groups" } | { kind: "styles" } | { kind: "chart"; index: number };
 
 /** Where each section is explained on the Chart layouts page (its heading's anchor). */
 const HELP_ANCHOR: Record<string, string> = {
   general: "top-level-keys",
+  groups: "groups-group",
   styles: "series-styles-style",
   raster: "raster",
   rate: "rate",
@@ -94,8 +97,8 @@ export function LayoutEditor({
   inputFile?: InputFile | null;
   /** A new draft; `text`: the Text tab's text as typed, which Save then writes as it is (keeping comments). */
   onChange: (v: ChartView, text?: string) => void;
-  /** Save the draft; `name` and `inputs`: a new layout's name and input file pattern, asked for here when there is no file yet. */
-  onSave: (name?: string, inputs?: string) => void;
+  /** Save the draft; `name`, `inputs` and `networks`: a new layout's name, and its input file and network patterns, asked for here when there is no file yet. */
+  onSave: (name?: string, inputs?: string, networks?: string) => void;
   onDiscard: () => void;
   onClose: () => void;
   /** Whether the draft differs from the file. */
@@ -138,7 +141,9 @@ export function LayoutEditor({
     setSection({ kind: "chart", index: i + by });
   };
   const addChart = (type: ChartSpec["type"]) => {
-    setCharts([...view.charts, newChart(type)]);
+    const added = { ...view, charts: [...view.charts, newChart(type)] };
+    // A chart that puts groups first starts with the layout's.
+    onChange(type === "activity" || type === "learning" ? includeGroups(added, view.charts.length, (view.groups ?? []).map((g) => g.name)) : added);
     setSection({ kind: "chart", index: view.charts.length });
   };
   const helpKey = current.kind === "chart" ? view.charts[current.index]!.type : current.kind;
@@ -213,9 +218,13 @@ export function LayoutEditor({
               <SectionButton current={current.kind === "general"} onClick={() => setSection({ kind: "general" })} testId="layout-section-general">
                 General
               </SectionButton>
+              <SectionButton current={current.kind === "groups"} onClick={() => setSection({ kind: "groups" })} testId="layout-section-groups">
+                Groups <span className="text-xs text-muted-foreground">({view.groups?.length ?? 0})</span>
+                {warnings.some((w) => w.groups) && <span className="ml-1 text-warning">⚠</span>}
+              </SectionButton>
               <SectionButton current={current.kind === "styles"} onClick={() => setSection({ kind: "styles" })} testId="layout-section-styles">
                 Colours <span className="text-xs text-muted-foreground">({view.styles.length})</span>
-                {warnings.some((w) => w.chart === null) && <span className="ml-1 text-warning">⚠</span>}
+                {warnings.some((w) => w.chart === null && !w.groups) && <span className="ml-1 text-warning">⚠</span>}
               </SectionButton>
               <div className="mt-2 px-2 text-xs font-medium text-muted-foreground">Charts, top to bottom</div>
               {view.charts.map((c, i) => (
@@ -257,25 +266,23 @@ export function LayoutEditor({
             <div className="min-w-0 flex-1 overflow-y-auto p-4">
               <div className="mb-3 flex items-center gap-2">
                 <h2 className="text-base font-semibold">
-                  {current.kind === "general" ? "General" : current.kind === "styles" ? "Colours" : view.charts[current.index]!.title || CHART_TITLES[view.charts[current.index]!.type]}
+                  {current.kind === "general" ? "General" : current.kind === "groups" ? "Groups" : current.kind === "styles" ? "Colours" : view.charts[current.index]!.title || CHART_TITLES[view.charts[current.index]!.type]}
                 </h2>
                 <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="Help for this section" title="Help for this section" onClick={() => setHelp(HELP_ANCHOR[helpKey] ?? "charts-chart")} data-testid="layout-help">
                   <CircleHelp className="size-4" />
                 </button>
               </div>
               {current.kind === "general" && <GeneralForm view={view} onChange={onChange} neurons={neurons} />}
-              {current.kind === "styles" && (
-                <>
-                  {warnings
-                    .filter((w) => w.chart === null)
-                    .map((w, i) => (
-                      <p key={i} className="mb-3 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs" data-testid="layout-warning">
-                        {w.message}
-                      </p>
-                    ))}
-                  <StylesForm view={view} onChange={onChange} neurons={neurons} />
-                </>
-              )}
+              {(current.kind === "styles" || current.kind === "groups") &&
+                warnings
+                  .filter((w) => w.chart === null && !!w.groups === (current.kind === "groups"))
+                  .map((w, i) => (
+                    <p key={i} className="mb-3 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs" data-testid="layout-warning">
+                      {w.message}
+                    </p>
+                  ))}
+              {current.kind === "groups" && <GroupsForm view={view} onChange={onChange} neurons={neurons} />}
+              {current.kind === "styles" && <StylesForm view={view} onChange={onChange} neurons={neurons} />}
               {current.kind === "chart" && <ChartForm view={view} index={current.index} onChange={onChange} neurons={neurons} warnings={chartWarnings(current.index)} />}
             </div>
           </div>
@@ -302,7 +309,7 @@ export function LayoutEditor({
                 disabled={!!saveDisabled || (!!file && !modified)}
                 title={
                   saveDisabled ??
-                  (!file ? "Save as a new layout: name it, and choose the input files it applies to" : modified ? `Write the layout to ${file}` : `No changes to save: the page matches ${file}`)
+                  (!file ? "Save as a new layout: name it, and choose what it applies to" : modified ? `Write the layout to ${file}` : `No changes to save: the page matches ${file}`)
                 }
                 onClick={() => (file ? onSave() : setNaming(true))}
                 data-testid="layout-save"
@@ -315,8 +322,8 @@ export function LayoutEditor({
             <NewLayoutForm
               id="layout-new"
               className="min-w-0 flex-1"
-              onSave={(name, inputs) => {
-                onSave(name, inputs);
+              onSave={(name, inputs, networks) => {
+                onSave(name, inputs, networks);
                 setNaming(false);
               }}
               onCancel={() => setNaming(false)}

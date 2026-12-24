@@ -118,12 +118,12 @@ export function populationSelector(population: string): NeuronSelector {
  * One style rule for a rate group's line and its neurons in the raster and 3D view: a regular expression matching
  * the group's name or any name the group's selector picks.
  */
-export function groupStyleRule(group: GroupSpec, color: string): StyleRule {
+export function groupStyleRule(group: GroupSpec, color: string, darkColor?: string): StyleRule {
   const own = `^${escapeRegex(group.name)}$`;
   const s = group.select;
   const members =
     "names" in s ? namesRegex(s.names) : s.match.mode === "prefix" ? `^${escapeRegex(s.match.pattern)}` : s.match.pattern;
-  return { select: { match: { mode: "regex", pattern: `${own}|${members}` } }, color };
+  return { select: { match: { mode: "regex", pattern: `${own}|${members}` } }, color, ...(darkColor === undefined ? {} : { darkColor }) };
 }
 
 // ----- name families -----
@@ -239,6 +239,8 @@ export function darkVariant(color: string): string {
 export interface LayoutWarning {
   /** The chart it's about (index in the view's charts), or null for the whole layout. */
   chart: number | null;
+  /** About the layout's groups (`chart` null), rather than its colour rules. */
+  groups?: true;
   message: string;
 }
 
@@ -256,8 +258,11 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
       }
       if (c.neurons && total === 0) out.push({ chart: i, message: "picks no neurons" });
     }
+    if ((c.type === "rate" || c.type === "synchrony") && c.groupBy === "regex" && c.groups.length === 0) {
+      out.push({ chart: i, message: `has no groups, so it draws nothing: choose some (saved like this, it has ${c.type === "rate" ? "one line for all" : "a line per population"})` });
+    }
     if (c.type === "rate") {
-      if (c.groupBy === "regex") for (const name of checkGroups(neurons, c.groups).empty) out.push({ chart: i, message: `group ${name} picks no neurons` });
+      if (c.groupBy === "regex") for (const name of checkGroups(neurons, c.groups.filter((g) => !g.shared)).empty) out.push({ chart: i, message: `group ${name} picks no neurons` });
       const wholeNetwork = c.groupBy === "all" && !c.neurons && c.aggregate === "mean" && c.binMs === 0;
       if (!wholeNetwork && neurons.length > LARGE_NETWORK) {
         out.push({ chart: i, message: `this network is large: if the engine sends only per-region spike counts, this rate chart gets no points (a whole-network mean rate always works)` });
@@ -266,6 +271,19 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
     if (c.type === "membrane" && summarize(neurons, c.neurons).count === 0) out.push({ chart: i, message: "picks no neurons" });
     if (c.type === "membrane" && summarize(neurons, c.neurons).count > 20) out.push({ chart: i, message: "draws more than 20 traces, which are hard to tell apart" });
   });
+  for (const name of checkGroups(neurons, view.groups ?? []).empty) out.push({ chart: null, groups: true, message: `group ${name} picks no neurons` });
+  // A colour rule goes before the groups' colours, so one that matches a group's line or its neurons hides its colour.
+  const rules = view.styles.map((r) => ({ colours: r.color !== undefined, test: selectorTest(r.select) }));
+  const ruled = (name: string) => rules.find((r) => r.test(name))?.colours ?? false;
+  for (const g of view.groups ?? []) {
+    if (!g.color) continue;
+    const cells = selectNeurons(neurons, g.select);
+    const hidden = cells.length > 0 && cells.every((n) => ruled(n.name));
+    if (ruled(g.name) || hidden) {
+      const what = ruled(g.name) ? (hidden ? "its line and neurons" : "its line") : "its neurons";
+      out.push({ chart: null, groups: true, message: `group ${g.name}: a colour rule colours ${what} instead (Colours go before the groups' colours)` });
+    }
+  }
   // A colour rule may name neurons or a rate chart's lines (its groups, populations, "rate", "selected").
   const lines = new Set<string>(["rate", "selected", ...neurons.map((n) => n.population).filter(Boolean)]);
   for (const c of view.charts) if (c.type === "rate") for (const g of c.groups) lines.add(g.name);

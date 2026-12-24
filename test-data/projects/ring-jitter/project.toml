@@ -19,12 +19,18 @@
 name = "ring-jitter"
 networks = [ "network-angle5-s1.boo", "network-5-s1.boo", "network-5-s2.boo", "network-5-s3.boo", "network-10-s1.boo", "network-10-s2.boo", "network-10-s3.boo" ]
 selected_network = "network-5-s1.boo"
+docs = "docs/notes.md"
 inputs = [ "periodic-hidden-103.inputs.toml" ]
 selected_inputs = "periodic-hidden-103.inputs.toml"
-docs = "docs/notes.md"
 
 [run]
 seed = 1
 shards = 1
 speed = 1
 duration_s = 60
+
+[[views]]
+network = "*"
+inputs = "periodic-hidden-103.inputs.toml"
+file = "views/ring-jitter.view.toml"
+

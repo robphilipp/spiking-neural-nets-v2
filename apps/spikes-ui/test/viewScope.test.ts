@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverage, describeCoverage, scopePattern, suggestPattern } from "../src/viewScope";
+import { coverage, describeCoverage, describeNetworks, scopePattern, suggestPattern } from "../src/viewScope";
 
 // The engrams project's input files.
 const INPUTS = ["learn-and-recall.inputs.toml", "learn-and-recall-noisy.inputs.toml", "learn-and-recall-some-noise.inputs.toml", "untrained.inputs.toml"];
@@ -42,5 +42,19 @@ describe("coverage", () => {
     const c = coverage("*", NET, other, INPUTS);
     expect(c.applies).toHaveLength(4);
     expect(describeCoverage(c, "*").note).toBe(`Applies to 4 input files: ${INPUTS.join(", ")}, and any added later.`);
+  });
+});
+
+describe("describeNetworks", () => {
+  const nets = ["network-5-s1.boo", "network-5-s2.boo", "network-10-s1.boo"];
+  it("lists the networks a pattern applies to, and those that keep the layout they have", () => {
+    expect(describeNetworks("*", nets, [], "a.inputs.toml")).toEqual({ note: `On 3 networks: ${nets.join(", ")}, and any added later.`, warning: null });
+    const views = [{ network: "network-10-*", inputs: "a.inputs.toml", file: "views/ten.view.toml" }];
+    expect(describeNetworks("*", nets, views, "a.inputs.toml")).toEqual({
+      note: "On 2 networks: network-5-s1.boo, network-5-s2.boo, and any added later.",
+      warning: "network-10-s1.boo keeps its layout (views/ten.view.toml).",
+    });
+    expect(describeNetworks("*", nets, views, "b.inputs.toml").warning).toBeNull(); // that layout is for another input file
+    expect(describeNetworks("network-5-s1.boo", nets, [], null).note).toBe("On 1 network: network-5-s1.boo.");
   });
 });
