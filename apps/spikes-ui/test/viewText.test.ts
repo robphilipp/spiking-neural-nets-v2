@@ -56,7 +56,9 @@ describe("completionsAt", () => {
   it("offers an inline table's keys", () => {
     expect(labels('[[chart]]\ntype = "raster"\nneurons = { |')).toEqual(["prefix", "regex", "names"]);
     expect(labels('[[chart]]\ntype = "rate"\ny = { min = 0, |')).toEqual(["min", "max", "auto"]);
-    expect(labels('[[chart]]\ntype = "rate"\ngroups = [\n  { |')).toEqual(["name", "prefix", "regex", "names"]);
+    expect(labels('[[chart]]\ntype = "rate"\ngroups = [\n  { |')).toEqual(["name", "prefix", "regex", "names", "color", "dark_color"]);
+    expect(labels('[[group]]\nname = "A"\n[[group]]\nname = "B"\n[[chart]]\ntype = "rate"\ngroups = ["|')).toEqual(["A", "B"]);
+    expect(labels("[[group]]\n|")).toEqual(["name", "prefix", "regex", "names", "color", "dark_color"]);
   });
   it("offers the network's names inside a selector's string", () => {
     const names = { neurons: ["exc-0", "exc-1"], populations: ["exc", "inh"] };

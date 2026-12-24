@@ -1,5 +1,5 @@
-// What a new layout applies to: the `inputs` pattern of the `[[views]]` entry that saving it adds. This input file
-// only, input files like it (a glob over a family of names, such as `learn-and-recall*`), or any. Saving appends the
+// What a new layout applies to: the `inputs` and `network` patterns of the `[[views]]` entry that saving it adds. This
+// file only, files like it (a glob over a family of names, such as `learn-and-recall*`), or any. Saving appends the
 // entry, and the first matching entry wins, so input files an earlier entry already claims keep their layout.
 
 import { globMatches, type ViewMapping, viewFor } from "./project";
@@ -72,4 +72,20 @@ export function describeCoverage({ applies, claimed }: Coverage, pattern: string
       ? null
       : `${list(claimed.map((c) => c.inputs))} ${claimed.length === 1 ? "keeps its" : "keep their"} layout (${list(files)}): an earlier [[views]] entry matches ${claimed.length === 1 ? "it" : "them"} first.`;
   return { note, warning };
+}
+
+/**
+ * Which of the project's networks a new entry `pattern` applies to, with input file `selected`, in words: the ones it
+ * will lay out, and the ones an earlier entry already gives a layout.
+ */
+export function describeNetworks(pattern: string, networks: string[], views: ViewMapping[], selected: string | null): { note: string; warning: string | null } {
+  const list = (xs: string[]) => (xs.length <= 4 ? xs.join(", ") : `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more`);
+  const matched = networks.filter((n) => globMatches(pattern, n));
+  const claimed = matched.filter((n) => viewFor({ views }, n, selected) !== null);
+  const applies = matched.filter((n) => !claimed.includes(n));
+  const files = [...new Set(claimed.map((n) => viewFor({ views }, n, selected)!))];
+  return {
+    note: `On ${applies.length === 1 ? "1 network" : `${applies.length} networks`}${applies.length ? `: ${list(applies)}` : ""}${pattern === "*" ? ", and any added later" : ""}.`,
+    warning: claimed.length === 0 ? null : `${list(claimed)} ${claimed.length === 1 ? "keeps its" : "keep their"} layout (${list(files)}).`,
+  };
 }

@@ -151,6 +151,7 @@ Every key is optional.
 | `legend` | `false` | The charts' legends: `true`, `false`, or [a table](#legends) saying how they're laid out and where. A chart's own `legend` overrides it |
 | `filter` | the page's own | The Run page's "Show neurons" filter to start with: `{ prefix = "…" }` or `{ regex = "…" }` (not `names`) |
 | `[stream]` | | How the charts take in data (below) |
+| `[[group]]` | none | [Groups](#groups-group) of neurons, with a colour each, that the charts share (below) |
 | `[[style]]` | none | Series styles (below) |
 | `[[chart]]` | the default layout's | The charts, in order (below). With none, the view has the [default layout](#the-default-layout)'s charts |
 
@@ -206,12 +207,54 @@ in a TOML basic string with backslashes doubled (`"\\d"`), or in a literal strin
 Where a selector is a value of its own (a chart's `neurons`), it is an inline table: `neurons = { prefix = "exc-" }`.
 In a group or a style rule, its key sits beside the other keys.
 
+## Groups: `[[group]]`
+
+Each `[[group]]` table names some neurons and gives them a colour, once for the whole layout. Charts list the groups
+they show by name:
+
+```toml
+[[group]]
+name = "A"
+regex = "^exc-([0-9]|[1-7][0-9])$"
+color = "#257de0"
+
+[[group]]
+name = "inh"
+prefix = "inh-"
+color = "#9a8fb5"
+dark_color = "#b8aed6"
+
+[[chart]]
+type = "activity"
+groups = ["A", "inh"]
+
+[[chart]]
+type = "rate"
+group_by = "regex"
+groups = ["A", { name = "first ten", regex = "^exc-[0-9]$", color = "#f47230" }]
+```
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `name` | *required* | The group's name; no two `[[group]]` tables may share one |
+| `prefix`, `regex` or `names` | *required* | Its neurons (a [selector](#neuron-selectors)) |
+| `color` | none | Its colour in every chart: its line in a rate or synchrony chart, and its neurons in the raster, membrane charts and the 3D view |
+| `dark_color` | `color` | The colour in the dark theme |
+
+Changing a `[[group]]` changes it in every chart that lists it. A chart can also have a group of **its own**, a table
+in its `groups` with the same keys, like `first ten` above: other charts don't have it, and its `color` is used for
+its line in that chart and nowhere else. Without a `color`, its line follows the style rules.
+
+The [style rules](#series-styles-style) go first: a group's colour applies to what no rule matches. A neuron in two
+groups takes the colour of the one defined first. A group of every neuron (`prefix = ""` or `regex = ""`) colours
+only its line.
+
 ## Series styles: `[[style]]`
 
 Each `[[style]]` table is a rule: a [selector](#neuron-selectors), required, and how to draw what it picks. A rule is
 tested against each series' name: a rate chart's group name (`A`, `inh`, `rate`…), or a neuron's name where a chart
 shows neurons. Rules are tried in order, and the **first** that matches gives the series its style; a series no rule
-matches is drawn in the page's usual colour.
+matches takes its [group's colour](#groups-group), or the page's usual colour.
 
 | Key | Default | What it is |
 | --- | --- | --- |
@@ -220,8 +263,8 @@ matches is drawn in the page's usual colour.
 | `dark_color` | `color` | The colour in the dark theme |
 | `width` | 1 | Line width, px; above 0 |
 
-A rule has one selector. To give a group's rate line and its cells the same colour, match both names with one
-regular expression: `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"` matches the group `A` and the cells `exc-0` to
+A rule has one selector. A [`[[group]]`](#groups-group) with a `color` is the simplest way to give a group's rate line
+and its cells the same colour. With a rule, match both names with one regular expression: `regex = "^(A|exc-([0-9]|[1-7][0-9]))$"` matches the group `A` and the cells `exc-0` to
 `exc-79`.
 
 Since the first matching rule wins, a cell in two overlapping groups takes one colour in the raster and the 3D view,
@@ -287,7 +330,7 @@ A rate chart sorts neurons into groups and draws one line per group: the group's
 | Key | Default | What it is |
 | --- | --- | --- |
 | `group_by` | `"all"` | How neurons are grouped: `"all"`, `"none"`, `"regex"`, `"capture"` or `"population"` (below) |
-| `groups` | | With `group_by = "regex"`, required, and allowed only then: the groups, `[{ name = "A", regex = "…" }, …]` |
+| `groups` | | With `group_by = "regex"`, required, and allowed only then: the groups, `["A", …]` ([shared](#groups-group)) or `[{ name = "A", regex = "…" }, …]` |
 | `capture` | | With `group_by = "capture"`, required (not empty), and allowed only then: a regular expression |
 | `neurons` | every neuron | A [selector](#neuron-selectors): only these neurons count, in any grouping. With `group_by = "none"`, required: one line each |
 | `aggregate` | `"mean"` | What each point is: `"mean"`, `"sum"` or `"count"` (below) |
@@ -304,7 +347,7 @@ Each key of `y` is optional: `min` defaults to $-1$ and `auto` to `true`. Left o
 | `"all"` | One, for every neuron counted. It is named `rate`, or `selected` when `neurons` is given |
 | `"none"` | One per neuron that `neurons` picks, named after it, in network order (in the list's order for `names`) |
 | `"population"` | One per population, named after it (a single neuron outside any population is its own group) |
-| `"regex"` | One per entry of `groups`, in the order listed, named by its `name`. Each entry has a `name` and one of `prefix`, `regex` or `names`. A group that matches no neuron still gets a line |
+| `"regex"` | One per entry of `groups`, in the order listed, named by its `name`. Each entry is the name of a [`[[group]]`](#groups-group), or a table with a `name` and one of `prefix`, `regex` or `names`. A group that matches no neuron still gets a line |
 | `"capture"` | One per distinct value of `capture`'s first parenthesised group (or its whole match if there is none) in the neurons' names, in network order of first appearance. A name that doesn't match is in no group |
 
 A rate chart of the whole network (`group_by = "all"`, no `neurons`, `aggregate = "mean"`, `bin_ms = 0`, as in
@@ -353,7 +396,7 @@ colour of the rest changing.
 | Key | Default | What it is |
 | --- | --- | --- |
 | `neurons` | every neuron | Which cells: a [selector](#neuron-selectors) |
-| `groups` | none | Groups shown first, in the order listed, `[{ name = "A", regex = "…" }, …]` as a rate chart's (e.g. the assemblies). A cell goes in the first group it matches, so overlapping groups share no rows |
+| `groups` | none | Groups shown first, in the order listed, `["A", …]` ([shared](#groups-group)) or `[{ name = "A", regex = "…" }, …]` as a rate chart's (e.g. the assemblies). A cell goes in the first group it matches, so overlapping groups share no rows |
 | `rows_of` | 10 | Cells per row, a whole number from 1 to 10000 |
 | `order` | `"index"` | The order of the cells in no group, as a raster's `order` |
 | `bin_ms` | 50 | Each cell's time bin, in simulated ms (at least 1) |
@@ -428,7 +471,7 @@ drifting? It sorts the synapses into classes and follows each class as the engin
 | Key | Default | What it is |
 | --- | --- | --- |
 | `show` | `"mean"` | `"mean"`, `"turnover"` or `"matrix"` (below) |
-| `groups` | none | Groups (e.g. the assemblies), `[{ name = "A", regex = "…" }, …]`. A cell goes in the first group it matches |
+| `groups` | none | Groups (e.g. the assemblies), `["A", …]` ([shared](#groups-group)) or `[{ name = "A", regex = "…" }, …]`. A cell goes in the first group it matches |
 | `bin_ms` | 500 | The bin, in simulated ms: a point (or a column of the matrix) per bin |
 | `relative` | `false` | With `show = "mean"`, allowed only then: each class's mean over its starting mean |
 | `scale_max` | 2 | With `show = "matrix"`, allowed only then: the colours span ± this log₂ change (2: from a quarter to four times) |
@@ -523,7 +566,7 @@ the file's text in the [layout editor](#editing-the-layout), with the error mark
 
 Every message starts with the file's name. Only a TOML syntax error gives a line: the TOML reader's message, with the
 line and column. Every other error names the setting by its key path instead: `chart[2]` is the second
-`[[chart]]` table, `style[1]` the first `[[style]]`, and `chart[2].groups[3]` the third entry of that chart's
+`[[chart]]` table, `style[1]` the first `[[style]]`, `group[1]` the first `[[group]]`, and `chart[2].groups[3]` the third entry of that chart's
 `groups`. The messages, with `…` standing for the setting:
 
 | Message | Cause |
@@ -543,6 +586,8 @@ line and column. Every other error names the setting by its key path instead: `c
 | `….names must be a list of neuron names` | `names` isn't a list of text |
 | `….regex: not a regular expression: …` | a regular expression that doesn't compile (`….capture: …` for `capture`) |
 | `….regex: this regular expression could take exponential time on some names (nested repetition, like (a+)+); simplify it` | an unsafe regular expression (`….capture: …` for `capture`) |
+| `group[2].name: there is already a group named "A"` | two `[[group]]` tables with one name |
+| `chart[1].groups[2]: no [[group]] is named "B" (there are A, inh)` | a chart lists a group the layout doesn't define |
 | `chart[1]: group_by = "regex" needs groups` | `group_by = "regex"` without `groups` |
 | `chart[1]: group_by = "none" needs neurons (one line each)` | `group_by = "none"` without `neurons` |
 | `chart[1]: group_by = "capture" needs capture, a regular expression (e.g. "^(exc\|inh)-")` | `group_by = "capture"` without `capture`, or with `capture = ""` |
@@ -560,7 +605,7 @@ the page's current value. If the view file is missing or doesn't parse, the page
 layout note shows the error.
 
 Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
-hovering a line highlights its entry. Under the 3D view, a key explains its colours (one entry per colour rule, or per
+hovering a line highlights its entry. Under the 3D view, a key explains its colours (one entry per colour rule and per group, or per
 population, then "no colour rule" for the grey neurons, and the excitatory and inhibitory marks); hovering an entry
 picks out its neurons and fades the rest. The full-window 3D view has the same Colour choice, in its figures' strip,
 and the same key; it and the panel share one setting.
@@ -601,13 +646,16 @@ Escape to stop), and what the layout applies to:
   `learn-and-recall-some-noise.inputs.toml`. A pattern must match the selected input file, so the new layout shows;
 - **for any input file** (`*`), including ones added later.
 
-Below, the form says which input files the choice applies to, and which keep the layout an earlier `[[views]]` table
+In a project with several networks, it also asks which of them: **on** the network in use, **on networks like it** (a
+pattern), or **on any network** (`*`, the default).
+
+Below, the form says which input files and networks the choice applies to, and which keep the layout an earlier `[[views]]` table
 gives them (the first match wins, and the new table comes last). Save creates `views/<name>.view.toml`, with the name
 made safe for a file name, and adds a `[[views]]` table to the end of `project.toml`:
 
 ```text
 [[views]]
-network = "<the project's network>"
+network = "<the network, its pattern, or *>"
 inputs = "<the input file, its pattern, or *>"
 file = "views/<name>.view.toml"
 ```
@@ -626,7 +674,7 @@ layout note says **modified**, **Save layout** (in the panel or on the page) wri
 **Revert**) drops it. Closing the panel keeps the draft.
 
 On the left, the panel lists **General** (the name, window, legend, "Show neurons" filter and `[stream]`),
-**Colours** (the [series styles](#series-styles-style), first match wins), and the charts, top to bottom. Each chart
+**Groups** (the [groups](#groups-group) the charts share), **Colours** (the [series styles](#series-styles-style), first match wins), and the charts, top to bottom. Each chart
 can be moved up or down or removed, and **Add a chart** adds one of each type. The **?** beside a section's title
 opens this page at that section.
 
@@ -635,14 +683,17 @@ The forms help you pick neurons:
 - Each [selector](#neuron-selectors) shows what it picks in the built network, for example
   `8 neurons: exc-0, exc-1, exc-2, exc-3, …`, or says it picks none. **Pick** fills it in from the network's
   populations, or from its numbered name families (`engram-L-0` to `engram-L-7` gives `^engram-L-[0-7]$`).
-- A rate chart's groups show their sizes, and say which overlap (`A and exc share 8 neurons, which count in both
-  lines.`). Each group's colour colours its line and its neurons alike, through a colour rule the editor keeps first
-  in Colours. **One per population** and **one per family** add groups, skipping names already taken, in colours
-  the layout doesn't use yet; **Colour by palette** recolours them all.
-- A warning sign marks a chart or Colours when something won't show as you'd expect: a selector or group that picks
+- A chart's groups show their sizes, and say which overlap (`A and exc share 8 neurons, which count in both
+  lines.`) and whether they're **shared** or for **this chart only**. Editing a shared group, here or in Groups,
+  changes it in every chart; removing it here only leaves it out of this chart. **The layout's other groups** adds
+  the ones this chart doesn't show yet. **Add a group**, **One per population** and **one per family** make shared
+  groups, skipping names already taken, in colours the layout doesn't use yet. **For this chart only** adds a group
+  other charts don't have, and **Share with the other charts** makes the chart's own groups the layout's. In Groups,
+  **Colour by palette** recolours them all.
+- A warning sign marks a chart, Groups or Colours when something won't show as you'd expect: a selector or group that picks
   no neuron, a raster that picks more neurons than its `max_rows`, a membrane chart with more than 20 traces, a rate
   chart on a very large network (which may get only per-region counts), or a colour rule that matches no neuron and
-  no rate line. Hovering the notes at the panel's foot lists them all.
+  no rate line, or that hides a group's colour. Hovering the notes at the panel's foot lists them all.
 
 **Start from** replaces the draft with a starting point: the [default layout](#the-default-layout), **By
 population** (a rate line and colour per population, when there are two or more), or **By** a name family's parent,

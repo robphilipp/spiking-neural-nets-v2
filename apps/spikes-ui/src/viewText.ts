@@ -38,6 +38,12 @@ export const KEYS: Record<string, Docs> = {
     keep_s: "How much simulated time the charts keep, in s.",
     cadence: "Move the time axes every display frame, so charts scroll smoothly between updates.",
   },
+  group: {
+    name: "The group's name, each used once: charts list the group by it (`groups = [\"A\"]`), and it names the group's line.",
+    ...SELECTOR,
+    color: "The group's colour in every chart: its lines, and its neurons in the raster and the 3D view. `[[style]]` rules go first.",
+    dark_color: "The colour in the dark theme (default: `color`).",
+  },
   style: {
     ...SELECTOR,
     color: "The colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, or a word such as `red`.",
@@ -53,7 +59,7 @@ export const KEYS: Record<string, Docs> = {
   "chart.rate": {
     ...COMMON,
     group_by: `How neurons are grouped into lines: ${GROUP_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`all\`).`,
-    groups: "With `group_by = \"regex\"`: the groups, each `{ name = \"A\", prefix | regex | names = … }`. Groups may overlap.",
+    groups: "With `group_by = \"regex\"`: the groups, each the name of a `[[group]]`, or `{ name = \"A\", prefix | regex | names = … }` for one of this chart's own. Groups may overlap.",
     capture: "With `group_by = \"capture\"`: a regular expression; each distinct value of its first `(…)` is a line.",
     neurons: "Only these neurons count (with `group_by = \"none\"`: one line each).",
     aggregate: `Each point: ${AGGREGATE_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`, Hz per neuron).`,
@@ -63,7 +69,7 @@ export const KEYS: Record<string, Docs> = {
   "chart.learning": {
     ...COMMON,
     show: `What it shows: ${LEARNING_SHOW_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`mean\`): each class's mean weight, its potentiation and depression per synapse per s, or each block's log₂ change from its start.`,
-    groups: "Groups (e.g. assemblies), each `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first it matches. Without groups, classes are population pairs.",
+    groups: "Groups (e.g. assemblies), each the name of a `[[group]]` or `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first it matches. Without groups, classes are population pairs.",
     bin_ms: "The bin, in simulated ms (default 500).",
     relative: "With `show = \"mean\"`: each class's mean over its starting mean (default false).",
     scale_max: "With `show = \"matrix\"`: the colours span ± this log₂ change (default 2, ×4).",
@@ -71,7 +77,7 @@ export const KEYS: Record<string, Docs> = {
   "chart.synchrony": {
     ...COMMON,
     group_by: `How neurons are grouped into lines, as a rate chart's: ${GROUP_BY_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`population\`).`,
-    groups: "With `group_by = \"regex\"`: the groups, each `{ name = \"A\", prefix | regex | names = … }`. Groups may overlap.",
+    groups: "With `group_by = \"regex\"`: the groups, each the name of a `[[group]]`, or `{ name = \"A\", prefix | regex | names = … }` for one of this chart's own. Groups may overlap.",
     capture: "With `group_by = \"capture\"`: a regular expression; each distinct value of its first `(…)` is a line.",
     neurons: "Only these neurons count (with `group_by = \"none\"`: one line each).",
     window_ms: "The window χ is measured over, in simulated ms (default 1000); at least two bins.",
@@ -82,7 +88,7 @@ export const KEYS: Record<string, Docs> = {
   "chart.activity": {
     ...COMMON,
     neurons: "Which cells: a selector (default: every neuron).",
-    groups: "Groups shown first, in order, each `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first group it matches.",
+    groups: "Groups shown first, in order, each the name of a `[[group]]` or `{ name = \"A\", prefix | regex | names = … }`; a cell goes in the first group it matches.",
     rows_of: "Cells per row (default 10).",
     order: `The order of the cells in no group: ${RASTER_ORDER_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`index\`).`,
     bin_ms: "Each cell's time bin, in simulated ms (default 50).",
@@ -98,7 +104,12 @@ export const KEYS: Record<string, Docs> = {
       "How neurons are coloured, and the 3D view's Colour choice to start with: `none` (Type: excitatory and inhibitory in their own colours, the default), `style` (Layout: the colour rules, the first that matches, others grey; inhibitory neurons as rings) or `population` (a colour per population; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
   },
-  "chart.groups": { name: "The group's name: its line's name, in the legend and for colour rules.", ...SELECTOR },
+  "chart.groups": {
+    name: "The group's name: its line's name, in the legend and for colour rules.",
+    ...SELECTOR,
+    color: "Its line's colour, in this chart only (default: as the colour rules say).",
+    dark_color: "The colour in the dark theme (default: `color`).",
+  },
   selector: SELECTOR,
   legend: {
     show: "Whether the legend is shown (default true, in a table).",
@@ -109,7 +120,7 @@ export const KEYS: Record<string, Docs> = {
 };
 
 /** The tables a view file has, for `[…]` and `[[…]]` headers. */
-const HEADERS = ["[stream]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.y]"];
+const HEADERS = ["[stream]", "[[group]]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.y]"];
 
 /** Allowed values of a key, by key. */
 const VALUES: Record<string, readonly string[]> = {
@@ -133,6 +144,14 @@ export interface Completion {
   kind: "key" | "value" | "name" | "table";
   /** Its meaning, as markdown. */
   doc?: string;
+}
+
+/** The names of the layout's groups, as written: each `[[group]]` table's `name`. */
+function layoutGroupNames(lines: string[]): string[] {
+  return lines.flatMap((l, i) => {
+    const m = /^\s*name\s*=\s*"([^"]+)"/.exec(l);
+    return m && tableAt(lines, i).table === "group" ? [m[1]!] : [];
+  });
 }
 
 /** The table the line is in: the last header above it ("" for the top), and for a chart, its type. */
@@ -203,6 +222,8 @@ export function completionsAt(text: string, line: number, column: number, names:
     const legendShow = key === "show" && (before.lastIndexOf("{") > before.lastIndexOf("}") || tableAt(lines, line).table === "legend");
     if (VALUES[key] && !legendShow) return VALUES[key]!.map((v) => ({ label: v, insert: quoted ? v : `"${v}"`, kind: "value" }));
     if (BOOLEANS.has(key)) return quoted ? [] : ["true", "false"].map((v) => ({ label: v, insert: v, kind: "value" }));
+    // A chart's groups: the layout's, by name.
+    if (key === "groups") return layoutGroupNames(lines).map((n) => ({ label: n, insert: quoted ? n : `"${n}"`, kind: "name", doc: "One of the layout's groups" }));
     if (SELECTOR_KEYS.has(key) && quoted) {
       if (key === "prefix") return [...names.populations.map((p) => ({ label: `${p}-`, insert: `${p}-`, kind: "name" as const, doc: `Population ${p}` }))];
       if (key === "names") return names.neurons.slice(0, 500).map((n) => ({ label: n, insert: n, kind: "name" }));

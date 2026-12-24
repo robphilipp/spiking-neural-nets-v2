@@ -59,6 +59,7 @@ import {
   useLayoutModified,
 } from "../activeView";
 import { LayoutEditor } from "../components/layout/LayoutEditor";
+import { drawnStyles } from "../layoutGroups";
 import { NewLayoutForm } from "../components/layout/NewLayoutForm";
 import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
@@ -365,7 +366,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   // The 3D view's colours: by type (excitatory or inhibitory), or by the layout's colour rules (the first matching
   // rule; neurons no rule matches in a neutral grey) or population. Then inhibitory neurons are rings, so the type
   // still shows. The key under the view names each colour's neurons; hovering an entry picks them out.
-  const colorMode: ColorBy = colorBy === "style" && view.styles.length === 0 ? "none" : colorBy;
+  const styles = useMemo(() => drawnStyles({ styles: view.styles, groups: view.groups }), [view.styles, view.groups]);
+  const colorMode: ColorBy = colorBy === "style" && styles.length === 0 ? "none" : colorBy;
   const colorKey = useMemo(() => {
     const none = { neuronColors: null as string[] | null, groups: [] as KeyGroup[] };
     if (!network || colorMode === "none") return none;
@@ -375,18 +377,21 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     let neuronColors: string[];
     if (colorMode === "style") {
       // Each neuron's rule: the first that matches it.
-      const tests = view.styles.map((r) => selectorTest(r.select));
+      const tests = styles.map((r) => selectorTest(r.select));
       const ruleOf = neurons.map((n) => tests.findIndex((t) => t(n.name)));
       neuronColors = neurons.map((_, i) => {
-        const rule = view.styles[ruleOf[i]!];
+        const rule = styles[ruleOf[i]!];
         return (rule && ((dark && rule.darkColor) || rule.color)) || neutral;
       });
       // A rule is named by the series it colours (e.g. a rate group "A"), else by its selector.
       const series = rateSpecs.flatMap((r) => r.groups.names);
-      view.styles.forEach((rule, k) => {
+      const layoutGroups = (view.groups ?? []).filter((g) => g.color);
+      styles.forEach((rule, k) => {
         const members = new Set(ruleOf.flatMap((r, i) => (r === k ? [i] : [])));
         if (!members.size) return;
-        const named = series.filter((n) => tests[k]!(n));
+        // (The groups' rules follow the colour rules, in order: see drawnStyles.)
+        const group = layoutGroups[k - view.styles.length];
+        const named = group ? [group.name] : series.filter((n) => tests[k]!(n));
         const name = named.length ? [...new Set(named)].join(", ") : describeSelector(rule.select);
         groups.push({ name: groups.some((g) => g.name === name) ? `${name} (${k + 1})` : name, color: neuronColors[[...members][0]!]!, members });
       });
@@ -407,7 +412,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     groups.push({ name: "excitatory", color: "var(--muted-foreground)", members: kind(false) });
     groups.push({ name: "inhibitory", color: "var(--muted-foreground)", ring: true, members: kind(true) });
     return { neuronColors, groups };
-  }, [network, colorMode, view.styles, dark, rateSpecs]);
+  }, [network, colorMode, styles, view.styles.length, view.groups, dark, rateSpecs]);
   const neuronColors = colorKey.neuronColors;
   const [keyHover, setKeyHover] = useState<string | null>(null);
   // The charts' legends are drawn (by stream-charts, inside each chart) into elements under the charts: these, by
@@ -431,8 +436,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   );
   // A band takes the colour of the first colour rule matching its source's name (e.g. `prefix = "cue-"`), else grey.
   const bands = useMemo(
-    () => rawBands.map((b) => ({ ...b, ...(b.color ? {} : { color: styleOf(view.styles, b.label, dark).color }) })),
-    [rawBands, view.styles, dark],
+    () => rawBands.map((b) => ({ ...b, ...(b.color ? {} : { color: styleOf(styles, b.label, dark).color }) })),
+    [rawBands, styles, dark],
   );
   const stats = useBehavior(live?.stats);
   /** The timing panel's figures: five times a second, so they can be read. */
@@ -496,8 +501,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   };
   const synchronyNames = (index: number) => synchronySpecs.find((r) => r.key === `synchrony-${index}`)?.groups.names ?? [];
   const allNames = [...rows, ALL_SERIES, ...view.charts.flatMap((c, i) => (c.type === "rate" ? rateNames(i, c) : c.type === "synchrony" ? synchronyNames(i) : c.type === "learning" && c.show !== "matrix" ? learningNames(i) : [])), ...membraneSpecs.flatMap((m) => m.neurons.map((n) => n.name))];
-  const lineStyles = seriesStyles(allNames, view.styles, dark, { color: colors.series, highlight: colors.highlight });
-  const seriesOf = (names: string[]) => names.map((name) => ({ name, color: lineStyles.get(name)?.color ?? colors.series, width: lineStyles.get(name)?.lineWidth }));
+  const lineStyles = seriesStyles(allNames, styles, dark, { color: colors.series, highlight: colors.highlight });
+  /** The styles with a chart's own groups' colours in, which only its lines have. */
+  const stylesIn = (chart: ChartSpec): typeof lineStyles => {
+    const own = chart.type === "rate" || chart.type === "synchrony" ? chart.groups.filter((g) => !g.shared && g.color) : [];
+    if (own.length === 0) return lineStyles;
+    const out = new Map(lineStyles);
+    for (const g of own) {
+      const color = (dark && g.darkColor) || g.color!;
+      const base = out.get(g.name);
+      if (base) out.set(g.name, { ...base, color, highlightColor: color });
+    }
+    return out;
+  };
+  const seriesOf = (names: string[], styled = lineStyles) => names.map((name) => ({ name, color: styled.get(name)?.color ?? colors.series, width: styled.get(name)?.lineWidth }));
 
   const pulses = firable(inputs);
   // Realtime sources on in the file: what the run will try to stream.
@@ -550,7 +567,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         </SelectTrigger>
         <SelectContent>
           {COLOR_BY_CHOICES.map((c) => (
-            <SelectItem key={c} value={c} disabled={c === "style" && view.styles.length === 0} title={COLOR_TIPS[c]}>
+            <SelectItem key={c} value={c} disabled={c === "style" && styles.length === 0} title={COLOR_TIPS[c]}>
               {COLOR_LABELS[c]}
             </SelectItem>
           ))}
@@ -654,7 +671,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             dataSource={source}
             color={colors.color}
             backgroundColor={colors.backgroundColor}
-            seriesStyles={lineStyles}
+            seriesStyles={stylesIn(chart)}
             windowingTime={bufferMs}
             dataUpdatePeriod={16}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
@@ -702,7 +719,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             dataSource={source}
             color={colors.color}
             backgroundColor={colors.backgroundColor}
-            seriesStyles={lineStyles}
+            seriesStyles={stylesIn(view.charts[index]!)}
             windowingTime={bufferMs}
             dataUpdatePeriod={16}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
@@ -788,7 +805,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         return {
           ...common,
           title: chart.title,
-          series: seriesOf(rateNames(index, chart)),
+          series: seriesOf(rateNames(index, chart), stylesIn(chart)),
           legendHost: legendHostFor(`rate-${index}`),
           framed: true,
           content: rateChart(chart, index, first, legend),
@@ -848,7 +865,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         return {
           ...common,
           title: chart.title ?? "Synchrony (χ)",
-          series: seriesOf(synchronyNames(index)),
+          series: seriesOf(synchronyNames(index), stylesIn(chart)),
           legendHost: legendHostFor(`synchrony-${index}`),
           framed: true,
           content: synchronyChart(index, chart.height ?? 180, legend, !!chart.bands),
@@ -1365,7 +1382,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                     ? `No changes to save: the page matches ${active.file}`
                     : active.file
                     ? `Write the window, filter, 3D view and chart settings to ${active.file}`
-                    : "Save these charts and settings as a new layout: name it, and choose the input files it applies to"
+                    : "Save these charts and settings as a new layout: name it, and choose what it applies to"
               }
               onClick={() => (active.file ? void act(() => saveView(active))() : setLayoutName(""))}
               data-testid="view-save"
@@ -1376,9 +1393,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           ) : (
             <NewLayoutForm
               id="view"
-              onSave={(name, pattern) => {
+              onSave={(name, pattern, networks) => {
                 setLayoutName(null);
-                void act(() => saveView(active, name, pattern))();
+                void act(() => saveView(active, name, pattern, networks))();
               }}
               onCancel={() => setLayoutName(null)}
             />
@@ -1481,7 +1498,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           network={network ? network.neurons : null}
           inputFile={inputs}
           onChange={(v, text) => setLayoutDraft(active, v, text)}
-          onSave={(name, pattern) => void act(() => saveView(active, name, pattern))()}
+          onSave={(name, pattern, networks) => void act(() => saveView(active, name, pattern, networks))()}
           onDiscard={discardLayoutDraft}
           onClose={closeLayoutEditor}
           focusChart={editor.focus ?? undefined}

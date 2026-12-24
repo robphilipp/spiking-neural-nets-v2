@@ -12,6 +12,11 @@
 //   keep_s = 100
 //   cadence = false
 //
+//   [[group]]                    # groups of neurons, defined once: charts list them by name (groups = ["A"]), and the
+//   name = "A"                   # colour is the group's line's and its neurons', everywhere (after the [[style]] rules)
+//   regex = "^exc-[0-7]?[0-9]$"
+//   color = "#1f77b4"            # (and dark_color, optional)
+//
 //   [[style]]                    # series styles, in order: the first rule matching a series' name applies
 //   regex = "^inh-"              # or prefix = "inh-", or names = ["A", "B"]
 //   color = "#d62728"
@@ -72,6 +77,19 @@ export interface StyleRule {
 export interface GroupSpec {
   name: string;
   select: NeuronSelector;
+  /** One of the layout's groups (its `[[group]]` of this name), which the file names; else the chart's own. */
+  shared?: true;
+  /** A chart's own group: its line's colour, in this chart only. */
+  color?: string;
+  darkColor?: string;
+}
+
+/** A group defined for the whole layout (`[[group]]`): charts list it by name, and its colour is used everywhere. */
+export interface LayoutGroup {
+  name: string;
+  select: NeuronSelector;
+  color?: string;
+  darkColor?: string;
 }
 
 export type GroupBy = "all" | "none" | "regex" | "capture" | "population";
@@ -183,6 +201,8 @@ export interface ChartView {
   /** The Run page's "Show neurons" filter to start with. */
   filter?: NeuronMatch;
   stream: StreamSettings;
+  /** The layout's groups, which charts share (absent: none). */
+  groups?: LayoutGroup[];
   styles: StyleRule[];
   charts: ChartSpec[];
 }
@@ -239,10 +259,11 @@ export function parseView(text: string, what = "view"): ChartView {
     throw new ViewError(`${what}: ${e instanceof Error ? e.message : String(e)}`);
   }
   const r = new Reader(what);
-  r.keys(toml, "", ["name", "window_s", "legend", "filter", "stream", "style", "chart"]);
+  r.keys(toml, "", ["name", "window_s", "legend", "filter", "stream", "group", "style", "chart"]);
   const legend = r.legend(toml.legend, "legend");
   const stream = r.table(toml.stream, "stream");
   r.keys(stream, "stream", ["buffer_ms", "update_ms", "keep_s", "cadence"]);
+  const groups = r.layoutGroups(toml.group);
   const styles = r.list(toml.style, "style").map((s, i) => {
     const at = `style[${i + 1}]`;
     const t = r.table(s, at);
@@ -276,6 +297,7 @@ export function parseView(text: string, what = "view"): ChartView {
       ...opt("keepMs", keepS === undefined ? undefined : keepS * 1000),
       ...opt("cadence", r.boolean(stream.cadence, "stream.cadence")),
     },
+    ...opt("groups", groups.length ? groups : undefined),
     styles,
     charts: charts.length ? charts : DEFAULT_VIEW.charts,
   };
@@ -287,6 +309,9 @@ const opt = <K extends string, V>(key: K, value: V | undefined): { [P in K]?: V 
 const COMMON = ["type", "title", "height", "legend", "bands"];
 
 class Reader {
+  /** The layout's groups, for the charts that name them. */
+  private shared: LayoutGroup[] = [];
+
   constructor(private readonly what: string) {}
 
   fail(message: string): never {
@@ -394,13 +419,39 @@ class Reader {
     return { ...opt("legend", l.show), ...opt("legendLayout", l.layout), ...opt("legendPosition", l.position) };
   }
 
-  /** `groups`: a list of { name, and prefix, regex or names }. */
+  /** A group's table: { name, prefix, regex or names, color, dark_color }. */
+  group(value: unknown, at: string): LayoutGroup {
+    const t = this.table(value, at);
+    this.keys(t, at, ["name", "prefix", "regex", "names", "color", "dark_color"]);
+    return {
+      name: this.string(t.name, `${at}.name`),
+      select: this.selector(t, at, true)!,
+      ...opt("color", this.color(t.color, `${at}.color`)),
+      ...opt("darkColor", this.color(t.dark_color, `${at}.dark_color`)),
+    };
+  }
+
+  /** `[[group]]`: the layout's groups, each name once (charts pick them by it). */
+  layoutGroups(value: unknown): LayoutGroup[] {
+    this.list(value, "group").forEach((g, i) => {
+      const group = this.group(g, `group[${i + 1}]`);
+      if (this.shared.some((x) => x.name === group.name)) this.fail(`group[${i + 1}].name: there is already a group named "${group.name}"`);
+      this.shared.push(group);
+    });
+    return this.shared;
+  }
+
+  /** A chart's `groups`: the names of the layout's groups, or tables for groups of its own. */
   groups(value: unknown, at: string): GroupSpec[] {
     return this.list(value, at).map((g, i) => {
       const gat = `${at}[${i + 1}]`;
-      const gt = this.table(g, gat);
-      this.keys(gt, gat, ["name", "prefix", "regex", "names"]);
-      return { name: this.string(gt.name, `${gat}.name`), select: this.selector(gt, gat, true)! };
+      if (typeof g !== "string") return this.group(g, gat);
+      const group = this.shared.find((x) => x.name === g);
+      if (!group) {
+        const names = this.shared.map((x) => x.name).join(", ");
+        this.fail(`${gat}: no [[group]] is named "${g}" (${names ? `there are ${names}` : "the layout has none"})`);
+      }
+      return { name: group.name, select: group.select, shared: true };
     });
   }
 
@@ -523,9 +574,14 @@ class Reader {
 
 const selectorToml = (s: NeuronSelector): Table => ("names" in s ? { names: s.names } : s.match.mode === "regex" ? { regex: s.match.pattern } : { prefix: s.match.pattern });
 
-function groupingToml(c: Grouping): Table {
-  const t: Table = { group_by: c.groupBy };
-  if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+const layoutGroupToml = (g: LayoutGroup): Table => ({ name: g.name, ...selectorToml(g.select), ...opt("color", g.color), ...opt("dark_color", g.darkColor) });
+/** A chart's groups: the layout's by name, its own as tables. */
+const groupsToml = (groups: GroupSpec[]) => groups.map((g) => (g.shared ? g.name : layoutGroupToml(g)));
+
+/** `noGroups`: what to group by when the groups chosen have all gone (group_by = "regex" needs some). */
+function groupingToml(c: Grouping, noGroups: GroupBy): Table {
+  const t: Table = { group_by: c.groupBy === "regex" && c.groups.length === 0 ? noGroups : c.groupBy };
+  if (c.groups.length) t.groups = groupsToml(c.groups);
   if (c.capture !== undefined) t.capture = c.capture;
   if (c.neurons) t.neurons = selectorToml(c.neurons);
   return t;
@@ -545,20 +601,20 @@ function chartToml(c: ChartSpec): Table {
       if (c.order !== "index") t.order = c.order;
       break;
     case "rate":
-      Object.assign(t, groupingToml(c));
+      Object.assign(t, groupingToml(c, "all"));
       t.aggregate = c.aggregate;
       if (c.binMs) t.bin_ms = c.binMs;
       t.y = { min: c.y.min, max: c.y.max, auto: c.y.auto };
       break;
     case "learning":
       if (c.show !== "mean") t.show = c.show;
-      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+      if (c.groups.length) t.groups = groupsToml(c.groups);
       if (c.binMs !== LEARNING_DEFAULT.binMs) t.bin_ms = c.binMs;
       if (c.relative) t.relative = true;
       if (c.scaleMax !== LEARNING_DEFAULT.scaleMax) t.scale_max = c.scaleMax;
       break;
     case "synchrony":
-      Object.assign(t, groupingToml(c));
+      Object.assign(t, groupingToml(c, "population"));
       if (c.binMs !== SYNCHRONY_CHART_DEFAULT.binMs) t.bin_ms = c.binMs;
       if (c.windowMs !== SYNCHRONY_CHART_DEFAULT.windowMs) t.window_ms = c.windowMs;
       if (c.stepMs !== SYNCHRONY_CHART_DEFAULT.stepMs) t.step_ms = c.stepMs;
@@ -566,7 +622,7 @@ function chartToml(c: ChartSpec): Table {
       break;
     case "activity":
       if (c.neurons) t.neurons = selectorToml(c.neurons);
-      if (c.groups.length) t.groups = c.groups.map((g) => ({ name: g.name, ...selectorToml(g.select) }));
+      if (c.groups.length) t.groups = groupsToml(c.groups);
       if (c.rowsOf !== ACTIVITY_DEFAULT.rowsOf) t.rows_of = c.rowsOf;
       if (c.order !== "index") t.order = c.order;
       if (c.binMs !== ACTIVITY_DEFAULT.binMs) t.bin_ms = c.binMs;
@@ -611,6 +667,7 @@ export function serializeView(v: ChartView): string {
   if (v.stream.keepMs !== undefined) stream.keep_s = v.stream.keepMs / 1000;
   if (v.stream.cadence !== undefined) stream.cadence = v.stream.cadence;
   if (Object.keys(stream).length) toml.stream = stream;
+  if (v.groups?.length) toml.group = v.groups.map(layoutGroupToml);
   if (v.styles.length)
     toml.style = v.styles.map((s) => ({
       ...selectorToml(s.select),
@@ -931,7 +988,7 @@ export function newChart(type: ChartType): ChartSpec {
 export function viewErrorPath(message: string, file?: string): { path: string | null; message: string } {
   const rest = file && message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message.replace(/^[^:\s]+\.view\.toml: |^view: /, "");
   const m = /^((?:[a-z_]+(?:\[\d+\])?)(?:\.[a-z_]+(?:\[\d+\])?)*)(?::\s*|\s+)(.*)$/s.exec(rest);
-  if (!m || !/[[.]|^(name|window_s|legend|filter|stream|style|chart)$/.test(m[1]!)) return { path: null, message: rest };
+  if (!m || !/[[.]|^(name|window_s|legend|filter|stream|group|style|chart)$/.test(m[1]!)) return { path: null, message: rest };
   return { path: m[1]!, message: m[2]! };
 }
 

@@ -2,8 +2,8 @@
 // default layout, a line and a colour per population, or per member of a name family set (engram-L-, engram-T-, …).
 // Each gives a whole ChartView; the editor shows it at once, and it can be changed from there.
 
-import { type ChartSpec, type ChartView, DEFAULT_VIEW, type GroupSpec, MAX_ROWS } from "./chartView";
-import { type FamilySet, familySelector, familySets, groupStyleRule, type Neurons, nameFamilies, paletteColor, populationSelector } from "./layoutHelpers";
+import { type ChartSpec, type ChartView, DEFAULT_VIEW, type GroupSpec, type LayoutGroup, MAX_ROWS } from "./chartView";
+import { type FamilySet, familySelector, familySets, type Neurons, nameFamilies, paletteColor, populationSelector } from "./layoutHelpers";
 
 export interface Template {
   id: string;
@@ -18,16 +18,18 @@ function groupRates(title: string, groups: GroupSpec[]): ChartSpec {
   return { type: "rate", title, groupBy: "regex", groups, aggregate: "mean", binMs: 50, y: { min: 0, max: 20, auto: true }, legend: true };
 }
 
-/** A layout of a raster, a rate line per group (coloured alike with its neurons), the weights and the 3D view. */
-function grouped(name: string, title: string, groups: GroupSpec[]): ChartView {
+/** A layout of these groups, each with a colour: a raster, a rate line per group, the weights and the 3D view. */
+function grouped(name: string, title: string, specs: GroupSpec[]): ChartView {
+  const groups: LayoutGroup[] = specs.map((g, i) => ({ name: g.name, select: g.select, color: paletteColor(i) }));
   return {
     name,
     legend: true,
     stream: {},
-    styles: groups.map((g, i) => groupStyleRule(g, paletteColor(i))),
+    groups,
+    styles: [],
     charts: [
       { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
-      groupRates(title, groups),
+      groupRates(title, specs.map((g) => ({ name: g.name, select: g.select, shared: true }))),
       { type: "weights" },
       { type: "network3d", colorBy: "style", shown: true },
       { type: "modulators" },

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_VIEW, groupsOf, parseView, rateGroups, serializeView, styleOf } from "../src/chartView";
+import { drawnStyles } from "../src/layoutGroups";
 import { templates } from "../src/layoutTemplates";
 
 const net = (spec: [string, string, number][]) =>
@@ -31,8 +32,8 @@ describe("layout templates", () => {
     expect(g.names).toEqual(SYMBOLS);
     expect(g.sizes).toEqual([8, 8, 8, 8, 8, 8]);
     expect(groupsOf(g, ENGRAMS.find((n) => n.name === "engram-X-3")!.index).map((i) => g.names[i])).toEqual(["X"]);
-    for (const s of SYMBOLS) expect(styleOf(v.styles, `engram-${s}-0`, false).color).toBe(styleOf(v.styles, s, false).color);
-    expect(new Set(SYMBOLS.map((s) => styleOf(v.styles, s, false).color)).size).toBe(6);
+    for (const s of SYMBOLS) expect(styleOf(drawnStyles(v), `engram-${s}-0`, false).color).toBe(styleOf(drawnStyles(v), s, false).color);
+    expect(new Set(SYMBOLS.map((s) => styleOf(drawnStyles(v), s, false).color)).size).toBe(6);
   });
 
   it("by population gives one group per population, exactly its neurons", () => {

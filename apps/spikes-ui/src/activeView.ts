@@ -203,10 +203,11 @@ export function newViewFile(name: string): string {
  * Save layout: the layout with the page's settings, written to its view file in the project folder. With no view
  * file for this network and input file (`active.file` null), `name` makes one, `views/<name>.view.toml`, and a
  * [[views]] entry for them is added to project.toml (written as last saved, plus the entry: other unsaved changes to
- * the project stay unsaved). `inputs`: the entry's input file pattern (default: the selected input file). Returns the
+ * the project stay unsaved). `inputs` and `networks`: the entry's patterns (default: the selected input file, and the
+ * network in use). Returns the
  * file written.
  */
-export async function saveView(active: ActiveView, name?: string, inputs?: string): Promise<string> {
+export async function saveView(active: ActiveView, name?: string, inputs?: string, networks?: string): Promise<string> {
   const state = useProject.getState();
   if (state.folder === null) throw new Error("Save the project to a folder first: a layout is a file in the project folder");
   const folder = state.folder;
@@ -218,7 +219,7 @@ export async function saveView(active: ActiveView, name?: string, inputs?: strin
   if (active.file === null) await makeFolder(await inFolderPath(folder, file.replace(/\/[^/]*$/, "")));
   await writeTextAt(await inFolderPath(folder, file), text);
   if (active.file === null) {
-    const entry = { network: state.project.network, inputs: inputs ?? state.project.selectedInputs ?? "*", file };
+    const entry = { network: networks ?? state.project.network, inputs: inputs ?? state.project.selectedInputs ?? "*", file };
     const saved: Project = state.savedProject ? (JSON.parse(state.savedProject) as Project) : writableProject(state);
     const written: Project = { ...saved, views: [...(saved.views ?? []), entry] };
     await writeProjectFile(folder, written);
