@@ -80,3 +80,6 @@ prefix = "hidden-5"
 type = "synchrony"
 group_by = "population"
 
+[[chart]]
+type = "learning"
+
