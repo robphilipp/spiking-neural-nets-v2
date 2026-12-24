@@ -337,9 +337,8 @@ All need the engine (`target/release/spikes`) and Python with pyarrow, numpy and
 
 1. **Record weights through an episode** in the even ring (simulation seed 10, the first 100 s) and in a breaking
    jittered ring. This would show what makes the extra wave die out in one and stick in the other.
-2. **A learning rule that doesn't break the ring:** learning wires in second strong inputs. Test whether synaptic
-   normalization (a fixed total input per neuron) or a lower weight limit (below the 5 mV that fires a neuron alone)
-   keeps one wave.
+2. **A learning rule that doesn't break the ring:** done in [ring-realistic](../../ring-realistic), with a realistic
+   membrane leak. With capped, competing, weight-dependent synapses, rings hold one wave to about ±10.
 3. **The wave that never starts:** 5 of 20 even-ring runs never got going. Measure how the start depends on the
    input strength and the release probability.
 4. **Separate angle and radius:** sweep each alone to see which one drives the breakdown.

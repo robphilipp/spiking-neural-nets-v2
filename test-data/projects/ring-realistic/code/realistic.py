@@ -1,10 +1,11 @@
 """The jittered ring with more realistic neurons and learning: which collective states does it have?
 
-  python3 code/realistic.py PART [WORK_DIR] > docs/data/realistic-PART.txt     PART: phase, rules, count, noise, long
-  python3 code/realistic.py --network OUT.boo SEED SIZE                         write one such ring (all changes)
+  python3 code/realistic.py PART [WORK_DIR] > docs/data/PART.txt     PART: phase, rules, count, noise, long
+  python3 code/realistic.py --networks                                write the project's networks
+  python3 code/realistic.py --network OUT.boo SEED SIZE               write any other ring (all changes)
 
-Changes to the ring of make_networks.py:
-  leak   the membrane forgets in 20 ms (was 2.5 s), and the initial weight is 2.5 mV (was 1.5), unless given
+Changes to the rings of ../ring-jitter/code/make_networks.py:
+  leak   the membrane forgets in 20 ms (was 2.5 s; 2.4 s in column 4, which has a neuron type of its own), and the initial weight is 2.5 mV (was 1.5), unless given
   cap    a synapse can't exceed 4 mV, below the 5 mV threshold: no input fires a neuron alone
   norm   a neuron's inputs compete for a fixed total (multiplicative, relaxing over 10 s)
   soft   STDP changes depend on the weight (soft bounds), with windows of 17 ms (before) and 34 ms (after)
@@ -25,7 +26,7 @@ import pyarrow as pa
 from pyarrow import ipc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "ring-jitter", "code"))
 import make_networks as mk  # noqa: E402
 from sweep import ENGINE  # noqa: E402
 
@@ -38,12 +39,27 @@ RULES = {"off": [], "original": [], "cap": ["cap"], "norm": ["norm"], "soft": ["
          "realistic": ["cap", "norm", "soft"]}
 
 
+# (file, size, seed, what it does): the project's networks. Each was run with 8-10 simulation seeds, from one wave and
+# from four, for 300 s. The text goes into the file's @doc block, which the app shows.
+NETWORKS = [
+    ("network-even.boo", 0, 1, "The even ring. It keeps the number of waves it is given, from one to eight."),
+    ("network-5-s1.boo", 5, 1, "A mildly irregular ring. Started with one wave or four, it keeps them."),
+    ("network-10-s4.boo", 10, 4, "How it starts decides how it ends. One wave stays one wave. Four waves either die "
+     "back to one or two, or grow to\n// about seven."),
+    ("network-10-s6.boo", 10, 6, "A ring that calms down. It often bursts into five or six waves at first, and is back "
+     "to one within a few minutes."),
+    ("network-15-s8.boo", 15, 8, "A very irregular ring that doesn't settle: the number of waves wanders between two "
+     "and seven, and sometimes the\n// ring falls silent for good."),
+]
+
+
 def network(rule, size, seed, weight=2.5):
     text = mk.jitter(seed, size, size)
-    for a, b in [("decay_time=2.5 s", "decay_time=20 ms"), ("weight=1.5", f"weight={weight}")] + \
+    for a, b in [("decay_time=2.5 s", "decay_time=20 ms"), ("decay_time=2400", "decay_time=20 ms"), ("weight=1.5", f"weight={weight}")] + \
                 [x for c in RULES[rule] for x in CHANGES[c]]:
         assert a in text, a
         text = text.replace(a, b)
+    assert re.findall(r"decay_time=([^,]+),", text) == ["20 ms", "20 ms"]
     return text
 
 
@@ -62,7 +78,7 @@ def run(work, name, seconds, rule="realistic", size=0, seed=1, weight=2.5, waves
             f'duration = "{gap * waves:.1f} ms"\nperiod = "{gap:.2f} ms"\nmv = 6\n')
         cmd += ["--inputs", p + ".inputs.toml"]
     if noise_hz:
-        cmd += ["--poisson", f"hidden:{noise_hz}:1"]
+        cmd += ["--poisson", f"hidden:{noise_hz * 25}:1"]  # --poisson takes the total over the 25 neurons
     if rule == "off":
         cmd += ["--freeze-plasticity"]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -115,30 +131,44 @@ def count(work):
 
 
 def noise(work):
-    """Background input (independent 1 mV events, 50 per s and neuron): from silence, from one wave. 300 s."""
-    jobs = [dict(seconds=300, rule=r, size=a, seed=s, waves=k, noise_hz=50, sim=s) for r in ("realistic", "off", "original")
-            for a in (0, 5, 10) for k in (0, 1) for s in range(1, 11)]
-    print("# rule size waves_started ring(=simulation seed) | first second above 2 Hz | Hz in each 30 s")
+    """Background input (independent 1 mV events, 10 or 20 per s and neuron): from silence, from one wave. 300 s."""
+    jobs = [dict(seconds=300, rule=r, size=a, seed=s, waves=k, noise_hz=n, sim=s) for r in ("realistic", "off", "original")
+            for n in (10, 20) for a in (0, 5, 10) for k in (0, 1) for s in range(1, 11)]
+    print("# rule events_per_s size waves_started ring(=simulation seed) | first second above 2 Hz | Hz in each 30 s")
     for j, h in zip(jobs, all_runs(work, jobs)):
         on = np.where(h > 2)[0]
-        print(f"{j['rule']} {j['size']} {j['waves']} {j['seed']} | {on[0] if len(on) else '-'} | "
+        print(f"{j['rule']} {j['noise_hz']} {j['size']} {j['waves']} {j['seed']} | {on[0] if len(on) else '-'} | "
               + " ".join(f"{x:.1f}" for x in h.reshape(-1, 30).mean(1)))
 
 
 def long(work):
     """1200 s from one or four waves, with and without noise: how often does the number of waves change?"""
-    jobs = [dict(seconds=1200, rule="realistic", size=a, seed=s, waves=k, noise_hz=n) for a in (0, 5, 10, 15)
-            for n in (0, 50) for k in (1, 4) for s in range(1, 9)]
-    print("# size noise_hz waves_started ring | changes of state (10 s means, rounded to waves) | waves in each 50 s")
+    jobs = [dict(seconds=1200, rule="realistic", size=a, seed=s, waves=k, noise_hz=n, sim=s) for a in (0, 5, 10, 15)
+            for n in (0, 10) for k in (1, 4) for s in range(1, 9)]
+    print("# size events_per_s waves_started ring(=simulation seed) | changes of state (10 s means, rounded to waves) | waves in each 50 s")
     for j, h in zip(jobs, all_runs(work, jobs)):
         w = np.round(h[10:].reshape(-1, 10).mean(1) / 4.05).astype(int)
         print(f"{j['size']} {j['noise_hz']} {j['waves']} {j['seed']} | {int(np.sum(np.diff(w) != 0))} | "
               + " ".join(f"{x / 4.05:.1f}" for x in h.reshape(-1, 50).mean(1)))
 
 
+def described(size, seed, result):
+    """The text of a network with all the changes, and an @doc block for the app."""
+    text = network("realistic", size, seed)
+    text = text.split("// Written by code/make_networks.py.\n", 1)[-1]
+    title = "The even ring" if size == 0 else f"Jittered ring: ±{size:g}° and ±{size:g} mm (seed {seed})"
+    return (f"// @doc[start]\n// # {title}, more realistic\n//\n" + (f"// {result}\n//\n" if result else "")
+            + "// The ring of ring-jitter with a 20 ms membrane leak, and synapses that are capped below threshold, compete for\n"
+              "// a fixed total and learn by weight-dependent STDP.\n// @doc[end]\n//\n// Written by code/realistic.py.\n" + text)
+
+
 def main():
+    if sys.argv[1] == "--networks":
+        for name, size, seed, result in NETWORKS:
+            open(os.path.join(HERE, "..", name), "w").write(described(size, seed, result))
+        return
     if sys.argv[1] == "--network":
-        open(sys.argv[2], "w").write(network("realistic", float(sys.argv[4]), int(sys.argv[3])))
+        open(sys.argv[2], "w").write(described(float(sys.argv[4]), int(sys.argv[3]), ""))
         return
     work = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp()
     {"phase": phase, "rules": rules, "count": count, "noise": noise, "long": long}[sys.argv[1]](work)

@@ -1,0 +1,14 @@
+# @doc[start]
+# # Noise only
+#
+# Every neuron gets independent 1 mV events, 20 per second, and nothing else. A silent ring stays silent: in 30 runs of
+# 300 s, none started a wave. The same background doesn't stop a wave that is already going. At 50 per second, waves
+# start by themselves and pile up.
+# @doc[end]
+
+[[source]]
+name = "background"
+kind = "poisson"
+neurons = { prefix = "hidden" }
+hz = 20
+mv = 1

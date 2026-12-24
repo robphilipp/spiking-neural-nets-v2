@@ -1,0 +1,14 @@
+# @doc[start]
+# # Start one wave
+#
+# One pulse to all five cells of column 1. With a 20 ms leak, a single cell can't start a wave: the next column needs
+# several inputs at almost the same time.
+# @doc[end]
+
+[[source]]
+name = "volleys"
+kind = "periodic"
+neurons = { prefix = "hidden-10" }
+duration = "250 ms"
+period = "250 ms"
+mv = 6
