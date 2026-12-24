@@ -7,9 +7,10 @@
 # breaks into many.
 #
 # - `network-angle5-s1.boo`: angles ±5° only.
-# - `network-5-s{1,2,3}.boo`: angles ±5° and radii ±5 mm (three random rings). One wave, looser volleys.
-# - `network-10-s{1,2,3}.boo`: angles ±10° and radii ±10 mm. Seed 1 breaks into many waves from about 20 s (open it
-#   and run 60 s); seeds 2 and 3 keep one wave.
+# - `network-5-s{1,2,3}.boo`: angles ±5° and radii ±5 mm (three random rings). One wave, looser volleys;
+#   seed 2 breaks into many waves from about 84 s.
+# - `network-10-s{1,2,3}.boo`: angles ±10° and radii ±10 mm. Seed 1 breaks into many waves from about 22 s (choose
+#   it and run 60 s), seed 2 from about 75 s and seed 3 from about 106 s.
 #
 # Any other ring: `python3 code/make_networks.py --one OUT.boo SEED DEG MM`. Results, the sweep and the summary:
 # `docs/notes.md`.

@@ -56,12 +56,14 @@ happens to that wave. In short:
 With one seed, a bigger A scales the same random offsets: seed s at ±10 is seed s at ±5, doubled. So each seed is one
 "direction" of disorder, and the sweep finds the size at which that direction breaks.
 
-| File | Change | What it does over 60 s |
-| --- | --- | --- |
-| `network-angle5-s1.boo` | angles ±5° | like the even ring |
-| `network-5-s1.boo` ... `-s3` | angles ±5°, radii ±5 mm | one wave, looser volleys |
-| `network-10-s1.boo` | angles ±10°, radii ±10 mm | breaks into many waves from about 20 s |
-| `network-10-s2.boo`, `-s3` | angles ±10°, radii ±10 mm | one wave |
+| File | Change | First 60 s | Longer runs |
+| --- | --- | --- | --- |
+| `network-angle5-s1.boo` | angles ±5° | like the even ring | one wave to 1200 s |
+| `network-5-s1.boo`, `-s3` | angles ±5°, radii ±5 mm | one wave, looser volleys | one wave to 1200 s |
+| `network-5-s2.boo` | angles ±5°, radii ±5 mm | one wave, looser volleys | breaks from about 84 s |
+| `network-10-s1.boo` | angles ±10°, radii ±10 mm | breaks from about 22 s | many waves |
+| `network-10-s2.boo` | angles ±10°, radii ±10 mm | one wave | breaks from about 75 s |
+| `network-10-s3.boo` | angles ±10°, radii ±10 mm | one wave | breaks from about 106 s |
 
 Every run uses `periodic-hidden-103.inputs.toml`: five 5 mV pulses into hidden-103, 100 ms apart. It is the same
 input as ring-even-spaced. Unless stated, the simulation seed is 1.
@@ -119,11 +121,12 @@ of a column's volley (first to last of its 5 cells):
 Learning can only partly make up for mismatched delays: it can change weights, not distances. No neuron drops out
 (233-246 spikes each).
 
-### ±10: one ring in three breaks
+### ±10: one ring in three breaks within 60 s
 
 ![±10, 60 s](figures/size10-60s.png)
 
-- **Seeds 2 and 3** keep one wave: laps of about 245-253 ms, varying by 4-6 ms.
+- **Seeds 2 and 3** keep one wave for these 60 s: laps of about 245-253 ms, varying by 4-6 ms. In longer runs they
+  break too, from about 75 s and 106 s.
 - **Seed 1** behaves the same for 20 s. Then its rate climbs in steps: about 8 Hz at 22 s, 17 Hz at 30 s, 30 Hz at
   47 s and 36 Hz at 60 s. That's roughly 2, then 4, then 8 or more waves. By 60 s there are no volleys left, just
   near-continuous firing.
