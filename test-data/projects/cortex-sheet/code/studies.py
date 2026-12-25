@@ -6,6 +6,7 @@ PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (af
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
+import re
 import struct
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -868,12 +869,20 @@ CHANGES = {"none": {}, "within": dict(AA=1.18), "uncalled": dict(AB=.15), "uncal
 
 
 def changed(work, name, seed, change):
-    """The trained weights with one of CHANGES. Returns the file."""
+    """The trained weights with one of CHANGES, or with factors for kinds of links, as in "next.5-inh1.2": "next" for those from each group onto the next
+    of its loop, "back" for those the other way, "own" for those within the groups, "a" for those within A (after "own"), "inh" for those from inhibitory onto all excitatory cells.
+    Returns the file."""
     file, to = os.path.join(work, f"train-trio-{name}-{seed}.weights"), os.path.join(work, f"changed-{name}-{seed}-{change}.weights")
     post, pre, w, where = weights(file)
     data, g = bytearray(open(file, "rb").read()), trio(work)
-    for (a, b), factor in CHANGES[change].items():
-        for i in np.where((pre >= S.N_EXC if a == "i" else np.isin(pre, g[a])) & np.isin(post, g[b]))[0]:
+    if change in CHANGES:
+        factors = CHANGES[change]
+    else:
+        factors, steps = {}, [name[i:i + 2] for i in range(3)]
+        for kind, x in re.findall(r"([a-z]+)([.\d]+)", change):
+            factors |= {q: float(x) for q in {"next": steps, "back": [q[::-1] for q in steps], "own": ["AA", "BB", "CC"], "a": ["AA"], "inh": ["i*"]}[kind]}
+    for (a, b), factor in factors.items():
+        for i in np.where((pre >= S.N_EXC if a == "i" else np.isin(pre, g[a])) & (post < S.N_EXC if b == "*" else np.isin(post, g[b])))[0]:
             struct.pack_into("<f", data, where[i], w[i] * factor)
     open(to, "wb").write(data)
     return to
@@ -889,6 +898,9 @@ def together(r, g, a, b, start=1, step=.01):
     return c[n], max(c), (int(np.argmax(c)) - n) * step * 1000
 
 
+FREE = dict(cap=40)  # for changed weights: with the limit they were learned with, those above it would be cut
+
+
 def quiet(work, jobs=None, seconds=20):
     """Why does the first group stay quiet when the sheet is left alone? With changed weights, and with other cells in its role."""
     k = lesson("slow-l")
@@ -899,7 +911,7 @@ def quiet(work, jobs=None, seconds=20):
         if (seed, change) == (1, "none") and name in ("AB", "AC", "apart"):
             t, who, xy = go(work, f"free-trio-{name}-1", 30)
             return t[t < seconds], who[t < seconds], xy
-        return go(work, f"quiet-{name}-{seed}-{change}", seconds, load=changed(work, name, seed, change), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+        return go(work, f"quiet-{name}-{seed}-{change}", seconds, load=changed(work, name, seed, change), seed=seed, **{**LEARNING, **k, **FREE}, **OUTSIDE)
 
     jobs = jobs or [("AB", 1, "within"), ("AB", 1, "uncalled"), ("AB", 1, "uncalled-within"), ("AB", 1, "uninhibited"), ("apart", 1, "within"),
                     ("BA", 1, "none"), ("CA", 1, "none"), ("AB", 1, "none"), ("AC", 1, "none"), ("apart", 1, "none"),
@@ -920,22 +932,35 @@ def around(r, g, start=1, step=.02):
     return turned.sum() / 2 / np.pi / (len(z) * step), size.mean()
 
 
+AROUND = "own1.4-a1.7-next.45-back.4"  # the changes with which the sheet goes around, found in the first wiring
+LOOPS = ([(n, 1) for n in ("ABCA", "ACBA", "ABCA-pairs", "ACBA-pairs")]
+         + [("ABCA-pairs", 1, c) for c in ("next.3", "next.45", "next.6", "next.75", "own1.15-next.5", "own1.3-next.5", "own1.3-next.8", "own1.3-next1")]
+         + [("ABCA-pairs", 1, f"own{o}-next{n}-back.4") for o in ("1.2", "1.4") for n in (".15", ".3", ".45", ".6")]
+         + [(n, 1, f"own1.4-a{a}-next{x}-back.4") for a in ("1.7", "2") for x in (".45", ".6") for n in ("ABCA-pairs", "ACBA-pairs")]
+         + [(n, seed, AROUND) for seed in (2, 3) for n in ("ABCA-pairs", "ACBA-pairs")])
+
+
 def loop(work, jobs=None, seconds=30):
     """Three groups learn to follow each other in a circle, in one direction or the other. Does the sheet then go around by itself?"""
     k = lesson("slow-l")
 
-    def one(job):
-        name, seed = job
-        train_trio(work, name, seed)
-        return go(work, f"free-trio-{name}-{seed}", seconds, load=os.path.join(work, f"train-trio-{name}-{seed}.weights"), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+    def file(name, seed, change=None):
+        return os.path.join(work, f"changed-{name}-{seed}-{change}.weights" if change else f"train-trio-{name}-{seed}.weights")
 
-    for (name, seed), r in many(one, jobs or [("ABCA", 1), ("ACBA", 1), ("ABCA-pairs", 1), ("ACBA-pairs", 1)]):
+    def one(job):
+        name, seed, *change = job
+        train_trio(work, name, seed)
+        if change:
+            changed(work, *job)
+        return go(work, "free-trio-" + "-".join(map(str, job)), seconds, load=file(*job), seed=seed, **{**LEARNING, **k, **(FREE if change else {})}, **OUTSIDE)
+
+    for job, r in many(one, jobs or LOOPS):
         g = trio(work)
-        m = trio_weights(work, os.path.join(work, f"train-trio-{name}-{seed}.weights"), g, 1 + .094 * k["nmda"])
+        m = trio_weights(work, file(*job), g, 1 + .094 * k["nmda"])
         order = "".join(x[0] for x in follow(r, g)[0])
         ahead = sum(x + y in ("AB", "BC", "CA") for x, y in zip(order, order[1:]))
         laps, size = around(r, g)
-        print(name, seed, "| weights from-onto", " ".join(f"{q} {v:.2f}" for q, v in m.items()), "|", show_follow(r, g),
+        print(*job, "| weights from-onto", " ".join(f"{q} {v:.2f}" for q, v in m.items()), "|", show_follow(r, g),
               f"| steps A>B>C>A {ahead}, the other way {max(len(order) - 1, 0) - ahead} | {laps:.2f} laps/s, unequal {size:.2f} | together now, at best, delay ms:",
               ", ".join(f"{a}{b} {x:.2f} {y:.2f} {z:.0f}" for a, b in ("AB", "BC", "CA") for x, y, z in [together(r, g, a, b)]), flush=True)
 

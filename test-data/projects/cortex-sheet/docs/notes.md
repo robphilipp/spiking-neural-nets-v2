@@ -30,6 +30,8 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
   about 0.7 s each. That needs inhibition that learns slowly. If it learns fast, it cancels what was learned.
 - **One group can learn to call another.** After training A then B, activating A brings up B; after A then C, it brings up C, in the
   [same sheet](#one-group-calls-another). It works forwards only, and only when A is activated: left alone, the sheet doesn't play the sequence.
+- **Three groups can go around in a loop by themselves**, in the direction they were trained, [about 0.8 times a second](#a-loop-that-runs-by-itself). But
+  not with the weights as learned: the groups had to be made stronger and the links between them weaker by hand.
 
 ## Goals, and where we are
 
@@ -115,6 +117,8 @@ doesn't know the input.
   group pulses about 45 times a second.
 - Stage 2: passed [when A is activated](#one-group-calls-another), in three wirings. Not passed when the sheet is left alone: A then never
   lights up, as it [rises together with the one it calls](#why-the-first-group-stays-quiet).
+- The loop, added to stage 2: not passed. As learned, the three groups rise together. With weights changed by hand the sheet
+  [goes around](#a-loop-that-runs-by-itself) in the trained direction in all six runs, but only three of them reach two thirds of the turns.
 - Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -564,11 +568,62 @@ the third group:
   200 and 186. Where groups compete through inhibition, the one with the most excitation wins.
 - **The link works too early.** Without a cue a group rises slowly. Already at a few Hz, A drives B along, so B is ahead before A has come up. When A is
   activated from outside, it is at 100 Hz first, and B has to wait. That is why the call works then.
-- **More links within A don't help** (up by 18%), nor does 5% less inhibition onto it.
-- **Cutting the link from A to B ends B's lead, but doesn't free A.** In wiring 1, A then comes up now and then, just above 10 Hz. In the other two neither
-  does, and C has the sheet for itself: the pair was strong only together.
+- **While it calls B, stronger links within A don't help** (up by 18%), nor does 5% less inhibition onto it.
+- **Cutting the link from A to B ends B's lead, but doesn't free A by itself.** In wiring 1, A then comes up now and then, just above 10 Hz. In the other two
+  neither does, and C has the sheet for itself: the pair was strong only together.
+- **Both together free A.** With the link cut and its own links 18% stronger, A takes turns with C, 12 times each in 19 s. In the sheet trained apart, the
+  18% alone are enough: A takes turns with B. So there are two reasons, the link and A's weaker cells. (Wiring 1.)
 
 That "the link works too early" is the reading that fits all of this. It wasn't tested by itself.
+
+## A loop that runs by itself
+
+The three groups learn A to B, B to C and C to A, or the same the other way around. Every 500 ms two groups are activated right after each other, one
+of the three pairs at random, for 36 s. (Going around the whole loop once a second, starting with another group each time, gives the same result.) Then the
+sheet is left alone for 30 s. `code/studies.py loop`; [data](data/loop.txt).
+
+![A loop](figures/loop.png)
+
+(Above: the letters mark the turns.)
+
+**As learned, it doesn't go around.** The links have the right direction (2.2-2.6 mV forwards, 0.8-1.0 backwards), but the three groups rise and fall
+together, at 6-10 Hz, and none ever gets a turn. This is what happened to the pairs, for all three.
+
+**What it took**, by changing the learned weights (wiring 1):
+
+| Links within groups | Forwards | Backwards | |
+| --- | --- | --- | --- |
+| 5.1-5.7 mV | 2.3 mV | 0.8-1.0 | all together |
+| 5.1-5.7 | 0.7-1.7 | 0.8-1.0 | no clear turns |
+| 6-7 | 1.2-2.3 | 0.8-1.0 | no clear turns |
+| 6-8 | 0.3-0.7 | 0.3-0.4 | B and C take turns, A is quiet, hardly any direction |
+| 7-8 | 1.0-1.4 | 0.3-0.4 | goes around at 0.4 laps/s, but A is too weak for turns |
+| 8-9 | 1.0-1.1 | 0.3-0.4 | **goes around, 0.8-0.9 laps/s** |
+
+(The last one: 1.4 times as strong within groups, 1.7 times for A, whose cells are less excitable; 0.45 times forwards, 0.4 times backwards.)
+
+The groups must compete, so the links between them must be weak. Then a small difference between forwards and backwards decides who is next.
+
+**The same changes, in all wirings:**
+
+| Wiring | Trained | Turns that go on in the trained direction | Laps per second |
+| --- | --- | --- | --- |
+| 1 | A B C | 31 of 43 (72%) | 0.83 |
+| 1 | A C B | 38 of 53 (72%) | 0.86 |
+| 2 | A B C | 31 of 48 (65%) | 0.87 |
+| 2 | A C B | 36 of 47 (77%) | 0.87 |
+| 3 | A B C | 30 of 48 (63%) | 0.71 |
+| 3 | A C B | 25 of 43 (58%) | 0.85 |
+
+(Laps are counted in the trained direction: how far the balance of the three rates has turned. This doesn't depend on what counts as a turn.)
+
+- **The test isn't passed**: it asked for two thirds in three wirings. All six are above half, 191 of 282 turns together (68%), but the settings were
+  found in wiring 1. In the two others alone it is 122 of 186 (66%).
+- **The direction was learned.** The same sheet goes around the other way after the opposite training, in each wiring.
+- **It is a loose sequence.** Noise often skips a group or turns back. That may be closer to how thoughts wander than a strict loop, but it wasn't aimed for.
+- With A stronger still (2 times), wiring 1 reaches 45 of 53 and 37 of 51. This was seen after the settings were fixed, and not tried in the others.
+
+**What this isn't yet:** learned from start to end. The learning rule gives the links their direction, but not the balance between groups and links.
 
 ## Limits
 
@@ -584,9 +639,9 @@ That "the link works too early" is the reading that fits all of this. It wasn't 
 
 ## Next steps
 
-**Next: does the sequence run by itself?** A closed chain, A to B to C and back to A, gives every group the same help. If it works, the order turns around
-when the training does. The danger is [the one just found](#why-the-first-group-stays-quiet): that all three rise together. Then the group that is called
-must be held back while the first is on, for example by links that act later, or by stronger inhibition between the groups.
+**Next: learn the loop without changing weights by hand.** Training has to end with stronger groups and weaker links between them. To try: more time between
+the two groups of a pair, more weakening in the learning rule, a higher limit for a synapse, and groups with the same mix of excitable cells, so that none
+is at a disadvantage.
 
 **To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 

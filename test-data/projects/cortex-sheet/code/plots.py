@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls|quiet WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls|quiet|loop WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -364,5 +364,27 @@ def quiet(work):
     fig.savefig(os.path.join(DOCS, "figures", "quiet.png"), dpi=140)
 
 
+def loop(work):
+    """Three groups that learned a loop, left alone: with the learned weights they rise together, with changed ones they go around."""
+    fig, ax = plt.subplots(3, 1, figsize=(12, 7), layout="constrained", sharex=True, sharey=True)
+    g = studies.trio(work)
+    for a, (file, title) in zip(ax, (("ABCA-pairs-1", "Loop A B C, as learned: all three rise together"),
+                                     (f"ABCA-pairs-1-{studies.AROUND}", "Loop A B C, stronger groups and weaker links between them: mostly A, B, C, A ..."),
+                                     (f"ACBA-pairs-1-{studies.AROUND}", "The same, trained the other way: mostly A, C, B, A ..."))):
+        d = np.load(os.path.join(work, f"free-trio-{file}.npz"))
+        edges = np.arange(9.9, 20.11, .05)
+        for n, c in (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a")):
+            h = np.histogram(d["t"][np.isin(d["who"], g[n])], edges)[0] / studies.BIG / .05
+            a.plot(edges[2:-2] + .025, np.convolve(h, np.ones(4) / 4, "valid"), c=c, label=n)
+        for k, start, end in studies.follow((d["t"], d["who"]), g)[0]:
+            if 10 <= (start + end) / 2 < 20:
+                a.text((start + end) / 2, 30.5, k, ha="center", color={"A": "#1f5fb4", "B": "#e07b1f", "C": "#2ca05a"}[k], fontsize=8)
+        a.set(ylim=(0, 34), xlim=(10, 20), ylabel="Hz, over 200 ms")
+        a.set_title(title, loc="left")
+    ax[0].legend(frameon=False, ncols=3, loc="upper right")
+    ax[2].set_xlabel("s")
+    fig.savefig(os.path.join(DOCS, "figures", "loop.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls, "quiet": quiet}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls, "quiet": quiet, "loop": loop}[sys.argv[1]](sys.argv[2])

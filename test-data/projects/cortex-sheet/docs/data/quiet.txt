@@ -1,8 +1,8 @@
-AB 1 within | mean Hz 3.9 9.6 8.8 | 21 turns of 0.70 s: BCBCBCBCBCBCBCBCBCBCB | A>B 0, A>C 0, B>A 0, B>C 10, C>A 0, C>B 10 | together now, at best, delay ms: AB 0.96 0.96 0, AC -0.92 0.43 -500, BC -0.90 0.49 -500
+AB 1 within | mean Hz 4.0 9.3 9.2 | 20 turns of 0.68 s: BCBCBCBCBCBCBCBCBCBC | A>B 0, A>C 0, B>A 0, B>C 10, C>A 0, C>B 9 | together now, at best, delay ms: AB 0.96 0.96 0, AC -0.92 0.41 -500, BC -0.90 0.43 -500
 AB 1 uncalled | mean Hz 4.0 4.8 11.4 | 5 turns of 3.48 s: CACAC | A>B 0, A>C 2, B>A 0, B>C 0, C>A 2, C>B 0 | together now, at best, delay ms: AB 0.74 0.75 -50, AC -0.86 0.59 -500, BC -0.78 0.63 -500
-AB 1 uncalled-within | mean Hz 4.6 4.7 11.0 | 9 turns of 1.78 s: CACACACAC | A>B 0, A>C 4, B>A 0, B>C 0, C>A 4, C>B 0 | together now, at best, delay ms: AB 0.69 0.73 -80, AC -0.92 0.46 -500, BC -0.82 0.56 -500
+AB 1 uncalled-within | mean Hz 5.7 4.4 10.3 | 25 turns of 0.51 s: CACACACACACACACACACACACAC | A>B 0, A>C 12, B>A 0, B>C 0, C>A 12, C>B 0 | together now, at best, delay ms: AB 0.19 0.30 -210, AC -0.88 0.56 -500, BC -0.52 0.30 -500
 AB 1 uninhibited | mean Hz 4.1 9.9 9.4 | 23 turns of 0.63 s: BCBCBCBCBCBCBCBCBCBCBCB | A>B 0, A>C 0, B>A 0, B>C 11, C>A 0, C>B 11 | together now, at best, delay ms: AB 0.97 0.97 0, AC -0.93 0.36 -500, BC -0.91 0.36 -500
-apart 1 within | mean Hz 4.6 10.1 5.1 | 9 turns of 1.77 s: BCBABABCB | A>B 2, A>C 0, B>A 2, B>C 2, C>A 0, C>B 2 | together now, at best, delay ms: AB -0.70 0.68 -500, AC 0.01 0.35 320, BC -0.57 0.59 -500
+apart 1 within | mean Hz 6.4 9.1 4.5 | 19 turns of 0.72 s: ABABABABCBCBABABABA | A>B 7, A>C 0, B>A 7, B>C 2, C>A 0, C>B 2 | together now, at best, delay ms: AB -0.72 0.56 500, AC -0.37 0.18 -500, BC -0.20 0.42 500
 BA 1 none | mean Hz 8.7 6.5 7.5 | 1 turns of 13.75 s: C | A>B 0, A>C 0, B>A 0, B>C 0, C>A 0, C>B 0 | together now, at best, delay ms: AB 0.97 0.97 0, AC -0.86 0.38 -500, BC -0.86 0.41 -500
 CA 1 none | mean Hz 9.2 6.2 6.2 | 1 turns of 6.20 s: B | A>B 0, A>C 0, B>A 0, B>C 0, C>A 0, C>B 0 | together now, at best, delay ms: AB -0.86 0.51 500, AC 0.95 0.95 0, BC -0.86 0.55 -500
 AB 1 none | mean Hz 3.8 9.5 8.4 | 21 turns of 0.72 s: BCBCBCBCBCBCBCBCBCBCB | A>B 0, A>C 0, B>A 0, B>C 10, C>A 0, C>B 10 | together now, at best, delay ms: AB 0.96 0.96 0, AC -0.91 0.38 -500, BC -0.87 0.42 -500
