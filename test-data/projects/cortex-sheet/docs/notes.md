@@ -22,6 +22,8 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **It learns groups, and a part brings back the rest, weakly.** Cells that fire together at 70 Hz for 100 ms, 59 times, end up with
   synapses ten times as strong as those from outside. When half of such a group is activated, the other half fires at 9-11 Hz
   instead of 2. It stops when the cue stops.
+- **Groups come alive without a cue if their links are strong and their cells adapt**, but only in volleys of about 8 ms.
+  [They don't hold yet](#groups-that-come-alive-by-themselves). Learning can make links that strong.
 
 ## Goals, and where we are
 
@@ -78,8 +80,11 @@ Each stage has a test, set before the work. The next begins when it is passed, o
 - 1b. If that isn't enough: more synapses within a group (larger groups, or cells with more inputs).
 - 1c. If a group lights up and stays on: something that ends it. Cortical cells have adaptation, a current that grows with firing.
 
-*Test:* a group "lights up" when it reaches 20 Hz in 50 ms and the other groups don't. It should do so several times a minute and go
+*Test:* a group "lights up" when it reaches 20 Hz in 50 ms and the other groups stay below 10 Hz. It should do so several times a minute and go
 out within a second, while the rest of the sheet stays irregular at 2-6 Hz. Groups that weren't trained shouldn't. In three wirings.
+
+*Added after the first results:* and it holds, at 20 Hz or more in five steps of 10 ms in a row. The first test is passed by volleys of
+a few ms as well.
 
 **2. One group wakes another.**
 
@@ -92,6 +97,13 @@ out within a second, while the rest of the sheet stays irregular at 2-6 Hz. Grou
 
 *Test:* after learning there are sets of cells that light up together without input, and that didn't before. Found by a method that
 doesn't know the input.
+
+**Where it stands** ([results](#groups-that-come-alive-by-themselves)):
+
+- Stage 0: passed.
+- Stage 1: the first test is passed by groups that were planted, in three wirings. It isn't by groups that were learned: those either stay
+  quiet or light up together. No group holds.
+- Stages 2 and 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
 per cell instead of thousands.
@@ -362,6 +374,50 @@ The groups are units, each with weak ups and downs of its own: A and B don't mov
 hears only 21 cells of its own group, and little else is left of its input. Before learning all groups move together (A and B: 0.78),
 with the sheet's waves.
 
+## Groups that come alive by themselves
+
+Stage 1 of [the plan](#the-plan). No cue, and nothing learns while the groups are watched (`code/studies.py emerge` and `strengthen`).
+
+**Slow synapses alone do nothing.** Groups were trained as above with NMDA receptors of three strengths (5, 10 and 20 times the charge
+of the fast part, gated by voltage), and all excitation as strong as before at the start. The sheet stays irregular at 4 Hz, loses its
+waves, and no group exceeds 5 Hz.
+
+**The groups' push on themselves is too weak.** A cell gets 21 inputs from its group. At 2 Hz they raise it by about 0.5 mV.
+
+**So groups were planted**: all links within a group of 300 cells get the same strength, by hand, and the rest of the sheet stays as it
+was. The cells also adapt: each spike starts a current that lowers the potential by at most 1.1 mV and fades over 300 ms.
+
+![Planted groups](figures/emergence.png)
+
+- With ordinary links (0.9 mV) nothing happens. From about 3 mV on the groups come alive, more often the stronger the links.
+- At 4 mV each lights up 2-4 times a second, in all three wirings. The third group never does, and the cells in no group stay at 3 Hz.
+- **Adaptation lets them take turns.** Without it A and B rise and fall together (correlation 0.85), with it nearly independently
+  (0.22 to -0.05).
+- Groups of 150 cells need links of 4.5 mV, the most allowed. The number of inputs from the group matters.
+- NMDA receptors smooth this too: the groups then reach 16 Hz at most.
+
+**But they don't hold.** What looks like 90 ms of activity is a volley of about 8 ms, or two. They come about every 70 ms and
+involve the cells around, which fire along weakly. 96% of a group's spikes fall in a fifth of the time. Strong and fast
+links set off an avalanche, and inhibition ends it. Of 19 settings none makes a group hold more than once in the 9 s watched.
+
+**Can learning make such links?** Two groups of 300 cells, with adaptation, trained for 60 s in different ways:
+
+| Extra events per second | Weakening (mV) | Scaling over | Links within (mV) | Between A and B | No cue: highest rate | A and B together |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1600 | 0.02 | 20 s | 0.5 | 0.3 | 4 Hz | 0.14 |
+| 2400 | 0.02 | 20 s | 0.8 | 0.1 | 5 Hz | -0.08 |
+| 2400 | 0.01 | 20 s | 1.4 | 0.2 | 10 Hz | 0.43 |
+| 2400 | 0.014 | 60 s | 2.1 | 0.5 | 14 Hz | 0.52 |
+| 2400 | 0.014 | 200 s | **3.1** | 1.0 | **37 Hz** | 0.83 |
+| 2400 | 0.01 | 200 s | 3.6 | 1.8 | 25 Hz | 0.97 |
+| 2400 | 0.01 | never | 4.3 | 2.9 | 33 Hz | 0.99 |
+
+- Yes, with less weakening, stronger activation (66-90 Hz) and slower scaling. In cortex scaling takes hours, so slower is also more
+  realistic. The first setting, for comparison, is that of the last section.
+- **But groups that are strong enough also link to each other**, and then come alive together. Once they do, learning by spike timing takes
+  them for one group. That is a danger for stage 2, where some links are wanted.
+- One wiring each, so the numbers are a guide only.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -376,7 +432,10 @@ with the sheet's waves.
 
 ## Next steps
 
-First [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
+**Next: groups that hold.** The volleys come from links that are strong and fast. So: slow links within a group that are stronger than those
+tried (the limit for one synapse was in the way), and more inputs per cell that are each weaker.
+
+Then the rest of [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
 
 1. **How many groups fit**, and do they survive if the sheet goes on learning without them?
 2. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?

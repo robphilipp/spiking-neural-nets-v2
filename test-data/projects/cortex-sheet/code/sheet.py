@@ -27,7 +27,7 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -35,7 +35,8 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     own: each group of excitatory cells has its own target (`targets`), with the given one as the mean. Needs spread.
     stdp: depression and triplet potentiation (mV) of the synapses between excitatory cells, or None.
     nmda: the synapses between excitatory cells also have NMDA receptors: their charge if fully open, as a multiple of the fast part's,
-    or None."""
+    or None.
+    adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None."""
     groups = [str(g) for g in range(GROUPS)] if own else [""]
 
     def goal(mean, g):
@@ -68,11 +69,12 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
         sets = "sets=[\n    (name=exc, members=[" + ", ".join(f"exc{g}" for g in range(GROUPS)) + "]),\n],\n"
     else:
         exc, sets = f"    (name=exc, type=exc, count={N_EXC}, {box}),", ""
+    fatigue = f",\n        adaptation=(amount={adapt[0]:g} mV, time={adapt[1]:g} ms)" if adapt else ""
     return f"""(
 defaults=cortical,
 neuron_types=[
     (name=exc, leak_reversal=-70 mV, threshold=-50 mV, reset_potential=-60 mV, resting_potential=-90 mV, decay_time=20 ms,
-        refractory_period=2 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV, conduction_speed=0.3 m/s),
+        refractory_period=2 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV, conduction_speed=0.3 m/s{fatigue}),
     (name=inh, inhibitory=true, leak_reversal=-70 mV, threshold=-50 mV, reset_potential=-60 mV, resting_potential=-90 mV,
         decay_time=10 ms, refractory_period=1 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV,
         conduction_speed=0.3 m/s),

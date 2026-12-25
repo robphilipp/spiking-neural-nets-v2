@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -377,29 +377,29 @@ GROUP_SIZE, GROUP_RADIUS = 150, 500  # cells, um
 WAKE = dict(length=500, ms=100, hz=1600, mv=2)  # input that activates a group: about 70 Hz for 100 ms, every 500 ms
 
 
-def groups(work):
+def groups(work, size=GROUP_SIZE):
     """Three groups of excitatory cells that don't overlap, mixed in the same place in the middle of the sheet."""
     d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
     near = np.where(np.hypot(d["x"] - 1000, d["y"] - 1000)[:S.N_EXC] < GROUP_RADIUS)[0]
     near = np.random.default_rng(1).permutation(near)
-    return {g: near[k * GROUP_SIZE:(k + 1) * GROUP_SIZE] for k, g in enumerate("ABC")}
+    return {g: near[k * size:(k + 1) * size] for k, g in enumerate("ABC")}
 
 
 def named(cells):
     return [S.name(i, SPREAD) for i in cells]
 
 
-def grouped(work, name="groups", **k):
+def grouped(work, name="groups", size=GROUP_SIZE, wake=WAKE, **k):
     """60 s of learning by spike timing while groups A and B are activated in turn, 59 times each."""
-    g = groups(work)
-    return go(work, "train-" + name, SECONDS, stdp=STDP, trials=dict(WAKE, groups={x: named(g[x]) for x in "AB"}, count=59), **{**LEARNING, **k},
+    g = groups(work, size)
+    return go(work, "train-" + name, SECONDS, trials=dict(wake, groups={x: named(g[x]) for x in "AB"}, count=59), **{"stdp": STDP, **LEARNING, **k},
               **OUTSIDE)
 
 
-def group_weights(work, file):
+def group_weights(work, file, size=GROUP_SIZE):
     """Mean weights between the groups (rows: receiver A, B, C, others; columns: sender), of synapses between excitatory cells."""
     g = np.full(S.N_EXC, 3)
-    for i, cells in enumerate(groups(work).values()):
+    for i, cells in enumerate(groups(work, size).values()):
         g[cells] = i
     post, pre, w, _ = weights(file)
     k = (post < S.N_EXC) & (pre < S.N_EXC)
@@ -414,7 +414,7 @@ def cue(work, name, file, share=.5, **k):
     """Nothing learns: a share of A's cells, then of B's, gets the input of the training, in turn, CUE_COUNT times each."""
     g = groups(work)
     n = int(GROUP_SIZE * share)
-    return go(work, f"cue-{name}-{share:g}", .5 + CUE_COUNT, stdp=STDP, load=file, **{**LEARNING, **k}, **OUTSIDE,
+    return go(work, f"cue-{name}-{share:g}", .5 + CUE_COUNT, load=file, **{"stdp": STDP, **LEARNING, **k}, **OUTSIDE,
               trials=dict(WAKE, groups={x: named(g[x][:n]) for x in "AB"}, count=CUE_COUNT))
 
 
@@ -504,6 +504,129 @@ def unprompted(work):
               f"{onto.sum() / GROUP_SIZE:.0f} from all excitatory cells, {w[onto].sum() / GROUP_SIZE:.0f} mV", flush=True)
 
 
+def slow(r):
+    """Settings with NMDA receptors of this ratio. All excitation starts as strong as without them: near -57 mV their gate lets
+    through 0.094 of the charge."""
+    f = 1 / (1 + .094 * r)
+    return dict(ee=.9 * f, stdp=tuple(x * f for x in STDP), nmda=r)
+
+
+LIT, OTHERS = 20, 10  # Hz
+
+
+def lightings(work, r, start=1, stop=None, bin=.05, size=GROUP_SIZE):
+    """When a group lights up: it reaches LIT in 50 ms and the two other groups stay below OTHERS. Returns {group: [(start, length in s,
+    peak Hz)]}; it is out when it falls below half of LIT."""
+    g = groups(work, size)
+    edges = np.arange(start, (stop or r[0][-1]) + 1e-9, bin)
+    h = {k: np.histogram(r[0][np.isin(r[1], c)], edges)[0] / len(c) / bin for k, c in g.items()}
+    out = {}
+    for k in g:
+        out[k], i, x = [], 0, h[k]
+        while i < len(x):
+            if x[i] >= LIT and all(h[o][i] < OTHERS for o in g if o != k):
+                a = b = i
+                while a > 0 and x[a - 1] >= LIT / 2:
+                    a -= 1
+                while b < len(x) and x[b] >= LIT / 2:
+                    b += 1
+                out[k].append((edges[a], (b - a) * bin, x[a:b].max()))
+                i = b
+            else:
+                i += 1
+    return out, h
+
+
+def planted(work, name, to, mv, size, share=1.0, all=1.0):
+    """A copy of the weights learned in train-<name> with groups A and B of this size planted: every synapse within a group has the
+    weight mv, those onto it from other excitatory cells are multiplied by share. all: a factor for every weight
+    between excitatory cells, these too. Returns the file."""
+    file, to = os.path.join(work, f"train-{name}.weights"), os.path.join(work, f"plant-{to}.weights")
+    post, pre, w, where = weights(file)
+    data, g = bytearray(open(file, "rb").read()), groups(work, size)
+    if all != 1:
+        for i in np.where((post < S.N_EXC) & (pre < S.N_EXC))[0]:
+            struct.pack_into("<f", data, where[i], w[i] * all)
+    for c in (g["A"], g["B"]):
+        onto, own = np.isin(post, c) & (pre < S.N_EXC), np.isin(pre, c)
+        for i in np.where(onto)[0]:
+            struct.pack_into("<f", data, where[i], all * (mv if own[i] else w[i] * share))
+    open(to, "wb").write(data)
+    return to
+
+
+def holds(work, r, size, start=1):
+    """How groups A and B fire, in steps of 10 ms: the share of their spikes in the busiest fifth of the steps (0.2 if even), and how often
+    a second a group holds: at least LIT in five steps in a row."""
+    g, share, held = groups(work, size), [], []
+    edges = np.arange(start, r[0][-1], .01)
+    for c in (g["A"], g["B"]):
+        h = np.histogram(r[0][np.isin(r[1], c)], edges)[0] / size / .01
+        share.append(np.sort(h)[-len(h) // 5:].sum() / h.sum())
+        run = [len(x) for x in "".join("x" if v >= LIT else " " for v in h).split()]
+        held.append(sum(n >= 5 for n in run) / (len(h) * .01))
+    return f"in the busiest fifth of the time {np.mean(share):.2f}, holds {np.mean(held):.2f} times/s"
+
+
+def show_lit(work, r, start=1, stop=None, **k):
+    out, h = lightings(work, r, start, stop, **k)
+    return "; ".join(f"{k} mean {h[k].mean():.1f} highest {h[k].max():.0f} Hz, lit {len(v)} times" + (f" for {np.mean([x[1] for x in v]):.2f} s" if v else "")
+                     for k, v in out.items())
+
+
+TIRED = (20, 300)  # adaptation: 20 mV of charge per spike over 300 ms, which lowers the potential by at most about 1 mV
+BIG = 300  # cells in a group
+
+
+def emerge(work):
+    """Planted groups, no cue, nothing learns: do they light up? By the strength of the links, NMDA receptors, adaptation and the size of the
+    groups (10 s each), then in other wirings."""
+    jobs = [(0, mv, BIG, TIRED) for mv in (.9, 2.5, 3, 3.5, 4)] + [(0, mv, BIG, None) for mv in (2, 3, 4)] + [(0, 4, BIG, (10, 300)), (0, 4, BIG, (30, 300)),
+           (0, 4, BIG, (20, 150)), (0, 4, 150, TIRED), (0, 4.5, 150, TIRED), (10, 3, BIG, None), (10, 4, BIG, TIRED)]
+    jobs = [(*j, 1) for j in jobs] + [(0, mv, BIG, TIRED, seed) for mv in (3.5, 4) for seed in (2, 3)]
+
+    def one(j):
+        r, mv, size, tired, seed = j
+        to = f"{r}-{mv:g}-{size}-" + ("x".join(map(str, tired)) if tired else "none") + f"-{seed}"
+        k = slow(r) if r else dict(stdp=STDP)
+        file = planted(work, "none" if seed == 1 else f"before-{seed}", to, mv, size, all=1 / (1 + .094 * r))
+        return go(work, "emerge-" + to, 10, load=file, seed=seed, **{**LEARNING, **k}, **OUTSIDE, **(dict(adapt=tired) if tired else {}))
+
+    print("# nmda_ratio link_mv cells adaptation_mv,ms wiring | excitatory cells in no group: Hz | per group; correlation of A and B in 50 ms")
+    for (r, mv, size, tired, seed), run in many(one, jobs):
+        g = groups(work, size)
+        rest = np.setdiff1d(np.arange(S.N_EXC), np.concatenate([g["A"], g["B"]]))
+        h = lightings(work, run, size=size)[1]
+        print(r, mv, size, "%d,%d" % tired if tired else "none", seed, f"| {(np.isin(run[1], rest) & (run[0] >= 1)).sum() / len(rest) / 9:.1f} Hz |",
+              show_lit(work, run, size=size), f"| A-B {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} |", holds(work, run, size), flush=True)
+
+
+# Learning by spike timing for groups of BIG cells: extra events per second, depression and triplet potentiation (mV), scaling time (s)
+RECIPES = {"big": (1600, .02, 20), "big-unscaled": (1600, .02, None), "big-hard": (2400, .02, 20), "big-mild": (1600, .01, 20),
+           "big-hard-mild": (2400, .01, 20), "mid-a": (2400, .02, 200), "mid-c": (2400, .014, 60), "mid-b": (2400, .014, 200),
+           "big-slowscale": (2400, .01, 200), "big-noscale": (2400, .01, None), "big-gentle": (2400, .005, 200)}
+
+
+def strengthen(work):
+    """Can learning make groups that light up by themselves? A and B of BIG cells, with adaptation, learn in different ways for 60 s; then no
+    cue, nothing learns. The runs without a cue are 10 or 15 s long."""
+    def one(name):
+        hz, down, tau = RECIPES[name]
+        k = dict(adapt=TIRED, stdp=(down, STDP[1]), scaling=tau and (4, tau))
+        x = grouped(work, name, size=BIG, wake=dict(WAKE, hz=hz), **k)
+        return x, go(work, "free-" + name, 10, load=os.path.join(work, f"train-{name}.weights"), **{**LEARNING, **k}, **OUTSIDE)
+
+    print("# recipe: extra events/s, depression mV, scaling s | A and B at the end of the training Hz | weights within, between A and B, from others "
+          "| no cue: per group; correlation of A and B in 50 ms")
+    for name, (x, y) in many(one, list(RECIPES)):
+        g = groups(work, BIG)
+        on = np.mean([(np.isin(x[1], g["AB"[i % 2]]) & (x[0] >= .5 + .5 * i) & (x[0] < .6 + .5 * i)).sum() / BIG / .1 for i in range(80, 118)])
+        m = group_weights(work, os.path.join(work, f"train-{name}.weights"), BIG)
+        h = lightings(work, y, size=BIG)[1]
+        print(name, *RECIPES[name], f"| {on:.0f} | {m[[0, 1], [0, 1]].mean():.2f} {m[[0, 1], [1, 0]].mean():.2f} {m[:2, 3].mean():.2f} |",
+              show_lit(work, y, size=BIG), f"| A-B {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} |", holds(work, y, BIG), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "control": control}[sys.argv[1]](sys.argv[2])

@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -207,5 +207,45 @@ def completion(work):
     fig.savefig(os.path.join(DOCS, "figures", "completion.png"), dpi=140)
 
 
+def emergence(work):
+    """Planted groups that light up without a cue: 4 s of one run, and how it depends on the links and on adaptation."""
+    fig = plt.figure(figsize=(12, 8), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.35, 1])
+    a, b = top.subplots(2, 1, sharex=True, height_ratios=[1.5, 1])
+    r = studies.go(work, "emerge-0-4-300-20x300-1", 10)
+    g = studies.groups(work, studies.BIG)
+    look = (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a"))
+    for k, (n, c) in enumerate(look):
+        for q, cell in enumerate(g[n][:100]):
+            t = r[0][(r[1] == cell) & (r[0] >= 4) & (r[0] < 8)]
+            a.plot(t, np.full(len(t), 110 * k + q), "|", c=c, ms=1.8, mew=.7)
+        a.text(8.03, 110 * k + 50, n + (" (not planted)" if n == "C" else ""), color=c, va="center")
+    a.set(yticks=[], ylabel="100 cells of each", title="No cue: planted groups fire in volleys of their own (links 4 mV, with adaptation)")
+    h = studies.lightings(work, r, size=studies.BIG)[1]
+    x = 1 + .05 * np.arange(len(h["A"])) + .025
+    for n, c in look:
+        b.plot(x, h[n], c=c, lw=1.6)
+    b.axhline(studies.LIT, c="#999", lw=.8, ls=":")
+    b.text(4.02, studies.LIT + 1, "lit", color="#777", fontsize=9)
+    b.set(xlim=(4, 8), ylim=(0, None), xlabel="s", ylabel="Hz, in 50 ms")
+    rows = []
+    for line in table("emerge"):
+        key, _, lit, corr, _ = [q.strip() for q in line.split("|")]
+        ratio, mv, size, tired, seed = key.split()
+        rows.append(((ratio, float(mv), size, tired, seed), np.mean([int(q) for q in re.findall(r"lit (\d+)", lit)[:2]]) / 9, float(corr.split()[1])))
+    a, b = bottom.subplots(1, 2)
+    main = sorted((k[1], n) for k, n, _ in rows if k[0] == "0" and k[2:] == ("300", "20,300", "1"))
+    a.plot(*zip(*main), "o-", c="#1f5fb4", label="with adaptation")
+    a.plot(*zip(*[(k[1], n) for k, n, _ in rows if k[0] == "0" and k[2] == "300" and k[4] in "23"]), "o", c="#111", mfc="none", label="other wirings")
+    a.plot(*zip(*sorted((k[1], n) for k, n, _ in rows if k[0] == "0" and k[3] == "none")), "s--", c="#999", label="without adaptation")
+    a.set(xlabel="strength of the links within a group (mV); others about 0.9", ylabel="times lit per second", title="Strong links are needed", ylim=(-.1, None))
+    a.legend(frameon=False)
+    tired = sorted((0 if k[3] == "none" else float(k[3].split(",")[0]), c) for k, _, c in rows
+                   if k[0] == "0" and k[1] == 4 and k[2] == "300" and k[4] == "1" and (k[3] == "none" or k[3].endswith(",300")))
+    b.plot(*zip(*tired), "o-", c="#1f5fb4")
+    b.set(xlabel="adaptation: charge per spike (mV, over 300 ms)", ylabel="correlation of A and B", ylim=(0, 1), title="Adaptation lets the groups take turns")
+    fig.savefig(os.path.join(DOCS, "figures", "emergence.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence}[sys.argv[1]](sys.argv[2])
