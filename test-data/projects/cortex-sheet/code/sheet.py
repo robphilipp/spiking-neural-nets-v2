@@ -129,11 +129,11 @@ def cell(name):
     return int(i) + (N_EXC if group == "inh" else int(group[3:] or 0) * N_EXC // GROUPS)
 
 
-def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, trials=None, **net):
+def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, frozen=True, trials=None, **net):
     """(times in s, cell index, x and y in µm of every cell); excitatory cells come first. drive: outside input, events per
     second and cell. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
     trials: the arguments of `trials_source`.
-    load: a file of weights to start from; nothing learns then."""
+    load: a file of weights to start from; nothing learns then, unless frozen is False."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     open(p + ".inputs.toml", "w").write("".join(
@@ -141,7 +141,7 @@ def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=No
         for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or []))
         + (trials_source(**trials) if trials else ""))
     r = subprocess.run([ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(seed), "--shards", str(shards), "--record", p,
-                        "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"] + (["--load-weights", load, "--freeze-plasticity"] if load else []), capture_output=True, text=True)
+                        "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"] + (["--load-weights", load] + ["--freeze-plasticity"] * frozen if load else []), capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(r.stderr[-1500:])
     n = ipc.open_file(pa.memory_map(os.path.join(p, "neurons.arrow"))).read_all()

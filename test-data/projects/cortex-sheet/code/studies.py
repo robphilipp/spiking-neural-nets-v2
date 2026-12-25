@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -389,10 +389,10 @@ def named(cells):
     return [S.name(i, SPREAD) for i in cells]
 
 
-def grouped(work, name="groups", size=GROUP_SIZE, wake=WAKE, **k):
+def grouped(work, name="groups", size=GROUP_SIZE, wake=WAKE, seconds=SECONDS, **k):
     """60 s of learning by spike timing while groups A and B are activated in turn, 59 times each."""
     g = groups(work, size)
-    return go(work, "train-" + name, SECONDS, trials=dict(wake, groups={x: named(g[x]) for x in "AB"}, count=59), **{"stdp": STDP, **LEARNING, **k},
+    return go(work, "train-" + name, seconds, trials=dict(wake, groups={x: named(g[x]) for x in "AB"}, count=seconds - 1), **{"stdp": STDP, **LEARNING, **k},
               **OUTSIDE)
 
 
@@ -677,6 +677,79 @@ def hold(work):
               f"{len(on)}, {np.mean([x[2] for x in on]) if on else 0:.2f} | {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} | {f:.0f}/s {c:.2f} |", holds(work, r, BIG), flush=True)
 
 
+HELD = (40, 300)  # adaptation of `hold`: mV of charge per spike, ms
+# Learning with a slow part, for groups of BIG cells: NMDA ratio, depression as a multiple of STDP's, scaling time (s), extra events per second,
+# length of the training (s), learning rate of the inhibitory synapses (mV)
+LESSONS = {"slow-a": (40, .7, 200, 2400, 60, .1), "slow-b": (40, 1, 200, 2400, 60, .1), "slow-c": (40, .7, 60, 2400, 60, .1),
+           "slow-d": (40, .7, 200, 4000, 60, .1), "slow-e": (40, .5, 200, 2400, 60, .1), "slow-f": (40, .5, 200, 4000, 60, .1),
+           "slow-g": (40, .7, 200, 4000, 24, .1), "slow-h": (40, .7, 200, 4000, 32, .1), "slow-i": (40, .7, 200, 4000, 40, .1),
+           "slow-j": (40, .7, 200, 4000, 20, .01), "slow-k": (40, .7, 200, 4000, 28, .01), "slow-l": (40, 1, 200, 4000, 36, .01)}
+
+
+def lesson(name):
+    """The settings of a sheet that learns with a slow part."""
+    ratio, down, tau, _, _, inhibition = LESSONS[name]
+    k = slow(ratio)
+    return dict(k, stdp=(k["stdp"][0] * down, k["stdp"][1]), scaling=(4, tau), istdp=(4, inhibition), adapt=HELD, cap=10)
+
+
+def show_turns(work, r, start=1):
+    g, (on, _, _), (f, c) = groups(work, BIG), turns(work, r, start=start), rhythm(work, r, start=start)
+    rest = np.setdiff1d(np.arange(S.N_EXC), np.concatenate([g["A"], g["B"]]))
+    h = lightings(work, r, size=BIG, start=start)[1]
+    return (f"others {(np.isin(r[1], rest) & (r[0] >= start)).sum() / len(rest) / (r[0][-1] - start):.1f} | A, B {h['A'].mean():.1f}, {h['B'].mean():.1f}, "
+            f"highest {h['A'].max():.0f}, {h['B'].max():.0f}; C highest {h['C'].max():.0f} | {len(on)} turns " + "".join(x[0] for x in on)
+            + f" of {np.mean([x[2] for x in on]) if on else 0:.2f} s | A-B {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} | {f:.0f}/s {c:.2f} | " + holds(work, r, BIG, start))
+
+
+def show_weights(work, name):
+    """Weights as totals (fast and slow part near rest, mV): within groups, between A and B, onto A and B from others, onto others."""
+    m = group_weights(work, os.path.join(work, f"train-{name}.weights"), BIG) * (1 + .094 * LESSONS[name][0])
+    post, pre, w, _ = weights(os.path.join(work, f"train-{name}.weights"))
+    g, onto = groups(work, BIG), (pre >= S.N_EXC) & (post < S.N_EXC)
+    trained = np.isin(post, np.concatenate([g["A"], g["B"]]))
+    inh = w[onto & trained].mean(), w[onto & ~trained].mean()
+    return f"within {m[0, 0]:.2f} {m[1, 1]:.2f}, A-B {m[[0, 1], [1, 0]].mean():.2f}, from others {m[:2, 3].mean():.2f}, onto others from A, B {m[3, :2].mean():.2f}, others {m[3, 3]:.2f}; inhibitory onto A, B {inh[0]:.1f}, others {inh[1]:.1f}"
+
+
+def taught(work, names=None):
+    """Groups that learn with a slow part, then no cue, nothing learns."""
+    def one(name):
+        k = lesson(name)
+        x = grouped(work, name, size=BIG, wake=dict(WAKE, hz=LESSONS[name][3]), seconds=LESSONS[name][4], **k)
+        return x, go(work, "free-" + name, 15, load=os.path.join(work, f"train-{name}.weights"), **{**LEARNING, **k}, **OUTSIDE)
+
+    for name, (x, y) in many(one, names or list(LESSONS)):
+        g = groups(work, BIG)
+        on = [np.mean([(np.isin(x[1], g["AB"[(i + o) % 2]]) & (x[0] >= .5 + .5 * i) & (x[0] < .6 + .5 * i)).sum() / BIG / .1 for i in range(2 * LESSONS[name][4] - 22, 2 * LESSONS[name][4] - 2)]) for o in (0, 1)]
+        print(name, *LESSONS[name], f"| cued {on[0]:.0f}, the other {on[1]:.0f} Hz |", show_weights(work, name), "|", show_turns(work, y), flush=True)
+
+
+def proof(work, name="slow-l"):
+    """The lesson that works, in two other wirings; the same sheet untrained; and the trained one while it goes on learning, without cues."""
+    k = lesson(name)
+    _, _, _, hz, seconds, _ = LESSONS[name]
+
+    def one(job):
+        if isinstance(job, int):
+            grouped(work, f"{name}-{job}", size=BIG, wake=dict(WAKE, hz=hz), seconds=seconds, seed=job, **k)
+            return go(work, f"free-{name}-{job}", 15, load=os.path.join(work, f"train-{name}-{job}.weights"), seed=job, **{**LEARNING, **k}, **OUTSIDE)
+        if job == "untrained":
+            S.run(work, "blank", .001, **{**LEARNING, **k}, **OUTSIDE)
+            return go(work, "free-blank", 15, load=os.path.join(work, "blank.weights"), **{**LEARNING, **k}, **OUTSIDE)
+        return go(work, "on-" + name, 40, load=os.path.join(work, f"train-{name}.weights"), frozen=False, **{**LEARNING, **k}, **OUTSIDE)
+
+    for job, r in many(one, [2, 3, "untrained", "goes on learning"]):
+        if job == "goes on learning":
+            for a in range(0, 40, 10):
+                keep = (r[0] >= a) & (r[0] < a + 10)
+                print(job, f"{a}-{a + 10} s |", show_turns(work, (r[0][keep], r[1][keep], r[2]), start=a), flush=True)
+            m = group_weights(work, os.path.join(work, f"on-{name}.weights"), BIG) * (1 + .094 * LESSONS[name][0])
+            print(job, f"| after it: within {m[0, 0]:.2f} {m[1, 1]:.2f}, A-B {m[[0, 1], [1, 0]].mean():.2f}, from others {m[:2, 3].mean():.2f}", flush=True)
+        else:
+            print(f"wiring {job}" if job in (2, 3) else job, "|", show_turns(work, r), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "control": control}[sys.argv[1]](sys.argv[2])

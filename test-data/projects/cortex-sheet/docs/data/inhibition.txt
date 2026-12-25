@@ -1,0 +1,4 @@
+# learned with inhibition of 0.1 mV learning rate; then the inhibitory weights onto A and B scaled to the mean of those onto the other cells; no cue, nothing learns
+slow-g | inhibitory onto A, B 11.79, others 4.52 | 10 turns of 0.42 s, A-B -0.75, highest 18, 22 Hz
+slow-i | inhibitory onto A, B 18.30, others 4.23 | 0 turns, A-B -0.09, highest 27, 20 Hz
+slow-d | inhibitory onto A, B 23.10, others 3.90 | 0 turns, A-B 0.91, highest 29, 28 Hz

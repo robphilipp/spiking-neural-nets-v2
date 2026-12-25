@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -287,5 +287,31 @@ def holding(work):
     fig.savefig(os.path.join(DOCS, "figures", "holding.png"), dpi=140)
 
 
+def lessons(work):
+    """Learned groups that take turns without a cue, against the same with fast inhibitory learning and an untrained sheet."""
+    fig, ax = plt.subplots(4, 1, figsize=(12, 9.5), layout="constrained", height_ratios=[1, 1, 1, 1.25])
+    g = studies.groups(work, studies.BIG)
+    look = (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a"))
+    for a, (file, title) in zip(ax, (("free-blank", "Untrained"), ("free-slow-h", "Trained, inhibition learns fast: it cancels the groups"),
+                                     ("free-slow-l", "Trained, inhibition learns ten times slower: the groups take turns"))):
+        d = np.load(os.path.join(work, file + ".npz"))
+        edges = np.arange(0, 15.01, .05)
+        for n, c in look:
+            a.plot(edges[:-1] + .025, np.histogram(d["t"][np.isin(d["who"], g[n])], edges)[0] / studies.BIG / .05, c=c, label=n + (" (never activated)" if n == "C" else ""))
+        a.set(ylim=(0, 32), xlim=(0, 15), ylabel="Hz, in 50 ms")
+        a.set_title(title + ". No cue, nothing learns", loc="left", fontsize=10.5)
+    ax[0].legend(frameon=False, ncols=3, loc="upper right")
+    ax[2].set_xlabel("s")
+    a = ax[3]
+    for k, (n, c) in enumerate(look):
+        for q, cell in enumerate(g[n][:100]):
+            t = d["t"][(d["who"] == cell) & (d["t"] >= 4) & (d["t"] < 8)]
+            a.plot(t, np.full(len(t), 110 * k + q), "|", c=c, ms=2, mew=.7)
+        a.text(8.02, 110 * k + 50, n, color=c, va="center")
+    a.set(yticks=[], ylabel="100 cells of each", xlim=(4, 8), xlabel="s")
+    a.set_title("4 s of the last one", loc="left", fontsize=10.5)
+    fig.savefig(os.path.join(DOCS, "figures", "lessons.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons}[sys.argv[1]](sys.argv[2])

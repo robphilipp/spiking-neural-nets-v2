@@ -25,7 +25,9 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **Groups come alive without a cue if their links are strong and their cells adapt**. With fast links they only fire
   [volleys of about 8 ms](#groups-that-come-alive-by-themselves). Learning can make links that strong.
 - **With links that are mostly slow, groups hold and hand over to each other**, for one to several seconds at 10-30 Hz.
-  [So far only planted groups do](#groups-that-hold), and the slow part must be larger than is likely in cortex.
+  The slow part must be [larger than is likely in cortex](#groups-that-hold).
+- **Groups that were learned do this too**: activated in turn for 36 s, they then [take turns without a cue](#learned-groups-that-hold),
+  about 0.7 s each. That needs inhibition that learns slowly. If it learns fast, it cancels what was learned.
 
 ## Goals, and where we are
 
@@ -103,9 +105,9 @@ doesn't know the input.
 **Where it stands** ([results](#groups-that-come-alive-by-themselves)):
 
 - Stage 0: passed.
-- Stage 1: planted groups [hold and take turns](#groups-that-hold), in three wirings. They hold for longer than the planned second, and
-  mostly fail the strict test of 10 ms steps, because active groups pulse 30-50 times a second. Groups that were learned either stay quiet
-  or light up together, and weren't tried with strong slow links yet.
+- Stage 1: passed, but for how realistic the slow part of the synapses is. [Learned groups](#learned-groups-that-hold) hold and take
+  turns without a cue, in three wirings, and groups that weren't trained don't. They mostly fail the strict test of 10 ms steps, as an active
+  group pulses about 45 times a second.
 - Stages 2 and 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -453,6 +455,44 @@ and 7 Hz).
 - In the engine a resonator has no reversal potentials and takes slow inhibition as jumps. So part of the difference may come from that.
 - Bistable resonators weren't tried. Once started they fire until a pulse stops them, so they could keep the sheet silent.
 
+## Learned groups that hold
+
+Two groups of 300 cells are activated in turn every 500 ms, as before, in a sheet with the settings of the last section (slow part 40,
+adaptation, inhibitory cells that integrate). Then no cue, and nothing learns. `code/studies.py taught` and `proof`; [data](data/taught.txt).
+
+![Learned groups](figures/lessons.png)
+
+**What it took**, one step after the other. Weights are the fast and slow part together; "inhibition" is the mean weight onto A and B:
+
+| Extra events per second | Weakening | Training | Inhibition learns | Links within | Between A and B | Inhibition | Without a cue |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2400 | 0.7 | 60 s | fast | 2.1 mV | 0.5 | 13 mV | quiet |
+| 4000 | 0.7 | 60 s | fast | 6.7 | 2.0 | 23 | both alike, 8 Hz |
+| 4000 | 0.7 | 24 s | fast | 4.6 | 0.8 | 12 | quiet |
+| 4000 | 0.7 | 20 s | slowly | 5.1 | 0.6 | 5.6 | **17 turns of 0.7 s** |
+| 4000 | 0.7 | 28 s | slowly | 6.1 | 1.4 | 6.0 | both alike, 10 Hz |
+| 4000 | 1 | 36 s | slowly | 4.9 | 0.4 | 6.1 | **16 turns of 0.7 s** |
+
+(Weakening: as a multiple of that in [Learning by spike timing](#learning-by-spike-timing). Inhibition learns with 0.1 or 0.01 mV. Turns in
+14 s.)
+
+- **Strong links need strong activation**: about 100 Hz for 100 ms. At 55 Hz they reach 1-3 mV, too little.
+- **Too much training merges the groups.** Once they come alive between the cues, they fire together and link to each other. With the full
+  weakening this takes longer to happen.
+- **Inhibition that learns fast cancels the groups.** It grew to 2.5-6 times its normal strength on the trained cells, and holds them at their
+  target rate. When only this was undone by hand, the groups trained for 24 s took turns ([data](data/inhibition.txt)).
+
+**The last recipe was checked further:**
+
+- Two other wirings: 18 and 17 turns of 0.6-0.7 s.
+- The same sheet untrained: none, and no group exceeds 5 Hz.
+- With learning left on for 40 s, without cues: the turns go on, 12-13 in 9 s. But they get weaker: the highest rates fall from about 25
+  to 18 Hz, the links within from 4.9 to 4.2 mV. So they may not last for minutes.
+
+**What this is:** two learned states between which the sheet moves by itself. **What it isn't yet:** one group doesn't call the other. With only
+two groups that inhibit each other, B follows A because A tires, not because of a link from A to B. Also, the cells were chosen by hand, and the
+activation is stronger than is usual in cortex.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -467,8 +507,10 @@ and 7 Hz).
 
 ## Next steps
 
-**Next: learned groups that hold.** Learning with a slow part of 40, scaling over 200 s, and a rule that keeps A and B apart. And more inputs
-per cell that are each weaker: do groups then hold with a smaller, more realistic slow part?
+**Next: does one group call another?** Three groups or more, with A followed by B in training but never by C. Does B then follow A more
+often than C does? That is stage 2.
+
+**To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 
 Then the rest of [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
 
@@ -478,7 +520,8 @@ Then the rest of [the plan](#the-plan): groups that light up by themselves, that
 ## Networks and code
 
 All take `outside.inputs.toml`, `kick.inputs.toml` (the same, with kicks in the middle), `pattern.inputs.toml` (60 s of a pattern
-that runs right in bursts, then kicks of the middle spot) and `groups.inputs.toml` (60 s of two groups, then half of one).
+that runs right in bursts, then kicks of the middle spot), `groups.inputs.toml` (60 s of two
+groups, then half of one) and `turns.inputs.toml` (36 s of two larger groups, then nothing).
 
 | Network | |
 | --- | --- |
@@ -486,6 +529,7 @@ that runs right in bursts, then kicks of the middle spot) and `groups.inputs.tom
 | `network-waves.boo` | Waves |
 | `network-differing.boo` | Waves, with thresholds that differ by 3 mV |
 | `network-timing.boo` | Waves, with learning by spike timing and a target for each group |
+| `network-turns.boo` | Groups that take turns, once taught with `turns` |
 | `network-bursts.boo` | Bursts of the whole sheet |
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 

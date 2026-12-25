@@ -1,4 +1,4 @@
-"""Writes the project's networks, and the inputs kick, pattern and groups: python3 networks.py"""
+"""Writes the project's networks, and the inputs kick, pattern, groups and turns: python3 networks.py"""
 import os
 import tempfile
 
@@ -10,7 +10,7 @@ import studies
 COMMON = """//
 // 4000 excitatory and 1000 inhibitory cells at random places in a sheet of 2 x 2 x 0.1 mm. Each cell listens to about 180
 // excitatory and 45 inhibitory cells within 0.5 mm, more of them nearby. Half of all transmissions fail. A cell needs input
-// from outside to fire: use `outside`, `kick`, `pattern` or `groups`."""
+// from outside to fire: use `outside`, `kick`, `pattern`, `groups` or `turns`."""
 NETWORKS = {
     "irregular": (dict(ee=.6, ei=2, ie=5, ii=2.5), """// # Sheet, irregular firing
 //
@@ -29,6 +29,12 @@ NETWORKS = {
 // **Excitation learns by spike timing** (the triplet rule), sped up about three times. Inhibition learns and excitation is scaled,
 // toward 4 Hz on average, with a target of its own for each of the eight groups. Waves get weaker while it learns. Use `pattern`
 // to teach it a direction."""),
+    "turns": (dict(studies.LEARNING, **studies.lesson("slow-l")), """// # Sheet whose groups take turns
+//
+// **Two groups learn, and then take turns without being activated.** Use `turns`: the lessons end after 36 s, and from then on the groups
+// hold for about 0.7 s each and hand over to each other. Excitation has a large slow part (NMDA receptors, 40 times the charge of the
+// fast part, gated by voltage), excitatory cells adapt, and excitation learns by spike timing. Inhibition learns and excitation is
+// scaled as in `network-timing`, but ten times slower."""),
     "bursts": (dict(ee=1.2, ei=2, ie=5, ii=2.5), """// # Sheet, bursts
 //
 // **Strong excitation between the excitatory cells (1.2 mV).** The whole sheet fires together, over and over."""),
@@ -72,10 +78,21 @@ GROUPS = """# @doc[start]
 """
 
 
-def two_groups(spread):
+TURNS = """# @doc[start]
+# # Two groups learn, then nothing
+#
+# Input from outside as in `outside`. Two groups of 300 excitatory cells, mixed in the middle of the sheet, are activated in turn every
+# 500 ms, up to 35.5 s, strongly: extra input for 100 ms, so that they fire at about 100 Hz. After that nothing activates them. With
+# `network-turns` they then light up by themselves and take turns.
+# @doc[end]
+#
+# Written by code/networks.py.
+"""
+
+
+def two_groups(spread, n=studies.GROUP_SIZE):
     """The groups A and B of studies.groups, by name."""
     near = np.random.default_rng(1).permutation(around(spread, 1000, studies.GROUP_RADIUS))
-    n = studies.GROUP_SIZE
     return near[:n].tolist(), near[n:2 * n].tolist()
 
 
@@ -107,6 +124,10 @@ if __name__ == "__main__":
         for k in range(10):
             f.write(f'\n[[source]]\nname = "half of A {k + 1}"\nkind = "poisson"\nneurons = {{ regex = "^({half})$" }}\n'
                     f'hz = {w["hz"]}\nmv = {w["mv"]}\nstart = "{61000 + 500 * k} ms"\nduration = "{w["ms"]} ms"\n')
+    with open(os.path.join(S.HERE, "..", "turns.inputs.toml"), "w") as f:
+        a, b = (x + y for x, y in zip(two_groups(0, studies.BIG), two_groups(3, studies.BIG)))
+        _, _, _, hz, seconds, _ = studies.LESSONS["slow-l"]
+        f.write(TURNS + outside[outside.index("# @doc[end]") + 11:] + "\n" + S.trials_source({"A": a, "B": b}, seconds - 1, **dict(studies.WAKE, hz=hz)))
     for name, (k, doc) in NETWORKS.items():
         with open(os.path.join(S.HERE, "..", f"network-{name}.boo"), "w") as f:
             f.write(f"// @doc[start]\n{doc}\n{COMMON}\n// @doc[end]\n//\n// Written by code/networks.py.\n{S.network(**k)}")
