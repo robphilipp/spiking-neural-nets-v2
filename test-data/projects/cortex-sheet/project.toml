@@ -7,15 +7,16 @@
 # - With weak excitation cells fire irregularly and independently, as in awake cortex (`network-irregular`).
 # - With a little more, waves start in random places and travel across part of the sheet (`network-waves`).
 # - With more still, the whole sheet fires together (`network-bursts`).
+# - A kick to cells in the middle excites the cells around for 4 ms, then silences them for 25 ms (`kick`).
 #
 # **Try** `network-waves` and watch the network view. It runs about six times slower than real time. Results: `docs/notes.md`.
 # @doc[end]
 
 name = "cortex-sheet"
-networks = [ "network-waves.boo", "network-irregular.boo", "network-bursts.boo", "network-learning.boo" ]
+networks = [ "network-waves.boo", "network-differing.boo", "network-irregular.boo", "network-bursts.boo", "network-learning.boo" ]
 selected_network = "network-waves.boo"
 docs = "docs/notes.md"
-inputs = [ "outside.inputs.toml" ]
+inputs = [ "outside.inputs.toml", "kick.inputs.toml" ]
 selected_inputs = "outside.inputs.toml"
 
 [run]

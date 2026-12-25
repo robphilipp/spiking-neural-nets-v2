@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -176,5 +176,76 @@ def targets(work):
         summary(work, f"{hz} Hz", f"target-{hz}", 30)
 
 
+SPREAD = 3  # mV
+SPOT = 150  # um
+
+
+def rates(work):
+    """Thresholds that differ between the excitatory cells (SD in mV): how much their rates then differ. 8 s."""
+    jobs = [(ee, spread) for ee in (.6, .9) for spread in (0, 2, 3, 4)]
+    print("# ee_mv spread_mv | measures | SD of ln(rate), share of spikes by the busiest fifth, median/mean, share below 1 Hz")
+    for (ee, spread), r in many(lambda j: go(work, f"het-{j[0]}-{j[1]}", 9, ee=j[0], spread=j[1], ei=2, ie=5, ii=2.5, **OUTSIDE), jobs):
+        d = S.differences(r[1][r[0] >= 1], 8)
+        print(ee, spread, "|", S.show(S.measure(*r, 1, 9)), "|", " ".join(f"{v:.2f}" for v in d.values()), flush=True)
+
+
+def spot(work):
+    """The excitatory cells within SPOT of the middle, and every cell's distance from it (um). Needs `rates` first."""
+    d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
+    far = np.hypot(d["x"] - S.SIDE / 2, d["y"] - S.SIDE / 2)
+    return np.where(far[:S.N_EXC] < SPOT)[0], far
+
+
+KICKS = 1000 + 307 * np.arange(40)  # ms
+
+
+def kicked(work, name, ee, cells, mv=20):
+    return go(work, f"kick-{name}-{mv}", 13.3, ee=ee, ei=2, ie=5, ii=2.5, spread=SPREAD,
+              kick=([S.name(i, SPREAD) for i in cells], KICKS, mv), **OUTSIDE)
+
+
+RINGS = ((0, 150), (150, 300), (300, 500), (500, 700), (700, 1000))
+
+
+def answers(t, who, far):
+    """For each kick: the firing within 500 um in the 30 ms before it (Hz), and the share of kicked cells that fire within 4 ms."""
+    def count(radius, a, b):
+        tt = t[(who < S.N_EXC) & (far[who] < radius)] * 1000
+        return np.array([((tt >= k + a) & (tt < k + b)).sum() for k in KICKS]) / (far[:S.N_EXC] < radius).sum()
+
+    return count(500, -30, 0) / .03, count(SPOT, 0, 4)
+
+
+def kick(work):
+    """A kick of 20 mV to the cells in the middle, 40 times, 307 ms apart. For rings around the middle: extra spikes per cell in
+    the 50 ms after it over the mean of the 100 ms before, their standard error, and when the extra firing peaks."""
+    cells, far = spot(work)
+    print("# state |", len(cells), "cells kicked; for each ring (um): extra spikes per cell x1000 +- se, time of the peak (ms), peak rate / rate before")
+    for (name, ee), (t, who, _) in many(lambda j: kicked(work, *j, cells), STATES):
+        out = []
+        for a, b in RINGS:
+            ring = (far[:S.N_EXC] >= a) & (far[:S.N_EXC] < b)
+            tt = t[(who < S.N_EXC) & np.append(ring, np.zeros(S.N_INH, bool))[who]] * 1000
+            h = np.array([np.histogram(tt, k + np.arange(-100, 101, 1))[0] for k in KICKS]) / ring.sum()
+            before = h[:, :100].mean(1)
+            extra = (h[:, 100:150] - before[:, None]).sum(1) * 1000
+            smooth = np.convolve(h.mean(0), np.ones(3) / 3, "same")[100:150]
+            out.append(f"{a}-{b}: {extra.mean():.0f} +- {extra.std() / np.sqrt(len(KICKS)):.0f}, {smooth.argmax()} ms, x{smooth.max() / before.mean():.1f}")
+        before, fired = answers(t, who, far)
+        print(name, "|", "; ".join(out), f"| spikes per kicked cell within 4 ms: {fired.mean():.2f}, SD between kicks {fired.std():.2f}, "
+              f"correlation with the firing before {np.corrcoef(before, fired)[0, 1]:.2f}", flush=True)
+
+
+def level(work):
+    """Do the rules that set the rates also level them? From the waves with SPREAD: inhibition learns, excitation is scaled, or both,
+    toward 4 Hz; 40 s."""
+    jobs = [("inhibition", dict(istdp=(4, .1))), ("scaling", dict(scaling=(4, 20))), ("both", dict(istdp=(4, .1), scaling=(4, 20)))]
+    print("# rule | seconds | measures | SD of ln(rate), share of spikes by the busiest fifth, median/mean, share below 1 Hz")
+    for (name, k), r in many(lambda j: go(work, "level-" + j[0], 40, ee=.9, ei=2, ie=5, ii=2.5, spread=SPREAD, **OUTSIDE, **j[1]), jobs):
+        for a in (0, 10, 20, 30):
+            d = S.differences(r[1][(r[0] >= a) & (r[0] < a + 10)], 10)
+            print(name, "|", f"{a}-{a + 10}", "|", S.show(S.measure(*r, a, a + 10)), "|", " ".join(f"{v:.2f}" for v in d.values()), flush=True)
+
+
 if __name__ == "__main__":
-    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "control": control}[sys.argv[1]](sys.argv[2])
+    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "control": control}[sys.argv[1]](sys.argv[2])

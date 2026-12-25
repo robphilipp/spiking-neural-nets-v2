@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -71,5 +71,48 @@ def border(work):
     fig.savefig(os.path.join(DOCS, "figures", "border.png"), dpi=140)
 
 
+def kick(work):
+    """Rates that differ, the answer to a kick, and what learning does to the differences."""
+    fig, ax = plt.subplots(2, 3, figsize=(14, 7.4), layout="constrained")
+    for spread, c in ((0, "#999999"), (3, "#1f5fb4")):
+        d = np.load(os.path.join(work, f"het-0.9-{spread}.npz"))
+        n = np.bincount(d["who"][d["t"] >= 1], minlength=S.N_EXC)[:S.N_EXC] / 8
+        ax[0, 0].hist(n[n > 0], np.geomspace(.1, 60, 28), histtype="stepfilled", alpha=.6, color=c,
+                      label="all cells alike" if not spread else "thresholds differ (SD 3 mV)")
+    ax[0, 0].set(xscale="log", xlabel="rate of a cell (Hz, log scale)", ylabel="cells", title="Rates of the excitatory cells (waves)")
+    ax[0, 0].legend(frameon=False)
+    cells, far = studies.spot(work)
+    edges = np.arange(-40, 101, 2)
+    for a, (state, ee) in zip((ax[0, 1], ax[0, 2], ax[1, 0]), studies.STATES):
+        t, who, _ = studies.kicked(work, state, ee, cells)
+        m = (who < S.N_EXC)
+        tt, dist = t[m] * 1000, far[who[m]]
+        for (lo, hi), c in zip(studies.RINGS[1:], ("#111111", "#1f5fb4", "#2ca05a", "#e07b1f")):
+            k = (dist >= lo) & (dist < hi)
+            h = sum(np.histogram(tt[k], q + edges)[0] for q in studies.KICKS) / len(studies.KICKS)
+            h = h / ((far[:S.N_EXC] >= lo) & (far[:S.N_EXC] < hi)).sum() / .002
+            a.plot(edges[:-1] + 1, h, c=c, lw=1.3, label=f"{lo / 1000:g}-{hi / 1000:g} mm")
+        a.axvline(0, c="#999", lw=1, ls=":")
+        a.set(xlabel="ms after the kick", ylabel="Hz", title=f"Around the kicked cells: {state}", ylim=(0, None))
+    ax[0, 1].legend(title="distance", frameon=False)
+    for (state, ee), c in zip(studies.STATES[:2], ("#e07b1f", "#1f5fb4")):
+        t, who, _ = studies.kicked(work, state, ee, cells)
+        before, fired = studies.answers(t, who, far)
+        ax[1, 1].scatter(before, fired, s=16, c=c, label=state)
+    ax[1, 1].set(xlabel="firing within 0.5 mm in the 30 ms before (Hz)", ylabel="spikes per kicked cell within 4 ms",
+                 title="The answer depends on what came before", ylim=(-.03, None))
+    ax[1, 1].legend(frameon=False)
+    by = {}
+    for line in open(os.path.join(DOCS, "data", "level.txt")):
+        if line[0] != "#":
+            v = line.split("|")
+            by.setdefault(v[0].strip(), []).append(float(v[-1].split()[0]))
+    for (rule, v), c in zip(by.items(), ("#1f5fb4", "#2ca05a", "#111111")):
+        ax[1, 2].plot(np.arange(5, 5 + 10 * len(v), 10), v, "-o", c=c, label={"inhibition": "inhibition learns", "scaling": "excitation is scaled"}.get(rule, rule))
+    ax[1, 2].set(xlabel="seconds", ylabel="SD of ln(rate)", title="How much the rates differ while the sheet learns", ylim=(0, None))
+    ax[1, 2].legend(frameon=False)
+    fig.savefig(os.path.join(DOCS, "figures", "kick.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick}[sys.argv[1]](sys.argv[2])

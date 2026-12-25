@@ -1,0 +1,9 @@
+# ee_mv spread_mv | measures | SD of ln(rate), share of spikes by the busiest fifth, median/mean, share below 1 Hz
+0.6 0 | E  2.98 (median 3.00, silent 0.00)  I  4.52  LV 0.96 CV 0.94  fano    8.0  corr 0.009 0.001 0.001 0.001 | 0.23 0.26 1.01 0.00
+0.6 2 | E  3.11 (median 2.50, silent 0.00)  I  4.81  LV 0.98 CV 0.93  fano    8.0  corr 0.009 0.001 0.000 -0.000 | 0.77 0.42 0.80 0.12
+0.6 3 | E  3.30 (median 2.25, silent 0.01)  I  5.11  LV 1.00 CV 0.95  fano    7.7  corr 0.008 0.002 -0.001 -0.000 | 1.10 0.53 0.68 0.24
+0.6 4 | E  3.56 (median 1.75, silent 0.06)  I  5.63  LV 1.03 CV 0.97  fano    9.4  corr 0.010 0.001 0.001 0.000 | 1.35 0.63 0.49 0.36
+0.9 0 | E  3.97 (median 3.88, silent 0.00)  I 11.84  LV 0.78 CV 0.91  fano  124.7  corr 0.125 0.058 0.008 0.010 | 0.24 0.27 0.98 0.00
+0.9 2 | E  4.30 (median 3.75, silent 0.00)  I 13.50  LV 0.78 CV 0.90  fano  174.9  corr 0.109 0.053 0.010 0.008 | 0.69 0.39 0.87 0.04
+0.9 3 | E  3.96 (median 2.88, silent 0.01)  I 11.25  LV 0.85 CV 0.89  fano   86.0  corr 0.084 0.028 0.001 0.002 | 1.09 0.50 0.73 0.19
+0.9 4 | E  4.54 (median 2.62, silent 0.05)  I 13.73  LV 0.86 CV 0.90  fano  136.8  corr 0.088 0.031 0.006 0.005 | 1.33 0.58 0.58 0.27

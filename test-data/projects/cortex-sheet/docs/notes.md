@@ -12,6 +12,10 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **The border is sharp.** Between irregular firing and bursts lie only 0.2-0.3 mV of synaptic strength.
 - **Learning finds the way back.** Sheets that start with excitation too strong settle just at the waves, in 10-20 s, when
   inhibition learns and excitation is scaled. The target rate decides this: at 3 Hz or less they become irregular instead.
+- **Cells that differ don't disturb the waves.** With thresholds that vary by 3 mV most cells fire little and a few a lot, as in
+  cortex. But scaling toward one rate for all [erases these differences](#learning-levels-the-rates).
+- **A brief kick silences more than it excites.** The cells around it fire more for 4 ms, then are quiet for about 25 ms. In the
+  wave state the kicked cells answer nearly all or not at all, depending on the firing just before.
 
 ## The network
 
@@ -97,35 +101,99 @@ hadn't reached the target: its excitation was growing.
 The outside input alone gives about 3 Hz. To fire more, cells must excite each other, and that is when waves arise. No target
 between 4 and 8 Hz ended in bursts of the whole sheet.
 
+## Cells that differ
+
+In cortex a few cells fire a lot and most fire little: the logarithm of the rate has an SD of about 1. Here the thresholds of the
+excitatory cells differ, normally distributed around -50 mV (in eight groups of 500). 8 s each:
+
+| SD of the thresholds | SD of ln(rate) | Spikes from the busiest fifth | Cells below 1 Hz | Mean rate |
+| --- | --- | --- | --- | --- |
+| Irregular, 0 mV | 0.23 * | 26% | 0% | 3.0 Hz |
+| Irregular, 2 mV | 0.77 | 42% | 12% | 3.1 Hz |
+| Irregular, 3 mV | 1.10 | 53% | 24% | 3.3 Hz |
+| Irregular, 4 mV | 1.35 | 63% | 36% | 3.6 Hz |
+| Waves, 0 mV | 0.24 * | 27% | 0% | 4.0 Hz |
+| Waves, 3 mV | 1.09 | 50% | 19% | 4.0 Hz |
+| Waves, 4 mV | 1.33 | 58% | 27% | 4.5 Hz |
+
+\* Mostly from counting few spikes per cell. That adds a little to the other rows too.
+
+At 3 mV the spread is that of cortex, and the kind of firing stays: irregular firing stays irregular, and in the wave sheet nearby
+cells still fire together and distant ones don't. 3 mV was picked for this.
+
+## Learning levels the rates
+
+The wave sheet with thresholds that differ by 3 mV, then learning for 40 s toward 4 Hz:
+
+| What learns | SD of ln(rate), first 10 s | Last 10 s |
+| --- | --- | --- |
+| Inhibition | 1.02 | 0.73, still falling |
+| Excitation is scaled | 0.76 | 0.16 |
+| Both | 0.70 | 0.22 |
+
+Each rule steers every cell toward the same rate, so with enough time all cells become alike. That can't be how cortex does it:
+there the rates stay different for a long time, and cells that are disturbed return to their own rate. Here each cell would need
+its own target, or the rule would have to hold the mean of a neighborhood instead of each cell.
+
+## A kick in the middle
+
+All 75 excitatory cells within 0.15 mm of the middle get one event of 20 mV at the same moment, 40 times, 307 ms apart. Thresholds
+differ by 3 mV.
+
+![Rates, kicks and leveling](figures/kick.png)
+
+- **First excitation, then silence.** Cells at 0.15-0.3 mm fire at 28 Hz (irregular), 41 Hz (waves) and 57 Hz (bursts) from 2 to
+  4 ms after the kick. Then they are almost silent until about 25-30 ms, and fire somewhat more than usual at 40-60 ms.
+- **In all, the kick takes spikes away around it.** In the 50 ms after it, irregular cells at 0.15-0.5 mm lose 0.06-0.07 spikes each,
+  of about 0.17. In the wave state the loss is smaller, and clear only at 0.3-0.5 mm.
+- **It doesn't start a wave** on average: the extra firing reaches about 0.5 mm. In the bursting sheet it goes farther, and the peak
+  at 0.5-0.7 mm comes 2 ms later than nearby.
+- **The answer depends on the state.** Spikes per kicked cell within 4 ms:
+
+| | Mean | SD between kicks | Correlation with the firing in the 30 ms before |
+| --- | --- | --- | --- |
+| Irregular | 0.78 | 0.26 | -0.14 |
+| Waves | 0.56 | 0.44 | -0.82 |
+| Bursts | 0.35 | 0.46 | -0.68 |
+
+In the wave state almost every kicked cell fires, or almost none. If the cells around fired above 5 Hz in the 30 ms before, inhibition
+is still strong and the same kick does nothing.
+
+In cortex, too, a brief stimulus is followed by a pause, and the same stimulus gives different answers depending on the ongoing
+activity. The pause there usually lasts longer, 100 ms or more. Slow inhibition (GABA-B) is missing here.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
 - The outside input is completely independent from cell to cell. In a brain it isn't, and correlations here are lower for that.
 - Its strength was chosen by scanning until rates were low and firing irregular. So "fires like cortex" shows that such a setting
   exists, not that it was predicted.
-- All excitatory cells fire at similar rates (median equal to the mean). In cortex most fire little and a few a lot.
+- Up to "Learning sets the balance" all excitatory cells are alike. Thresholds are only one reason why cells differ in cortex; there
+  the numbers of synapses and their strengths differ widely as well.
+- The kick is artificial: many cells at the same instant, in one place, of one size.
 - Scaling takes 20 s here, hours in cortex. Excitation doesn't learn by spike timing yet.
-- One run of each learning start and target. The excitatory cells' positions are the same in all runs.
+- One run (one wiring) of each learning start and target, and of the kicks and thresholds. The excitatory cells' positions are the same in all runs.
 
 ## Next steps
 
-1. **Rates that differ between cells**, as in cortex: different numbers of inputs, thresholds and weights with a long tail.
-2. **Does the sheet respond?** A brief input in one place: does it spread, and does the answer depend on the state?
-3. **Let excitation learn by spike timing.** Do waves leave traces in the wiring, and do these bring patterns back?
+1. **Let excitation learn by spike timing.** Do waves leave traces in the wiring, and do these bring patterns back?
+2. **Keep the cells different while they learn**: a target of its own for each cell, or for the mean of a neighborhood.
+3. **A natural stimulus**: weaker, longer and spread out, and two places at once.
 4. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code
 
-All take `outside.inputs.toml`.
+All take `outside.inputs.toml` and `kick.inputs.toml` (the same, with kicks in the middle).
 
 | Network | |
 | --- | --- |
 | `network-irregular.boo` | Irregular firing |
 | `network-waves.boo` | Waves |
+| `network-differing.boo` | Waves, with thresholds that differ by 3 mV |
 | `network-bursts.boo` | Bursts of the whole sheet |
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 
-- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the four networks.
+- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and the kick input.
 - `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures.
 - One second takes 5-7 s of computing on one worker for irregular firing and waves, and about 20 s for bursts and at the start of
   learning.

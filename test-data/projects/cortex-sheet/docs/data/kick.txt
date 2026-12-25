@@ -1,0 +1,4 @@
+# state | 75 cells kicked; for each ring (um): extra spikes per cell x1000 +- se, time of the peak (ms), peak rate / rate before
+irregular | 0-150: 649 +- 31, 1 ms, x72.2; 150-300: -62 +- 7, 2 ms, x5.8; 300-500: -67 +- 5, 3 ms, x2.4; 500-700: -24 +- 5, 49 ms, x1.6; 700-1000: 8 +- 4, 25 ms, x1.6 | spikes per kicked cell within 4 ms: 0.78, SD between kicks 0.26, correlation with the firing before -0.14
+waves | 0-150: 457 +- 62, 1 ms, x43.4; 150-300: -27 +- 24, 2 ms, x7.0; 300-500: -40 +- 12, 3 ms, x2.6; 500-700: -17 +- 9, 49 ms, x1.8; 700-1000: -3 +- 8, 49 ms, x1.6 | spikes per kicked cell within 4 ms: 0.56, SD between kicks 0.44, correlation with the firing before -0.82
+bursts | 0-150: 181 +- 73, 2 ms, x9.1; 150-300: -162 +- 62, 3 ms, x3.3; 300-500: -175 +- 60, 3 ms, x2.4; 500-700: -122 +- 53, 4 ms, x2.0; 700-1000: -53 +- 47, 41 ms, x1.6 | spikes per kicked cell within 4 ms: 0.35, SD between kicks 0.46, correlation with the firing before -0.68

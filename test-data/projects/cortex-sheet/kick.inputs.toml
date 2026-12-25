@@ -1,0 +1,30 @@
+# @doc[start]
+# # A kick in the middle
+#
+# Input from outside as in `outside`, and every 307 ms one event of 20 mV for each excitatory cell within 0.15 mm of the middle
+# (about 75 cells), from 1 s on. The cells around them fire more for some 4 ms, then fall silent for about 25 ms.
+# @doc[end]
+#
+# Written by code/networks.py.
+
+
+[[source]]
+name = "outside-exc"
+kind = "poisson"
+neurons = { prefix = "exc" }
+hz = 1000
+mv = 1
+
+[[source]]
+name = "outside-inh"
+kind = "poisson"
+neurons = { prefix = "inh" }
+hz = 1000
+mv = 1
+
+[[source]]
+name = "kick"
+kind = "pulse"
+neurons = { regex = "^(exc-3|exc-15|exc-36|exc-103|exc-238|exc-267|exc-281|exc-343|exc-350|exc-407|exc-433|exc-446|exc-537|exc-554|exc-603|exc-619|exc-642|exc-643|exc-754|exc-795|exc-878|exc-1050|exc-1118|exc-1127|exc-1150|exc-1297|exc-1342|exc-1370|exc-1440|exc-1458|exc-1468|exc-1525|exc-1593|exc-1610|exc-1616|exc-1635|exc-1724|exc-1728|exc-1740|exc-1896|exc-1932|exc-1946|exc-2013|exc-2064|exc-2195|exc-2207|exc-2225|exc-2288|exc-2474|exc-2481|exc-2498|exc-2521|exc-2551|exc-2693|exc-2746|exc-2757|exc-2869|exc-2920|exc-2939|exc-3054|exc-3062|exc-3093|exc-3098|exc-3105|exc-3146|exc-3149|exc-3159|exc-3252|exc-3277|exc-3335|exc-3382|exc-3579|exc-3586|exc-3722|exc-3752|exc-3767|exc-3781|exc-3854|exc-3931|exc-3934|exc-3964|exc0-46|exc0-66|exc0-139|exc0-264|exc0-402|exc0-453|exc0-461|exc1-49|exc1-200|exc1-231|exc1-244|exc1-273|exc1-328|exc1-362|exc1-381|exc1-420|exc1-451|exc1-454|exc1-458|exc1-474|exc1-479|exc2-25|exc2-62|exc2-347|exc2-363|exc2-383|exc2-402|exc2-449|exc2-473|exc2-475|exc2-484|exc3-47|exc3-95|exc3-120|exc3-170|exc3-231|exc3-246|exc3-253|exc3-373|exc3-471|exc3-485|exc4-51|exc4-68|exc4-124|exc4-134|exc4-245|exc4-285|exc4-313|exc4-352|exc4-364|exc5-174|exc5-181|exc5-209|exc5-233|exc5-252|exc5-274|exc5-277|exc5-336|exc5-410|exc5-420|exc5-437|exc5-442|exc6-45|exc6-192|exc6-226|exc7-29|exc7-133|exc7-166|exc7-170|exc7-259|exc7-273|exc7-359|exc7-399|exc7-470|exc7-476)$" }
+at = ["1000 ms", "1307 ms", "1614 ms", "1921 ms", "2228 ms", "2535 ms", "2842 ms", "3149 ms", "3456 ms", "3763 ms", "4070 ms", "4377 ms", "4684 ms", "4991 ms", "5298 ms", "5605 ms", "5912 ms", "6219 ms", "6526 ms", "6833 ms", "7140 ms", "7447 ms", "7754 ms", "8061 ms", "8368 ms", "8675 ms", "8982 ms", "9289 ms", "9596 ms", "9903 ms", "10210 ms", "10517 ms", "10824 ms", "11131 ms", "11438 ms", "11745 ms", "12052 ms", "12359 ms", "12666 ms", "12973 ms", "13280 ms", "13587 ms", "13894 ms", "14201 ms", "14508 ms", "14815 ms", "15122 ms", "15429 ms", "15736 ms", "16043 ms", "16350 ms", "16657 ms", "16964 ms", "17271 ms", "17578 ms", "17885 ms", "18192 ms", "18499 ms", "18806 ms", "19113 ms"]
+mv = 20
