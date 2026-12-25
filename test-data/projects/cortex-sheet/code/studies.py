@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -753,7 +753,8 @@ def proof(work, name="slow-l"):
 # Stage 2: three groups. A trial of 1 s activates each once: two of them right after each other (20 ms overlap), the third alone. "apart": one
 # group per trial of 333 ms, in random order.
 THIRD = dict(size=BIG, radius=550)
-COURSES = {"AB": [dict(A=0, B=80, C=550)], "AC": [dict(A=0, C=80, B=550)], "apart": [dict(A=0), dict(B=0), dict(C=0)]}
+COURSES = {"AB": [dict(A=0, B=80, C=550)], "AC": [dict(A=0, C=80, B=550)], "apart": [dict(A=0), dict(B=0), dict(C=0)],
+           "BA": [dict(B=0, A=80, C=550)], "CA": [dict(C=0, A=80, B=550)]}
 
 
 def trio(work):
@@ -854,6 +855,53 @@ def calls(work):
     call(work, [("AB", 1), ("AB", 2), ("AB", 3), ("AC", 1)], first="B", count=12)
 
 
+# What keeps the first group quiet: the trained weights of "A then B" (and "apart"), with those between some groups multiplied. "AA" is within A, "AB"
+# from A onto B, "iA" from the inhibitory cells onto A.
+CHANGES = {"none": {}, "within": dict(AA=1.18), "uncalled": dict(AB=.15), "uncalled-within": dict(AB=.15, AA=1.18), "uninhibited": dict(iA=.95)}
+
+
+def changed(work, name, seed, change):
+    """The trained weights with one of CHANGES. Returns the file."""
+    file, to = os.path.join(work, f"train-trio-{name}-{seed}.weights"), os.path.join(work, f"changed-{name}-{seed}-{change}.weights")
+    post, pre, w, where = weights(file)
+    data, g = bytearray(open(file, "rb").read()), trio(work)
+    for (a, b), factor in CHANGES[change].items():
+        for i in np.where((pre >= S.N_EXC if a == "i" else np.isin(pre, g[a])) & np.isin(post, g[b]))[0]:
+            struct.pack_into("<f", data, where[i], w[i] * factor)
+    open(to, "wb").write(data)
+    return to
+
+
+def together(r, g, a, b, start=1, step=.01):
+    """Do two groups rise and fall together? The correlation of their rates over 200 ms, the highest one at any delay up to 500 ms, and that delay: how
+    much later b is than a, in ms."""
+    edges = np.arange(start, r[0][-1], step)
+    x, y = (np.convolve(np.histogram(r[0][np.isin(r[1], g[k])], edges)[0], np.ones(20), "valid") for k in (a, b))
+    n = 50
+    c = [np.corrcoef(x[n:-n], y[n + d:len(y) - n + d])[0, 1] for d in range(-n, n + 1)]
+    return c[n], max(c), (int(np.argmax(c)) - n) * step * 1000
+
+
+def quiet(work, jobs=None, seconds=20):
+    """Why does the first group stay quiet when the sheet is left alone? With changed weights, and with other cells in its role."""
+    k = lesson("slow-l")
+
+    def one(job):
+        name, seed, change = job
+        train_trio(work, name, seed)
+        if (seed, change) == (1, "none") and name in ("AB", "AC", "apart"):
+            t, who, xy = go(work, f"free-trio-{name}-1", 30)
+            return t[t < seconds], who[t < seconds], xy
+        return go(work, f"quiet-{name}-{seed}-{change}", seconds, load=changed(work, name, seed, change), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+
+    jobs = jobs or [("AB", 1, "within"), ("AB", 1, "uncalled"), ("AB", 1, "uncalled-within"), ("AB", 1, "uninhibited"), ("apart", 1, "within"),
+                    ("BA", 1, "none"), ("CA", 1, "none"), ("AB", 1, "none"), ("AC", 1, "none"), ("apart", 1, "none"),
+                    ("AB", 2, "none"), ("AB", 3, "none"), ("AB", 2, "uncalled"), ("AB", 3, "uncalled"), ("AC", 2, "none"), ("AC", 3, "none")]
+    for (name, seed, change), r in many(one, jobs):
+        print(name, seed, change, "|", show_follow(r, trio(work)), "| together now, at best, delay ms:",
+              ", ".join(f"{a}{b} {x:.2f} {y:.2f} {z:.0f}" for a, b in ("AB", "AC", "BC") for x, y, z in [together(r, trio(work), a, b)]), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "control": control}[sys.argv[1]](sys.argv[2])

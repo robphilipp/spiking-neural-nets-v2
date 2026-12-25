@@ -111,7 +111,7 @@ doesn't know the input.
   turns without a cue, in three wirings, and groups that weren't trained don't. They mostly fail the strict test of 10 ms steps, as an active
   group pulses about 45 times a second.
 - Stage 2: passed [when A is activated](#one-group-calls-another), in three wirings. Not passed when the sheet is left alone: A then never
-  lights up, so nothing can follow it.
+  lights up, as it [rises together with the one it calls](#why-the-first-group-stays-quiet).
 - Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -528,11 +528,44 @@ Rates from 100 to 300 ms after the start of the cue:
 - **The partner answers for about 0.3 s, then the sheet goes its own way.** Some 0.7 s after the cue the third group comes up, trained or not. That
   is the taking of turns of the last section.
 
-**Left alone, the sequence doesn't run.** In 30 s without a cue (wiring 1), B and C took turns 33 times, and A not once. The same with A then C. Trained
-apart, A came up once in 19 turns, so the first group is at a disadvantage in this sheet even without a partner. Why is open.
+**Left alone, the sequence doesn't run.** In 30 s without a cue (wiring 1), B and C took turns 33 times, and A not once. The same with A then C. The next
+section finds out why.
 
 **What this is:** a learned step from one state to the next, set off from outside. **What it isn't yet:** a sequence that runs by itself, or one
 of more than two steps. The groups were again chosen by hand, and the slow part of the synapses is larger than is likely in cortex.
+
+### Why the first group stays quiet
+
+The same trained sheets left alone for 20 s, with some of the learned weights changed, with other cells in the first role, and in all three wirings.
+`code/studies.py quiet`; [data](data/quiet.txt).
+
+![The first group rises with the one it calls](figures/quiet.png)
+
+**The first group isn't silent. It rises and falls together with the one it calls, at a lower rate.** The two act as one state, which takes turns with
+the third group:
+
+| Trained | Wiring | First group | The one it calls | Rise and fall together | Delay |
+| --- | --- | --- | --- | --- | --- |
+| A then B | 1, 2, 3 | A 3.8, 5.5, 4.5 Hz | B 9.5, 11.3, 10.8 | 0.96, 0.91, 0.96 | 0 ms |
+| A then C | 1, 2, 3 | A 3.9, 5.9, 4.4 | C 9.6, 11.7, 11.0 | 0.97, 0.95, 0.96 | 0 |
+| B then A | 1 | B 6.5 | A 8.7 | 0.97 | 0 |
+| C then A | 1 | C 6.2 | A 9.2 | 0.95 | 0 |
+| Apart | 1 | A 4.1 | B 9.6 | -0.36 | |
+
+(Mean rates. "Together": the correlation of the rates over 200 ms.)
+
+- **It is the role, not the cells.** Whichever group goes first in training is the lower one of the pair. The cells of A are at a small disadvantage as
+  well: fewer of them have low thresholds, and their links stay weaker (4.8-5.3 mV, against 5.7-5.9 in B and C when these are the third or trained
+  apart). So A is quiet in the sheet trained apart too, and the gap is smaller when A is the one called.
+- **The group that is called gets more.** In wiring 1, a cell of B gets 130 mV in all from A, and one of A only 39 mV from B; within the groups it is
+  200 and 186. Where groups compete through inhibition, the one with the most excitation wins.
+- **The link works too early.** Without a cue a group rises slowly. Already at a few Hz, A drives B along, so B is ahead before A has come up. When A is
+  activated from outside, it is at 100 Hz first, and B has to wait. That is why the call works then.
+- **More links within A don't help** (up by 18%), nor does 5% less inhibition onto it.
+- **Cutting the link from A to B ends B's lead, but doesn't free A.** In wiring 1, A then comes up now and then, just above 10 Hz. In the other two neither
+  does, and C has the sheet for itself: the pair was strong only together.
+
+That "the link works too early" is the reading that fits all of this. It wasn't tested by itself.
 
 ## Limits
 
@@ -548,8 +581,9 @@ of more than two steps. The groups were again chosen by hand, and the slow part 
 
 ## Next steps
 
-**Next: does the sequence run by itself?** First, why does A stay quiet when the sheet is left alone? Then a closed chain, A to B to C and back to A,
-in which each group is called by another. If it works, the order should turn around when the training does.
+**Next: does the sequence run by itself?** A closed chain, A to B to C and back to A, gives every group the same help. If it works, the order turns around
+when the training does. The danger is [the one just found](#why-the-first-group-stays-quiet): that all three rise together. Then the group that is called
+must be held back while the first is on, for example by links that act later, or by stronger inhibition between the groups.
 
 **To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 

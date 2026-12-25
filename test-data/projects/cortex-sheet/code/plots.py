@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls|quiet WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -346,5 +346,23 @@ def calls(work):
     fig.savefig(os.path.join(DOCS, "figures", "calls.png"), dpi=140)
 
 
+def quiet(work):
+    """Three learned groups in a sheet left alone: the first of the pair and the one it calls rise and fall together."""
+    fig, ax = plt.subplots(3, 1, figsize=(12, 7), layout="constrained", sharex=True, sharey=True)
+    g = studies.trio(work)
+    for a, (file, title) in zip(ax, (("free-trio-AB-1", "Trained A then B: A follows B's ups and downs, lower"), ("free-trio-AC-1", "Trained A then C: A follows C, lower"),
+                                     ("quiet-BA-1-none", "Trained B then A: now B is the lower one"))):
+        d = np.load(os.path.join(work, file + ".npz"))
+        edges = np.arange(0, 16.01, .05)
+        for n, c in (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a")):
+            h = np.histogram(d["t"][np.isin(d["who"], g[n])], edges)[0] / studies.BIG / .05
+            a.plot(edges[2:-2] + .025, np.convolve(h, np.ones(4) / 4, "valid"), c=c, label=n)
+        a.set(ylim=(0, 32), xlim=(0, 15), ylabel="Hz, over 200 ms")
+        a.set_title(title, loc="left")
+    ax[0].legend(frameon=False, ncols=3, loc="upper right")
+    ax[2].set_xlabel("s")
+    fig.savefig(os.path.join(DOCS, "figures", "quiet.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls, "quiet": quiet}[sys.argv[1]](sys.argv[2])
