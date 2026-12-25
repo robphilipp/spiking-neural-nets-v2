@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -377,10 +377,10 @@ GROUP_SIZE, GROUP_RADIUS = 150, 500  # cells, um
 WAKE = dict(length=500, ms=100, hz=1600, mv=2)  # input that activates a group: about 70 Hz for 100 ms, every 500 ms
 
 
-def groups(work, size=GROUP_SIZE):
+def groups(work, size=GROUP_SIZE, radius=GROUP_RADIUS):
     """Three groups of excitatory cells that don't overlap, mixed in the same place in the middle of the sheet."""
     d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
-    near = np.where(np.hypot(d["x"] - 1000, d["y"] - 1000)[:S.N_EXC] < GROUP_RADIUS)[0]
+    near = np.where(np.hypot(d["x"] - 1000, d["y"] - 1000)[:S.N_EXC] < radius)[0]
     near = np.random.default_rng(1).permutation(near)
     return {g: near[k * size:(k + 1) * size] for k, g in enumerate("ABC")}
 
@@ -750,6 +750,67 @@ def proof(work, name="slow-l"):
             print(f"wiring {job}" if job in (2, 3) else job, "|", show_turns(work, r), flush=True)
 
 
+# Stage 2: three groups. A trial of 1 s activates each once: two of them right after each other (20 ms overlap), the third alone. "apart": one
+# group per trial of 333 ms, in random order.
+THIRD = dict(size=BIG, radius=550)
+COURSES = {"AB": [dict(A=0, B=80, C=550)], "AC": [dict(A=0, C=80, B=550)], "apart": [dict(A=0), dict(B=0), dict(C=0)]}
+
+
+def trio(work):
+    g = groups(work, **THIRD)
+    assert all(len(c) == BIG for c in g.values())
+    return g
+
+
+def follow(r, g, start=1, step=.05):
+    """Which group is on, one after the other: a group is on while its rate over 200 ms is at least 10 Hz and twice that of any other.
+    Returns [(group, start, end)], and the rates. Two stretches of the same group in a row are one."""
+    edges = np.arange(start, r[0][-1], step)
+    h = {k: np.convolve(np.histogram(r[0][np.isin(r[1], c)], edges)[0] / len(c) / step, np.ones(4) / 4, "same") for k, c in g.items()}
+    out = []
+    for i, t in enumerate(edges[:-1]):
+        for k in g:
+            if h[k][i] >= 10 and all(h[k][i] >= 2 * h[o][i] for o in g if o != k):
+                if out and out[-1][0] == k:
+                    out[-1][2] = t + step
+                else:
+                    out.append([k, t, t + step])
+    return out, h
+
+
+def show_follow(r, g, start=1):
+    on, h = follow(r, g, start)
+    order = "".join(x[0] for x in on)
+    n = {a + b: sum(x + y == a + b for x, y in zip(order, order[1:])) for a in g for b in g if a != b}
+    return (f"mean Hz {' '.join(f'{v.mean():.1f}' for v in h.values())} | {len(on)} turns of {np.mean([x[2] - x[1] for x in on]) if on else 0:.2f} s: {order} | "
+            + ", ".join(f"{a}>{b} {c}" for (a, b), c in n.items()))
+
+
+def trio_weights(work, file, g, total):
+    """Mean weights between the groups as totals of fast and slow part: "AB" is from A onto B."""
+    post, pre, w, _ = weights(file)
+    return {a + b: w[np.isin(pre, g[a]) & np.isin(post, g[b])].mean() * total for a in g for b in g}
+
+
+def succession(work, jobs=None, seconds=30):
+    """Two of three groups learn to follow each other: does the one then call the other, without a cue?"""
+    k = lesson("slow-l")
+    total = 1 + .094 * k["nmda"]
+
+    def one(job):
+        name, seed = job
+        g = {x: named(c) for x, c in trio(work).items()}
+        plan = COURSES[name]
+        course = dict(WAKE, hz=4000, groups=g, plan=plan, count=35, length=1000 // len(plan), order="shuffled" if len(plan) > 1 else "alternating")
+        x = go(work, f"train-trio-{name}-{seed}", 36, course=course, seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+        return x, go(work, f"free-trio-{name}-{seed}", seconds, load=os.path.join(work, f"train-trio-{name}-{seed}.weights"), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+
+    for (name, seed), (x, y) in many(one, jobs or [(n, 1) for n in COURSES]):
+        g = trio(work)
+        m = trio_weights(work, os.path.join(work, f"train-trio-{name}-{seed}.weights"), g, total)
+        print(name, seed, "| weights from-onto", " ".join(f"{q} {v:.2f}" for q, v in m.items()), "|", show_follow(y, g), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "control": control}[sys.argv[1]](sys.argv[2])

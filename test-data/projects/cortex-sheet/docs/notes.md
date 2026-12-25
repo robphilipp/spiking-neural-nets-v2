@@ -529,7 +529,7 @@ groups, then half of one) and `turns.inputs.toml` (36 s of two larger groups, th
 | `network-waves.boo` | Waves |
 | `network-differing.boo` | Waves, with thresholds that differ by 3 mV |
 | `network-timing.boo` | Waves, with learning by spike timing and a target for each group |
-| `network-turns.boo` | Groups that take turns, once taught with `turns` |
+| `network-turns.boo` | Groups that take turns, once taught with `turns`. The layout shows A in blue, B in orange and C, the control, in green |
 | `network-bursts.boo` | Bursts of the whole sheet |
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 

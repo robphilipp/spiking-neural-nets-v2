@@ -26,7 +26,7 @@ type = "raster"
 type = "rate"
 title = "Rate (Hz per neuron)"
 group_by = "capture"
-capture = "^(exc|inh)-"
+capture = "^(exc|inh)[0-7]?-"
 aggregate = "mean"
 
 [chart.y]

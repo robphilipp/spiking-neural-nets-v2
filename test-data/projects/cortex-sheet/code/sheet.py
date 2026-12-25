@@ -118,6 +118,20 @@ def trials_source(groups, count, length, ms, hz, mv, start=500):
     return text
 
 
+def course_source(groups, plan, count, length, ms, hz, mv, start=500, order="alternating"):
+    """Trials that activate groups of cells, several in one trial: plan is a list of kinds of trial, each {group: ms after the start of the
+    trial}; count: of each kind. The rest as in `trials_source`."""
+    text = f'[trials]\ncount = {count}\nlength = "{length} ms"\nstart = "{start} ms"\norder = "{order}"\n'
+    source = ""
+    for i, kind in enumerate(plan):
+        names = [f"{g}{i or ''}" for g in kind]
+        text += f'\n[[trials.condition]]\nname = "{"".join(kind)}"\nsources = [{", ".join(chr(34) + n + chr(34) for n in names)}]\n'
+        for n, (g, at) in zip(names, kind.items()):
+            source += (f'\n[[source]]\nname = "{n}"\nkind = "poisson"\nscope = "trial"\nneurons = {{ regex = "^({"|".join(groups[g])})$" }}\n'
+                       f'hz = {hz:g}\nmv = {mv:g}\nstart = "{at:g} ms"\nduration = "{ms:g} ms"\n')
+    return text + source
+
+
 def name(i, spread):
     """An excitatory cell's name."""
     return f"exc{i * GROUPS // N_EXC}-{i % (N_EXC // GROUPS)}" if spread else f"exc-{i}"
@@ -129,17 +143,17 @@ def cell(name):
     return int(i) + (N_EXC if group == "inh" else int(group[3:] or 0) * N_EXC // GROUPS)
 
 
-def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, frozen=True, trials=None, **net):
+def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, frozen=True, trials=None, course=None, **net):
     """(times in s, cell index, x and y in µm of every cell); excitatory cells come first. drive: outside input, events per
     second and cell. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
-    trials: the arguments of `trials_source`.
+    trials: the arguments of `trials_source`; course: those of `course_source`.
     load: a file of weights to start from; nothing learns then, unless frozen is False."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     open(p + ".inputs.toml", "w").write("".join(
         f'[[source]]\nname = "outside-{x}"\nkind = "poisson"\nneurons = {{ prefix = "{x}" }}\nhz = {drive:g}\nmv = {drive_mv:g}\n\n'
         for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or []))
-        + (trials_source(**trials) if trials else ""))
+        + (trials_source(**trials) if trials else "") + (course_source(**course) if course else ""))
     r = subprocess.run([ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(seed), "--shards", str(shards), "--record", p,
                         "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"] + (["--load-weights", load] + ["--freeze-plasticity"] * frozen if load else []), capture_output=True, text=True)
     if r.returncode:

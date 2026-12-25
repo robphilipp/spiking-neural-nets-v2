@@ -1,4 +1,4 @@
-"""Writes the project's networks, and the inputs kick, pattern, groups and turns: python3 networks.py"""
+"""Writes the project's networks, and the inputs kick, pattern, groups and turns, and the view turns: python3 networks.py"""
 import os
 import tempfile
 
@@ -90,6 +90,43 @@ TURNS = """# @doc[start]
 """
 
 
+VIEW = """# The groups of `turns` in color. Written by code/networks.py.
+#
+# A and B are activated in turn for 36 s. C is a control from the same place that never is. The cells of a group are scattered over the
+# populations exc0 to exc7, so their names are listed.
+
+name = "Two groups and a control"
+window_s = 10
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 60
+cadence = true
+"""
+
+
+def turns_view():
+    """The view for `turns`: rates, spikes and places of the groups. For networks with and without the populations exc0 to exc7."""
+    plain, own = ({k: g for k, g in zip("ABC", three(spread))} for spread in (0, 3))
+    text = VIEW
+    for k, color in (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a")):
+        text += f'\n[[group]]\nname = "{k}"\nregex = "^({"|".join(plain[k] + own[k])})$"\ncolor = "{color}"\n'
+    text += '\n[[style]]\nregex = "^inh"\ncolor = "#d62728"\n'
+    text += '\n[[chart]]\ntype = "rate"\ntitle = "Rate of the groups (Hz per neuron)"\ngroup_by = "regex"\ngroups = ["A", "B", "C"]\naggregate = "mean"\nbin_ms = 50\n'
+    rows = [n for g in (own, plain) for k in "ABC" for n in g[k][:60]]
+    text += '\n[[chart]]\ntype = "raster"\ntitle = "60 cells of each group"\nbands = true\nmax_rows = 180\n\n[chart.neurons]\nnames = [' + ", ".join(f'"{n}"' for n in rows) + "]\n"
+    return text + '\n[[chart]]\ntype = "network3d"\ncolor_by = "style"\n'
+
+
+def three(spread):
+    """The groups A, B and C (what is left near the middle) of the section on learned groups, by name."""
+    near = np.random.default_rng(1).permutation(around(spread, 1000, studies.GROUP_RADIUS)).tolist()
+    n = studies.BIG
+    return near[:n], near[n:2 * n], near[2 * n:]
+
+
 def two_groups(spread, n=studies.GROUP_SIZE):
     """The groups A and B of studies.groups, by name."""
     near = np.random.default_rng(1).permutation(around(spread, 1000, studies.GROUP_RADIUS))
@@ -128,6 +165,8 @@ if __name__ == "__main__":
         a, b = (x + y for x, y in zip(two_groups(0, studies.BIG), two_groups(3, studies.BIG)))
         _, _, _, hz, seconds, _ = studies.LESSONS["slow-l"]
         f.write(TURNS + outside[outside.index("# @doc[end]") + 11:] + "\n" + S.trials_source({"A": a, "B": b}, seconds - 1, **dict(studies.WAKE, hz=hz)))
+    with open(os.path.join(S.HERE, "..", "views", "turns.view.toml"), "w") as f:
+        f.write(turns_view())
     for name, (k, doc) in NETWORKS.items():
         with open(os.path.join(S.HERE, "..", f"network-{name}.boo"), "w") as f:
             f.write(f"// @doc[start]\n{doc}\n{COMMON}\n// @doc[end]\n//\n// Written by code/networks.py.\n{S.network(**k)}")

@@ -30,5 +30,10 @@ duration_s = 20
 
 [[views]]
 network = "*"
+inputs = "turns.inputs.toml"
+file = "views/turns.view.toml"
+
+[[views]]
+network = "*"
 inputs = "*"
 file = "views/cortex-sheet.view.toml"
