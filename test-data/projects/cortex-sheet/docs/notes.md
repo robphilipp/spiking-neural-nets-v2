@@ -23,6 +23,35 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
   synapses ten times as strong as those from outside. When half of such a group is activated, the other half fires at 9-11 Hz
   instead of 2. It stops when the cue stops.
 
+## Goals, and where we are
+
+*As of 2026-12-25.*
+
+**Goals**
+
+- **Main goal:** find behaviors that emerge from a biologically realistic network as a complex system: states, transitions between
+  them, and patterns that hold together or are recalled.
+- **Longer aim:** activity like thought: groups of cells that form by learning, complete themselves from a part, hold for a while
+  and hand over to one another.
+- **Alongside:** an engine and an app good enough to trust the results.
+
+**Going in the right direction**
+
+- **Realistic activity:** firing is irregular at about 4 Hz, and cells differ widely in rate, as in cortex.
+- **Stable learning:** rates stay steady over runs of 60 s with several learning rules at once. Longer runs are untested.
+- **Repeatable recall:** it held in all three wirings tried.
+
+**Not going well**
+
+- **Recall is weak and brief:** about 10 Hz, against 50-70 Hz in training, and it ends with the cue.
+- **Memory needs a heavy hand:** groups grow only at about 70 Hz, with learning about three times as fast as measured. The sheet's
+  own waves leave no trace.
+- **Learning mostly weakens:** trained groups lose nearly all input from other excitatory cells. That may isolate them too much to
+  link up.
+- **Nothing emerges unprompted yet:** the groups are chosen and activated from outside. None has formed, come back or followed
+  another by itself. This is the biggest gap to the goal.
+- **Small and short:** some 220 inputs per cell instead of thousands, and only two groups tested.
+
 ## The network
 
 | | Here | Cortex |
@@ -290,9 +319,10 @@ vanish. Trained groups thus hear mostly themselves. The rest of the sheet still 
 ## Next steps
 
 1. **Slower synapses** (NMDA), which carry firing on for some 100 ms. Does recall get stronger, and does it outlast the cue?
-2. **How many groups fit**, and do they survive if the sheet goes on learning without them?
-3. **A natural stimulus**: weaker, longer and spread out, and two places at once.
-4. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
+2. **Groups by themselves**: do trained groups come back without a cue, and does one follow another?
+3. **How many groups fit**, and do they survive if the sheet goes on learning without them?
+4. **A natural stimulus**: weaker, longer and spread out, and two places at once.
+5. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code
 
