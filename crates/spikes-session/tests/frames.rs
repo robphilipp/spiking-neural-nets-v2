@@ -1,7 +1,7 @@
 //! Live frames.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spikes_api::frame::{Frame, Lod, decode};
 use spikes_session::{BuildSettings, Engine, RunSettings, Selection, Session, Speed, ViewSettings, Viewer};
@@ -257,4 +257,50 @@ fn behind_the_clock_keeps_the_runs_lag_once_it_has_ended() {
             frame.header.lag_ms
         );
     })
+}
+
+/// The thread that makes the frames holds the lock on the run's events nearly all the time. A rebuild needs that lock, and
+/// waited for it by chance, up to minutes.
+#[test]
+fn rebuilding_an_open_session_does_not_wait_for_the_frame_thread() {
+    let session = Engine::new()
+        .create("t", "(neurons=[(name=a, position=[0, 0, 0])])")
+        .unwrap();
+    let mut slowest = Duration::ZERO;
+    for _ in 0..40 {
+        let started = Instant::now();
+        session.build(BuildSettings::default()).unwrap();
+        slowest = slowest.max(started.elapsed());
+        // Long enough for the thread to be waiting for events of the new run.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(slowest < Duration::from_secs(1), "the slowest of 40 builds took {slowest:?}");
+}
+
+/// A viewer that doesn't read for a while misses frames. If the run's last frame was among them, no other followed, and
+/// the viewer went on showing the time of the last one it got.
+#[test]
+fn a_viewer_that_fell_behind_still_learns_where_the_run_ended() {
+    let engine = Engine::new();
+    let session = ring(&engine);
+    let viewer = session.attach(ViewSettings {
+        frame: Duration::from_millis(2),
+        ..ViewSettings::default()
+    });
+    session
+        .start(RunSettings {
+            speed: Speed::Factor(1.0),
+            duration: Some(SimDuration::from_millis(60)),
+            record: None,
+        })
+        .unwrap();
+    assert!(session.wait_for_run(Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(50));
+    let frames = collect(&viewer);
+    let last = &frames.last().expect("frames").header;
+    assert_eq!(last.t1_ns, 60_000_000);
+    assert!(last.dropped_frames > 0);
+    // Once it has the end, nothing more comes, and waiting for room didn't count as dropping.
+    assert!(viewer.recv_timeout(Duration::from_millis(50)).is_none());
+    assert!(last.dropped_frames < 40, "{} dropped", last.dropped_frames);
 }

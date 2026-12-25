@@ -118,6 +118,8 @@ struct Slot {
     deadline: Instant,
     pending: Pending,
     last_t1: u64,
+    /// The latest frame didn't fit in the viewer's queue: until one does, the viewer doesn't know the present time.
+    missed: bool,
 }
 
 impl Slot {
@@ -142,6 +144,9 @@ pub(crate) struct Hub {
     session: u32,
     slots: Mutex<Vec<Slot>>,
     source: Mutex<Option<Source>>,
+    /// How many threads wait to replace `source`. The aggregator holds its lock nearly all the time, and a lock goes to
+    /// whoever asks first when it is free, not to whoever waited longest: it lets these go first.
+    connecting: AtomicU32,
     next_id: AtomicU64,
     /// Time spent sorting events into viewers' pending frames and encoding frames.
     stats: FrameStatsCell,
@@ -166,6 +171,7 @@ impl Hub {
             session,
             slots: Mutex::new(Vec::new()),
             source: Mutex::new(None),
+            connecting: AtomicU32::new(0),
             next_id: AtomicU64::new(0),
             known_ns: AtomicU64::new(0),
             running: AtomicBool::new(false),
@@ -185,7 +191,9 @@ impl Hub {
         let n = network.neurons.len();
         // Swap the source and reset the viewers together, holding both locks in the aggregator's order (source,
         // then slots), so it never makes a frame from the old run's clock with the new run's bookkeeping.
+        self.connecting.fetch_add(1, Ordering::AcqRel);
         let mut source = lock(&self.source);
+        self.connecting.fetch_sub(1, Ordering::AcqRel);
         let mut slots = lock(&self.slots);
         for slot in slots.iter_mut() {
             let settings = slot.settings.clone();
@@ -267,6 +275,7 @@ impl Hub {
             deadline: Instant::now() + settings.frame,
             pending: Pending::default(),
             last_t1: 0,
+            missed: false,
         };
         slot.configure(settings, n);
         lock(&self.slots).push(slot);
@@ -332,18 +341,20 @@ impl std::fmt::Debug for Hub {
 fn aggregate(hub: &Weak<Hub>) {
     loop {
         let Some(hub) = hub.upgrade() else { return };
-        let batch = {
-            let source = lock(&hub.source);
-            match source.as_ref().map(|s| s.stream.recv_timeout(TICK)) {
-                Some(Ok(batch)) => batch,
-                Some(Err(_)) | None => {
-                    drop(source);
-                    std::thread::sleep(TICK); // no runtime (yet, or any more)
-                    None
-                }
+        while hub.connecting.load(Ordering::Acquire) > 0 {
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        let mut source = lock(&hub.source);
+        // The lock is kept until the events are sorted: they belong to this source's network.
+        let batch = match source.as_ref().map(|s| s.stream.recv_timeout(TICK)) {
+            Some(Ok(batch)) => batch,
+            Some(Err(_)) | None => {
+                drop(source);
+                std::thread::sleep(TICK); // no runtime (yet, or any more)
+                source = lock(&hub.source);
+                None
             }
         };
-        let source = lock(&hub.source);
         let Some(source) = source.as_ref() else { continue };
         let mut slots = lock(&hub.slots);
         if let Some(batch) = batch {
@@ -435,8 +446,9 @@ fn latest(mut changes: Vec<(u32, u32, f32)>) -> Vec<((u32, u32), f32)> {
 fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, known_ns: u64, lag_ms: f32) -> bool {
     let clock = &source.clock;
     let sim = clock.sim_time().since_start().as_nanos().max(known_ns);
-    if slot.pending.is_empty() && sim == slot.last_t1 {
-        return false; // nothing new to show
+    let nothing_new = slot.pending.is_empty() && sim == slot.last_t1;
+    if nothing_new && !slot.missed {
+        return false;
     }
     let mut p = std::mem::take(&mut slot.pending);
     let weights = latest(std::mem::take(&mut p.weights));
@@ -528,11 +540,14 @@ fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, kno
         let tonic: Vec<bool> = p.transitions.iter().map(|x| x.2).collect();
         b.transitions(&n, &t, &tonic);
     }
-    slot.seq = slot.seq.wrapping_add(1);
-    match slot.tx.try_send(b.finish()) {
-        Ok(()) | Err(TrySendError::Disconnected(_)) => {}
-        Err(TrySendError::Full(_)) => slot.dropped_frames = slot.dropped_frames.saturating_add(1),
+    slot.missed = matches!(slot.tx.try_send(b.finish()), Err(TrySendError::Full(_)));
+    if slot.missed && nothing_new {
+        return false; // still no room: no data was lost
     }
+    if slot.missed {
+        slot.dropped_frames = slot.dropped_frames.saturating_add(1);
+    }
+    slot.seq = slot.seq.wrapping_add(1);
     true
 }
 
