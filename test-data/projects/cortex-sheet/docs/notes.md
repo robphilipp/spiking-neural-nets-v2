@@ -99,6 +99,9 @@ a few ms as well.
 
 *Test:* after A lights up, B follows within 300 ms more often than A follows B, and more often than C follows either. In three wirings.
 
+*Added after the first results:* and it goes on by itself. Three groups learn a loop, A to B to C and back to A. Left alone, at least two of three
+turns go on to the group that is next in training (half would be chance), and the other way when the loop is trained the other way. In three wirings.
+
 **3. Groups that form by themselves.** Varied input that activates overlapping patches of cells, none of them chosen as a group.
 
 *Test:* after learning there are sets of cells that light up together without input, and that didn't before. Found by a method that

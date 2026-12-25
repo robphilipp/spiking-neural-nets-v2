@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -754,7 +754,12 @@ def proof(work, name="slow-l"):
 # group per trial of 333 ms, in random order.
 THIRD = dict(size=BIG, radius=550)
 COURSES = {"AB": [dict(A=0, B=80, C=550)], "AC": [dict(A=0, C=80, B=550)], "apart": [dict(A=0), dict(B=0), dict(C=0)],
-           "BA": [dict(B=0, A=80, C=550)], "CA": [dict(C=0, A=80, B=550)]}
+           "BA": [dict(B=0, A=80, C=550)], "CA": [dict(C=0, A=80, B=550)],
+           # Loops: each trial goes around once, starting with another group.
+           "ABCA": [dict(A=0, B=80, C=160), dict(B=0, C=80, A=160), dict(C=0, A=80, B=160)],
+           "ACBA": [dict(A=0, C=80, B=160), dict(C=0, B=80, A=160), dict(B=0, A=80, C=160)],
+           # The same links, each trained by itself.
+           "ABCA-pairs": [dict(A=0, B=80), dict(B=0, C=80), dict(C=0, A=80)], "ACBA-pairs": [dict(A=0, C=80), dict(C=0, B=80), dict(B=0, A=80)]}
 
 
 def trio(work):
@@ -796,7 +801,9 @@ def trio_weights(work, file, g, total):
 def train_trio(work, name, seed):
     """36 s of one of COURSES, in a wiring. Returns the spikes."""
     g, plan = {x: named(c) for x, c in trio(work).items()}, COURSES[name]
-    course = dict(WAKE, hz=4000, groups=g, plan=plan, count=35, length=1000 // len(plan), order="shuffled" if len(plan) > 1 else "alternating")
+    length = 1000 // len(plan) if name == "apart" else 500 if "pairs" in name else 1000
+    course = dict(WAKE, hz=4000, groups=g, plan=plan, count=35 if len(plan) == 1 or name == "apart" else 35500 // length // len(plan), length=length,
+                  order="shuffled" if len(plan) > 1 else "alternating")
     return go(work, f"train-trio-{name}-{seed}", 36, course=course, seed=seed, **{**LEARNING, **lesson("slow-l")}, **OUTSIDE)
 
 
@@ -902,6 +909,37 @@ def quiet(work, jobs=None, seconds=20):
               ", ".join(f"{a}{b} {x:.2f} {y:.2f} {z:.0f}" for a, b in ("AB", "AC", "BC") for x, y, z in [together(r, trio(work), a, b)]), flush=True)
 
 
+def around(r, g, start=1, step=.02):
+    """Does activity go around the three groups? Laps per second in the order A B C (negative: A C B), from the angle of the rates over 200 ms, and how
+    unequal the groups are on average: 0 if all fire alike, 1 if only one fires."""
+    edges = np.arange(start, r[0][-1], step)
+    h = np.array([np.convolve(np.histogram(r[0][np.isin(r[1], g[k])], edges)[0], np.ones(10), "valid") for k in "ABC"])
+    z = np.exp(2j * np.pi * np.arange(3) / 3) @ h
+    turned = np.angle(z[1:] / z[:-1])
+    size = np.abs(z)[1:] / h.sum(0)[1:]
+    return turned.sum() / 2 / np.pi / (len(z) * step), size.mean()
+
+
+def loop(work, jobs=None, seconds=30):
+    """Three groups learn to follow each other in a circle, in one direction or the other. Does the sheet then go around by itself?"""
+    k = lesson("slow-l")
+
+    def one(job):
+        name, seed = job
+        train_trio(work, name, seed)
+        return go(work, f"free-trio-{name}-{seed}", seconds, load=os.path.join(work, f"train-trio-{name}-{seed}.weights"), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+
+    for (name, seed), r in many(one, jobs or [("ABCA", 1), ("ACBA", 1), ("ABCA-pairs", 1), ("ACBA-pairs", 1)]):
+        g = trio(work)
+        m = trio_weights(work, os.path.join(work, f"train-trio-{name}-{seed}.weights"), g, 1 + .094 * k["nmda"])
+        order = "".join(x[0] for x in follow(r, g)[0])
+        ahead = sum(x + y in ("AB", "BC", "CA") for x, y in zip(order, order[1:]))
+        laps, size = around(r, g)
+        print(name, seed, "| weights from-onto", " ".join(f"{q} {v:.2f}" for q, v in m.items()), "|", show_follow(r, g),
+              f"| steps A>B>C>A {ahead}, the other way {max(len(order) - 1, 0) - ahead} | {laps:.2f} laps/s, unequal {size:.2f} | together now, at best, delay ms:",
+              ", ".join(f"{a}{b} {x:.2f} {y:.2f} {z:.0f}" for a, b in ("AB", "BC", "CA") for x, y, z in [together(r, g, a, b)]), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "control": control}[sys.argv[1]](sys.argv[2])
