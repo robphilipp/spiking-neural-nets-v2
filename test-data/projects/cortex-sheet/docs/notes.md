@@ -49,8 +49,22 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **Learning mostly weakens:** trained groups lose nearly all input from other excitatory cells. That may isolate them too much to
   link up.
 - **Nothing emerges unprompted yet:** the groups are chosen and activated from outside. None has formed, come back or followed
-  another by itself. This is the biggest gap to the goal.
+  another by itself. This is the biggest gap to the goal ([see below](#the-biggest-gap)).
 - **Small and short:** some 220 inputs per cell instead of thousands, and only two groups tested.
+
+### The biggest gap
+
+That nothing emerges unprompted can't be fixed by itself. It is three problems, each held up by another gap:
+
+| Step | What is in the way |
+| --- | --- |
+| 1. A learned group wakes by itself | Recall is too weak and brief |
+| 2. One group wakes another | Learning removes the links between groups |
+| 3. Groups form without being chosen | Learning needs about 70 Hz, and the sheet fires at 4 Hz |
+
+In this order: the first is a condition for the second, and may help the third, as groups that come back fire hard enough to
+strengthen themselves. How many groups fit, and longer runs, can wait. The size of the network may matter for the first step: with 21
+inputs from its own group a cell is perhaps too poorly connected.
 
 ## The network
 
@@ -304,6 +318,20 @@ vanish. Trained groups thus hear mostly themselves. The rest of the sheet still 
 - **Learning needs strong firing.** In short trials groups grew stronger only from about 70 Hz on. At 50-60 Hz their synapses
   weakened. That follows from the rule, and it is a lot for cortex, though not unheard of for 100 ms.
 
+### Without a cue
+
+The trained sheet for 12 s without a cue, one run, nothing learns (`code/studies.py unprompted`):
+
+| | A | B | C (untrained) |
+| --- | --- | --- | --- |
+| Correlation of the counts of two halves of the group (50 ms) | 0.47 | 0.47 | 0.19 |
+| Highest rate in 50 ms (Hz) | 5.5 | 4.7 | 7.2 |
+| Excitatory input per cell from the sheet, all weights added (mV) | 39 | 37 | 176 |
+
+The groups are units, each with weak ups and downs of its own: A and B don't move together (0.03). But neither lights up. A cell
+hears only 21 cells of its own group, and little else is left of its input. Before learning all groups move together (A and B: 0.78),
+with the sheet's waves.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -318,10 +346,12 @@ vanish. Trained groups thus hear mostly themselves. The rest of the sheet still 
 
 ## Next steps
 
-1. **Slower synapses** (NMDA), which carry firing on for some 100 ms. Does recall get stronger, and does it outlast the cue?
-2. **Groups by themselves**: do trained groups come back without a cue, and does one follow another?
-3. **How many groups fit**, and do they survive if the sheet goes on learning without them?
-4. **A natural stimulus**: weaker, longer and spread out, and two places at once.
+1. **Groups that light up by themselves**, now and then, and go out again. Slower synapses (NMDA) are one way: the engine has them
+   (`ratio` of `current`, `nmda` in `code/sheet.py`), but their effect here is unknown, as a first scan was too slow to finish. More
+   synapses within a group, or larger groups, are another.
+2. **Learning that doesn't cut groups off**, by weakening less. Then: train A followed by B. Does A bring up B?
+3. **Groups that form by themselves**, from varied and natural input: weaker, longer and spread out, two places at once.
+4. **How many groups fit**, and do they survive if the sheet goes on learning without them?
 5. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code

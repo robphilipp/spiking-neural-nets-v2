@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -481,6 +481,29 @@ def again(work):
         print("seed", seed, "| weights onto A, B, C, others from A B C others: " + "; ".join(" ".join(f"{v:.2f}" for v in row) for row in m), flush=True)
 
 
+def unprompted(work):
+    """No cue, nothing learns: do the groups rise and fall by themselves? Counts in 50 ms. And how many inputs a cell has from its group."""
+    g = groups(work)
+    for n, r in many(lambda n: go(work, "free-" + n, 12, stdp=STDP, load=os.path.join(work, f"train-{n}.weights"), **LEARNING, **OUTSIDE), ["before", "groups"]):
+        def count(cells):
+            return np.histogram(r[0][np.isin(r[1], cells)], np.arange(1, 12.001, .05))[0]
+
+        def halves(c):
+            splits = [np.random.default_rng(s).permutation(c) for s in range(20)]
+            return np.mean([np.corrcoef(count(q[::2]), count(q[1::2]))[0, 1] for q in splits])
+
+        h = {k: count(c) / GROUP_SIZE / .05 for k, c in g.items()}
+        print(n, "| A, B, C: mean Hz", *(f"{v.mean():.1f}" for v in h.values()), "| highest", *(f"{v.max():.1f}" for v in h.values()),
+              "| correlation of two halves", *(f"{halves(c):.2f}" for c in g.values()),
+              f"| of A and B {np.corrcoef(h['A'], h['B'])[0, 1]:.2f}, A and C {np.corrcoef(h['A'], h['C'])[0, 1]:.2f}", flush=True)
+    post, pre, w, _ = weights(os.path.join(work, "train-groups.weights"))
+    for k, c in g.items():
+        onto = np.isin(post, c) & (pre < S.N_EXC)
+        own = onto & np.isin(pre, c)
+        print(k, f"| per cell: {own.sum() / GROUP_SIZE:.0f} inputs from its own group, {w[own].sum() / GROUP_SIZE:.0f} mV in all; "
+              f"{onto.sum() / GROUP_SIZE:.0f} from all excitatory cells, {w[onto].sum() / GROUP_SIZE:.0f} mV", flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "control": control}[sys.argv[1]](sys.argv[2])
