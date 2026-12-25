@@ -66,6 +66,36 @@ In this order: the first is a condition for the second, and may help the third, 
 strengthen themselves. How many groups fit, and longer runs, can wait. The size of the network may matter for the first step: with 21
 inputs from its own group a cell is perhaps too poorly connected.
 
+### The plan
+
+Each stage has a test, set before the work. The next begins when it is passed, or when it is clear why it can't be.
+
+**0. Make runs with slow synapses fast enough.** Test: at most twice the time of runs without them, with the same results as before.
+
+**1. Groups that light up by themselves.** With the trained weights, no cue, nothing learns:
+
+- 1a. NMDA receptors between excitatory cells, in several strengths. First: does the sheet still fire irregularly?
+- 1b. If that isn't enough: more synapses within a group (larger groups, or cells with more inputs).
+- 1c. If a group lights up and stays on: something that ends it. Cortical cells have adaptation, a current that grows with firing.
+
+*Test:* a group "lights up" when it reaches 20 Hz in 50 ms and the other groups don't. It should do so several times a minute and go
+out within a second, while the rest of the sheet stays irregular at 2-6 Hz. Groups that weren't trained shouldn't. In three wirings.
+
+**2. One group wakes another.**
+
+- 2a. Less weakening in the learning rule, so that some links between groups survive.
+- 2b. Train A, then B right after it, many times.
+
+*Test:* after A lights up, B follows within 300 ms more often than A follows B, and more often than C follows either. In three wirings.
+
+**3. Groups that form by themselves.** Varied input that activates overlapping patches of cells, none of them chosen as a group.
+
+*Test:* after learning there are sets of cells that light up together without input, and that didn't before. Found by a method that
+doesn't know the input.
+
+**If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
+per cell instead of thousands.
+
 ## The network
 
 | | Here | Cortex |
@@ -346,13 +376,10 @@ with the sheet's waves.
 
 ## Next steps
 
-1. **Groups that light up by themselves**, now and then, and go out again. Slower synapses (NMDA) are one way: the engine has them
-   (`ratio` of `current`, `nmda` in `code/sheet.py`), but their effect here is unknown, as a first scan was too slow to finish. More
-   synapses within a group, or larger groups, are another.
-2. **Learning that doesn't cut groups off**, by weakening less. Then: train A followed by B. Does A bring up B?
-3. **Groups that form by themselves**, from varied and natural input: weaker, longer and spread out, two places at once.
-4. **How many groups fit**, and do they survive if the sheet goes on learning without them?
-5. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
+First [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
+
+1. **How many groups fit**, and do they survive if the sheet goes on learning without them?
+2. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code
 
