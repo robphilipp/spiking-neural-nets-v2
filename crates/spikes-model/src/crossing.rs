@@ -77,6 +77,12 @@ pub fn two_exponentials(u0: f64, tau_u: f64, m0: f64, tau_m: f64, c: f64) -> Opt
 /// The first `t` in `(0, horizon]` with `f(t) ≥ c`, for a smooth `f` without fast wiggles (e.g. a sum of a few
 /// decaying exponentials): scans in steps of `horizon/2000`, then bisects.
 pub fn first_crossing(f: impl Fn(f64) -> f64, c: f64, horizon: f64) -> Option<f64> {
+    first_crossing_until(f, c, horizon, horizon)
+}
+
+/// [`first_crossing`] in the same steps, for a caller that looks again at `until`: it finds the same crossing if that
+/// is no later than `until`, and gives up soon after it.
+pub fn first_crossing_until(f: impl Fn(f64) -> f64, c: f64, horizon: f64, until: f64) -> Option<f64> {
     if f(0.0) >= c {
         return Some(0.0);
     }
@@ -87,6 +93,9 @@ pub fn first_crossing(f: impl Fn(f64) -> f64, c: f64, horizon: f64) -> Option<f6
         let t = f64::from(i) * dt;
         if f(t) >= c {
             return Some(bisect(&f, lo, t, c));
+        }
+        if t >= until {
+            return None;
         }
         lo = t;
     }
@@ -156,6 +165,18 @@ mod tests {
                 (None, None) => {}
                 (Some(e), Some(g)) => assert!((e - g).abs() < 1e-2, "expected {e}, got {g}"),
                 _ => panic!("({u0},{m0},{c}): expected {expected:?}, got {got:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_scan_that_stops_early_finds_the_same_crossings_up_to_there() {
+        for target in [0.5, 1.0, 2.0, 5.0, 20.0] {
+            let f = |t: f64| 10.0 * ((-t / 100.0).exp() - (-t / 20.0).exp());
+            let whole = first_crossing(f, target, 500.0);
+            for until in [2.0, 7.0, 500.0] {
+                let early = first_crossing_until(f, target, 500.0, until);
+                assert_eq!(whole.filter(|t| *t <= until), early.filter(|t| *t <= until), "{target} {until}");
             }
         }
     }

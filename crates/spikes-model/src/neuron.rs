@@ -970,7 +970,8 @@ impl Model<'_> {
         // The scan holds each gate at its present opening; a gated current that raises the potential opens its gate
         // further, so while one could carry the neuron over, look again soon.
         let refresh = currents::gated_excitation(&st.currents).then_some(currents::GATE_REFRESH_MS);
-        match (crossing::first_crossing(f, target, horizon), refresh) {
+        let until = refresh.unwrap_or(horizon);
+        match (crossing::first_crossing_until(f, target, horizon, until), refresh) {
             (Some(t), Some(r)) => Wakeup::In(duration_ms(t.min(r)).max(SimDuration::NANOSECOND)),
             (Some(t), None) => Wakeup::In(duration_ms(t).max(SimDuration::NANOSECOND)),
             (None, Some(r)) => Wakeup::In(duration_ms(r)),
