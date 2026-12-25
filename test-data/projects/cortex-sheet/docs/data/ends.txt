@@ -1,0 +1,4 @@
+weak inhibition | mean weight, from excitatory 0.41 mV, from inhibitory 1.90 mV | in one direction 2 of 286
+strong excitation | mean weight, from excitatory 1.07 mV, from inhibitory 9.68 mV | in one direction 102 of 227
+both | mean weight, from excitatory 0.96 mV, from inhibitory 7.29 mV | in one direction 103 of 227
+strong inhibition | mean weight, from excitatory 0.76 mV, from inhibitory 14.39 mV | in one direction 26 of 231

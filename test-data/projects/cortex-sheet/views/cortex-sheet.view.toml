@@ -1,0 +1,35 @@
+name = "cortex-sheet"
+window_s = 2
+legend = false
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 20
+cadence = true
+
+[[style]]
+regex = "^exc"
+color = "#1f5fb4"
+
+[[style]]
+regex = "^inh"
+color = "#d62728"
+
+[[chart]]
+type = "network3d"
+
+[[chart]]
+type = "raster"
+
+[[chart]]
+type = "rate"
+title = "Rate (Hz per neuron)"
+group_by = "capture"
+capture = "^(exc|inh)-"
+aggregate = "mean"
+
+[chart.y]
+min = 0
+max = 60
+auto = true

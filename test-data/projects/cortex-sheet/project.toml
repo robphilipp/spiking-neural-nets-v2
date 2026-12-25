@@ -1,0 +1,30 @@
+# @doc[start]
+# # A small patch of cortex
+#
+# **What does a sheet of cells do by itself?** 5000 cells, 80% excitatory, wired at random to cells nearby. No pattern is
+# built in, and the input has none either.
+#
+# - With weak excitation cells fire irregularly and independently, as in awake cortex (`network-irregular`).
+# - With a little more, waves start in random places and travel across part of the sheet (`network-waves`).
+# - With more still, the whole sheet fires together (`network-bursts`).
+#
+# **Try** `network-waves` and watch the network view. It runs about six times slower than real time. Results: `docs/notes.md`.
+# @doc[end]
+
+name = "cortex-sheet"
+networks = [ "network-waves.boo", "network-irregular.boo", "network-bursts.boo", "network-learning.boo" ]
+selected_network = "network-waves.boo"
+docs = "docs/notes.md"
+inputs = [ "outside.inputs.toml" ]
+selected_inputs = "outside.inputs.toml"
+
+[run]
+seed = 1
+shards = 4
+speed = 1
+duration_s = 20
+
+[[views]]
+network = "*"
+inputs = "*"
+file = "views/cortex-sheet.view.toml"

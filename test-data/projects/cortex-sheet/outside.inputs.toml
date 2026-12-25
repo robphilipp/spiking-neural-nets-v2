@@ -1,0 +1,20 @@
+# @doc[start]
+# # Input from outside
+#
+# Every cell gets 1000 small events (1 mV) a second at random times, as if from cells elsewhere in the brain. It holds
+# cells near their threshold. Nothing in it has a pattern in space or time.
+# @doc[end]
+
+[[source]]
+name = "outside-exc"
+kind = "poisson"
+neurons = { prefix = "exc" }
+hz = 1000
+mv = 1
+
+[[source]]
+name = "outside-inh"
+kind = "poisson"
+neurons = { prefix = "inh" }
+hz = 1000
+mv = 1

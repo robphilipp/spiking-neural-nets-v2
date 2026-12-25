@@ -1,0 +1,8 @@
+2.5 Hz | E  3.24 (median 3.20, silent 0.00)  I  4.98  LV 0.94 CV 0.94  fano    8.2  corr 0.009 0.001 -0.000 -0.000
+2.5 Hz | mean weight, from excitatory 0.52 mV, from inhibitory 3.91 mV | in one direction 10 of 266
+3 Hz | E  3.22 (median 3.20, silent 0.00)  I  6.30  LV 0.91 CV 0.93  fano   17.9  corr 0.022 0.004 0.000 0.000
+3 Hz | mean weight, from excitatory 0.73 mV, from inhibitory 4.22 mV | in one direction 29 of 265
+6 Hz | E  4.97 (median 5.00, silent 0.00)  I 16.22  LV 0.72 CV 0.86  fano  247.7  corr 0.203 0.094 0.012 0.009
+6 Hz | mean weight, from excitatory 1.14 mV, from inhibitory 8.10 mV | in one direction 96 of 213
+8 Hz | E  6.65 (median 6.60, silent 0.00)  I 20.99  LV 0.71 CV 0.83  fano  406.9  corr 0.290 0.159 0.033 -0.002
+8 Hz | mean weight, from excitatory 1.28 mV, from inhibitory 9.58 mV | in one direction 131 of 221

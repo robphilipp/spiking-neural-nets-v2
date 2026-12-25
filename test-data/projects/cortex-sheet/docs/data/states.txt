@@ -1,0 +1,6 @@
+irregular 0.6 | E  2.99 (median 3.00, silent 0.00)  I  4.51  LV 0.97 CV 0.97  fano    7.7  corr 0.007 0.001 0.001 0.001
+  peaks per s 26.3; squares reached, quartiles [0.3  0.33 0.36]; moves in one direction (R2 > 0.5): 10 of 395, with shuffled squares 0; speed of those, quartiles [0.12 0.14 0.16] m/s
+waves 0.9 | E  4.18 (median 4.07, silent 0.00)  I 13.03  LV 0.76 CV 0.93  fano  154.5  corr 0.145 0.070 0.011 0.008
+  peaks per s 26.1; squares reached, quartiles [0.32 0.39 0.46]; moves in one direction (R2 > 0.5): 193 of 391, with shuffled squares 0; speed of those, quartiles [0.14 0.19 0.27] m/s
+bursts 1.2 | E 19.47 (median 19.47, silent 0.00)  I 46.05  LV 1.00 CV 0.51  fano 2618.2  corr 0.558 0.530 0.484 0.425
+  peaks per s 15.9; squares reached, quartiles [1. 1. 1.]; moves in one direction (R2 > 0.5): 176 of 239, with shuffled squares 0; speed of those, quartiles [0.36 0.47 0.62] m/s

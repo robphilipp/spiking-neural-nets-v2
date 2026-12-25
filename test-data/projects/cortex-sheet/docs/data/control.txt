@@ -1,0 +1,4 @@
+all | E  2.98 (median 3.00, silent 0.00)  I  4.49  LV 0.97 CV 0.89  fano    8.0  corr 0.006 -0.001 0.000 0.001
+no E to E | E  2.69 (median 2.75, silent 0.00)  I  3.18  LV 0.96 CV 0.87  fano    1.9  corr -0.000 0.001 0.001 -0.000
+no inhibition | E 24.35 (median 24.25, silent 0.00)  I 208.29  LV 0.35 CV 0.57  fano    0.8  corr 0.005 0.001 0.000 0.001
+no outside input | E  0.00 (median 0.00, silent 1.00)  I  0.00  LV nan CV nan  fano    0.0  corr nan nan nan nan
