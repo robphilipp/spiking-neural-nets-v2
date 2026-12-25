@@ -22,8 +22,10 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **It learns groups, and a part brings back the rest, weakly.** Cells that fire together at 70 Hz for 100 ms, 59 times, end up with
   synapses ten times as strong as those from outside. When half of such a group is activated, the other half fires at 9-11 Hz
   instead of 2. It stops when the cue stops.
-- **Groups come alive without a cue if their links are strong and their cells adapt**, but only in volleys of about 8 ms.
-  [They don't hold yet](#groups-that-come-alive-by-themselves). Learning can make links that strong.
+- **Groups come alive without a cue if their links are strong and their cells adapt**. With fast links they only fire
+  [volleys of about 8 ms](#groups-that-come-alive-by-themselves). Learning can make links that strong.
+- **With links that are mostly slow, groups hold and hand over to each other**, for one to several seconds at 10-30 Hz.
+  [So far only planted groups do](#groups-that-hold), and the slow part must be larger than is likely in cortex.
 
 ## Goals, and where we are
 
@@ -101,8 +103,9 @@ doesn't know the input.
 **Where it stands** ([results](#groups-that-come-alive-by-themselves)):
 
 - Stage 0: passed.
-- Stage 1: the first test is passed by groups that were planted, in three wirings. It isn't by groups that were learned: those either stay
-  quiet or light up together. No group holds.
+- Stage 1: planted groups [hold and take turns](#groups-that-hold), in three wirings. They hold for longer than the planned second, and
+  mostly fail the strict test of 10 ms steps, because active groups pulse 30-50 times a second. Groups that were learned either stay quiet
+  or light up together, and weren't tried with strong slow links yet.
 - Stages 2 and 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -418,6 +421,38 @@ links set off an avalanche, and inhibition ends it. Of 19 settings none makes a 
   them for one group. That is a danger for stage 2, where some links are wanted.
 - One wiring each, so the numbers are a guide only.
 
+## Groups that hold
+
+Planted groups as before, with stronger links (6 mV, fast and slow part together near rest), more adaptation (at most 2.2 mV per spike) and
+no limit of 4.5 mV per synapse. What varies is the slow part of the excitatory synapses, as a multiple of the charge of the fast part. The total
+stays the same. `code/studies.py hold`.
+
+![Groups that hold](figures/holding.png)
+
+- **The slow part decides.** Up to 20 the groups fire volleys, 9-23 a second, all cells at once. From 40 on they hold, and hand over to
+  each other: A, B, A. When one is on the other is nearly silent (correlation about -0.9).
+- **While a group is on it fires at 10-30 Hz**, pulsing 30-50 times a second, like the gamma rhythm of active cortex.
+- **The turns have no fixed length.** 1.3 s on average in one wiring, over 4 s in the two others, where there were only 2 turns in the 9 s watched.
+  At 200 one group stays on nearly all the time.
+- The cells in no group stay at 2.5-3 Hz.
+- **Why:** a fast link makes its receiver fire at once, so strong ones make the whole group fire together, and inhibition then silences
+  it. Slow links add up over 100 ms, so the cells fire at different times.
+
+**Is that realistic?** Only partly. A slow part of 5-25 is plausible, 40 is above that. The links are also some 7 times as strong as
+others. In cortex a cell has thousands of inputs that are each weak. That should have the same effect as a large slow part, since no single
+volley can then make a cell fire. This is a guess and needs a test.
+
+### Inhibitory cells that resonate
+
+Fast-spiking inhibitory cells in cortex are closer to resonators than to integrators: they answer best to input at 30-80 Hz. Here they
+all were made resonators of 40 Hz, damped in 15 ms, with a threshold 12 mV above rest. The sheet without groups then fires as before (3.4 Hz
+and 7 Hz).
+
+- **They don't replace the slow part.** Below 40 there are volleys all the same. At 10, A and B even take turns from one volley to the next.
+- **With a slow part of 40 or 60 the groups hold as well**, fire at a somewhat lower rate and more evenly, and pulse 29 times a second instead of 50.
+- In the engine a resonator has no reversal potentials and takes slow inhibition as jumps. So part of the difference may come from that.
+- Bistable resonators weren't tried. Once started they fire until a pulse stops them, so they could keep the sheet silent.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -432,8 +467,8 @@ links set off an avalanche, and inhibition ends it. Of 19 settings none makes a 
 
 ## Next steps
 
-**Next: groups that hold.** The volleys come from links that are strong and fast. So: slow links within a group that are stronger than those
-tried (the limit for one synapse was in the way), and more inputs per cell that are each weaker.
+**Next: learned groups that hold.** Learning with a slow part of 40, scaling over 200 s, and a rule that keeps A and B apart. And more inputs
+per cell that are each weaker: do groups then hold with a smaller, more realistic slow part?
 
 Then the rest of [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
 

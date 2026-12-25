@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -627,6 +627,56 @@ def strengthen(work):
               show_lit(work, y, size=BIG), f"| A-B {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} |", holds(work, y, BIG), flush=True)
 
 
+RING = (40, 15, 12)  # inhibitory cells as resonators: Hz, ms, mV; the sheet then fires as with integrators (3.4 and 7 Hz)
+
+
+def turns(work, r, size=BIG, start=1, step=.05):
+    """Who is on: a group whose rate over 200 ms is at least 10 Hz and 3 times that of the other. Returns [(group, start, length in s)],
+    stretches of the same group with a gap between them joined, and both rates."""
+    g = groups(work, size)
+    edges = np.arange(start, r[0][-1], step)
+    a, b = (np.convolve(np.histogram(r[0][np.isin(r[1], g[k])], edges)[0] / size / step, np.ones(4) / 4, "same") for k in "AB")
+    out = []
+    for i, (x, y) in enumerate(zip(a, b)):
+        who = "A" if x >= 10 and x > 3 * y else "B" if y >= 10 and y > 3 * x else None
+        if who and out and out[-1][0] == who:
+            out[-1][2] = edges[i] + step - out[-1][1]
+        elif who:
+            out.append([who, edges[i], step])
+    return out, a, b
+
+
+def rhythm(work, r, size=BIG, start=1):
+    """The rhythm of the group that fires most: volleys a second, and how regular they are (autocorrelation, 0 to 1)."""
+    h = max((np.histogram(r[0][np.isin(r[1], c)], np.arange(start, r[0][-1], .002))[0] for c in list(groups(work, size).values())[:2]), key=sum)
+    z = h - h.mean()
+    ac = np.correlate(z, z, "full")[len(z) - 1:]
+    q = 6 + ac[6:75].argmax()
+    return 500 / q, ac[q] / ac[0]
+
+
+def hold(work):
+    """Do planted groups hold, and take turns? By the share of NMDA receptors, with inhibitory cells that integrate or resonate; no cue,
+    nothing learns, 10 s. Then in other wirings."""
+    jobs = [(kind, ratio, 6, (40, 300), 1) for kind in ("integrate", "resonate") for ratio in (10, 20, 40, 60, 200)]
+    jobs += [(kind, 60, 6, (40, 300), seed) for kind in ("integrate", "resonate") for seed in (2, 3)]
+
+    def one(j):
+        kind, ratio, mv, tired, seed = j
+        to = f"hold-{kind}-{ratio}-{mv}-{tired[0]}-{seed}"
+        file = planted(work, "none" if seed == 1 else f"before-{seed}", to, mv, BIG, all=1 / (1 + .094 * ratio))
+        return go(work, to, 10, load=file, seed=seed, cap=40, adapt=tired, ring=RING if kind == "resonate" else None,
+                  **{**LEARNING, **slow(ratio)}, **OUTSIDE)
+
+    print("# inhibitory_cells nmda_ratio link_mv adaptation_mv wiring | cells in no group Hz | A, B: mean Hz | turns, mean length s | A-B in 50 ms | rhythm")
+    for (kind, ratio, mv, tired, seed), r in many(one, jobs):
+        g, (on, a, b), (f, c) = groups(work, BIG), turns(work, r), rhythm(work, r)
+        rest = np.setdiff1d(np.arange(S.N_EXC), np.concatenate([g["A"], g["B"]]))
+        h = lightings(work, r, size=BIG)[1]
+        print(kind, ratio, mv, tired[0], seed, f"| {(np.isin(r[1], rest) & (r[0] >= 1)).sum() / len(rest) / 9:.1f} | {h['A'].mean():.1f}, {h['B'].mean():.1f} | "
+              f"{len(on)}, {np.mean([x[2] for x in on]) if on else 0:.2f} | {np.corrcoef(h['A'], h['B'])[0, 1]:.2f} | {f:.0f}/s {c:.2f} |", holds(work, r, BIG), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "control": control}[sys.argv[1]](sys.argv[2])

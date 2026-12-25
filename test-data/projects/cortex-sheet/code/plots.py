@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -247,5 +247,45 @@ def emergence(work):
     fig.savefig(os.path.join(DOCS, "figures", "emergence.png"), dpi=140)
 
 
+def holding(work):
+    """Planted groups that hold and take turns, by the share of NMDA receptors and the kind of inhibitory cell."""
+    fig = plt.figure(figsize=(12, 9), layout="constrained")
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.9, 1])
+    g = studies.groups(work, studies.BIG)
+    look = (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a"))
+    rows = (("integrate", 10, "Inhibitory cells that integrate, slow part 10: volleys"), ("integrate", 60, "Integrate, slow part 60: the groups hold and take turns"),
+            ("resonate", 60, "Resonate, slow part 60: the same, more even"))
+    for a, (kind, ratio, title) in zip(top.subplots(3, 2, width_ratios=[2.2, 1], sharex="col"), rows):
+        d = np.load(os.path.join(work, f"hold-{kind}-{ratio}-6-40-1.npz"))
+        t, who = d["t"], d["who"].astype(int)
+        for n, c in look:
+            for ax, edges in ((a[0], np.arange(0, 10.01, .05)), (a[1], np.arange(6, 6.401, .002))):
+                ax.plot(edges[:-1], np.histogram(t[np.isin(who, g[n])], edges)[0] / studies.BIG / (edges[1] - edges[0]), c=c, lw=1.4 if ax is a[0] else 1,
+                        label=n + (" (not planted)" if n == "C" else ""))
+        a[0].set(ylabel="Hz, in 50 ms", xlim=(0, 10), ylim=(0, None))
+        a[0].set_title(title, loc="left", fontsize=10)
+        a[1].set(ylabel="Hz, in 2 ms", xlim=(6, 6.4), ylim=(0, None))
+        a[1].set_title("0.4 s of it", loc="left", fontsize=10)
+        if ratio == 10:
+            a[0].legend(frameon=False, ncols=3, loc="upper right", fontsize=9)
+    a[0].set_xlabel("s")
+    a[1].set_xlabel("s")
+    a, b = bottom.subplots(1, 2)
+    rows = [line.split("|") for line in table("hold")]
+    for kind, c, m in (("integrate", "#1f5fb4", "o-"), ("resonate", "#b4431f", "s--")):
+        x = [(int(k[1]), float(q[6].split("time ")[1].split(",")[0]), float(q[5].split("/s")[0])) for q in rows for k in [q[0].split()] if k[0] == kind and k[4] == "1"]
+        a.plot([q[0] for q in x], [q[1] for q in x], m, c=c, label=f"inhibitory cells {kind}")
+        b.plot([q[0] for q in x], [q[2] for q in x], m, c=c)
+    a.axhline(.2, c="#999", lw=.8, ls=":")
+    a.text(205, .22, "even", ha="right", color="#777", fontsize=9)
+    a.set(xscale="log", ylim=(0, 1), ylabel="spikes in the busiest fifth of the time", title="With a larger slow part the volleys dissolve")
+    b.set(xscale="log", ylim=(0, None), ylabel="volleys per second", title="The rhythm within an active group")
+    for ax in (a, b):
+        ax.set(xlabel="slow part: charge as a multiple of the fast part", xticks=[10, 20, 40, 60, 200], xticklabels=[10, 20, 40, 60, 200])
+        ax.minorticks_off()
+    a.legend(frameon=False, loc="lower left")
+    fig.savefig(os.path.join(DOCS, "figures", "holding.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding}[sys.argv[1]](sys.argv[2])

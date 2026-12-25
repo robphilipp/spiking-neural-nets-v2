@@ -27,7 +27,7 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -36,7 +36,10 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     stdp: depression and triplet potentiation (mV) of the synapses between excitatory cells, or None.
     nmda: the synapses between excitatory cells also have NMDA receptors: their charge if fully open, as a multiple of the fast part's,
     or None.
-    adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None."""
+    adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None.
+    cap: the highest weight between excitatory cells, as a multiple of ee.
+    ring: the inhibitory cells are resonators: their frequency (Hz), damping time (ms) and threshold above rest (mV), or None. Such
+    cells have no reversal potentials, and take the slow inhibition onto them as jumps."""
     groups = [str(g) for g in range(GROUPS)] if own else [""]
 
     def goal(mean, g):
@@ -49,7 +52,7 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
                      "        potentiation_time=16.8 ms, depression_time=33.7 ms, triplet_time=114 ms)")
     rule = "learning_rules=[\n" + "".join(f"    {x},\n" for x in rules) + "],\n" if rules else ""
     types = "\n".join(
-        [f"    (name=ee{g}, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * 5:g}), {release}"
+        [f"    (name=ee{g}, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * cap:g}), {release}"
          + (f", scaling=(target_rate={goal(scaling[0], g):.4g} Hz, time={scaling[1]:g} s)" if scaling else "")
          + (f", current=(time=100 ms, magnesium=1, ratio={nmda:g})" if nmda else "")
          + (", learning=triplet" if stdp else "") + ")," for g in groups]
@@ -70,14 +73,18 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     else:
         exc, sets = f"    (name=exc, type=exc, count={N_EXC}, {box}),", ""
     fatigue = f",\n        adaptation=(amount={adapt[0]:g} mV, time={adapt[1]:g} ms)" if adapt else ""
+    inh = f"""    (name=inh, inhibitory=true, leak_reversal=-70 mV, threshold=-50 mV, reset_potential=-60 mV, resting_potential=-90 mV,
+        decay_time=10 ms, refractory_period=1 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV,
+        conduction_speed=0.3 m/s),"""
+    if ring:
+        inh = f"""    (name=inh, inhibitory=true, dynamics=monostable_resonator, resonance=(frequency={ring[0]:g} Hz, damping_time={ring[1]:g} ms),
+        threshold={ring[2]:g} mV, reset_potential=0 mV, refractory_period=1 ms, conduction_speed=0.3 m/s),"""
     return f"""(
 defaults=cortical,
 neuron_types=[
     (name=exc, leak_reversal=-70 mV, threshold=-50 mV, reset_potential=-60 mV, resting_potential=-90 mV, decay_time=20 ms,
         refractory_period=2 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV, conduction_speed=0.3 m/s{fatigue}),
-    (name=inh, inhibitory=true, leak_reversal=-70 mV, threshold=-50 mV, reset_potential=-60 mV, resting_potential=-90 mV,
-        decay_time=10 ms, refractory_period=1 ms, excitatory_reversal=0 mV, inhibitory_reversal=-80 mV,
-        conduction_speed=0.3 m/s),
+{inh}
 ],
 synapse_types=[
 {types}
