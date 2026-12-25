@@ -1,0 +1,35 @@
+none 0-10 | E  3.60 (median 2.60, silent 0.00)  I  9.30  LV 0.88 CV 0.92  fano  114.0  corr 0.051 0.021 0.010 0.013 | SD of ln(rate) 0.97 | in one direction 58 of 249
+none 10-20 | E  3.36 (median 2.40, silent 0.00)  I  7.64  LV 0.92 CV 0.91  fano   28.7  corr 0.035 0.006 -0.001 -0.001 | SD of ln(rate) 0.91 | in one direction 48 of 260
+none 20-30 | E  3.35 (median 2.40, silent 0.00)  I  7.72  LV 0.93 CV 0.90  fano   33.2  corr 0.035 0.007 0.000 0.000 | SD of ln(rate) 0.90 | in one direction 48 of 256
+none 30-40 | E  3.37 (median 2.40, silent 0.00)  I  7.50  LV 0.92 CV 0.91  fano   29.0  corr 0.028 0.006 -0.001 0.000 | SD of ln(rate) 0.90 | in one direction 41 of 249
+none 40-50 | E  3.37 (median 2.40, silent 0.00)  I  7.69  LV 0.92 CV 0.90  fano   32.7  corr 0.031 0.005 0.000 -0.000 | SD of ln(rate) 0.91 | in one direction 48 of 258
+none 50-60 | E  3.40 (median 2.40, silent 0.00)  I  7.74  LV 0.91 CV 0.90  fano   33.5  corr 0.031 0.005 -0.001 0.000 | SD of ln(rate) 0.90 | in one direction 47 of 251
+none | final mean weights 1.01 5.30
+right 0-10 | E  3.64 (median 2.70, silent 0.00)  I  9.43  LV 0.87 CV 0.90  fano  100.9  corr 0.054 0.018 0.009 0.010 | SD of ln(rate) 0.96 | in one direction 49 of 249
+right 10-20 | E  3.41 (median 2.40, silent 0.00)  I  8.00  LV 0.90 CV 0.89  fano   38.1  corr 0.032 0.005 -0.000 -0.000 | SD of ln(rate) 0.91 | in one direction 51 of 248
+right 20-30 | E  3.39 (median 2.40, silent 0.00)  I  7.80  LV 0.90 CV 0.89  fano   35.1  corr 0.043 0.006 -0.001 0.001 | SD of ln(rate) 0.89 | in one direction 51 of 255
+right 30-40 | E  3.39 (median 2.40, silent 0.00)  I  7.47  LV 0.91 CV 0.89  fano   26.5  corr 0.052 0.006 0.002 0.000 | SD of ln(rate) 0.88 | in one direction 35 of 251
+right 40-50 | E  3.41 (median 2.40, silent 0.00)  I  7.71  LV 0.91 CV 0.89  fano   32.0  corr 0.045 0.007 -0.001 0.000 | SD of ln(rate) 0.89 | in one direction 38 of 244
+right 50-60 | E  3.41 (median 2.40, silent 0.00)  I  7.61  LV 0.90 CV 0.89  fano   27.6  corr 0.044 0.003 -0.001 -0.000 | SD of ln(rate) 0.90 | in one direction 28 of 248
+right | final mean weights 0.98 5.38
+left 0-10 | E  3.69 (median 2.70, silent 0.00)  I  9.98  LV 0.86 CV 0.90  fano  142.7  corr 0.081 0.028 0.013 0.014 | SD of ln(rate) 0.95 | in one direction 54 of 257
+left 10-20 | E  3.37 (median 2.40, silent 0.00)  I  7.69  LV 0.91 CV 0.90  fano   33.4  corr 0.039 0.008 -0.000 0.001 | SD of ln(rate) 0.90 | in one direction 38 of 240
+left 20-30 | E  3.39 (median 2.40, silent 0.00)  I  7.55  LV 0.91 CV 0.90  fano   32.5  corr 0.041 0.006 0.000 0.000 | SD of ln(rate) 0.88 | in one direction 45 of 261
+left 30-40 | E  3.37 (median 2.40, silent 0.00)  I  7.46  LV 0.92 CV 0.90  fano   28.0  corr 0.041 0.005 0.001 0.000 | SD of ln(rate) 0.89 | in one direction 42 of 256
+left 40-50 | E  3.41 (median 2.40, silent 0.00)  I  7.52  LV 0.91 CV 0.90  fano   31.5  corr 0.035 0.007 0.001 0.000 | SD of ln(rate) 0.89 | in one direction 40 of 257
+left 50-60 | E  3.41 (median 2.40, silent 0.00)  I  7.71  LV 0.90 CV 0.89  fano   32.6  corr 0.040 0.006 0.001 0.001 | SD of ln(rate) 0.91 | in one direction 46 of 265
+left | final mean weights 0.97 5.41
+right-bursts 0-10 | E  3.70 (median 2.70, silent 0.00)  I  9.22  LV 0.94 CV 0.92  fano   99.1  corr 0.071 0.016 0.008 0.011 | SD of ln(rate) 0.97 | in one direction 46 of 256
+right-bursts 10-20 | E  3.52 (median 2.50, silent 0.00)  I  7.91  LV 0.97 CV 0.91  fano   32.0  corr 0.046 0.004 -0.001 0.001 | SD of ln(rate) 0.91 | in one direction 37 of 249
+right-bursts 20-30 | E  3.47 (median 2.50, silent 0.00)  I  8.00  LV 0.95 CV 0.90  fano   35.2  corr 0.044 0.007 -0.001 -0.000 | SD of ln(rate) 0.91 | in one direction 52 of 263
+right-bursts 30-40 | E  3.48 (median 2.50, silent 0.00)  I  7.40  LV 0.97 CV 0.91  fano   24.7  corr 0.047 0.005 -0.002 -0.001 | SD of ln(rate) 0.90 | in one direction 30 of 256
+right-bursts 40-50 | E  3.47 (median 2.50, silent 0.00)  I  7.29  LV 0.98 CV 0.91  fano   23.7  corr 0.038 0.002 0.000 0.000 | SD of ln(rate) 0.90 | in one direction 35 of 247
+right-bursts 50-60 | E  3.51 (median 2.50, silent 0.00)  I  7.46  LV 0.97 CV 0.91  fano   26.4  corr 0.035 0.003 -0.001 0.000 | SD of ln(rate) 0.91 | in one direction 28 of 248
+right-bursts | final mean weights 0.96 5.32
+left-bursts 0-10 | E  3.70 (median 2.70, silent 0.00)  I  9.43  LV 0.93 CV 0.91  fano   98.8  corr 0.065 0.017 0.008 0.010 | SD of ln(rate) 0.97 | in one direction 54 of 266
+left-bursts 10-20 | E  3.48 (median 2.50, silent 0.00)  I  8.28  LV 0.94 CV 0.90  fano   40.9  corr 0.045 0.003 -0.001 -0.001 | SD of ln(rate) 0.91 | in one direction 47 of 267
+left-bursts 20-30 | E  3.44 (median 2.50, silent 0.00)  I  7.60  LV 0.96 CV 0.91  fano   29.1  corr 0.053 0.006 -0.000 0.000 | SD of ln(rate) 0.90 | in one direction 34 of 264
+left-bursts 30-40 | E  3.48 (median 2.50, silent 0.00)  I  7.60  LV 0.96 CV 0.91  fano   29.0  corr 0.034 0.002 0.000 0.001 | SD of ln(rate) 0.89 | in one direction 27 of 257
+left-bursts 40-50 | E  3.51 (median 2.50, silent 0.00)  I  7.68  LV 0.96 CV 0.91  fano   27.3  corr 0.041 0.004 0.000 -0.000 | SD of ln(rate) 0.89 | in one direction 30 of 250
+left-bursts 50-60 | E  3.51 (median 2.50, silent 0.00)  I  7.43  LV 0.97 CV 0.91  fano   25.0  corr 0.048 0.005 -0.000 0.000 | SD of ln(rate) 0.91 | in one direction 30 of 259
+left-bursts | final mean weights 0.96 5.37

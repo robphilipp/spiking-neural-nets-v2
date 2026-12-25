@@ -13,9 +13,12 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **Learning finds the way back.** Sheets that start with excitation too strong settle just at the waves, in 10-20 s, when
   inhibition learns and excitation is scaled. The target rate decides this: at 3 Hz or less they become irregular instead.
 - **Cells that differ don't disturb the waves.** With thresholds that vary by 3 mV most cells fire little and a few a lot, as in
-  cortex. But scaling toward one rate for all [erases these differences](#learning-levels-the-rates).
+  cortex. Scaling toward one rate for all [erases these differences](#learning-levels-the-rates); a target of its own for each group
+  of cells [keeps them](#targets-of-their-own).
 - **A brief kick silences more than it excites.** The cells around it fire more for 4 ms, then are quiet for about 25 ms. In the
   wave state the kicked cells answer nearly all or not at all, depending on the firing just before.
+- **Learning by spike timing remembers a direction, but doesn't play a pattern back.** A pattern that ran right removes the synapses
+  that run left. Those that run right aren't strengthened, so a kick hardly travels on. The sheet's own waves leave no trace.
 
 ## The network
 
@@ -162,6 +165,72 @@ is still strong and the same kick does nothing.
 In cortex, too, a brief stimulus is followed by a pause, and the same stimulus gives different answers depending on the ongoing
 activity. The pause there usually lasts longer, 100 ms or more. Slow inhibition (GABA-B) is missing here.
 
+## Targets of their own
+
+Each of the eight groups now has its own target for both rules, 0.6 to 12 Hz with a mean of 4 Hz. The groups with low thresholds get the
+high targets, close to what they fire anyway. After 40 s the SD of ln(rate) is 0.92 (0.98 in the first 10 s), against 0.22 with one
+target for all. The waves stay (correlation within 0.2 mm 0.08).
+
+That a cell has a target of its own fits cortex, where disturbed cells return to their own rate. How it comes to have it is left
+open: here it is written into the network.
+
+## Learning by spike timing
+
+The synapses between excitatory cells now also learn with the triplet rule (Pfister & Gerstner 2006), with the amplitudes fitted to
+visual cortex, for 0.9 mV and sped up about three times. Inhibition learns and excitation is scaled as above. 60 s:
+
+- **It is stable.** Rates stay near 3.4 Hz and different (0.90), and the mean weight is 1.0 mV.
+- **The waves get weaker**: 47 of 251 peaks move in one direction in the last 10 s, and the correlation within 0.2 mm falls from 0.05 in
+  the first 10 s (0.08 without this rule) to 0.03.
+
+### Do waves leave traces?
+
+![Targets, traces and recall](figures/memory.png)
+
+To find out, learning is switched off after the 60 s and the sheet runs for 16 s with changed weights:
+
+| Weights | Rate | Peaks in one direction |
+| --- | --- | --- |
+| Before learning | 4.1 Hz | 152 of 386 |
+| Learned | 3.4 Hz | 59 of 385 |
+| Learned, then shuffled within each cell | 6.7 Hz | 229 of 362 |
+| Learned, then shuffled among senders of the same group | 3.4 Hz | 54 of 398 |
+
+Shuffling changes a lot, so the weights aren't random. But shuffling only among senders that fire at similar rates changes nothing.
+What was learned is thus who fires a lot: synapses from the busiest group fall to 0.66 mV, those from the quietest grow to 1.20 mV.
+This holds down the busiest cells' influence, and that weakens the waves. Of the waves themselves (distance, direction, pairs connected
+both ways) no trace was found.
+
+### Can it learn a pattern?
+
+Five spots of 30-47 cells lie in a row, 0.3 mm apart. Every 500 ms they are kicked one after the other, to the right or to the
+left, for 60 s: once each and 3 ms apart, or in bursts of three kicks within 10 ms, 15 ms apart. Then nothing learns, and only the
+middle spot is kicked, 40 times. Spikes per cell in the spots beside it, 2-12 ms after the kick:
+
+| Trained | Synapses to the right / left (mV) | Answer right / left | Right - left |
+| --- | --- | --- | --- |
+| Not yet | 0.90 / 0.90 | 0.044 / 0.050 | -0.006 ± 0.014 |
+| Without a pattern | 1.00 / 1.04 | 0.084 / 0.051 | 0.033 ± 0.018 |
+| Right | 0.65 / 0.09 | 0.032 / 0.014 | 0.018 ± 0.006 |
+| Left | 0.09 / 0.73 | 0.004 / 0.051 | -0.047 ± 0.008 |
+| Right, bursts | 0.88 / 0.00 | 0.043 / 0.003 | 0.041 ± 0.007 |
+| Left, bursts | 0.00 / 1.01 | 0.006 / 0.114 | -0.109 ± 0.010 |
+
+(± standard error over the 40 kicks.)
+
+- **The direction is remembered**, in all four cases the right way round.
+- **By weakening, not strengthening.** Synapses against the direction vanish. Those along it end at or below the mean of the sheet
+  (0.96-0.98 mV). With bursts they do better, because the rule strengthens only when the receiver fires several times in quick
+  succession.
+- **The pattern doesn't come back.** Even in the best case one cell in nine of the next spot answers. Before training it was one in
+  twenty.
+- **The spots fall apart**: synapses within a spot drop to 0.02-0.06 mV, because its cells fire at the same instant and each spike
+  arrives after the receiver has fired. A group that holds together needs the opposite.
+- The sheet's own waves don't turn in the trained direction.
+
+Scaling probably works against memory here: cells that are kicked fire more than their target, so all their synapses shrink. This
+wasn't tested separately.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -171,29 +240,32 @@ activity. The pause there usually lasts longer, 100 ms or more. Slow inhibition 
 - Up to "Learning sets the balance" all excitatory cells are alike. Thresholds are only one reason why cells differ in cortex; there
   the numbers of synapses and their strengths differ widely as well.
 - The kick is artificial: many cells at the same instant, in one place, of one size.
-- Scaling takes 20 s here, hours in cortex. Excitation doesn't learn by spike timing yet.
-- One run (one wiring) of each learning start and target, and of the kicks and thresholds. The excitatory cells' positions are the same in all runs.
+- Scaling takes 20 s here, hours in cortex. Learning by spike timing is about three times too fast.
+- One run (one wiring) of each learning start and target, and of the kicks, thresholds and trained patterns. The excitatory cells' positions are the same in all runs.
 
 ## Next steps
 
-1. **Let excitation learn by spike timing.** Do waves leave traces in the wiring, and do these bring patterns back?
-2. **Keep the cells different while they learn**: a target of its own for each cell, or for the mean of a neighborhood.
+1. **Patterns that hold together**: groups of cells that fire in bursts over 50-100 ms instead of at one instant, as in the engram
+   projects. Do their synapses then grow, and does a part bring back the whole?
+2. **Slower synapses** (NMDA), which carry firing over the pause that inhibition makes after a kick.
 3. **A natural stimulus**: weaker, longer and spread out, and two places at once.
 4. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code
 
-All take `outside.inputs.toml` and `kick.inputs.toml` (the same, with kicks in the middle).
+All take `outside.inputs.toml`, `kick.inputs.toml` (the same, with kicks in the middle) and `pattern.inputs.toml` (60 s of a pattern
+that runs right in bursts, then kicks of the middle spot).
 
 | Network | |
 | --- | --- |
 | `network-irregular.boo` | Irregular firing |
 | `network-waves.boo` | Waves |
 | `network-differing.boo` | Waves, with thresholds that differ by 3 mV |
+| `network-timing.boo` | Waves, with learning by spike timing and a target for each group |
 | `network-bursts.boo` | Bursts of the whole sheet |
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 
-- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and the kick input.
+- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and the kick and pattern inputs.
 - `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures.
 - One second takes 5-7 s of computing on one worker for irregular firing and waves, and about 20 s for bursts and at the start of
   learning.

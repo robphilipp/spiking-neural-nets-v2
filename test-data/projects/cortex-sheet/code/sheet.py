@@ -20,16 +20,44 @@ def thresholds(spread):
     return [NormalDist(-50, spread).inv_cdf((g + .5) / GROUPS) for g in range(GROUPS)]
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0):
+def targets(mean):
+    """The groups' own target rates (Hz) with this mean, ln(rate) spread with an SD of 1 as in cortex. The group with the lowest
+    threshold gets the highest."""
+    f = np.exp([NormalDist().inv_cdf(1 - (g + .5) / GROUPS) for g in range(GROUPS)])
+    return mean * f / f.mean()
+
+
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
-    spread: SD of the excitatory cells' thresholds (mV)."""
-    learn = ", learning=istdp" if istdp else ""
-    scale = f", scaling=(target_rate={scaling[0]:g} Hz, time={scaling[1]:g} s)" if scaling else ""
+    spread: SD of the excitatory cells' thresholds (mV).
+    own: each group of excitatory cells has its own target (`targets`), with the given one as the mean. Needs spread.
+    stdp: depression and triplet potentiation (mV) of the synapses between excitatory cells, or None."""
+    groups = [str(g) for g in range(GROUPS)] if own else [""]
+
+    def goal(mean, g):
+        return targets(mean)[int(g)] if own else mean
+
     release = "release=(facilitation_base=0.07, facilitation_step=0.007, depletion_time=200 ms)"
-    rule = (f"learning_rules=[\n    (name=istdp, rule=istdp, rate={istdp[1]:g}, time=20 ms, target_rate={istdp[0]:g} Hz),\n],\n"
-            if istdp else "")
+    rules = [f"(name=istdp{g}, rule=istdp, rate={istdp[1]:g}, time=20 ms, target_rate={goal(istdp[0], g):.4g} Hz)" for g in groups if istdp]
+    if stdp:
+        rules.append(f"(name=triplet, rule=stdp_triplet, potentiation=0, triplet_potentiation={stdp[1]:g}, depression={stdp[0]:g},\n"
+                     "        potentiation_time=16.8 ms, depression_time=33.7 ms, triplet_time=114 ms)")
+    rule = "learning_rules=[\n" + "".join(f"    {x},\n" for x in rules) + "],\n" if rules else ""
+    types = "\n".join(
+        [f"    (name=ee{g}, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * 5:g}), {release}"
+         + (f", scaling=(target_rate={goal(scaling[0], g):.4g} Hz, time={scaling[1]:g} s)" if scaling else "")
+         + (", learning=triplet" if stdp else "") + ")," for g in groups]
+        + [f"    (name=ei, weight=normal({ei:g}, {ei / 2:g}), delay=0.8 ms, limits=(min=0, max={ei * 5:g}), {release}),"]
+        + [f"    (name=ie{g}, weight={ie:g}, delay=0.8 ms, limits=(min=0, max=30), current=(time=6 ms), {release}"
+           + (f", learning=istdp{g}" if istdp else "") + ")," for g in groups])
+    # The order of the connections seeds the wiring: the same with and without groups.
+    wires = "\n".join(
+        f"    (from={a}, to={b}{g}, pattern=fan_in, count={n}, within={d} um, type={t}{g}),"
+        for a, b, t, near, far in (("exc", "exc", "ee", 59, 118), ("exc", "inh", "ei", 59, 118), ("inh", "exc", "ie", 25, 20),
+                                   ("inh", "inh", "ii", 25, 20))
+        for g in (groups if b == "exc" else [""]) for n, d in ((near, 250), (far, 500)))
     box = f"random=(box=(corner=[0, 0, 0], size=[{SIDE}, {SIDE}, 100]))"
     if spread:
         exc = "\n".join(f"    (name=exc{g}, type=exc, count={N_EXC // GROUPS}, threshold={v:.2f} mV, {box}),"
@@ -47,9 +75,7 @@ neuron_types=[
         conduction_speed=0.3 m/s),
 ],
 synapse_types=[
-    (name=ee, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * 5:g}), {release}{scale}),
-    (name=ei, weight=normal({ei:g}, {ei / 2:g}), delay=0.8 ms, limits=(min=0, max={ei * 5:g}), {release}),
-    (name=ie, weight={ie:g}, delay=0.8 ms, limits=(min=0, max=30), current=(time=6 ms), {release}{learn}),
+{types}
     (name=ii, weight={ii:g}, delay=0.8 ms, limits=(min=0, max=30), current=(time=6 ms), {release}),
 ],
 populations=[
@@ -57,21 +83,14 @@ populations=[
     (name=inh, type=inh, count={N_INH}, {box}, seed=2),
 ],
 {sets}connections=[
-    (from=exc, to=exc, pattern=fan_in, count=59, within=250 um, type=ee),
-    (from=exc, to=exc, pattern=fan_in, count=118, within=500 um, type=ee),
-    (from=exc, to=inh, pattern=fan_in, count=59, within=250 um, type=ei),
-    (from=exc, to=inh, pattern=fan_in, count=118, within=500 um, type=ei),
-    (from=inh, to=exc, pattern=fan_in, count=25, within=250 um, type=ie),
-    (from=inh, to=exc, pattern=fan_in, count=20, within=500 um, type=ie),
-    (from=inh, to=inh, pattern=fan_in, count=25, within=250 um, type=ii),
-    (from=inh, to=inh, pattern=fan_in, count=20, within=500 um, type=ii),
+{wires}
 ],
 {rule})
 """
 
 
-def kick_source(names, times, mv):
-    return (f'[[source]]\nname = "kick"\nkind = "pulse"\nneurons = {{ regex = "^({"|".join(names)})$" }}\n'
+def kick_source(names, times, mv, number=0):
+    return (f'[[source]]\nname = "kick{number or ""}"\nkind = "pulse"\nneurons = {{ regex = "^({"|".join(names)})$" }}\n'
             f'at = [{", ".join(chr(34) + f"{t:g} ms" + chr(34) for t in times)}]\nmv = {mv:g}\n')
 
 
@@ -86,16 +105,17 @@ def cell(name):
     return int(i) + (N_EXC if group == "inh" else int(group[3:] or 0) * N_EXC // GROUPS)
 
 
-def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, **net):
+def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, **net):
     """(times in s, cell index, x and y in µm of every cell); excitatory cells come first. drive: outside input, events per
-    second and cell. kick: (names of cells, times in ms, mV), a single event for all of these cells at each of the times."""
+    second and cell. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
+    load: a file of weights to start from; nothing learns then."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     open(p + ".inputs.toml", "w").write("".join(
         f'[[source]]\nname = "outside-{x}"\nkind = "poisson"\nneurons = {{ prefix = "{x}" }}\nhz = {drive:g}\nmv = {drive_mv:g}\n\n'
-        for x in ("exc", "inh")) + (kick_source(*kick) if kick else ""))
+        for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or [])))
     r = subprocess.run([ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(seed), "--shards", str(shards), "--record", p,
-                        "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"], capture_output=True, text=True)
+                        "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"] + (["--load-weights", load, "--freeze-plasticity"] if load else []), capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(r.stderr[-1500:])
     n = ipc.open_file(pa.memory_map(os.path.join(p, "neurons.arrow"))).read_all()

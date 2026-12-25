@@ -6,7 +6,7 @@
 //
 // 4000 excitatory and 1000 inhibitory cells at random places in a sheet of 2 x 2 x 0.1 mm. Each cell listens to about 180
 // excitatory and 45 inhibitory cells within 0.5 mm, more of them nearby. Half of all transmissions fail. A cell needs input
-// from outside to fire: use `outside` or `kick`.
+// from outside to fire: use `outside`, `kick` or `pattern`.
 // @doc[end]
 //
 // Written by code/networks.py.

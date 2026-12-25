@@ -1,0 +1,16 @@
+before | kicked spot 0.70 | right 0.044, left 0.050, right - left -0.006 +- 0.014 | 150 ms later: 0.026, 0.030
+none | kicked spot 0.91 | right 0.084, left 0.051, right - left 0.033 +- 0.018 | 150 ms later: 0.036, 0.019
+shuffled | kicked spot 0.80 | right 0.072, left 0.093, right - left -0.021 +- 0.017 | 150 ms later: 0.014, 0.044
+shuffled-alike | kicked spot 0.89 | right 0.061, left 0.063, right - left -0.002 +- 0.017 | 150 ms later: 0.029, 0.033
+right | kicked spot 0.84 | right 0.032, left 0.014, right - left 0.018 +- 0.006 | 150 ms later: 0.010, 0.022
+left | kicked spot 0.85 | right 0.004, left 0.051, right - left -0.047 +- 0.008 | 150 ms later: 0.015, 0.029
+right-bursts | kicked spot 0.89 | right 0.043, left 0.003, right - left 0.041 +- 0.007 | 150 ms later: 0.006, 0.010
+left-bursts | kicked spot 0.86 | right 0.006, left 0.114, right - left -0.109 +- 0.010 | 150 ms later: 0.013, 0.023
+before | free | E  4.06 (median 2.97, silent 0.00)  I 11.78  LV 0.85 CV 0.92  fano  114.0  corr 0.082 0.031 0.006 0.006 | in one direction 152 of 386, mean cosine with x -0.01 +- 0.06
+none | free | E  3.38 (median 2.33, silent 0.00)  I  7.45  LV 0.93 CV 0.93  fano   29.9  corr 0.026 0.005 -0.001 -0.000 | in one direction 59 of 385, mean cosine with x 0.12 +- 0.08
+shuffled | free | E  6.65 (median 5.40, silent 0.00)  I 21.66  LV 0.77 CV 0.90  fano  362.2  corr 0.192 0.108 0.030 0.005 | in one direction 229 of 362, mean cosine with x -0.11 +- 0.04
+shuffled-alike | free | E  3.41 (median 2.40, silent 0.00)  I  7.65  LV 0.92 CV 0.92  fano   32.0  corr 0.029 0.005 0.001 0.001 | in one direction 54 of 398, mean cosine with x -0.12 +- 0.10
+right | free | E  3.38 (median 2.33, silent 0.00)  I  7.16  LV 0.93 CV 0.93  fano   24.9  corr 0.022 0.004 0.001 -0.000 | in one direction 54 of 386, mean cosine with x -0.01 +- 0.09
+left | free | E  3.38 (median 2.33, silent 0.01)  I  7.36  LV 0.94 CV 0.93  fano   28.4  corr 0.024 0.003 -0.001 0.001 | in one direction 51 of 379, mean cosine with x 0.09 +- 0.09
+right-bursts | free | E  3.40 (median 2.30, silent 0.01)  I  7.20  LV 0.94 CV 0.93  fano   25.1  corr 0.027 0.005 -0.001 -0.000 | in one direction 38 of 397, mean cosine with x -0.04 +- 0.11
+left-bursts | free | E  3.39 (median 2.33, silent 0.00)  I  7.30  LV 0.94 CV 0.93  fano   26.9  corr 0.030 0.005 -0.000 0.000 | in one direction 38 of 386, mean cosine with x 0.12 +- 0.09

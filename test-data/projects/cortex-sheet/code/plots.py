@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -114,5 +114,41 @@ def kick(work):
     fig.savefig(os.path.join(DOCS, "figures", "kick.png"), dpi=140)
 
 
+def table(part):
+    return [line.rstrip("\n") for line in open(os.path.join(DOCS, "data", part + ".txt")) if line[0] != "#"]
+
+
+def memory(work):
+    """Own targets, and what a trained pattern leaves behind."""
+    fig, ax = plt.subplots(2, 2, figsize=(12, 7.6), layout="constrained")
+    at = np.arange(5, 40, 10)
+    ax[0, 0].plot(at, [float(l.split("|")[-1].split()[0]) for l in table("level") if l.startswith("both")], "-o", c="#111111", label="4 Hz for every cell")
+    ax[0, 0].plot(at, [float(l.split("|")[-1].split()[0]) for l in table("own")], "-o", c="#1f5fb4", label="a target for each group, 4 Hz on average")
+    ax[0, 0].set(xlabel="seconds of learning (both rules)", ylabel="SD of ln(rate)", title="Do the rates stay different?", ylim=(0, 1.1))
+    ax[0, 0].legend(frameon=False)
+    runs = ["before", "none", "right", "left", "right-bursts", "left-bursts"]
+    names = ["before\nlearning", "no\npattern", "right", "left", "right,\nbursts", "left,\nbursts"]
+    x = np.arange(len(runs))
+    t = {l.split("|")[0].strip(): l for l in table("traces")}
+    get = lambda l, p: float(re.search(p + r" (-?[\d.]+)", l)[1])
+    for k, (p, c) in enumerate((("to the right", "#e07b1f"), ("to the left", "#1f5fb4"))):
+        ax[0, 1].bar(x + (k - .5) * .36, [get(t[n], p) for n in runs], .34, color=c, label=p)
+    ax[0, 1].plot(x, [get(t[n], "mean") for n in runs], "_", c="#111", ms=34, label="mean of the sheet")
+    ax[0, 1].set(xticks=x, xticklabels=names, ylabel="mV", title="Synapses from each spot to the next", ylim=(0, 1.45))
+    ax[0, 1].legend(frameon=False, ncols=3, loc="upper left")
+    r = {l.split("|")[0].strip(): l for l in table("recall") if "free" not in l}
+    for k, (p, c) in enumerate((("right", "#e07b1f"), ("left", "#1f5fb4"))):
+        ax[1, 0].bar(x + (k - .5) * .36, [get(r[n], rf"\| {p}" if p == "right" else ", left") for n in runs], .34, color=c, label=f"the spot on the {p}")
+    ax[1, 0].set(xticks=x, xticklabels=names, ylabel="spikes per cell, 2-12 ms", title="Only the middle spot is kicked: who answers?")
+    ax[1, 0].legend(frameon=False, loc="upper left")
+    f = {l.split("|")[0].strip(): l for l in table("recall") if "free" in l}
+    runs = ["before", "none", "shuffled", "shuffled-alike"]
+    share = [np.divide(*map(int, re.search(r"direction (\d+) of (\d+)", f[n]).groups())) * 100 for n in runs]
+    ax[1, 1].bar(range(4), share, .55, color=["#999999", "#1f5fb4", "#2ca05a", "#2ca05a"])
+    ax[1, 1].set(xticks=range(4), xticklabels=["before\nlearning", "after", "after, weights\nshuffled", "shuffled among\nsenders alike"],
+                 ylabel="% of peaks", title="Peaks that move in one direction, without a pattern")
+    fig.savefig(os.path.join(DOCS, "figures", "memory.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory}[sys.argv[1]](sys.argv[2])

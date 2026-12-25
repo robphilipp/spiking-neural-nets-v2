@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -52,7 +52,7 @@ def control(work):
 
 def events(t, who, xy, start, stop, shuffle=None):
     """Waves: for each peak of the whole sheet's firing, when it reaches each of 100 squares of 200 um. Rows of (time, share
-    of squares reached, speed in m/s and R2 of a plane fitted to the times). shuffle: a generator that permutes the squares."""
+    of squares reached, speed in m/s, R2 and direction (cosine with x) of a plane fitted to the times). shuffle: a generator that permutes the squares."""
     k = (who < S.N_EXC) & (t >= start) & (t < stop)
     t, who = t[k], who[k]
     n = np.convolve(np.histogram(t, np.arange(start, stop + 1e-9, .001))[0], np.ones(5) / 5, "same")
@@ -67,15 +67,15 @@ def events(t, who, xy, start, stop, shuffle=None):
         c = np.bincount(s, minlength=100)
         reached = np.where(c >= 5)[0]
         if len(reached) < 10:
-            out.append((at, len(reached) / 100, np.nan, np.nan))
+            out.append((at, len(reached) / 100, np.nan, np.nan, np.nan))
             continue
         when = np.array([np.median(tt[s == q]) for q in reached])
         where = reached if shuffle is None else shuffle.permutation(reached)
         A = np.c_[where // 10 * .2, where % 10 * .2, np.ones(len(where))]  # mm
         fit, *_ = np.linalg.lstsq(A, when * 1000, rcond=None)
         r2 = 1 - ((when * 1000 - A @ fit) ** 2).sum() / max(((when - when.mean()) ** 2).sum() * 1e6, 1e-9)
-        out.append((at, len(reached) / 100, 1 / max(np.hypot(*fit[:2]), 1e-9), r2))
-    return np.array(out).reshape(-1, 4)
+        out.append((at, len(reached) / 100, 1 / max(np.hypot(*fit[:2]), 1e-9), r2, fit[0] / max(np.hypot(*fit[:2]), 1e-9)))
+    return np.array(out).reshape(-1, 5)
 
 
 def states(work):
@@ -121,8 +121,8 @@ def ends(work):
         summary(work, name, run, 50)
 
 
-def mean_weights(file):
-    """Mean weights onto excitatory cells, from excitatory and from inhibitory ones, in a file of --save-weights
+def weights(file):
+    """Every synapse in a file of --save-weights: receiver, sender (cell numbers), weight, and where the weight is in the file
     (SavedWeights in crates/spikes-session/src/session.rs, in postcard's format: whole numbers as varints)."""
     data = open(file, "rb").read()
     assert data[:8] == b"SPKWTS03"
@@ -140,22 +140,41 @@ def mean_weights(file):
                 return n
 
     number()  # the seed
-    kind = []
+    cells = []
     for _ in range(number()):
         n = number()
-        kind.append(data[at:at + 3])
+        cells.append(S.cell(data[at:at + n].decode()))
         at += n
     for _ in range(number()):
         number()
-    total = {}
-    for _ in range(number()):
-        post, pre, _ = number(), number(), number()
-        if kind[post] == b"exc":
-            t = total.setdefault(kind[pre], [0, 0])
-            t[0] += struct.unpack_from("<f", data, at)[0]
-            t[1] += 1
+    n = number()
+    post, pre, w, where = np.empty(n, int), np.empty(n, int), np.empty(n), np.empty(n, int)
+    for i in range(n):
+        post[i], pre[i], _ = cells[number()], cells[number()], number()
+        w[i], where[i] = struct.unpack_from("<f", data, at)[0], at
         at += 8
-    return [total[k][0] / total[k][1] for k in (b"exc", b"inh")]
+    return post, pre, w, where
+
+
+def mean_weights(file):
+    """Mean weights onto excitatory cells, from excitatory and from inhibitory ones."""
+    post, pre, w, _ = weights(file)
+    return [w[(post < S.N_EXC) & k].mean() for k in (pre < S.N_EXC, pre >= S.N_EXC)]
+
+
+def shuffled(file, to, alike=False):
+    """A copy of a file of weights in which each excitatory cell's weights from excitatory cells are permuted among them. alike:
+    only among senders of the same group, which fire at similar rates."""
+    post, pre, w, where = weights(file)
+    data = bytearray(open(file, "rb").read())
+    rng = np.random.default_rng(1)
+    ee = np.where((post < S.N_EXC) & (pre < S.N_EXC))[0]
+    key = post * S.GROUPS + (pre // (S.N_EXC // S.GROUPS) if alike else 0)
+    ee = ee[np.argsort(key[ee], kind="stable")]
+    for part in np.split(ee, np.where(np.diff(key[ee]))[0] + 1):
+        for i, j in zip(part, rng.permutation(part)):
+            struct.pack_into("<f", data, where[i], w[j])
+    open(to, "wb").write(data)
 
 
 def summary(work, label, run, stop):
@@ -201,7 +220,7 @@ KICKS = 1000 + 307 * np.arange(40)  # ms
 
 def kicked(work, name, ee, cells, mv=20):
     return go(work, f"kick-{name}-{mv}", 13.3, ee=ee, ei=2, ie=5, ii=2.5, spread=SPREAD,
-              kick=([S.name(i, SPREAD) for i in cells], KICKS, mv), **OUTSIDE)
+              kick=[([S.name(i, SPREAD) for i in cells], KICKS, mv)], **OUTSIDE)
 
 
 RINGS = ((0, 150), (150, 300), (300, 500), (500, 700), (700, 1000))
@@ -247,5 +266,112 @@ def level(work):
             print(name, "|", f"{a}-{a + 10}", "|", S.show(S.measure(*r, a, a + 10)), "|", " ".join(f"{v:.2f}" for v in d.values()), flush=True)
 
 
+LEARNING = dict(ee=.9, ei=2, ie=5, ii=2.5, spread=SPREAD, istdp=(4, .1), scaling=(4, 20), own=True)
+STDP = (.02, .0183)  # Pfister & Gerstner's (2006) minimal fit for visual cortex, times 0.9 mV and about 3
+
+
+def own(work):
+    """`level` with a target of its own for each group of cells: 40 s."""
+    r = go(work, "own", 40, **LEARNING, **OUTSIDE)
+    for a in (0, 10, 20, 30):
+        d = S.differences(r[1][(r[0] >= a) & (r[0] < a + 10)], 10)
+        print(f"{a}-{a + 10}", "|", S.show(S.measure(*r, a, a + 10)), "|", " ".join(f"{v:.2f}" for v in d.values()), flush=True)
+
+
+SPOTS = [400, 700, 1000, 1300, 1600]  # um along x, in the middle of y
+STEP = 3  # ms from one spot to the next: 0.1 m/s
+BURST, BURST_STEP = (0, 5, 10), 15  # three kicks per spot, and the next spot after them
+SECONDS = 60
+
+
+def spots(work):
+    d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
+    return [np.where(np.hypot(d["x"] - x, d["y"] - 1000)[:S.N_EXC] < 110)[0] for x in SPOTS]
+
+
+def train(work, name):
+    """60 s of learning by spike timing: with no pattern, or with one that runs right or left over the five spots every 500 ms, each
+    spot kicked once or (-bursts) three times."""
+    order = {"right": 1, "left": -1}.get(name.split("-")[0])
+    at, step = (BURST, BURST_STEP) if "bursts" in name else ((0,), STEP)
+    kicks = [([S.name(i, SPREAD) for i in cells], np.sort(np.add.outer(500 * np.arange(1, 2 * SECONDS - 1), at).ravel()) + step * k, 30)
+             for k, cells in enumerate(spots(work)[::order])] if order else None
+    return go(work, "train-" + name, SECONDS, stdp=STDP, kick=kicks, **LEARNING, **OUTSIDE)
+
+
+def trained(work):
+    """Rates, waves and weights while the sheet learns by spike timing."""
+    for name, r in many(lambda n: train(work, n), ["none", "right", "left", "right-bursts", "left-bursts"]):
+        for a in range(0, SECONDS, 10):
+            d = S.differences(r[1][(r[0] >= a) & (r[0] < a + 10)], 10)
+            e = events(*r, a, a + 10)
+            print(name, f"{a}-{a + 10} |", S.show(S.measure(*r, a, a + 10)), f"| SD of ln(rate) {d['sdln']:.2f} | in one direction "
+                  f"{(e[:, 3] > .5).sum()} of {len(e)}", flush=True)
+        print(name, "| final mean weights %.2f %.2f" % tuple(mean_weights(os.path.join(work, f"train-{name}.weights"))), flush=True)
+
+
+TESTS = ["before", "none", "shuffled", "shuffled-alike", "right", "left", "right-bursts", "left-bursts"]
+
+
+def ready(work):
+    """The files of weights to test: before learning, after each training, and after `none` with shuffled weights (all of a cell's,
+    or only among senders with similar rates)."""
+    files = {n: os.path.join(work, f"train-{n}.weights") for n in TESTS}
+    if not os.path.exists(files["before"]):
+        S.run(work, "train-before", .001, stdp=STDP, **LEARNING, **OUTSIDE)
+    if not os.path.exists(files["shuffled"]):
+        shuffled(files["none"], files["shuffled"])
+        shuffled(files["none"], files["shuffled-alike"], alike=True)
+    return files
+
+
+def traces(work):
+    """What training left in the weights: synapses between neighboring spots, by direction, and by distance."""
+    d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
+    place = np.full(S.N_EXC + S.N_INH, -9)
+    for k, cells in enumerate(spots(work)):
+        place[cells] = k
+    for name, file in ready(work).items():
+        post, pre, w, _ = weights(file)
+        k = (post < S.N_EXC) & (pre < S.N_EXC)
+        post, pre, w = post[k], pre[k], w[k]
+        both = (place[post] >= 0) & (place[pre] >= 0)
+        step = np.where(both, place[post] - place[pre], 99)
+        far = np.hypot(d["x"][post] - d["x"][pre], d["y"][post] - d["y"][pre])
+        # Both directions of pairs that are connected both ways.
+        there = dict(zip(zip(pre, post), w))
+        pairs = np.array([(v, there[b, a]) for (a, b), v in there.items() if a < b and (b, a) in there])
+        print(name, f"| mean {w.mean():.2f}, SD {w.std():.2f} mV, near 0: {(w < .05).mean():.2f} | to the right {w[step == 1].mean():.2f}, to the left "
+              f"{w[step == -1].mean():.2f}, within a spot {w[step == 0].mean():.2f} mV ({(step == 1).sum()}, {(step == -1).sum()}, {(step == 0).sum()} synapses) | by distance "
+              + " ".join(f"{w[(far >= a) & (far < a + 100)].mean():.2f}" for a in range(0, 500, 100))
+              + " | by the sender's group, from the busiest " + " ".join(f"{w[pre // (S.N_EXC // S.GROUPS) == g].mean():.2f}" for g in range(S.GROUPS))
+              + f" | correlation of the two directions of a pair {np.corrcoef(pairs.T)[0, 1]:.2f}", flush=True)
+
+
+def recall(work):
+    """Nothing learns. Only the middle spot is kicked (30 mV, 40 times): spikes per cell of the two spots beside it in the 2-12 ms
+    after, and in the same time 150 ms later. Then 16 s without kicks: waves, and how many run right."""
+    files, at = ready(work), spots(work)
+    names = [S.name(i, SPREAD) for i in at[2]]
+    base = dict(stdp=STDP, **LEARNING, **OUTSIDE)
+    jobs = [(n, k) for k in (True, False) for n in TESTS]
+    for (name, kicks), (t, who, xy) in many(lambda j: go(work, f"recall-{j[0]}-{'kick' if j[1] else 'free'}", 13.3 if j[1] else 16, load=files[j[0]],
+                                                      kick=[(names, KICKS, 30)] if j[1] else None, **base), jobs):
+        if kicks:
+            def answer(cells, a, b):
+                tt = t[np.isin(who, cells)] * 1000
+                return np.array([((tt >= k + a) & (tt < k + b)).sum() for k in KICKS]) / len(cells)
+
+            right, left = answer(at[3], 2, 12), answer(at[1], 2, 12)
+            diff = right - left
+            print(name, f"| kicked spot {answer(at[2], 0, 4).mean():.2f} | right {right.mean():.3f}, left {left.mean():.3f}, right - left {diff.mean():.3f} +- "
+                  f"{diff.std() / np.sqrt(len(KICKS)):.3f} | 150 ms later: {answer(at[3], 152, 162).mean():.3f}, {answer(at[1], 152, 162).mean():.3f}", flush=True)
+        else:
+            e = events(t, who, xy, 1, 16)
+            ok = e[:, 3] > .5
+            print(name, "| free |", S.show(S.measure(t, who, xy, 1, 16)), f"| in one direction {ok.sum()} of {len(e)}, mean cosine with x "
+                  f"{e[ok, 4].mean():.2f} +- {e[ok, 4].std() / max(ok.sum(), 1) ** .5:.2f}", flush=True)
+
+
 if __name__ == "__main__":
-    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "control": control}[sys.argv[1]](sys.argv[2])
+    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall, "control": control}[sys.argv[1]](sys.argv[2])
