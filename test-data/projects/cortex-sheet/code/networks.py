@@ -1,4 +1,4 @@
-"""Writes the project's networks, kick.inputs.toml and pattern.inputs.toml: python3 networks.py"""
+"""Writes the project's networks, and the inputs kick, pattern and groups: python3 networks.py"""
 import os
 import tempfile
 
@@ -10,7 +10,7 @@ import studies
 COMMON = """//
 // 4000 excitatory and 1000 inhibitory cells at random places in a sheet of 2 x 2 x 0.1 mm. Each cell listens to about 180
 // excitatory and 45 inhibitory cells within 0.5 mm, more of them nearby. Half of all transmissions fail. A cell needs input
-// from outside to fire: use `outside`, `kick` or `pattern`."""
+// from outside to fire: use `outside`, `kick`, `pattern` or `groups`."""
 NETWORKS = {
     "irregular": (dict(ee=.6, ei=2, ie=5, ii=2.5), """// # Sheet, irregular firing
 //
@@ -60,6 +60,25 @@ PATTERN = """# @doc[start]
 """
 
 
+GROUPS = """# @doc[start]
+# # Two groups, then half of one
+#
+# Input from outside as in `outside`. Two groups of 150 excitatory cells, mixed in the middle of the sheet, are activated in turn every
+# 500 ms, up to 59.5 s: extra input for 100 ms, so that they fire at about 70 Hz. From 61 s on only half of the first group gets it, every
+# 500 ms. With `network-timing` the other half then fires along.
+# @doc[end]
+#
+# Written by code/networks.py.
+"""
+
+
+def two_groups(spread):
+    """The groups A and B of studies.groups, by name."""
+    near = np.random.default_rng(1).permutation(around(spread, 1000, studies.GROUP_RADIUS))
+    n = studies.GROUP_SIZE
+    return near[:n].tolist(), near[n:2 * n].tolist()
+
+
 def around(spread, x, radius):
     """Names of the excitatory cells within a radius (um) of a place on the middle line."""
     with tempfile.TemporaryDirectory() as work:
@@ -80,6 +99,14 @@ if __name__ == "__main__":
             if x == 1000:
                 times = np.append(times, 61000 + 307 * np.arange(40))
             f.write("\n" + S.kick_source(around(0, x, 110) + around(3, x, 110), times, 30, k + 1))
+    with open(os.path.join(S.HERE, "..", "groups.inputs.toml"), "w") as f:
+        a, b = (x + y for x, y in zip(two_groups(0), two_groups(3)))
+        w, n = studies.WAKE, studies.GROUP_SIZE // 2
+        half = "|".join(a[:n] + a[2 * n:3 * n])
+        f.write(GROUPS + outside[outside.index("# @doc[end]") + 11:] + "\n" + S.trials_source({"A": a, "B": b}, 59, **w))
+        for k in range(10):
+            f.write(f'\n[[source]]\nname = "half of A {k + 1}"\nkind = "poisson"\nneurons = {{ regex = "^({half})$" }}\n'
+                    f'hz = {w["hz"]}\nmv = {w["mv"]}\nstart = "{61000 + 500 * k} ms"\nduration = "{w["ms"]} ms"\n')
     for name, (k, doc) in NETWORKS.items():
         with open(os.path.join(S.HERE, "..", f"network-{name}.boo"), "w") as f:
             f.write(f"// @doc[start]\n{doc}\n{COMMON}\n// @doc[end]\n//\n// Written by code/networks.py.\n{S.network(**k)}")

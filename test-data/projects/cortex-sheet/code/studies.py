@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -373,5 +373,114 @@ def recall(work):
                   f"{e[ok, 4].mean():.2f} +- {e[ok, 4].std() / max(ok.sum(), 1) ** .5:.2f}", flush=True)
 
 
+GROUP_SIZE, GROUP_RADIUS = 150, 500  # cells, um
+WAKE = dict(length=500, ms=100, hz=1600, mv=2)  # input that activates a group: about 70 Hz for 100 ms, every 500 ms
+
+
+def groups(work):
+    """Three groups of excitatory cells that don't overlap, mixed in the same place in the middle of the sheet."""
+    d = np.load(os.path.join(work, f"het-0.6-{SPREAD}.npz"))
+    near = np.where(np.hypot(d["x"] - 1000, d["y"] - 1000)[:S.N_EXC] < GROUP_RADIUS)[0]
+    near = np.random.default_rng(1).permutation(near)
+    return {g: near[k * GROUP_SIZE:(k + 1) * GROUP_SIZE] for k, g in enumerate("ABC")}
+
+
+def named(cells):
+    return [S.name(i, SPREAD) for i in cells]
+
+
+def grouped(work, name="groups", **k):
+    """60 s of learning by spike timing while groups A and B are activated in turn, 59 times each."""
+    g = groups(work)
+    return go(work, "train-" + name, SECONDS, stdp=STDP, trials=dict(WAKE, groups={x: named(g[x]) for x in "AB"}, count=59), **{**LEARNING, **k},
+              **OUTSIDE)
+
+
+def group_weights(work, file):
+    """Mean weights between the groups (rows: receiver A, B, C, others; columns: sender), of synapses between excitatory cells."""
+    g = np.full(S.N_EXC, 3)
+    for i, cells in enumerate(groups(work).values()):
+        g[cells] = i
+    post, pre, w, _ = weights(file)
+    k = (post < S.N_EXC) & (pre < S.N_EXC)
+    a, b, w = g[post[k]], g[pre[k]], w[k]
+    return np.array([[w[(a == i) & (b == j)].mean() for j in range(4)] for i in range(4)])
+
+
+CUE_COUNT = 20
+
+
+def cue(work, name, file, share=.5, **k):
+    """Nothing learns: a share of A's cells, then of B's, gets the input of the training, in turn, CUE_COUNT times each."""
+    g = groups(work)
+    n = int(GROUP_SIZE * share)
+    return go(work, f"cue-{name}-{share:g}", .5 + CUE_COUNT, stdp=STDP, load=file, **{**LEARNING, **k}, **OUTSIDE,
+              trials=dict(WAKE, groups={x: named(g[x][:n]) for x in "AB"}, count=CUE_COUNT))
+
+
+def cued(work, r, share=.5, windows=((0, 100), (100, 200))):
+    """Rates (Hz) in windows after the start of the cues: of the cells that got the cue, the rest of their group, the other trained
+    group, and the untrained one. One row per cue."""
+    g, n = groups(work), int(GROUP_SIZE * share)
+    t, who, _ = r
+    out = []
+    for i in range(2 * CUE_COUNT):
+        own, other = ("A", "B") if i % 2 == 0 else ("B", "A")
+        at = .5 + .5 * i
+        a, b = np.searchsorted(t, [at, at + .5])
+        tt, w = (t[a:b] - at) * 1000, who[a:b]
+        out.append([[((tt >= lo) & (tt < hi) & np.isin(w, c)).sum() / len(c) / (hi - lo) * 1000 for lo, hi in windows]
+                    for c in (g[own][:n], g[own][n:], g[other], g["C"])])
+    return np.array(out)
+
+
+def show_cued(x):
+    m, se = x.mean(0), x.std(0) / np.sqrt(len(x))
+    return "; ".join(f"{n} " + ", ".join(f"{a:.1f} +- {b:.1f}" for a, b in zip(m[i], se[i])) for i, n in
+                     enumerate(("cued", "rest of the group", "other group", "untrained")))
+
+
+KINDS = {"groups": {}, "groups-unscaled": dict(scaling=None)}
+
+
+def assemblies(work):
+    """Groups A and B learn (with scaling, and without): rates while they learn, the weights between the groups."""
+    for (name, k), r in many(lambda j: grouped(work, j[0], **j[1]), list(KINDS.items())):
+        g = groups(work)
+        for a in range(0, SECONDS, 10):
+            d = S.differences(r[1][(r[0] >= a) & (r[0] < a + 10)], 10)
+            on = [[np.mean([((r[0] >= x) & (r[0] < x + .1) & np.isin(r[1], g[c])).sum() / GROUP_SIZE / .1
+                            for x in np.arange(a, a + 10, .5) if x >= .5 and int(x * 2 - 1) % 2 == q]) for c in "AB"] for q in (0, 1)]
+            print(name, f"{a}-{a + 10} |", S.show(S.measure(*r, a, a + 10)), f"| SD of ln(rate) {d['sdln']:.2f} | A and B while A is activated "
+                  f"{on[0][0]:.0f}, {on[0][1]:.0f} Hz; while B is {on[1][0]:.0f}, {on[1][1]:.0f} Hz", flush=True)
+        m = group_weights(work, os.path.join(work, f"train-{name}.weights"))
+        print(name, "| weights onto A, B, C, others from A B C others: " + "; ".join(" ".join(f"{v:.2f}" for v in row) for row in m), flush=True)
+
+
+def complete(work):
+    """Half of a group is activated, or a fifth: does the rest answer? With the weights before learning, after learning without
+    groups, and after `assemblies`."""
+    jobs = [("before", "before", {}), ("none", "none", {})] + [(n, n, k) for n, k in KINDS.items()]
+    jobs = [(*j, share) for share in (.5, .2) for j in jobs]
+    print("# weights share | Hz in the 100 ms of the cue, and in the 100 ms after it")
+    for (name, _, k, share), r in many(lambda j: cue(work, j[0], os.path.join(work, f"train-{j[1]}.weights"), j[3], **j[2]), jobs):
+        print(name, share, "|", show_cued(cued(work, r, share)), flush=True)
+
+
+def again(work):
+    """`assemblies` with scaling and `complete` with half a group, for two other wirings (seeds 2 and 3)."""
+    def one(seed):
+        S.run(work, f"train-before-{seed}", .001, stdp=STDP, seed=seed, **LEARNING, **OUTSIDE)
+        grouped(work, f"groups-{seed}", seed=seed)
+        return [cue(work, f"{n}-{seed}", os.path.join(work, f"train-{n}-{seed}.weights"), seed=seed) for n in ("before", "groups")]
+
+    for seed, rs in many(one, [2, 3]):
+        for name, r in zip(("before", "groups"), rs):
+            print(name, "seed", seed, "|", show_cued(cued(work, r)), flush=True)
+        m = group_weights(work, os.path.join(work, f"train-groups-{seed}.weights"))
+        print("seed", seed, "| weights onto A, B, C, others from A B C others: " + "; ".join(" ".join(f"{v:.2f}" for v in row) for row in m), flush=True)
+
+
 if __name__ == "__main__":
-    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall, "control": control}[sys.argv[1]](sys.argv[2])
+    {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
+     "assemblies": assemblies, "complete": complete, "again": again, "control": control}[sys.argv[1]](sys.argv[2])

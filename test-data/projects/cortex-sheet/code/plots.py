@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -150,5 +150,62 @@ def memory(work):
     fig.savefig(os.path.join(DOCS, "figures", "memory.png"), dpi=140)
 
 
+def completion(work):
+    """Groups that hold together: weights, and what the rest of a group does when half of it is activated."""
+    fig, ax = plt.subplots(2, 2, figsize=(12, 8), layout="constrained")
+    m = studies.group_weights(work, os.path.join(work, "train-groups.weights"))
+    a = ax[0, 0]
+    im = a.imshow(m, cmap="Blues", vmin=0, vmax=1.3)
+    for i in range(4):
+        for j in range(4):
+            a.text(j, i, f"{m[i, j]:.2f}", ha="center", va="center", color="white" if m[i, j] > .8 else "#111")
+    names = ["A", "B", "C\n(untrained)", "all other"]
+    a.set(xticks=range(4), xticklabels=names, yticks=range(4), yticklabels=names, xlabel="from", ylabel="onto", title="Mean excitatory weight after training (mV)")
+    a.spines[:].set_visible(False)
+    fig.colorbar(im, ax=a, shrink=.8)
+    g, n = studies.groups(work), studies.GROUP_SIZE // 2
+    look = (("cued half of A", g["A"][:n], "#999999"), ("rest of A", g["A"][n:], "#1f5fb4"), ("B", g["B"], "#e07b1f"), ("C (untrained)", g["C"], "#2ca05a"))
+    d = np.load(os.path.join(work, "cue-groups-0.5.npz"))
+    y = 0
+    for label, cells, c in look:
+        for q in cells[:75]:
+            t = d["t"][(d["who"] == q)] - 10.5
+            t = t[(t > -.1) & (t < .3)] * 1000
+            ax[0, 1].plot(t, np.full(len(t), y), "|", c=c, ms=3, mew=.8)
+            y += 1
+    ax[0, 1].axvspan(0, 100, color="#eee", zorder=0)
+    ax[0, 1].set(xlabel="ms after the start of the cue", ylabel="75 cells of each", title="One cue to half of A, after training", yticks=[], xlim=(-100, 300))
+    for k, (label, _, c) in enumerate(look):
+        ax[0, 1].text(298, 75 * k + 37, label, color=c, ha="right", va="center", bbox=dict(fc="white", ec="none", alpha=.8))
+    edges = np.arange(-50, 251, 10)
+    for file, ls, when in (("before", ":", "before"), ("groups", "-", "after")):
+        d = np.load(os.path.join(work, f"cue-{file}-0.5.npz"))
+        for k, (label, c) in enumerate((("rest of the group", "#1f5fb4"), ("the other group", "#e07b1f"), ("untrained", "#2ca05a"))):
+            h = 0
+            for i in range(2 * studies.CUE_COUNT):
+                own, other = "AB" if i % 2 == 0 else "BA"
+                cells = (g[own][n:], g[other], g["C"])[k]
+                h = h + np.histogram((d["t"][np.isin(d["who"], cells)] - .5 - .5 * i) * 1000, edges)[0] / len(cells) / .01
+            ax[1, 0].plot(edges[:-1] + 5, h / (2 * studies.CUE_COUNT), ls, c=c, label=f"{label}, {when}")
+    ax[1, 0].axvspan(0, 100, color="#eee", zorder=0)
+    ax[1, 0].set(xlabel="ms after the start of the cue", ylabel="Hz", title="Half of a group is activated: mean of 40 cues", ylim=(0, None), xlim=(-50, 250))
+    ax[1, 0].legend(frameon=False)
+    rest = {}
+    for line in table("complete"):
+        name, share = line.split("|")[0].split()
+        rest[name, share] = [float(re.search(w + r" ([\d.]+)", line)[1]) for w in ("rest of the group", "other group")]
+    runs = [("before", "before\nlearning"), ("none", "learned\nwithout groups"), ("groups", "learned\nthe groups"), ("groups-unscaled", "the same,\nno scaling")]
+    for k, (share, c, label) in enumerate((("0.5", "#1f5fb4", "half is activated"), ("0.2", "#6fb1f5", "a fifth is activated"))):
+        ax[1, 1].bar(np.arange(4) + (k - .5) * .38, [rest[r, share][0] for r, _ in runs], .36, color=c, label=label)
+    for line in table("again"):
+        if "seed" in line.split("|")[0] and "rest" in line:
+            x = {"before": 0, "groups": 2}[line.split()[0]]
+            ax[1, 1].plot(x - .19, float(re.search(r"rest of the group ([\d.]+)", line)[1]), "o", c="#111", ms=5, mfc="none")
+    ax[1, 1].plot([], [], "o", c="#111", ms=5, mfc="none", label="other wirings (half)")
+    ax[1, 1].set(xticks=range(4), xticklabels=[n for _, n in runs], ylabel="Hz during the cue", title="Rate of the rest of the group")
+    ax[1, 1].legend(frameon=False, loc="upper left")
+    fig.savefig(os.path.join(DOCS, "figures", "completion.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion}[sys.argv[1]](sys.argv[2])

@@ -94,6 +94,18 @@ def kick_source(names, times, mv, number=0):
             f'at = [{", ".join(chr(34) + f"{t:g} ms" + chr(34) for t in times)}]\nmv = {mv:g}\n')
 
 
+def trials_source(groups, count, length, ms, hz, mv, start=500):
+    """Trials that activate one group of cells each, in turn, `count` times: groups: {name: names of cells}. For the first ms of each
+    trial (length and start in ms) each of its cells gets extra events at random times."""
+    text = f'[trials]\ncount = {count}\nlength = "{length} ms"\nstart = "{start} ms"\norder = "alternating"\n'
+    for g in groups:
+        text += f'\n[[trials.condition]]\nname = "{g}"\nsources = ["{g}"]\n'
+    for g, names in groups.items():
+        text += (f'\n[[source]]\nname = "{g}"\nkind = "poisson"\nscope = "trial"\nneurons = {{ regex = "^({"|".join(names)})$" }}\n'
+                 f'hz = {hz:g}\nmv = {mv:g}\nduration = "{ms:g} ms"\n')
+    return text
+
+
 def name(i, spread):
     """An excitatory cell's name."""
     return f"exc{i * GROUPS // N_EXC}-{i % (N_EXC // GROUPS)}" if spread else f"exc-{i}"
@@ -105,15 +117,17 @@ def cell(name):
     return int(i) + (N_EXC if group == "inh" else int(group[3:] or 0) * N_EXC // GROUPS)
 
 
-def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, **net):
+def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, trials=None, **net):
     """(times in s, cell index, x and y in µm of every cell); excitatory cells come first. drive: outside input, events per
     second and cell. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
+    trials: the arguments of `trials_source`.
     load: a file of weights to start from; nothing learns then."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     open(p + ".inputs.toml", "w").write("".join(
         f'[[source]]\nname = "outside-{x}"\nkind = "poisson"\nneurons = {{ prefix = "{x}" }}\nhz = {drive:g}\nmv = {drive_mv:g}\n\n'
-        for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or [])))
+        for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or []))
+        + (trials_source(**trials) if trials else ""))
     r = subprocess.run([ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(seed), "--shards", str(shards), "--record", p,
                         "--inputs", p + ".inputs.toml", "--no-weights", "--save-weights", p + ".weights"] + (["--load-weights", load, "--freeze-plasticity"] if load else []), capture_output=True, text=True)
     if r.returncode:

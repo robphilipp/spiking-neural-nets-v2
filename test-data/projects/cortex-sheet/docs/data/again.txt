@@ -1,0 +1,6 @@
+before seed 2 | cued 97.6 +- 0.8, 4.6 +- 0.2; rest of the group 1.8 +- 0.1, 3.9 +- 0.1; other group 1.9 +- 0.1, 3.6 +- 0.1; untrained 1.8 +- 0.1, 3.5 +- 0.1
+groups seed 2 | cued 69.8 +- 0.8, 2.5 +- 0.2; rest of the group 9.6 +- 0.3, 2.1 +- 0.1; other group 0.2 +- 0.0, 1.7 +- 0.1; untrained 2.4 +- 0.1, 4.7 +- 0.1
+seed 2 | weights onto A, B, C, others from A B C others: 1.08 0.08 0.10 0.11; 0.09 0.92 0.11 0.10; 0.93 0.95 1.02 1.06; 0.93 0.97 1.06 1.04
+before seed 3 | cued 100.4 +- 0.6, 4.6 +- 0.1; rest of the group 2.0 +- 0.1, 3.9 +- 0.1; other group 1.9 +- 0.1, 3.8 +- 0.1; untrained 1.8 +- 0.1, 3.6 +- 0.1
+groups seed 3 | cued 71.3 +- 0.8, 2.8 +- 0.2; rest of the group 11.4 +- 0.2, 2.3 +- 0.1; other group 0.3 +- 0.0, 1.7 +- 0.1; untrained 2.4 +- 0.1, 4.5 +- 0.1
+seed 3 | weights onto A, B, C, others from A B C others: 1.09 0.07 0.11 0.11; 0.09 1.01 0.11 0.10; 0.92 0.96 1.04 1.06; 0.93 0.95 1.06 1.04

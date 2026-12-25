@@ -19,6 +19,9 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
   wave state the kicked cells answer nearly all or not at all, depending on the firing just before.
 - **Learning by spike timing remembers a direction, but doesn't play a pattern back.** A pattern that ran right removes the synapses
   that run left. Those that run right aren't strengthened, so a kick hardly travels on. The sheet's own waves leave no trace.
+- **It learns groups, and a part brings back the rest, weakly.** Cells that fire together at 70 Hz for 100 ms, 59 times, end up with
+  synapses ten times as strong as those from outside. When half of such a group is activated, the other half fires at 9-11 Hz
+  instead of 2. It stops when the cue stops.
 
 ## The network
 
@@ -228,8 +231,49 @@ middle spot is kicked, 40 times. Spikes per cell in the spots beside it, 2-12 ms
   arrives after the receiver has fired. A group that holds together needs the opposite.
 - The sheet's own waves don't turn in the trained direction.
 
-Scaling probably works against memory here: cells that are kicked fire more than their target, so all their synapses shrink. This
-wasn't tested separately.
+Scaling probably works against memory here: cells that are kicked fire more than their target, so all their synapses shrink. For
+groups this is [tested below](#groups-that-hold-together).
+
+## Groups that hold together
+
+Two groups of 150 cells, A and B, and a third, C, as a control, don't overlap and are mixed in the same place, within 0.5 mm of the
+middle. A and B are activated in turn every 500 ms, 59 times each: for 100 ms each of their cells gets 1600 extra events of 2 mV a
+second at random times. They then fire at 50-70 Hz, and the cells around fall silent. The learning rules are those of the last section.
+
+![Groups and recall](figures/completion.png)
+
+**The groups form.** Mean weights after 60 s, between excitatory cells (mV):
+
+| Onto | from A | from B | from C | from all others |
+| --- | --- | --- | --- | --- |
+| A | 1.09 | 0.07 | 0.10 | 0.11 |
+| B | 0.10 | 0.93 | 0.13 | 0.11 |
+| C | 0.89 | 0.91 | 1.01 | 1.03 |
+
+Again most of the change is weakening: within a group the synapses stay near where they began (0.90), the others onto it all but
+vanish. Trained groups thus hear mostly themselves. The rest of the sheet still hears them.
+
+**A part brings back the rest.** Then nothing learns, and half of A, or half of B, gets the input, 20 times each. Rates in those
+100 ms (Hz, all ± 0.3 or less, except for the activated cells):
+
+| Weights | Activated half | Rest of the group | Other group | C |
+| --- | --- | --- | --- | --- |
+| Before learning | 97 | 2.0 | 1.9 | 1.8 |
+| 60 s of learning without groups | 97 | 2.4 | 2.2 | 2.0 |
+| Learned the groups | 70 | **9.4** | 0.3 | 2.3 |
+| The same without scaling | 70 | **13.0** | 1.9 | 1.9 |
+
+- With a fifth of the group activated the rest fires at 4.9 Hz, against 2.6 before.
+- Two other wirings give 9.6 and 11.4 Hz, against 1.8 and 2.0 before.
+- **Trained groups are quieter at rest**, about 2 Hz against 4-5 Hz in C, because they lost their input from outside. The other
+  trained group falls silent during the cue. That isn't necessarily competition between the two: the inhibition that every cell
+  gets then also halves the rate of C, and the trained groups start lower.
+- **It is weak.** While all of the group was activated, the same cells fired at 50-70 Hz.
+- **It doesn't last.** In the 100 ms after the cue the rest is at 2.1 Hz, its rate at rest.
+- **Scaling costs strength**, as suspected: without it synapses within a group reach 1.8 mV and recall is stronger. But then nothing
+  holds the rates of the other cells: their synapses sink to 0.76 mV in 60 s.
+- **Learning needs strong firing.** In short trials groups grew stronger only from about 70 Hz on. At 50-60 Hz their synapses
+  weakened. That follows from the rule, and it is a lot for cortex, though not unheard of for 100 ms.
 
 ## Limits
 
@@ -241,20 +285,19 @@ wasn't tested separately.
   the numbers of synapses and their strengths differ widely as well.
 - The kick is artificial: many cells at the same instant, in one place, of one size.
 - Scaling takes 20 s here, hours in cortex. Learning by spike timing is about three times too fast.
-- One run (one wiring) of each learning start and target, and of the kicks, thresholds and trained patterns. The excitatory cells' positions are the same in all runs.
+- One run (one wiring) of each learning start and target, and of the kicks, thresholds and trained patterns; three of the groups. The excitatory cells' positions are the same in all runs.
 
 ## Next steps
 
-1. **Patterns that hold together**: groups of cells that fire in bursts over 50-100 ms instead of at one instant, as in the engram
-   projects. Do their synapses then grow, and does a part bring back the whole?
-2. **Slower synapses** (NMDA), which carry firing over the pause that inhibition makes after a kick.
+1. **Slower synapses** (NMDA), which carry firing on for some 100 ms. Does recall get stronger, and does it outlast the cue?
+2. **How many groups fit**, and do they survive if the sheet goes on learning without them?
 3. **A natural stimulus**: weaker, longer and spread out, and two places at once.
 4. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?
 
 ## Networks and code
 
-All take `outside.inputs.toml`, `kick.inputs.toml` (the same, with kicks in the middle) and `pattern.inputs.toml` (60 s of a pattern
-that runs right in bursts, then kicks of the middle spot).
+All take `outside.inputs.toml`, `kick.inputs.toml` (the same, with kicks in the middle), `pattern.inputs.toml` (60 s of a pattern
+that runs right in bursts, then kicks of the middle spot) and `groups.inputs.toml` (60 s of two groups, then half of one).
 
 | Network | |
 | --- | --- |
@@ -265,7 +308,7 @@ that runs right in bursts, then kicks of the middle spot).
 | `network-bursts.boo` | Bursts of the whole sheet |
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 
-- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and the kick and pattern inputs.
+- `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and all inputs but `outside`.
 - `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures.
 - One second takes 5-7 s of computing on one worker for irregular firing and waves, and about 20 s for bursts and at the start of
   learning.

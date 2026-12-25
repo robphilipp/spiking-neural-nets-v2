@@ -9,6 +9,7 @@
 # - With more still, the whole sheet fires together (`network-bursts`).
 # - A kick to cells in the middle excites the cells around for 4 ms, then silences them for 25 ms (`kick`).
 # - Learning by spike timing remembers the direction of a trained pattern, but doesn't play it back (`network-timing`, `pattern`).
+# - It does learn groups: when half of a group is activated, the other half fires along (`network-timing`, `groups`).
 #
 # **Try** `network-waves` and watch the network view. It runs about six times slower than real time. Results: `docs/notes.md`.
 # @doc[end]
@@ -17,7 +18,7 @@ name = "cortex-sheet"
 networks = [ "network-waves.boo", "network-differing.boo", "network-irregular.boo", "network-bursts.boo", "network-learning.boo", "network-timing.boo" ]
 selected_network = "network-waves.boo"
 docs = "docs/notes.md"
-inputs = [ "outside.inputs.toml", "kick.inputs.toml", "pattern.inputs.toml" ]
+inputs = [ "outside.inputs.toml", "kick.inputs.toml", "pattern.inputs.toml", "groups.inputs.toml" ]
 selected_inputs = "outside.inputs.toml"
 
 [run]

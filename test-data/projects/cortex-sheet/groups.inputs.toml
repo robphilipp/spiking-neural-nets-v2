@@ -1,0 +1,146 @@
+# @doc[start]
+# # Two groups, then half of one
+#
+# Input from outside as in `outside`. Two groups of 150 excitatory cells, mixed in the middle of the sheet, are activated in turn every
+# 500 ms, up to 59.5 s: extra input for 100 ms, so that they fire at about 70 Hz. From 61 s on only half of the first group gets it, every
+# 500 ms. With `network-timing` the other half then fires along.
+# @doc[end]
+#
+# Written by code/networks.py.
+
+
+[[source]]
+name = "outside-exc"
+kind = "poisson"
+neurons = { prefix = "exc" }
+hz = 1000
+mv = 1
+
+[[source]]
+name = "outside-inh"
+kind = "poisson"
+neurons = { prefix = "inh" }
+hz = 1000
+mv = 1
+
+[trials]
+count = 59
+length = "500 ms"
+start = "500 ms"
+order = "alternating"
+
+[[trials.condition]]
+name = "A"
+sources = ["A"]
+
+[[trials.condition]]
+name = "B"
+sources = ["B"]
+
+[[source]]
+name = "A"
+kind = "poisson"
+scope = "trial"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc-2853|exc-1303|exc-1600|exc-1248|exc-2888|exc-1230|exc-2290|exc-2177|exc-435|exc-2031|exc-2360|exc-1686|exc-1072|exc-2939|exc-1892|exc-603|exc-715|exc-3008|exc-3277|exc-262|exc-1078|exc-2510|exc-3862|exc-811|exc-3964|exc-993|exc-858|exc-3687|exc-391|exc-2496|exc-3312|exc-2547|exc-1363|exc-1010|exc-3547|exc-503|exc-3385|exc-1342|exc-117|exc-1332|exc-3843|exc-1894|exc-800|exc-798|exc-1740|exc-3898|exc-2222|exc-1890|exc-845|exc-784|exc-3599|exc-3570|exc-516|exc-2770|exc-2234|exc-3435|exc-1119|exc-3674|exc-3914|exc-2704|exc-540|exc-2468|exc-330|exc-899|exc-2045|exc-2474|exc-2436|exc-2830|exc-693|exc-1166|exc-2458|exc-818|exc-1707|exc-3431|exc-910|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309|exc6-397|exc0-190|exc0-482|exc7-29|exc7-318|exc7-396|exc1-486|exc6-199|exc0-403|exc7-324|exc5-297|exc3-356|exc7-373|exc6-327|exc2-145|exc2-153|exc5-166|exc5-307|exc6-298|exc4-80|exc5-318|exc4-196|exc4-320|exc5-254|exc7-486|exc4-201|exc3-123|exc4-481|exc7-40|exc0-491|exc1-217|exc1-454|exc0-76|exc4-9|exc1-297|exc4-337|exc1-387|exc0-296|exc0-52|exc4-393|exc5-262|exc6-237|exc7-262|exc1-305|exc4-292|exc7-14|exc5-336|exc0-102|exc1-317|exc0-28|exc4-46|exc7-142|exc6-290|exc5-49|exc7-441|exc1-448|exc6-179|exc5-208|exc4-200|exc0-77|exc1-240|exc0-361|exc5-212|exc0-110|exc1-399|exc5-213|exc0-107|exc7-95|exc0-16|exc4-24|exc2-105|exc4-317|exc6-221|exc5-252|exc1-392)$" }
+hz = 1600
+mv = 2
+duration = "100 ms"
+
+[[source]]
+name = "B"
+kind = "poisson"
+scope = "trial"
+neurons = { regex = "^(exc-3578|exc-2383|exc-3931|exc-3990|exc-398|exc-740|exc-2130|exc-3047|exc-1990|exc-2614|exc-3177|exc-1150|exc-2768|exc-2618|exc-3025|exc-1981|exc-2586|exc-1652|exc-3981|exc-1098|exc-2172|exc-2759|exc-1257|exc-1725|exc-3521|exc-2286|exc-1989|exc-343|exc-52|exc-849|exc-2253|exc-2512|exc-2842|exc-2674|exc-2905|exc-2962|exc-658|exc-706|exc-2190|exc-2724|exc-2406|exc-3767|exc-3045|exc-1295|exc-3335|exc-3201|exc-3189|exc-2916|exc-3289|exc-545|exc-1229|exc-82|exc-1107|exc-385|exc-2342|exc-279|exc-810|exc-649|exc-131|exc-2503|exc-2287|exc-2195|exc-1804|exc-1434|exc-123|exc-2560|exc-2967|exc-15|exc-1708|exc-2524|exc-3916|exc-2537|exc-1594|exc-1125|exc-855|exc-3675|exc-177|exc-643|exc-3241|exc-1869|exc-3991|exc-2255|exc-270|exc-585|exc-3610|exc-2902|exc-3762|exc-2482|exc-928|exc-642|exc-3207|exc-223|exc-607|exc-3094|exc-1886|exc-1136|exc-872|exc-2466|exc-2999|exc-3593|exc-3629|exc-2357|exc-3075|exc-2109|exc-569|exc-3409|exc-3634|exc-2656|exc-3258|exc-1884|exc-2214|exc-690|exc-3586|exc-848|exc-1127|exc-879|exc-163|exc-187|exc-3811|exc-3509|exc-3427|exc-648|exc-1524|exc-1390|exc-2970|exc-1088|exc-1691|exc-457|exc-518|exc-1698|exc-3010|exc-3031|exc-278|exc-320|exc-3464|exc-1185|exc-1755|exc-2316|exc-2744|exc-2971|exc-1063|exc-3477|exc-1821|exc-1427|exc-411|exc-3854|exc-2980|exc-2430|exc-1859|exc-3524|exc2-124|exc6-226|exc3-108|exc4-38|exc3-476|exc0-209|exc1-86|exc4-217|exc3-2|exc4-272|exc1-157|exc7-148|exc0-166|exc1-119|exc7-412|exc2-475|exc6-280|exc4-283|exc7-113|exc6-44|exc5-41|exc1-75|exc5-150|exc4-478|exc6-235|exc3-128|exc1-193|exc1-204|exc7-448|exc3-314|exc1-311|exc4-388|exc7-457|exc3-479|exc0-115|exc4-12|exc5-114|exc3-367|exc2-91|exc4-352|exc3-269|exc5-283|exc6-401|exc6-243|exc1-176|exc0-218|exc7-291|exc6-96|exc2-217|exc1-426|exc5-422|exc5-132|exc3-453|exc6-166|exc6-457|exc3-102|exc0-420|exc1-7|exc5-142|exc5-447|exc6-117|exc3-126|exc6-29|exc2-137|exc2-317|exc0-284|exc7-20|exc7-229|exc3-396|exc4-334|exc2-303|exc7-422|exc1-248|exc2-421|exc6-362|exc6-432|exc5-458|exc2-48|exc3-192|exc3-77|exc4-281|exc5-202|exc6-459|exc1-165|exc4-245|exc0-280|exc0-364|exc0-389|exc7-316|exc0-153|exc3-104|exc3-405|exc6-481|exc2-305|exc6-367|exc6-456|exc3-258|exc3-231|exc0-375|exc1-115|exc5-477|exc1-463|exc6-12|exc3-492|exc5-446|exc1-23|exc1-420|exc4-118|exc7-258|exc1-479|exc4-87|exc4-63|exc2-359|exc0-428|exc5-71|exc0-167|exc0-292|exc2-174|exc1-371|exc0-122|exc6-338|exc6-419|exc2-71|exc3-388|exc3-208|exc0-388|exc3-240|exc0-439|exc2-498|exc2-78|exc6-323|exc7-166|exc5-298|exc0-91|exc0-150|exc5-263|exc5-428|exc0-211|exc5-410|exc2-163|exc0-71|exc1-354|exc1-429|exc1-488|exc7-215|exc4-157|exc4-379|exc5-103|exc1-432|exc3-491)$" }
+hz = 1600
+mv = 2
+duration = "100 ms"
+
+[[source]]
+name = "half of A 1"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "61000 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 2"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "61500 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 3"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "62000 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 4"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "62500 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 5"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "63000 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 6"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "63500 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 7"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "64000 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 8"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "64500 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 9"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "65000 ms"
+duration = "100 ms"
+
+[[source]]
+name = "half of A 10"
+kind = "poisson"
+neurons = { regex = "^(exc-1767|exc-3159|exc-1235|exc-1560|exc-1243|exc-263|exc-237|exc-3228|exc-2659|exc-444|exc-2173|exc-3276|exc-722|exc-3499|exc-3575|exc-3861|exc-3935|exc-2548|exc-960|exc-3432|exc-1794|exc-2669|exc-3079|exc-2168|exc-2521|exc-3516|exc-3012|exc-1830|exc-81|exc-2393|exc-2927|exc-3382|exc-3220|exc-730|exc-3114|exc-2757|exc-2480|exc-511|exc-2982|exc-2241|exc-2427|exc-351|exc-2928|exc-3230|exc-345|exc-3649|exc-1498|exc-3105|exc-3875|exc-3658|exc-3027|exc-2481|exc-1389|exc-2861|exc-1946|exc-1115|exc-2741|exc-723|exc-32|exc-647|exc-1469|exc-625|exc-1271|exc-3338|exc-1423|exc-1850|exc-54|exc-555|exc-2923|exc-1370|exc-175|exc-1542|exc-2216|exc-3041|exc-746|exc3-400|exc6-148|exc0-132|exc3-5|exc3-471|exc1-242|exc0-197|exc5-359|exc2-344|exc1-380|exc2-73|exc7-115|exc5-162|exc0-59|exc7-69|exc5-450|exc1-381|exc1-247|exc0-461|exc7-320|exc2-354|exc6-262|exc1-230|exc6-495|exc6-307|exc4-364|exc2-477|exc1-231|exc1-174|exc1-293|exc6-202|exc5-186|exc7-344|exc2-77|exc7-190|exc3-83|exc1-458|exc1-391|exc1-40|exc1-186|exc6-0|exc4-84|exc3-421|exc6-425|exc3-257|exc1-499|exc2-304|exc0-198|exc3-288|exc6-90|exc2-97|exc2-87|exc2-435|exc4-173|exc3-313|exc1-279|exc4-299|exc0-340|exc1-118|exc4-258|exc2-162|exc5-286|exc5-431|exc0-305|exc5-333|exc6-87|exc2-371|exc3-25|exc5-461|exc4-285|exc0-362|exc2-459|exc2-170|exc0-409|exc2-309)$" }
+hz = 1600
+mv = 2
+start = "65500 ms"
+duration = "100 ms"
