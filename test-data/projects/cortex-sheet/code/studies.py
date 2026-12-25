@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -792,6 +792,13 @@ def trio_weights(work, file, g, total):
     return {a + b: w[np.isin(pre, g[a]) & np.isin(post, g[b])].mean() * total for a in g for b in g}
 
 
+def train_trio(work, name, seed):
+    """36 s of one of COURSES, in a wiring. Returns the spikes."""
+    g, plan = {x: named(c) for x, c in trio(work).items()}, COURSES[name]
+    course = dict(WAKE, hz=4000, groups=g, plan=plan, count=35, length=1000 // len(plan), order="shuffled" if len(plan) > 1 else "alternating")
+    return go(work, f"train-trio-{name}-{seed}", 36, course=course, seed=seed, **{**LEARNING, **lesson("slow-l")}, **OUTSIDE)
+
+
 def succession(work, jobs=None, seconds=30):
     """Two of three groups learn to follow each other: does the one then call the other, without a cue?"""
     k = lesson("slow-l")
@@ -799,10 +806,7 @@ def succession(work, jobs=None, seconds=30):
 
     def one(job):
         name, seed = job
-        g = {x: named(c) for x, c in trio(work).items()}
-        plan = COURSES[name]
-        course = dict(WAKE, hz=4000, groups=g, plan=plan, count=35, length=1000 // len(plan), order="shuffled" if len(plan) > 1 else "alternating")
-        x = go(work, f"train-trio-{name}-{seed}", 36, course=course, seed=seed, **{**LEARNING, **k}, **OUTSIDE)
+        x = train_trio(work, name, seed)
         return x, go(work, f"free-trio-{name}-{seed}", seconds, load=os.path.join(work, f"train-trio-{name}-{seed}.weights"), seed=seed, **{**LEARNING, **k}, **OUTSIDE)
 
     for (name, seed), (x, y) in many(one, jobs or [(n, 1) for n in COURSES]):
@@ -811,6 +815,42 @@ def succession(work, jobs=None, seconds=30):
         print(name, seed, "| weights from-onto", " ".join(f"{q} {v:.2f}" for q, v in m.items()), "|", show_follow(y, g), flush=True)
 
 
+def after_cue(work, r, g, count, length, start=500, cue=100):
+    """Rates of all groups (Hz, 50 ms) from the start of each cue: {group: array of cues x time}."""
+    edges = np.arange(0, length / 1000 + 1e-9, .05)
+    return {k: np.array([np.histogram(r[0][np.isin(r[1], c)] - start / 1000 - i * length / 1000, edges)[0] for i in range(count)]) / len(c) / .05
+            for k, c in g.items()}
+
+
+def call(work, jobs=None, first="A", count=20, length=2000):
+    """One group is activated every 2 s, nothing learns: who follows? Rates of the groups from 100 to 300 ms after the start of the cue (it lasts
+    100 ms), and which of the others is ahead then. Below them the mean rates in steps of 50 ms."""
+    k = lesson("slow-l")
+
+    def one(job):
+        name, seed = job
+        train_trio(work, name, seed)
+        g = {x: named(c) for x, c in trio(work).items()}
+        return go(work, f"call-{first}-{name}-{seed}", .5 + count * length / 1000, load=os.path.join(work, f"train-trio-{name}-{seed}.weights"), seed=seed,
+                  course=dict(WAKE, hz=4000, groups=g, plan=[{first: 0}], count=count, length=length), **{**LEARNING, **k}, **OUTSIDE)
+
+    for (name, seed), r in many(one, jobs or [(n, 1) for n in COURSES]):
+        h = after_cue(work, r, trio(work), count, length)
+        x, y = [o for o in "ABC" if o != first]
+        late = {o: h[o][:, 2:6].mean(1) for o in "ABC"}
+        d = late[x] - late[y]
+        print(name, seed, f"| {first} cued {h[first][:, :2].mean():.0f} Hz | 100-300 ms: " + ", ".join(f"{o} {v.mean():.1f}" for o, v in late.items())
+              + f" | {x} ahead of {y} after {(d > 0).sum()} of {count}, by {d.mean():.1f} +- {d.std() / count ** .5:.1f} Hz", flush=True)
+        for o in "ABC":
+            print("   ", o, " ".join(f"{v:.0f}" for v in h[o].mean(0)[:24]), flush=True)
+
+
+def calls(work):
+    """`call` for all courses and wirings: A is activated, then B."""
+    call(work, [("AB", 1), ("AC", 1), ("apart", 1), ("AB", 2), ("AC", 2), ("AB", 3), ("AC", 3)])
+    call(work, [("AB", 1), ("AB", 2), ("AB", 3), ("AC", 1)], first="B", count=12)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "control": control}[sys.argv[1]](sys.argv[2])
