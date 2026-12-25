@@ -258,7 +258,9 @@ $$
 - $u_{1/2}$: `half_activation`; $k$: `slope` (without `half_activation`, $g = 1$)
 - $u$: the present potential; $g$ is held between updates and taken again at each event at the neuron, and at least every 2 ms while the current could carry the neuron over threshold
 
-Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $w$, spread over about $\tau_s$. Currents with the same time constant and gate add up; crossings of the threshold between events are found and the neuron fires then. Integrators only."#,
+Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $w$, spread over about $\tau_s$. Currents with the same time constant and gate add up; crossings of the threshold between events are found and the neuron fires then. Integrators only.
+
+With `ratio` $r$ the synapse is fast and slow at once: the signal also makes its usual jump of $w$, and the current carries $r\,w$ in place of $w$."#,
     ),
     (
         "normalization",

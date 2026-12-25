@@ -54,6 +54,16 @@ pub struct SynapticCurrent {
     pub tau_ms: f64,
     /// Voltage gate, if any.
     pub gate: Option<VoltageGate>,
+    /// A synapse that is fast and slow at once (AMPA and NMDA receptors): the signal also jumps the potential by its
+    /// weight, and the current carries this many times that charge. `None`: slow only, the current carries it all.
+    pub ratio: Option<f64>,
+}
+
+impl SynapticCurrent {
+    /// How a signal of this size divides: the jump, and the current's charge (mV).
+    pub fn divide(&self, value: f64) -> (f64, f64) {
+        self.ratio.map_or((0.0, value), |r| (value, r * value))
+    }
 }
 
 /// A sigmoid voltage gate: `1/(1 + e^(−(u − u½)/k))`.

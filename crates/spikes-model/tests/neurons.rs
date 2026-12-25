@@ -566,7 +566,11 @@ fn slow_rig(weight: f64, gate: Option<spikes_model::VoltageGate>) -> Rig {
     params.decay_ms = 20.0;
     params.refractory_ms = 2.0;
     let mut rig = Rig::new(params);
-    rig.synapse_params[0].current = Some(spikes_model::SynapticCurrent { tau_ms: 100.0, gate });
+    rig.synapse_params[0].current = Some(spikes_model::SynapticCurrent {
+        tau_ms: 100.0,
+        gate,
+        ratio: None,
+    });
     rig.synapses[0] = Synapse::new(weight, weight, Sign::Excitatory, 0);
     rig
 }
@@ -612,6 +616,18 @@ fn a_weak_slow_input_rises_and_falls_without_firing() {
         "{}",
         at40.membrane_mv
     );
+}
+
+#[test]
+fn a_synapse_can_be_fast_and_slow_at_once() {
+    // A jump of 2 mV, and a current with 10 times that charge: 20 mV over 100 ms.
+    let mut rig = slow_rig(2.0, None);
+    rig.synapse_params[0].current.as_mut().unwrap().ratio = Some(10.0);
+    let out = rig.input(0.0, Input::Synaptic { synapse: 0, mv: 1.0 });
+    assert!((out.membrane_mv - 2.0).abs() < 1e-9, "{}", out.membrane_mv);
+    let at40 = rig.external(40.0, 0.0).membrane_mv;
+    let expected = 2.0 * (-2.0f64).exp() + 0.2 * kappa(40.0);
+    assert!((at40 - expected).abs() < 1e-9, "{at40} against {expected}");
 }
 
 #[test]

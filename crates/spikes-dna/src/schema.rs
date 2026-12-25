@@ -828,6 +828,13 @@ pub static RECORDS: &[RecordSchema] = &[
                  `half_activation` and `slope`.",
                 Value::Number,
             ),
+            key(
+                "ratio",
+                "Makes the synapse fast and slow at once, like AMPA and NMDA receptors side by side: a signal also makes \
+                 its usual jump, and the current carries this many times its charge (default: the current carries the \
+                 signal instead of the jump).",
+                Value::Number,
+            ),
         ],
     },
     RecordSchema {

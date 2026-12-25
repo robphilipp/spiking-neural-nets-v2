@@ -441,7 +441,7 @@ fn slow_synapses_short_term_plasticity_and_adaptation() {
 neuron_types=[(name=pyr, decay_time=20 ms, adaptation=(amount=1 mV, time=150 ms))],
 synapse_types=[
     (name=nmda, weight=0.5, current=(time=100 ms, half_activation=5 mV)),
-    (name=slow, weight=0.5, current=(time=80 ms)),
+    (name=slow, weight=0.5, current=(time=80 ms, ratio=15)),
     (name=fac, weight=0.5, short_term=(use=0.1, facilitation_time=1500 ms, recovery_time=200 ms)),
 ],
 populations=[(name=p, type=pyr, count=2, random=(box=(corner=[0, 0, 0], size=[1, 1, 1])))],
@@ -459,7 +459,10 @@ connections=[
     assert_eq!(nmda.tau_ms, 100.0);
     let gate = nmda.gate.unwrap();
     assert_eq!((gate.half_mv, gate.slope_mv), (5.0, 2.0));
-    assert!(d.connections[1].synapse.current.unwrap().gate.is_none());
+    assert_eq!(nmda.ratio, None);
+    let slow = d.connections[1].synapse.current.unwrap();
+    assert!(slow.gate.is_none());
+    assert_eq!(slow.ratio, Some(15.0));
     let st = d.connections[2].synapse.short_term.unwrap();
     assert_eq!(
         (st.use_base, st.facilitation_tau_ms, st.recovery_tau_ms),
@@ -471,6 +474,10 @@ connections=[
         (
             format!("synapse_types=[(name=s, weight=1, current=(time=0 ms))], {x}"),
             "'time' above 0",
+        ),
+        (
+            format!("synapse_types=[(name=s, weight=1, current=(time=100 ms, ratio=0))], {x}"),
+            "'ratio' must be above 0",
         ),
         (
             format!(

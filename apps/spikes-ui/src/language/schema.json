@@ -2425,6 +2425,14 @@
           "type": "number"
         },
         "details": "Gates the current by the NMDA receptor's magnesium block as measured (Jahr & Stevens 1990), at this extracellular Mg²⁺ concentration in mM:\n\n`1 / (1 + [Mg] / 3.57 × e^(−0.062 × u))`\n\n- `u`: the membrane potential in mV\n\nIt is a sigmoid half open at `ln([Mg] / 3.57) / 0.062` (−20.5 mV at 1 mM) with a slope of about 16 mV. The potentials are real ones, so use it with neurons that have a `leak_reversal` near −65 mV; with the original 0 mV rest the channel would be open from the start.\n\n**Values:** above 0; 1 to 2 mM is physiological. Not with `half_activation` or `slope`. Default: none."
+      },
+      {
+        "key": "ratio",
+        "doc": "Makes the synapse fast and slow at once, like AMPA and NMDA receptors side by side: a signal also makes its usual jump, and the current carries this many times its charge (default: the current carries the signal instead of the jump).",
+        "value": {
+          "type": "number"
+        },
+        "details": "Makes the synapse fast and slow at once. A signal of weight `w` then\n\n- makes the potential jump by `w`, as without `current`, and\n- injects the charge `ratio × w` as the current.\n\nBoth follow the same weight, so learning changes them together, and a release that fails loses both. Without `ratio` there is no jump, and the current carries `w`.\n\nWith `magnesium` this is an excitatory synapse with AMPA and NMDA receptors. The charge is that of an open gate; near −55 mV only about a tenth of it flows. NMDA receptors carry less current than AMPA receptors at their peak, but for some 50 times as long, so ratios of about 5 to 25 are plausible.\n\n**Values:** above 0. Default: none (slow only)."
       }
     ]
   },

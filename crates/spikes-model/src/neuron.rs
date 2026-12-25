@@ -469,13 +469,14 @@ impl Model<'_> {
                 (fx.gate(syn.efficacy() * mv * short_term), Some(synapse), current)
             }
         };
-        // A slow synapse's signal goes into a current instead of the potential.
+        // A slow synapse's signal goes into a current instead of the potential, or besides it.
+        let (jump, charge) = current.map_or((value, 0.0), |c| c.divide(value));
         let event = Event {
             now,
-            value: Some(if current.is_some() { 0.0 } else { value }),
+            value: Some(jump),
             synapse,
             fx,
-            current: current.map(|c| (c, value)),
+            current: current.map(|c| (c, charge)),
         };
         match self.neuron.kind {
             NeuronKind::MonostableIntegrator => self.integrator(st, syns, event, rng, changes),
@@ -1337,6 +1338,6 @@ struct Event {
     synapse: Option<u32>,
     /// Neuromodulator effects at this moment.
     fx: Effects,
-    /// A slow synapse's signal: its current and its charge in mV (then `value` is 0).
+    /// A slow synapse's signal: its current and its charge in mV (`value` is then 0, unless the synapse is also fast).
     current: Option<(SynapticCurrent, f64)>,
 }

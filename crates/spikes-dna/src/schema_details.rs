@@ -890,6 +890,20 @@ It is a sigmoid half open at `ln([Mg] / 3.57) / 0.062` (−20.5 mV at 1 mM) with
 
 **Values:** above 0; 1 to 2 mM is physiological. Not with `half_activation` or `slope`. Default: none.",
     ),
+    (
+        "synapticCurrent",
+        "ratio",
+        r"Makes the synapse fast and slow at once. A signal of weight `w` then
+
+- makes the potential jump by `w`, as without `current`, and
+- injects the charge `ratio × w` as the current.
+
+Both follow the same weight, so learning changes them together, and a release that fails loses both. Without `ratio` there is no jump, and the current carries `w`.
+
+With `magnesium` this is an excitatory synapse with AMPA and NMDA receptors. The charge is that of an open gate; near −55 mV only about a tenth of it flows. NMDA receptors carry less current than AMPA receptors at their peak, but for some 50 times as long, so ratios of about 5 to 25 are plausible.
+
+**Values:** above 0. Default: none (slow only).",
+    ),
     // ----- short-term plasticity -----
     (
         "shortTerm",

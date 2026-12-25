@@ -1551,7 +1551,12 @@ fn synapse_spec(
             errors.add(c.span, "the voltage gate's 'slope' must be above 0 mV");
             return None;
         }
-        Some(SynapticCurrent { tau_ms, gate })
+        let ratio = c.get("ratio").is_some().then(|| c.quantity("ratio", Quantity::Dimensionless, None, errors));
+        if ratio.is_some_and(|r| !(r > 0.0)) {
+            errors.add(c.span, "a synaptic current's 'ratio' must be above 0");
+            return None;
+        }
+        Some(SynapticCurrent { tau_ms, gate, ratio })
     });
     let short_term = rec.record("short_term", "short-term plasticity", errors).and_then(|s| {
         s.check_keys(&schema::keys("shortTerm", None), errors);

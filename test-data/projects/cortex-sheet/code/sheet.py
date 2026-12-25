@@ -27,13 +27,15 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
     spread: SD of the excitatory cells' thresholds (mV).
     own: each group of excitatory cells has its own target (`targets`), with the given one as the mean. Needs spread.
-    stdp: depression and triplet potentiation (mV) of the synapses between excitatory cells, or None."""
+    stdp: depression and triplet potentiation (mV) of the synapses between excitatory cells, or None.
+    nmda: the synapses between excitatory cells also have NMDA receptors: their charge if fully open, as a multiple of the fast part's,
+    or None."""
     groups = [str(g) for g in range(GROUPS)] if own else [""]
 
     def goal(mean, g):
@@ -48,6 +50,7 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     types = "\n".join(
         [f"    (name=ee{g}, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * 5:g}), {release}"
          + (f", scaling=(target_rate={goal(scaling[0], g):.4g} Hz, time={scaling[1]:g} s)" if scaling else "")
+         + (f", current=(time=100 ms, magnesium=1, ratio={nmda:g})" if nmda else "")
          + (", learning=triplet" if stdp else "") + ")," for g in groups]
         + [f"    (name=ei, weight=normal({ei:g}, {ei / 2:g}), delay=0.8 ms, limits=(min=0, max={ei * 5:g}), {release}),"]
         + [f"    (name=ie{g}, weight={ie:g}, delay=0.8 ms, limits=(min=0, max=30), current=(time=6 ms), {release}"

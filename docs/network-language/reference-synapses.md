@@ -157,12 +157,15 @@ $$
 
 Without a gate, one signal raises the potential by $w\,\kappa(t)/\tau_s$ with $\kappa(t) = (e^{-t/\tau_s} - e^{-t/\tau_m})/(1/\tau_m - 1/\tau_s)$, the same total drive as a jump of $w$, spread over about $\tau_s$. Currents with the same time constant and gate add up; crossings of the threshold between events are found and the neuron fires then. Integrators only.
 
+With `ratio` $r$ the synapse is fast and slow at once: the signal also makes its usual jump of $w$, and the current carries $r\,w$ in place of $w$.
+
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
 | `time` | time (ms) | *required* | Decay time constant of the current (about 100 ms for NMDA). |
 | `half_activation` | potential (mV) | – | Voltage gate: the potential at which it is half open (default: no gate). |
 | `slope` | potential (mV) | `2 mV` | Voltage gate: how sharply it opens. |
 | `magnesium` | number | – | Voltage gate from the NMDA receptor's Mg²⁺ block (Jahr & Stevens 1990) at this concentration in mM, for neurons with real potentials (`leak_reversal`): $1/(1 + [\text{Mg}]/3.57\, e^{-0.062\,u})$. Instead of `half_activation` and `slope`. |
+| `ratio` | number | – | Makes the synapse fast and slow at once, like AMPA and NMDA receptors side by side: a signal also makes its usual jump, and the current carries this many times its charge (default: the current carries the signal instead of the jump). |
 
 ## Record: shortTerm
 
