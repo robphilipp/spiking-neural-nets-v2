@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -313,5 +313,38 @@ def lessons(work):
     fig.savefig(os.path.join(DOCS, "figures", "lessons.png"), dpi=140)
 
 
+def calls(work):
+    """Three learned groups: rates after A is activated, by what followed A in training, then after B; and a sheet left alone."""
+    fig = plt.figure(figsize=(12, 7), layout="constrained")
+    grid = fig.add_gridspec(2, 4, height_ratios=[1.25, 1])
+    g, look = studies.trio(work), (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a"))
+
+    def rates(name):
+        d = np.load(os.path.join(work, name + ".npz"))
+        return d["t"], d["who"]
+
+    first = None
+    for i, (cue, course, seeds, title) in enumerate((("A", "AB", (1, 2, 3), "Trained A then B. A activated"), ("A", "AC", (1, 2, 3), "Trained A then C. A activated"),
+                                                     ("A", "apart", (1,), "Trained apart. A activated"), ("B", "AB", (1, 2, 3), "Trained A then B. B activated"))):
+        a = first = fig.add_subplot(grid[0, i], sharey=first)
+        for seed in seeds:
+            h = studies.after_cue(work, rates(f"call-{cue}-{course}-{seed}"), g, 20 if cue == "A" else 12, 2000)
+            for n, c in look:
+                a.plot(np.arange(16) * 50 + 25, h[n].mean(0)[:16], c=c, lw=1.6, label=n if seed == 1 else None)
+        a.axvspan(0, 100, color="#dddddd", lw=0)
+        a.set(ylim=(0, 32), xlim=(0, 800), xlabel="ms after the start of the cue")
+        a.set_title(title, loc="left")
+    fig.axes[0].set_ylabel("Hz, mean over the cues")
+    fig.axes[0].legend(frameon=False, loc="upper right")
+    a = fig.add_subplot(grid[1, :])
+    t, who = rates("free-trio-AB-1")
+    edges = np.arange(0, 15.01, .05)
+    for n, c in look:
+        a.plot(edges[:-1] + .025, np.histogram(t[np.isin(who, g[n])], edges)[0] / studies.BIG / .05, c=c)
+    a.set(ylim=(0, 32), xlim=(0, 15), xlabel="s", ylabel="Hz, in 50 ms")
+    a.set_title("Trained A then B, left alone: B and C take turns, A stays quiet", loc="left")
+    fig.savefig(os.path.join(DOCS, "figures", "calls.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls}[sys.argv[1]](sys.argv[2])

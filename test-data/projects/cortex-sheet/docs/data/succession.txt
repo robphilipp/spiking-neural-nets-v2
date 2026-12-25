@@ -1,0 +1,7 @@
+AB 1 | weights from-onto AA 4.85 AB 3.36 AC 0.45 BA 1.03 BB 5.22 BC 0.74 CA 0.44 CB 0.62 CC 5.61 | mean Hz 3.8 9.5 8.6 | 33 turns of 0.69 s: BCBCBCBCBCBCBCBCBCBCBCBCBCBCBCBCB | A>B 0, A>C 0, B>A 0, B>C 16, C>A 0, C>B 16
+AC 1 | weights from-onto AA 4.75 AB 0.46 AC 3.21 BA 0.47 BB 5.74 BC 0.66 CA 1.04 CB 0.74 CC 5.03 | mean Hz 3.9 8.9 9.5 | 38 turns of 0.55 s: CBCBCBCBCBCBCBCBCBCBCBCBCBCBCBCBCBCBCB | A>B 0, A>C 0, B>A 0, B>C 18, C>A 0, C>B 19
+apart 1 | weights from-onto AA 5.30 AB 0.58 AC 0.44 BA 0.64 BB 5.87 BC 0.59 CA 0.59 CB 0.81 CC 5.74 | mean Hz 4.0 10.0 5.6 | 19 turns of 1.29 s: BCBCBCBABCBCBCBCBCB | A>B 1, A>C 0, B>A 1, B>C 8, C>A 0, C>B 8
+AB 2 | weights from-onto AA 4.79 AB 3.25 AC 0.49 BA 1.13 BB 5.07 BC 0.74 CA 0.51 CB 0.66 CC 5.69 | (trained only, no run without cues)
+AC 2 | weights from-onto AA 4.76 AB 0.54 AC 3.23 BA 0.47 BB 5.49 BC 0.60 CA 1.19 CB 0.71 CC 5.18 | (trained only, no run without cues)
+AB 3 | weights from-onto AA 4.73 AB 3.27 AC 0.45 BA 1.04 BB 5.21 BC 0.67 CA 0.46 CB 0.59 CC 5.63 | (trained only, no run without cues)
+AC 3 | weights from-onto AA 4.67 AB 0.45 AC 3.15 BA 0.48 BB 5.68 BC 0.60 CA 0.97 CB 0.68 CC 5.04 | (trained only, no run without cues)

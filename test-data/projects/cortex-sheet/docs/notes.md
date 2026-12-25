@@ -28,6 +28,8 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
   The slow part must be [larger than is likely in cortex](#groups-that-hold).
 - **Groups that were learned do this too**: activated in turn for 36 s, they then [take turns without a cue](#learned-groups-that-hold),
   about 0.7 s each. That needs inhibition that learns slowly. If it learns fast, it cancels what was learned.
+- **One group can learn to call another.** After training A then B, activating A brings up B; after A then C, it brings up C, in the
+  [same sheet](#one-group-calls-another). It works forwards only, and only when A is activated: left alone, the sheet doesn't play the sequence.
 
 ## Goals, and where we are
 
@@ -108,7 +110,9 @@ doesn't know the input.
 - Stage 1: passed, but for how realistic the slow part of the synapses is. [Learned groups](#learned-groups-that-hold) hold and take
   turns without a cue, in three wirings, and groups that weren't trained don't. They mostly fail the strict test of 10 ms steps, as an active
   group pulses about 45 times a second.
-- Stages 2 and 3: not begun.
+- Stage 2: passed [when A is activated](#one-group-calls-another), in three wirings. Not passed when the sheet is left alone: A then never
+  lights up, so nothing can follow it.
+- Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
 per cell instead of thousands.
@@ -493,6 +497,43 @@ adaptation, inhibitory cells that integrate). Then no cue, and nothing learns. `
 two groups that inhibit each other, B follows A because A tires, not because of a link from A to B. Also, the cells were chosen by hand, and the
 activation is stronger than is usual in cortex.
 
+## One group calls another
+
+Three groups (A, B, C) of 300 cells within 550 µm of the middle, with the last recipe above. Each is activated once a second for 100 ms, 35 times:
+two of them right after each other (the second starts 80 ms after the first, so they overlap by 20 ms), the third alone, halfway through the rest.
+The same sheet learns either A then B, or A then C. If what follows A changes with the training, it was learned and isn't an accident of the wiring.
+Then nothing learns, and A alone is activated every 2 s. `code/studies.py calls` and `succession`; data: [calls](data/calls.txt),
+[succession](data/succession.txt).
+
+![One group calls another](figures/calls.png)
+
+(Above: one line per wiring. Gray: the cue, in which the activated group fires at about 100 Hz, off the scale.)
+
+Rates from 100 to 300 ms after the start of the cue:
+
+| Trained | Wiring | Activated | A | B | C | Next group within 300 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| A then B | 1, 2, 3 | A | 11-13 Hz | **22, 23, 27** | 3-4 | B after 60 of 60 |
+| A then C | 1, 2, 3 | A | 12-13 | 3-4 | **22, 24, 29** | C after 60 of 60 |
+| Apart | 1 | A | 24 | 8 | 4 | none of 20 |
+| A then B | 1, 2, 3 | B | 10-12 | 22-23 | 6 | A after 0 of 36, C after 1 |
+
+(A group is "next" when its rate over 200 ms is at least 10 Hz and twice that of any other.)
+
+- **The test of stage 2 is passed**: B follows A within 300 ms after every cue, A never follows B, and C follows either once in 96 cues.
+- **The link has a direction.** Synapses from A onto B reach 3.3 mV, those from B onto A 1.0-1.1, all other links between groups 0.4-0.8, those within
+  the groups 4.7-5.7. A does fire somewhat more than C when B is activated (by 4-6 Hz; forwards the difference is 17-26 Hz).
+- **A hands over sooner than it would.** Trained apart, A holds until about 300 ms after the start of the cue. With a partner it has faded by 200 ms,
+  probably because the partner's activity brings inhibition. That wasn't tested.
+- **The partner answers for about 0.3 s, then the sheet goes its own way.** Some 0.7 s after the cue the third group comes up, trained or not. That
+  is the taking of turns of the last section.
+
+**Left alone, the sequence doesn't run.** In 30 s without a cue (wiring 1), B and C took turns 33 times, and A not once. The same with A then C. Trained
+apart, A came up once in 19 turns, so the first group is at a disadvantage in this sheet even without a partner. Why is open.
+
+**What this is:** a learned step from one state to the next, set off from outside. **What it isn't yet:** a sequence that runs by itself, or one
+of more than two steps. The groups were again chosen by hand, and the slow part of the synapses is larger than is likely in cortex.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -507,12 +548,12 @@ activation is stronger than is usual in cortex.
 
 ## Next steps
 
-**Next: does one group call another?** Three groups or more, with A followed by B in training but never by C. Does B then follow A more
-often than C does? That is stage 2.
+**Next: does the sequence run by itself?** First, why does A stay quiet when the sheet is left alone? Then a closed chain, A to B to C and back to A,
+in which each group is called by another. If it works, the order should turn around when the training does.
 
 **To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 
-Then the rest of [the plan](#the-plan): groups that light up by themselves, that wake one another, and that form by themselves. After that:
+Then the last stage of [the plan](#the-plan): groups that form by themselves. After that:
 
 1. **How many groups fit**, and do they survive if the sheet goes on learning without them?
 2. **Sizes of the bursts of activity** near the border: is there a typical size, or all sizes?

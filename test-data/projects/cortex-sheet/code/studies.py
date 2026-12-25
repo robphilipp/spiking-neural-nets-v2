@@ -824,7 +824,8 @@ def after_cue(work, r, g, count, length, start=500, cue=100):
 
 def call(work, jobs=None, first="A", count=20, length=2000):
     """One group is activated every 2 s, nothing learns: who follows? Rates of the groups from 100 to 300 ms after the start of the cue (it lasts
-    100 ms), and which of the others is ahead then. Below them the mean rates in steps of 50 ms."""
+    100 ms), and which of the others is ahead then. Also after how many cues
+    another group is on (as in `follow`) within 300 ms of the start. Below them the mean rates in steps of 50 ms."""
     k = lesson("slow-l")
 
     def one(job):
@@ -839,8 +840,10 @@ def call(work, jobs=None, first="A", count=20, length=2000):
         x, y = [o for o in "ABC" if o != first]
         late = {o: h[o][:, 2:6].mean(1) for o in "ABC"}
         d = late[x] - late[y]
+        on = [next((q[0] for q in follow(r, trio(work), .3)[0] if q[0] != first and 0 < q[1] - .5 - i * length / 1000 < .301), "-") for i in range(count)]
         print(name, seed, f"| {first} cued {h[first][:, :2].mean():.0f} Hz | 100-300 ms: " + ", ".join(f"{o} {v.mean():.1f}" for o, v in late.items())
-              + f" | {x} ahead of {y} after {(d > 0).sum()} of {count}, by {d.mean():.1f} +- {d.std() / count ** .5:.1f} Hz", flush=True)
+              + f" | {x} ahead of {y} after {(d > 0).sum()} of {count}, by {d.mean():.1f} +- {d.std() / count ** .5:.1f} Hz | next within 300 ms: "
+              + ", ".join(f"{o} {on.count(o)}" for o in (x, y)), flush=True)
         for o in "ABC":
             print("   ", o, " ".join(f"{v:.0f}" for v in h[o].mean(0)[:24]), flush=True)
 
