@@ -28,8 +28,19 @@ pub struct Change {
     pub untracked: bool,
 }
 
+/// A branch's place on the remote, as of the last fetch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Upstream {
+    /// "origin/main"
+    pub name: String,
+    /// Commits here that aren't there, and the other way round.
+    pub ahead: usize,
+    pub behind: usize,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Read {
+    pub upstream: Option<Upstream>,
     pub branch: Option<String>,
     pub has_commits: bool,
     pub changes: Vec<Change>,
@@ -45,6 +56,7 @@ pub(crate) fn parse(bytes: &[u8], prefix: &str) -> Read {
         ..Read::default()
     };
     let mut changes: BTreeMap<String, Change> = BTreeMap::new();
+    let mut upstream = None;
     for record in text.split('\0') {
         let (tag, rest) = record.split_once(' ').unwrap_or((record, ""));
         let (path, kind) = match tag {
@@ -52,6 +64,16 @@ pub(crate) fn parse(bytes: &[u8], prefix: &str) -> Read {
                 match rest.split_once(' ') {
                     Some(("branch.oid", id)) => read.has_commits = id != "(initial)",
                     Some(("branch.head", name)) => read.branch = (name != "(detached)").then(|| name.to_string()),
+                    // (Without counts when it's gone from the remote: then there's none.)
+                    Some(("branch.upstream", name)) => upstream = Some(name.to_string()),
+                    Some(("branch.ab", counts)) => {
+                        let mut counts = counts.split(' ').map(|c| c[1..].parse().unwrap_or(0));
+                        read.upstream = upstream.take().map(|name| Upstream {
+                            name,
+                            ahead: counts.next().unwrap_or(0),
+                            behind: counts.next().unwrap_or(0),
+                        });
+                    }
                     _ => {}
                 }
                 continue;
@@ -112,7 +134,7 @@ mod tests {
             format!("1 {xy} {sub} {head} 100644 {disk} {id} {id} {path}\0")
         };
         let text = [
-            format!("# branch.oid {id}\0# branch.head topics\0"),
+            format!("# branch.oid {id}\0# branch.head topics\0# branch.upstream origin/topics\0# branch.ab +2 -1\0"),
             one(".M", "N...", "100644", "100644", "t/a b.toml"),
             one(".D", "N...", "100644", NONE, "t/gone.boo"),
             one("A.", "N...", NONE, "100644", "t/staged.boo"),
@@ -125,6 +147,14 @@ mod tests {
         .concat();
         let read = parse(text.as_bytes(), "t/");
         assert_eq!((read.branch.as_deref(), read.has_commits), (Some("topics"), true));
+        assert_eq!(
+            read.upstream,
+            Some(Upstream {
+                name: "origin/topics".into(),
+                ahead: 2,
+                behind: 1
+            })
+        );
         let kinds: Vec<_> = read
             .changes
             .iter()

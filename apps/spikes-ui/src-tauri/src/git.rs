@@ -4,10 +4,13 @@
 use std::path::PathBuf;
 
 use spikes_git::{
-    Branch, Change, Check, Conflict, Filter, Git, Identity, Log, Merged, Plan, Resolution, Status, Versions,
+    Branch, Change, Check, Conflict, Filter, Git, Identity, Log, Merged, Plan, Remote, Resolution, Status, Versions,
+    check_url, web_page,
 };
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_fs::FsExt;
+
+use crate::tokens;
 
 fn opened<R: Runtime>(app: &AppHandle<R>, folder: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(folder);
@@ -153,4 +156,111 @@ pub fn git_finish_merge<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<St
 #[tauri::command(async)]
 pub fn git_cancel_merge<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
     Git::find()?.cancel_merge(&opened(&app, topic)?)
+}
+
+// ----- the remote -----
+
+/// A token as typed: none when it's left empty.
+fn typed(token: Option<&str>) -> Option<&str> {
+    token.map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// The token to use for an address: the one typed, or the one kept for it.
+fn token_for(url: &str, token: Option<&str>) -> Result<Option<String>, String> {
+    typed(token).map_or_else(|| tokens::get(url), |t| Ok(Some(t.to_string())))
+}
+
+fn remote_token(git: &Git, topic: &std::path::Path) -> Result<Option<String>, String> {
+    git.remote(topic)?.map_or(Ok(None), |remote| tokens::get(&remote.url))
+}
+
+#[tauri::command(async)]
+pub fn git_remote<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<Option<Remote>, String> {
+    Git::find()?.remote(&opened(&app, topic)?)
+}
+
+/// Whether a token is kept for this address.
+#[tauri::command(async)]
+pub fn git_has_token(url: &str) -> Result<bool, String> {
+    Ok(tokens::get(url)?.is_some())
+}
+
+#[tauri::command(async)]
+pub fn git_remove_token(url: &str) -> Result<(), String> {
+    tokens::remove(url)
+}
+
+/// Sets the topic's remote, and keeps the token typed for it, if there is one.
+#[tauri::command(async)]
+pub fn git_set_remote<R: Runtime>(
+    app: AppHandle<R>,
+    topic: &str,
+    url: &str,
+    token: Option<&str>,
+) -> Result<(), String> {
+    Git::find()?.set_remote(&opened(&app, topic)?, url)?;
+    typed(token).map_or(Ok(()), |t| tokens::set(url, t))
+}
+
+#[tauri::command(async)]
+pub fn git_try_remote<R: Runtime>(
+    app: AppHandle<R>,
+    folder: &str,
+    url: &str,
+    token: Option<&str>,
+) -> Result<(), String> {
+    check_url(url)?;
+    Git::find()?.try_remote(&opened(&app, folder)?, url, token_for(url, token)?.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn git_fetch<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
+    let (git, topic) = (Git::find()?, opened(&app, topic)?);
+    git.fetch(&topic, remote_token(&git, &topic)?.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn git_pull<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<Merged, String> {
+    let (git, topic) = (Git::find()?, opened(&app, topic)?);
+    git.pull(&topic, remote_token(&git, &topic)?.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn git_push<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
+    let (git, topic) = (Git::find()?, opened(&app, topic)?);
+    git.push(&topic, remote_token(&git, &topic)?.as_deref())
+}
+
+/// Copies a repository into a new folder, and then keeps the token typed for it.
+#[tauri::command(async)]
+pub fn git_clone<R: Runtime>(app: AppHandle<R>, url: &str, folder: &str, token: Option<&str>) -> Result<(), String> {
+    check_url(url)?;
+    Git::find()?.clone_to(url, &opened(&app, folder)?, token_for(url, token)?.as_deref())?;
+    typed(token).map_or(Ok(()), |t| tokens::set(url, t))
+}
+
+/// Opens the current branch's page on the remote in the browser.
+#[tauri::command(async)]
+pub fn git_open_remote<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
+    let status = Git::find()?.status(&opened(&app, topic)?)?;
+    // (A branch that isn't there yet has no page.)
+    let branch = status.upstream.as_ref().and(status.branch.as_deref());
+    let page = status
+        .remote
+        .and_then(|r| web_page(&r.url, branch))
+        .ok_or("The remote has no web page")?;
+    // (`page` is https, of plain characters only: nothing for a command to trip over.)
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("/usr/bin/open", &[])
+    } else if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else {
+        ("xdg-open", &[])
+    };
+    let opened = std::process::Command::new(program).args(args).arg(page).status();
+    if opened.is_ok_and(|s| s.success()) {
+        Ok(())
+    } else {
+        Err("The browser couldn't be opened".into())
+    }
 }

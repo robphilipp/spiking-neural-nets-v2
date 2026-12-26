@@ -7,6 +7,7 @@
 //! which detaches its viewers.
 
 mod git;
+mod tokens;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -178,7 +179,17 @@ pub fn run() {
             git::git_conflict,
             git::git_resolve,
             git::git_finish_merge,
-            git::git_cancel_merge
+            git::git_cancel_merge,
+            git::git_remote,
+            git::git_has_token,
+            git::git_remove_token,
+            git::git_set_remote,
+            git::git_try_remote,
+            git::git_fetch,
+            git::git_pull,
+            git::git_push,
+            git::git_clone,
+            git::git_open_remote
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Spikes app");

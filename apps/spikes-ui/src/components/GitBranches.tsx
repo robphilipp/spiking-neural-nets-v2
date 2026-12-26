@@ -92,6 +92,7 @@ export function GitBranches({ topic, status, onAction }: { topic: string; status
               <div className="flex items-center gap-2 text-sm">
                 <span className="truncate">{b.name}</span>
                 {b.current && <Badge variant="secondary">current</Badge>}
+                {b.remote && <Badge variant="outline">on the remote</Badge>}
                 {b.ahead > 0 && (
                   <span className="shrink-0 text-xs text-muted-foreground" title={`Commits that ${status.branch ?? "what's checked out"} doesn't have`}>
                     {commits(b.ahead)} ahead
@@ -107,11 +108,11 @@ export function GitBranches({ topic, status, onAction }: { topic: string; status
                 <Button variant="outline" size="sm" disabled={blocked} onClick={() => onAction(switchTo(topic, status, b.name))} data-testid="branch-switch">
                   Switch…
                 </Button>
-                <Button variant="outline" size="sm" disabled={blocked || b.ahead === 0 || status.branch === null} title={b.ahead === 0 ? "It has nothing that isn't here already" : undefined} onClick={() => merge(b)} data-testid="branch-merge">
+                <Button variant="outline" size="sm" disabled={blocked || b.remote || b.ahead === 0 || status.branch === null} title={b.remote ? "Switch to it first, to have it here" : b.ahead === 0 ? "It has nothing that isn't here already" : undefined} onClick={() => merge(b)} data-testid="branch-merge">
                   <GitMerge data-icon="inline-start" />
                   Merge…
                 </Button>
-                <Button variant="ghost" size="icon-sm" title={`Delete ${b.name}`} aria-label={`Delete ${b.name}`} onClick={() => remove(b)} data-testid="branch-delete">
+                <Button variant="ghost" size="icon-sm" className={b.remote ? "invisible" : undefined} title={`Delete ${b.name}`} aria-label={`Delete ${b.name}`} onClick={() => remove(b)} data-testid="branch-delete">
                   <Trash2 />
                 </Button>
               </>

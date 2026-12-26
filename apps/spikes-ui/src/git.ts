@@ -25,7 +25,16 @@ export interface GitStatus {
   busy: string | null;
   /** Who commits are by; null when git doesn't know. */
   identity: { name: string; email: string } | null;
+  /** The remote branch it goes with, as of the last fetch: commits only here (`ahead`), and only there (`behind`). */
+  upstream: { name: string; ahead: number; behind: number } | null;
+  remote: Remote | null;
   changes: Change[];
+}
+
+/** Where commits are shared. */
+export interface Remote {
+  name: string;
+  url: string;
 }
 
 export type Content = { kind: "missing" } | { kind: "text"; text: string } | { kind: "image"; mime: string; base64: string } | { kind: "binary" | "large"; size: number };
@@ -60,6 +69,8 @@ export interface Branch {
   subject: string;
   /** Its commits that the current branch doesn't have. */
   ahead: number;
+  /** Only on the remote so far: switching to it makes it here too. */
+  remote: boolean;
 }
 
 export type Merged = { kind: "upToDate" } | { kind: "done"; id: string } | { kind: "conflicts"; paths: string[] };
@@ -94,6 +105,19 @@ export const git = {
   resolve: (topic: string, path: string, how: Resolution) => invoke<void>("git_resolve", { topic, path, how }),
   finishMerge: (topic: string) => invoke<string>("git_finish_merge", { topic }),
   cancelMerge: (topic: string) => invoke<void>("git_cancel_merge", { topic }),
+  remote: (topic: string) => invoke<Remote | null>("git_remote", { topic }),
+  /** Whether the keychain has a token for an address. (The token itself never comes back.) */
+  hasToken: (url: string) => invoke<boolean>("git_has_token", { url }),
+  removeToken: (url: string) => invoke<void>("git_remove_token", { url }),
+  /** Sets the topic's remote, and keeps `token` for it (null: whatever there is stays). */
+  setRemote: (topic: string, url: string, token: string | null) => invoke<void>("git_set_remote", { topic, url, token }),
+  /** Fails, with why, when the address can't be read (with this token, or the one kept for it). */
+  tryRemote: (folder: string, url: string, token: string | null) => invoke<void>("git_try_remote", { folder, url, token }),
+  fetch: (topic: string) => invoke<void>("git_fetch", { topic }),
+  pull: (topic: string) => invoke<Merged>("git_pull", { topic }),
+  push: (topic: string) => invoke<void>("git_push", { topic }),
+  clone: (url: string, folder: string, token: string | null) => invoke<void>("git_clone", { url, folder, token }),
+  openRemote: (topic: string) => invoke<void>("git_open_remote", { topic }),
   /** The commits that changed the topic (or just `path`, a file or folder of it), on a branch (null: what's checked out). */
   log: (topic: string, filter: { branch: string | null; path: string | null; skip: number; limit: number }) => invoke<Log>("git_log", { topic, ...filter }),
   commitChanges: (topic: string, id: string) => invoke<Change[]>("git_commit_changes", { topic, id }),
@@ -139,8 +163,25 @@ export function groupChanges(changes: Change[], projects: string[]): ChangeGroup
   return [...groups].filter(([, list]) => list.length > 0).map(([project, list]) => ({ project, changes: list }));
 }
 
-/** The top bar's words: "main · 3 changed". */
-export const statusLabel = (s: GitStatus): string => `${s.branch ?? "no branch"} · ${s.changes.length ? `${s.changes.length} changed` : "no changes"}`;
+/** The top bar's words: "main · 3 changed", and with a remote (`shared`) "↑2 ↓1": commits to push, and to pull. */
+export function statusLabel(s: GitStatus, shared = false): string {
+  const counts = shared && s.upstream ? [s.upstream.ahead && `↑${s.upstream.ahead}`, s.upstream.behind && `↓${s.upstream.behind}`].filter(Boolean) : [];
+  return [`${s.branch ?? "no branch"} · ${s.changes.length ? `${s.changes.length} changed` : "no changes"}`, ...counts].join(" ");
+}
+
+/** Whether an address is one that a token is for (while it's empty, it may become one). */
+export const usesToken = (url: string): boolean => url === "" || "https://".startsWith(url.slice(0, 8));
+
+/** Whether an address has a page in the browser. */
+export const hasWebPage = (url: string): boolean => /^(https|ssh):\/\/|^[^/]+@[^/]+:/.test(url);
+
+/** The folder a repository is cloned into: the last part of its address. */
+export const repositoryName = (url: string): string =>
+  url
+    .replace(/[\\/]+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[\\/:]/)
+    .pop() ?? "";
 
 /** A file's size in words. */
 export const sizeText = (bytes: number): string => (bytes < 1000 ? `${bytes} bytes` : bytes < 1e6 ? `${(bytes / 1e3).toFixed(1)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);

@@ -7,6 +7,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { pickFolder } from "../files";
 import { errorText, git, type GitCheck, type GitPlan } from "../git";
 import { refreshGit, type VersionControl, versionControlChosen } from "../gitStore";
+import { RemoteFields, type RemoteForm, useRemoteForm } from "./RemoteFields";
 
 export interface VersionControlForm {
   choice: VersionControl;
@@ -17,6 +18,7 @@ export interface VersionControlForm {
   setLocation: (location: string) => void;
   plan: GitPlan | null;
   error: string | null;
+  remote: RemoteForm;
   /** Whether it can be applied as it is. */
   ready: boolean;
   /** Creates the repository if need be, and remembers the choice. */
@@ -50,6 +52,8 @@ export function useVersionControlForm(topic: string | null, first: VersionContro
   }, [topic, location, usable]);
   const now = read && read.topic === topic && read.location === location ? read : null;
   const plan = now?.plan ?? null;
+  // (Read once the repository is there.)
+  const remote = useRemoteForm(plan?.kind === "uses" ? topic : null);
   return {
     choice,
     setChoice,
@@ -59,9 +63,11 @@ export function useVersionControlForm(topic: string | null, first: VersionContro
     setLocation,
     plan,
     error: now?.error ?? null,
-    ready: check !== null && (choice === "none" || plan?.kind === "uses" || plan?.kind === "creates"),
+    remote,
+    ready: check !== null && (choice === "none" || ((plan?.kind === "uses" || plan?.kind === "creates") && (choice === "local" || remote.url !== ""))),
     apply: async (folder) => {
-      if (choice === "local") await git.setUp(folder, picked ?? folder);
+      if (choice !== "none") await git.setUp(folder, picked ?? folder);
+      if (choice === "remote") await git.setRemote(folder, remote.url, remote.typed);
       versionControlChosen(folder, choice);
       await refreshGit();
     },
@@ -81,7 +87,8 @@ function Option({ value, label, about, disabled }: { value: string; label: strin
   );
 }
 
-/** The choice's controls: local git (the default) or none, and where the repository is. */
+/** The choice's controls: local git (the default), with a remote or not, or none; where the repository is, and the
+ *  remote. */
 export function VersionControlFields({ form }: { form: VersionControlForm }) {
   const { choice, check, plan, location } = form;
   const unusable = check !== null && check.kind !== "ready";
@@ -104,10 +111,10 @@ export function VersionControlFields({ form }: { form: VersionControlForm }) {
       )}
       <RadioGroup value={choice} onValueChange={(v) => form.setChoice(v as VersionControl)}>
         <Option value="local" label="Local git" about="Versions and history, on this computer only." disabled={unusable} />
-        <Option value="remote" label="Local git and a remote" about="Not available yet. A topic with local git can add one later." disabled />
+        <Option value="remote" label="Local git and a remote" about="The same, and shared: fetch, pull and push commits, to GitHub for example." disabled={unusable} />
         <Option value="none" label="None" about="Files only." />
       </RadioGroup>
-      {choice === "local" && location !== null && (
+      {choice !== "none" && location !== null && (
         <div className="grid gap-1.5 border-l-2 pl-3" data-testid="vc-location">
           <p className="text-xs break-all" data-testid="vc-plan">
             {plan?.kind === "uses" && `Uses the repository that's there: ${plan.root}`}
@@ -123,6 +130,7 @@ export function VersionControlFields({ form }: { form: VersionControlForm }) {
           )}
         </div>
       )}
+      {choice === "remote" && <RemoteFields form={form.remote} folder={location} />}
     </fieldset>
   );
 }
@@ -149,7 +157,7 @@ export function VersionControlDialog({ topic, name, current, onClose }: { topic:
         <form onSubmit={(e) => void submit(e)} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Version control for {name}</DialogTitle>
-            <DialogDescription>Choosing None only hides it in the app: a repository and its history stay as they are.</DialogDescription>
+            <DialogDescription>Choosing less only hides it in the app: a repository, its history and its remote stay as they are.</DialogDescription>
           </DialogHeader>
           <VersionControlFields form={form} />
           {error && <Notice tone="error">{error}</Notice>}
@@ -158,7 +166,7 @@ export function VersionControlDialog({ topic, name, current, onClose }: { topic:
               Cancel
             </Button>
             <Button type="submit" disabled={busy || !form.ready} data-testid="vc-ok">
-              {form.choice === "local" && form.plan?.kind === "creates" ? "Create repository" : "OK"}
+              {form.choice !== "none" && form.plan?.kind === "creates" ? "Create repository" : "OK"}
             </Button>
           </DialogFooter>
         </form>

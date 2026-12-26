@@ -11,7 +11,10 @@ import { topicOf } from "./topic";
 import { topicSelected, useTopics } from "./topicFiles";
 
 /** A topic's version control. */
-export type VersionControl = "local" | "none";
+export type VersionControl = "local" | "remote" | "none";
+
+/** Whether a choice keeps versions. */
+export const usesGit = (choice: VersionControl | undefined): boolean => choice === "local" || choice === "remote";
 
 const KEY = "spikes.versionControl";
 export const useVersionControl = create<{ choices: Record<string, VersionControl> }>()(() => ({ choices: recall<Record<string, VersionControl>>(KEY, {}) }));
@@ -32,7 +35,7 @@ export const useGit = create<GitState>()(() => ({ topic: null, status: null, err
 /** The topic whose repository is shown: the one chosen on the Topics page, if it uses git. */
 export function gitTopic(): string | null {
   const { selected } = useTopics.getState();
-  return selected !== null && useVersionControl.getState().choices[selected] === "local" ? selected : null;
+  return selected !== null && usesGit(useVersionControl.getState().choices[selected]) ? selected : null;
 }
 
 /** What the Git page shows, and what's being confirmed (from there, or the top bar's menu). */

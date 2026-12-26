@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Change, committable, groupChanges, hasMarks, sizeText, statusLabel, touches } from "../src/git";
+import { type Change, committable, groupChanges, hasMarks, hasWebPage, repositoryName, sizeText, statusLabel, touches, usesToken } from "../src/git";
 
 const change = (path: string, kind: Change["kind"] = "modified"): Change => ({ path, kind });
 
@@ -20,9 +20,13 @@ it("knows which changes a commit can take", () => {
 });
 
 it("puts the state and sizes in words", () => {
-  const status = { root: "/t", branch: "main", hasCommits: true, busy: null, identity: null, changes: [change("a"), change("b")] };
+  const status = { root: "/t", branch: "main", hasCommits: true, busy: null, identity: null, upstream: null, remote: null, changes: [change("a"), change("b")] };
   expect(statusLabel(status)).toBe("main · 2 changed");
   expect(statusLabel({ ...status, branch: null, changes: [] })).toBe("no branch · no changes");
+  const shared = { ...status, upstream: { name: "origin/main", ahead: 2, behind: 1 } };
+  expect(statusLabel(shared, true)).toBe("main · 2 changed ↑2 ↓1");
+  expect(statusLabel(shared)).toBe("main · 2 changed");
+  expect(statusLabel({ ...shared, upstream: { ...shared.upstream, ahead: 0 } }, true)).toBe("main · 2 changed ↓1");
   expect([12, 1500, 2_345_678].map(sizeText)).toEqual(["12 bytes", "1.5 kB", "2.3 MB"]);
 });
 
@@ -38,4 +42,12 @@ it("sees git's marks around conflicts, and not lines that look a little like the
   expect(hasMarks("a\r\n>>>>>>>\r\nb")).toBe(true);
   expect(hasMarks("Heading\n=======\nText")).toBe(false);
   expect(hasMarks("# ======= title\n========\n<<<<<<<<\nx >>>>>>> y")).toBe(false);
+});
+
+it("knows addresses", () => {
+  expect(["https://github.com/a/b.git", "git@github.com:a/rings.git", "/shared/c.git/", "https://x.org/d/", ""].map(repositoryName)).toEqual(["b", "rings", "c", "d", ""]);
+  expect(["", "ht", "https://x.org/a"].every(usesToken)).toBe(true);
+  expect(["git@x.org:a", "/shared", "ssh://x"].some(usesToken)).toBe(false);
+  expect(["https://x.org/a", "git@x.org:a", "ssh://git@x.org/a"].every(hasWebPage)).toBe(true);
+  expect(hasWebPage("/shared/a")).toBe(false);
 });

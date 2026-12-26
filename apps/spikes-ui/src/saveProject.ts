@@ -10,6 +10,12 @@ export function useUnsaved(): boolean {
   return unsavedNetworks(state, description).length > 0 || projectUnsaved(state);
 }
 
+/** The same, asked once. */
+export function projectHasEdits(): boolean {
+  const state = useProject.getState();
+  return unsavedNetworks(state, useSession.getState().description).length > 0 || projectUnsaved(state);
+}
+
 /** Writes the project into `dir`; returns where. In its own folder, only the networks that changed are written (the
  *  others may have been edited elsewhere since they were read). Input files outside the project aren't written. */
 export async function saveProjectTo(dir: string): Promise<string> {

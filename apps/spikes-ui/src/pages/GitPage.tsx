@@ -16,9 +16,10 @@ import { GitHistory } from "../components/GitHistory";
 import { KindMark } from "../components/KindMark";
 import { ListButton, listKeys } from "../components/ListButton";
 import { RepositoryPlace } from "../components/RepositoryPlace";
+import { SyncButtons } from "../components/SyncButtons";
 import { VersionControlDialog } from "../components/VersionControl";
 import { type Change, committable, errorText, git, type GitStatus, groupChanges } from "../git";
-import { gitViewChanged, refreshGit, useGit, useGitView, useVersionControl } from "../gitStore";
+import { gitViewChanged, refreshGit, useGit, useGitView, usesGit, useVersionControl } from "../gitStore";
 import { saveProject, useUnsaved } from "../saveProject";
 import { useProject } from "../store";
 import { baseName, topicOf } from "../topic";
@@ -51,7 +52,7 @@ export function GitPage() {
   const projects = about?.projects.map((p) => p.name) ?? [];
   return (
     <div className="flex flex-col gap-4">
-      {choice !== "local" ? (
+      {!usesGit(choice) ? (
         <Panel className="max-w-2xl" data-testid="git-off">
           <Heading>{name}</Heading>
           <p className="text-sm text-muted-foreground">
@@ -78,6 +79,7 @@ export function GitPage() {
           )}
           {topic === selected && status && (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
               <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && gitViewChanged({ tab: v as typeof tab })} aria-label="What to show">
                 <ToggleGroupItem value="changes" data-testid="git-tab-changes">
                   Changes{status.changes.length > 0 && ` (${status.changes.length})`}
@@ -89,6 +91,8 @@ export function GitPage() {
                   Branches
                 </ToggleGroupItem>
               </ToggleGroup>
+                {choice === "remote" && <SyncButtons topic={topic} status={status} onSettings={() => setSettingUp(true)} />}
+              </div>
               {/* (Hidden rather than gone, to keep the message being written.) */}
               <div hidden={tab !== "changes"}>
                 <Changes

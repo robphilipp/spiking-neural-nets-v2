@@ -76,8 +76,17 @@ export async function selftest(): Promise<void> {
       await git.switch(versioned, "main");
       const merged = await git.merge(versioned, "other");
       const branchesOk = merged.kind === "done" && (await git.branches(versioned)).map((b) => `${b.name}${b.current ? "*" : ""}${b.ahead}`).join() === "main*0,other0";
+      // A clone of it, by its folder (nothing is sent anywhere, and no token is used), and a commit pushed back to a new branch.
+      const copy = await join(versioned, "copy");
+      await git.clone(versioned, copy, null);
+      await git.setIdentity(copy, "Selftest", "selftest@example.com");
+      await git.createBranch(copy, "from-copy");
+      await writeTextFile(await join(copy, "b.txt"), "copy");
+      await git.commit(copy, ["b.txt"], "Copy");
+      await git.push(copy);
+      const pushed = (await git.branches(versioned)).some((b) => b.name === "from-copy" && b.ahead === 1) && (await git.status(copy)).upstream?.ahead === 0;
       const refused = await git.status(loose).then(() => false, () => true); // a folder that wasn't opened
-      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && restored && branchesOk && refused;
+      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && restored && branchesOk && pushed && refused;
     }
     // Each check by name, so a failure says which.
     const projectChecks: Record<string, boolean> = {

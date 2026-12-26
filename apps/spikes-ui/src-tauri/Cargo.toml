@@ -29,5 +29,12 @@ tauri-plugin-fs = "2"
 # Remembers the folders picked in dialogs, so Recent projects open after a restart.
 tauri-plugin-persisted-scope = "2"
 
+# Access tokens for git remotes go in the system's own store.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
 [lints]
 workspace = true

@@ -20,6 +20,8 @@ pub struct Branch {
     pub subject: String,
     /// Its commits that the branch checked out doesn't have.
     pub ahead: usize,
+    /// Whether it's only on the remote so far: switching to it makes a branch here that goes with it.
+    pub remote: bool,
 }
 
 /// How a merge went.
@@ -63,34 +65,54 @@ fn full(branch: &str) -> String {
 }
 
 impl Git {
-    /// The local branches, by name.
+    /// The local branches, by name, then the remote's that aren't here.
     ///
     /// # Errors
     /// When the topic isn't in a repository.
     pub fn branches(&self, topic: &Path) -> Result<Vec<Branch>> {
-        let format = "--format=%(refname:lstrip=2)%1f%(HEAD)%1f%(committerdate:unix)%1f%(contents:subject)";
-        let out = self.line(topic, &["for-each-ref", format, "refs/heads"])?;
         let head = self.resolves(topic, "HEAD")?;
-        let read = |line: &str| -> Result<Branch> {
-            let fields: Vec<&str> = line.splitn(4, '\x1f').collect();
-            let [name, current, time, subject] = fields[..] else {
-                return Err("git listed a branch oddly".into());
+        let list = |refs: &str, skip: usize| -> Result<Vec<Branch>> {
+            let format =
+                format!("--format=%(refname:lstrip={skip})%1f%(HEAD)%1f%(committerdate:unix)%1f%(contents:subject)");
+            let out = self.line(topic, &["for-each-ref", &format, refs])?;
+            let read = |line: &str| -> Result<Branch> {
+                let fields: Vec<&str> = line.splitn(4, '\x1f').collect();
+                let [name, current, time, subject] = fields[..] else {
+                    return Err("git listed a branch oddly".into());
+                };
+                let current = current == "*";
+                let ahead = if current || !head {
+                    0
+                } else {
+                    self.ahead(topic, &format!("{refs}/{name}"))?
+                };
+                let time = time.parse().unwrap_or(0);
+                Ok(Branch {
+                    name: name.into(),
+                    current,
+                    time,
+                    subject: subject.into(),
+                    ahead,
+                    remote: skip > 2,
+                })
             };
-            let current = current == "*";
-            let ahead = if current || !head { 0 } else { self.ahead(topic, name)? };
-            Ok(Branch {
-                name: name.into(),
-                current,
-                time: time.parse().unwrap_or(0),
-                subject: subject.into(),
-                ahead,
-            })
+            out.lines().filter(|l| !l.starts_with("HEAD\x1f")).map(read).collect()
         };
-        out.lines().map(read).collect()
+        let mut all = list("refs/heads", 2)?;
+        if let Some(remote) = self.remote(topic)? {
+            let there = list(&format!("refs/remotes/{}", remote.name), 3)?;
+            let new: Vec<Branch> = there
+                .into_iter()
+                .filter(|b| all.iter().all(|a| a.name != b.name))
+                .collect();
+            all.extend(new);
+        }
+        Ok(all)
     }
 
-    fn ahead(&self, topic: &Path, branch: &str) -> Result<usize> {
-        let count = self.line(topic, &["rev-list", "--count", &format!("HEAD..{}", full(branch))])?;
+    /// How many commits a ref has that what's checked out doesn't.
+    fn ahead(&self, topic: &Path, reference: &str) -> Result<usize> {
+        let count = self.line(topic, &["rev-list", "--count", &format!("HEAD..{reference}")])?;
         count.parse().map_err(|_| "git gave no count".to_string())
     }
 
@@ -132,19 +154,33 @@ impl Git {
     /// When there's no such branch, the topic isn't in it, or uncommitted changes are in the way: nothing has changed.
     pub fn switch(&self, topic: &Path, branch: &str) -> Result<()> {
         self.not_busy(topic)?;
-        self.known(topic, branch)?;
+        let target = match self.remote(topic)? {
+            Some(remote) if !self.resolves(topic, &full(branch))? => format!("refs/remotes/{}/{branch}", remote.name),
+            _ => full(branch),
+        };
+        if !self.resolves(topic, &target)? {
+            return Err(format!("There's no branch {branch}"));
+        }
         // The topic would vanish: its files are in this branch, and not in that one.
         let has = |revision: &str| -> Result<bool> {
             Ok(!self
                 .output(topic, &["ls-tree", "-z", revision, "--", "topic.toml"], b"")?
                 .is_empty())
         };
-        if self.resolves(topic, "HEAD")? && has("HEAD")? && !has(&full(branch))? {
+        if self.resolves(topic, "HEAD")? && has("HEAD")? && !has(&target)? {
             return Err(format!(
                 "The topic isn't in the branch {branch}, so it can't be opened there"
             ));
         }
-        self.output(topic, &["switch", "--quiet", "--no-guess", branch], b"")?;
+        if target == full(branch) {
+            self.output(topic, &["switch", "--quiet", "--no-guess", branch], b"")?;
+        } else {
+            self.output(
+                topic,
+                &["switch", "--quiet", "--track", "--create", branch, &target],
+                b"",
+            )?;
+        }
         Ok(())
     }
 
@@ -154,7 +190,7 @@ impl Git {
     /// When it's checked out, or (without `force`) has commits of its own.
     pub fn delete_branch(&self, topic: &Path, branch: &str, force: bool) -> Result<()> {
         self.known(topic, branch)?;
-        if !force && self.ahead(topic, branch)? > 0 {
+        if !force && self.ahead(topic, &full(branch))? > 0 {
             return Err(format!("{branch} has commits that aren't in the current branch"));
         }
         self.output(topic, &["branch", "--quiet", "-D", "--", branch], b"")?;
@@ -185,6 +221,10 @@ impl Git {
     pub fn merge(&self, topic: &Path, branch: &str) -> Result<Merged> {
         self.not_busy(topic)?;
         self.known(topic, branch)?;
+        self.merge_from(topic, &full(branch))
+    }
+
+    pub(crate) fn merge_from(&self, topic: &Path, reference: &str) -> Result<Merged> {
         let status = self.status(topic)?;
         if status.identity.is_none() {
             return Err("Commits need a name and an email address first".into());
@@ -193,10 +233,10 @@ impl Git {
         if self.changed_anywhere(root)? {
             return Err("There are changes that aren't committed: commit or discard them first, so a merge can be canceled safely".into());
         }
-        if self.ahead(topic, branch)? == 0 {
+        if self.ahead(topic, reference)? == 0 {
             return Ok(Merged::UpToDate);
         }
-        let out = self.run(topic, &["merge", "--quiet", "--no-edit", &full(branch)], b"")?;
+        let out = self.run(topic, &["merge", "--quiet", "--no-edit", reference], b"")?;
         if out.status.success() {
             return Ok(Merged::Done {
                 id: self.line(topic, &["rev-parse", "--short", "HEAD"])?,
@@ -216,6 +256,12 @@ impl Git {
         }
         if self.busy(topic)?.as_deref() == Some("merge") {
             self.output(topic, &["merge", "--abort"], b"")?;
+        }
+        if why.contains("unrelated histories") {
+            return Err(
+                "The two histories have nothing in common. Use an empty repository as the remote, or clone that one"
+                    .into(),
+            );
         }
         if all.is_empty() {
             return Err(why);

@@ -6,6 +6,7 @@
 mod branches;
 mod find;
 mod history;
+mod remote;
 mod status;
 
 use std::ffi::OsStr;
@@ -20,7 +21,8 @@ use serde::{Deserialize, Serialize};
 pub use branches::{Branch, Conflict, Merged, Resolution};
 pub use find::Check;
 pub use history::{Commit, Filter, Log};
-pub use status::{Change, Kind};
+pub use remote::{Remote, check_url, web_page};
+pub use status::{Change, Kind, Upstream};
 
 /// What went wrong, in words for the user.
 pub type Result<T> = std::result::Result<T, String>;
@@ -64,6 +66,9 @@ pub struct Status {
     pub busy: Option<String>,
     /// None: git doesn't know who the user is, and won't commit until it does.
     pub identity: Option<Identity>,
+    /// The remote branch that this one goes with, if it has one.
+    pub upstream: Option<Upstream>,
+    pub remote: Option<Remote>,
     /// The topic's files that differ from the last commit, by path.
     pub changes: Vec<Change>,
 }
@@ -292,6 +297,8 @@ impl Git {
             has_commits: read.has_commits,
             busy: self.busy(topic)?,
             identity: self.identity(topic)?,
+            upstream: read.upstream,
+            remote: self.remote(topic)?,
             changes: read.changes,
         })
     }

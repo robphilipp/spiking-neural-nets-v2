@@ -528,3 +528,133 @@ test("a merge's conflict is settled by a side or by editing, or the merge is can
   await page.getByTestId("git-tab-history").click();
   await expect(page.getByTestId("history-commit").first()).toContainText("Merge branch 'faster'");
 });
+
+// ----- a remote -----
+
+const URL = "https://github.com/someone/rings.git";
+
+test("a remote is set with a token that goes to the keychain, and commits are pushed, fetched and pulled", async ({ page }) => {
+  await setUp(page);
+  await commitAll(page);
+  await expect(page.getByTestId("sync")).toHaveCount(0); // local only: nothing that could send anything
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("topic-versions").click();
+  await page.getByTestId("vc-remote").click();
+  await expect(page.getByTestId("vc-ok")).toBeDisabled(); // no address yet
+  await page.getByTestId("remote-url").fill(URL);
+  await page.getByTestId("remote-test").click();
+  await expect(page.getByTestId("remote-tried")).toContainText("The remote refused");
+  await page.getByTestId("remote-token").fill("good");
+  await expect(page.getByTestId("remote-token")).toHaveAttribute("type", "password");
+  await page.getByTestId("remote-test").click();
+  await expect(page.getByTestId("remote-tried")).toContainText("It can be read");
+  await page.getByTestId("vc-dialog").screenshot({ path: "test-results/git-remote.png" });
+  expect(await fake(page, (g) => g.tokens)).toEqual({}); // trying it doesn't keep it
+  await page.getByTestId("vc-ok").click();
+  await expect(page.getByTestId("topic-versions")).toHaveText("Git, with a remote");
+  expect(await fake(page, (g) => g.tokens)).toEqual({ [URL]: "good" });
+  // Nowhere on this side: neither what the app remembers, nor a file.
+  expect(await page.evaluate(() => JSON.stringify(localStorage) + JSON.stringify((window as any).__written))).not.toContain("good");
+
+  // The first push of a branch asks, and says where it goes.
+  await openGit(page);
+  await page.getByTestId("sync-push").click();
+  await expect(page.getByTestId("git-action")).toContainText(URL);
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("sync-push")).toBeDisabled();
+  await edit(page, A, SECOND);
+  await page.getByTestId("git-message").fill("Second");
+  await page.getByTestId("git-commit").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes ↑1");
+  await fake(page, (g) => void (g.incoming = { "ring-b/from-afar.txt": "hello" }));
+  await page.getByTestId("sync-push").click();
+  await expect(page.getByText("The remote has commits that aren't here: pull first.")).toBeVisible();
+  await page.getByTestId("sync-fetch").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes ↑1 ↓1");
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: "test-results/git-sync.png", animations: "disabled" });
+  expect(await onDisk(page, "/t/rings/ring-b/from-afar.txt")).toBeUndefined();
+  await page.getByTestId("sync-pull").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes ↑1");
+  expect(await onDisk(page, "/t/rings/ring-b/from-afar.txt")).toBe("hello");
+  // From the top bar's menu, without asking: the branch is there already.
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("git-button").click();
+  await page.getByTestId("git-menu-push").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes");
+  await page.getByTestId("nav-git").click();
+  await page.getByTestId("remote-open").click();
+  await expect.poll(() => fake(page, (g) => g.opened)).toBe(1);
+
+  // The token isn't shown again, and can be removed.
+  await page.getByTestId("remote-settings").click();
+  await expect(page.getByTestId("remote-url")).toHaveValue(URL);
+  await expect(page.getByTestId("remote-token")).toHaveAttribute("placeholder", /One is kept/);
+  await expect(page.getByTestId("remote-token")).toHaveValue("");
+  await page.getByTestId("remote-remove-token").click();
+  await expect(page.getByTestId("remote-remove-token")).toHaveCount(0);
+  expect(await fake(page, (g) => g.tokens)).toEqual({});
+  // Local again: the remote stays in the repository, and its buttons go.
+  await page.getByTestId("vc-local").click();
+  await page.getByTestId("vc-ok").click();
+  await expect(page.getByTestId("sync")).toHaveCount(0);
+  expect(await fake(page, (g) => g.repos["/t/rings"].remote)).toBe(URL);
+});
+
+test("a pull with unsaved edits in the open project asks to save them first", async ({ page }) => {
+  await setUp(page);
+  await commitAll(page);
+  await fake(page, (g) => {
+    const r = g.repos["/t/rings"];
+    r.remote = "git@github.com:someone/rings.git";
+    r.upstream = { name: "origin/main", ahead: 0, behind: 0 };
+  });
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("topic-versions").click();
+  await page.getByTestId("vc-remote").click();
+  await expect(page.getByTestId("remote-url")).toHaveValue("git@github.com:someone/rings.git");
+  await expect(page.getByTestId("remote-fields")).toContainText("SSH uses the keys you have");
+  await page.getByTestId("vc-ok").click();
+  await page.getByTestId("topic-project").first().click();
+  await page.getByTestId("open-project-edit").click();
+  await page.getByTestId("nav-projects").click();
+  await page.getByLabel("Project name").fill("ring-b, renamed");
+  await fake(page, (g) => void (g.incoming = { "ring-b/network.boo": "(neuron_types=[])" }));
+  await openGit(page);
+  await page.getByTestId("sync-pull").click();
+  await expect(page.getByTestId("git-action-unsaved")).toContainText("ring-b is open");
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-action")).toHaveCount(0);
+  expect(await onDisk(page, "/t/rings/ring-b/project.toml")).toContain("ring-b, renamed");
+  await page.getByTestId("nav-network").click();
+  await expect(page.locator(".monaco-editor").first()).toContainText("(neuron_types=[])");
+});
+
+test("a topic is cloned from a remote, and one that isn't a topic yet becomes one", async ({ page }) => {
+  await fake(page, (g) => void (g.incoming = { "topic.toml": 'name = "Shared rings"\n', "ring/project.toml": 'name = "ring"\nnetwork = "network.boo"\n', "ring/network.boo": "()" }));
+  const clone = async (folder: string | null) => {
+    await page.getByTestId("topic-clone").click();
+    await pick(page, "/new");
+    await page.getByTestId("clone-location").click();
+    await page.getByTestId("remote-url").fill(URL);
+    await expect(page.getByTestId("clone-name")).toHaveValue("rings");
+    if (folder) await page.getByTestId("clone-name").fill(folder);
+    await page.getByTestId("clone-ok").click();
+  };
+  await clone(null);
+  await expect(page.getByTestId("clone-error")).toContainText("The remote refused");
+  await page.getByTestId("remote-token").fill("good");
+  await page.getByTestId("clone-ok").click();
+  await expect(page.getByTestId("topic-name")).toHaveText("Shared rings");
+  await expect(page.getByTestId("topic-project")).toHaveCount(1);
+  await expect(page.getByTestId("topic-versions")).toHaveText("Git, with a remote");
+  await fake(page, (g) => void (g.incoming = { "ring/project.toml": 'name = "ring"\nnetwork = "network.boo"\n', "ring/network.boo": "()" }));
+  await clone("plain");
+  await expect(page.getByTestId("topic-dialog")).toContainText("/new/plain has no topic.toml");
+  await expect(page.getByTestId("vc-remote")).toBeChecked();
+  await expect(page.getByTestId("remote-url")).toHaveValue(URL);
+  await page.getByTestId("topic-dialog-ok").click();
+  await expect(page.getByTestId("topic-name")).toHaveText("plain");
+  await expect(page.getByTestId("topic-versions")).toHaveText("Git, with a remote");
+});

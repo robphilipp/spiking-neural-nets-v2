@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { inFolderPath, pathExists, pickFolder } from "../files";
 import { baseName, folderNameFor } from "../topic";
+import { usesGit, useVersionControl } from "../gitStore";
 import { useVersionControlForm, VersionControlFields } from "./VersionControl";
 import { createTopic, isTopic } from "../topicFiles";
 
@@ -65,7 +66,9 @@ export function TopicDialog({
       live = false;
     };
   }, [parent, folderName]);
-  const versions = useVersionControlForm(editing ? null : (folder ?? target?.path ?? null));
+  // (A cloned folder has its choice already.)
+  const chosen = useVersionControl((s) => (folder === null ? undefined : s.choices[folder]));
+  const versions = useVersionControlForm(editing ? null : (folder ?? target?.path ?? null), usesGit(chosen) ? chosen : "local");
   const { busy, error, submit } = useSubmit(async () => {
     if (editing) return onSave?.(name.trim(), doc);
     const at = folder ?? target!.path;

@@ -1,6 +1,6 @@
 # 08 Topics, and version control
 
-Status: **G1–G4 done** (2026-12-26); G5 planned.
+Status: **done** (G1–G5, 2026-12-26).
 
 A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
 projects have versions and history. Desktop only: a web page can't open folders.
@@ -47,7 +47,12 @@ same topic, so `../other-project` still works.
   topic isn't in can't be switched to. Merging needs everything committed first, so canceling it loses nothing.
 - A file in conflict is settled with *mine*, *theirs*, or an edited text; then the merge is finished. If files outside the topic
   conflict, the merge is undone at once.
-- An access token is kept in the system's keychain, and never shown again or written to a file.
+- Fetch, pull, push and clone go only where the topic's choice is *Local git and a remote*. The first push of a branch asks,
+  and says where it goes. A push is never forced: if the remote has newer commits, pull first.
+- An access token is kept in the system's keychain (one for each address), and never shown again or written to a file. Git gets
+  it through its environment, for that address's host only. The page can ask whether there is one, not what it is.
+- An address is https, SSH (using the keys already there) or a folder. Plain http, and addresses with a password in them, are
+  refused.
 - A commit takes the ticked files as they are on disk, and nothing else: files staged by hand stay staged. Hooks run as
   usual, and a refused commit leaves everything as it was.
 - The desktop side (Rust, `crates/spikes-git`) runs the installed `git` through a fixed list of operations; the UI can't run other commands.
@@ -60,4 +65,4 @@ same topic, so `../other-project` still works.
 | G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | done |
 | G3 | History, discard, restore, revert | done |
 | G4 | Branches, merging, conflicts | done |
-| G5 | A remote and its token, clone, fetch, pull, push | |
+| G5 | A remote and its token, clone, fetch, pull, push | done |

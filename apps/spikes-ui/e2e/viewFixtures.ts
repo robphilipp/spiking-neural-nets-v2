@@ -214,7 +214,8 @@ export const DEFAULT_TYPES = ["modulators", "network3d", "raster", "rate", "weig
 /** The desktop app with the project folder in memory, and a real server as its engine. Writes land in `files` and
  *  are recorded in `window.__written`. Its git is a stand-in: `window.__git` holds its repositories (by top folder, with
  *  the last commit's files, and each commit), whether it's `installed`, why it refuses the next commit (`refuse`), and how
- *  many ms it takes for each answer (`delay`). */
+ *  many ms it takes for each answer (`delay`). Its `tokens` are the keychain; a remote takes only the token "good", and
+ *  `incoming` is what the next fetch finds there (files by path, one commit each). */
 export async function mockDesktop(page: Page, overrides: Record<string, string> = {}) {
   await page.addInitScript(
     ({ files, folder }) => {
@@ -228,8 +229,8 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
       type FakeCommit = { id: string; paths: string[]; message: string; before: Record<string, string>; after: Record<string, string> };
       /** Another branch: `base` is what it and the one checked out had when they parted. */
       type FakeBranch = { head: Record<string, string>; base: Record<string, string>; log: FakeCommit[] };
-      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: FakeCommit[]; busy: string | null; branch: string; others: Record<string, FakeBranch>; conflicts: Record<string, { mine?: string; theirs?: string }>; merging: string | null };
-      const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null, delay: 0 };
+      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: FakeCommit[]; busy: string | null; branch: string; others: Record<string, FakeBranch>; conflicts: Record<string, { mine?: string; theirs?: string }>; merging: string | null; remote: string | null; upstream: { name: string; ahead: number; behind: number } | null };
+      const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null, delay: 0, tokens: {} as Record<string, string>, incoming: {} as Record<string, string>, opened: 0 };
       (window as any).__git = fake;
       const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
       const repoOf = (path: string) => Object.keys(fake.repos).find((root) => inside(path, root));
@@ -246,20 +247,67 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
       const committed = (repo: Repo, paths: string[], message: string, before: Record<string, string>) => {
         const id = (0xabc0001 + repo.log.length).toString(16).padEnd(40, "0");
         repo.log.push({ id, paths, message, before, after: { ...repo.head } });
+        if (repo.upstream) repo.upstream.ahead++;
         return id.slice(0, 7);
+      };
+      const put = (path: string, text: string | undefined) => {
+        if (text === undefined) return void delete files[path];
+        files[path] = text;
+        for (let d = path.replace(/\/[^/]*$/, ""); d.length > 1; d = d.replace(/\/[^/]*$/, "")) dirs.add(d);
       };
       const gitCommand = (cmd: string, args: any) => {
         if (cmd === "git_check") return fake.installed ? { kind: "ready", version: "2.50.1" } : { kind: "missing" };
+        const allowed = (url: string, token?: string | null) => {
+          if (url.startsWith("https://") && (token ?? fake.tokens[url]) !== "good") throw "The remote refused. It needs an access token that may read this repository (and write to it, to push).";
+        };
+        if (cmd === "git_has_token") return args.url in fake.tokens;
+        if (cmd === "git_remove_token") return void delete fake.tokens[args.url];
+        if (cmd === "git_try_remote") return allowed(args.url, args.token);
+        if (cmd === "git_clone") {
+          allowed(args.url, args.token);
+          if (args.token) fake.tokens[args.url] = args.token;
+          for (const [path, text] of Object.entries(fake.incoming)) put(`${args.folder}/${path}`, text);
+          const head = Object.fromEntries(Object.entries(files).filter(([p]) => inside(p, args.folder)));
+          fake.repos[args.folder] = { head, identity: { name: "Test", email: "t@example.com" }, log: [], busy: null, branch: "main", others: {}, conflicts: {}, merging: null, remote: args.url, upstream: { name: "origin/main", ahead: 0, behind: 0 } };
+          return null;
+        }
         const { topic } = args;
         const root = repoOf(topic);
         if (cmd === "git_plan") return root ? { kind: "uses", root } : inside(topic, args.location) ? { kind: "creates", root: args.location } : { kind: "outside" };
         if (cmd === "git_set_up") {
-          if (!root) fake.repos[args.location] = { head: null, identity: null, log: [], busy: null, branch: "main", others: {}, conflicts: {}, merging: null };
+          if (!root) fake.repos[args.location] = { head: null, identity: null, log: [], busy: null, branch: "main", others: {}, conflicts: {}, merging: null, remote: null, upstream: null };
           return root ?? args.location;
         }
         if (!root) throw "not a git repository (or any of the parent directories): .git";
         const repo = fake.repos[root]!;
-        if (cmd === "git_status") return { root, branch: repo.branch, hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, changes: changes(topic, repo) };
+        if (cmd === "git_status") return { root, branch: repo.branch, hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, upstream: repo.upstream, remote: repo.remote === null ? null : { name: "origin", url: repo.remote }, changes: changes(topic, repo) };
+        if (cmd === "git_remote") return repo.remote === null ? null : { name: "origin", url: repo.remote };
+        if (cmd === "git_set_remote") {
+          repo.remote = args.url;
+          if (args.token) fake.tokens[args.url] = args.token;
+        }
+        if (cmd === "git_open_remote") fake.opened++;
+        const fetched = () => {
+          allowed(repo.remote!);
+          if (repo.upstream) repo.upstream.behind = Object.keys(fake.incoming).length;
+        };
+        if (cmd === "git_fetch") fetched();
+        if (cmd === "git_pull") {
+          fetched();
+          if (Object.keys(fake.incoming).length === 0) return { kind: "upToDate" };
+          for (const [path, text] of Object.entries(fake.incoming)) {
+            put(`${topic}/${path}`, text);
+            repo.head![`${topic}/${path}`] = text;
+          }
+          fake.incoming = {};
+          repo.upstream!.behind = 0;
+          return { kind: "done", id: "abc9999" };
+        }
+        if (cmd === "git_push") {
+          allowed(repo.remote!);
+          if (Object.keys(fake.incoming).length > 0) throw "The remote has commits that aren't here: pull first.";
+          repo.upstream = { name: `origin/${repo.branch}`, ahead: 0, behind: 0 };
+        }
         if (cmd === "git_versions") return { old: content(args.path, repo.head?.[`${topic}/${args.path}`]), new: content(args.path, files[`${topic}/${args.path}`]) };
         if (cmd === "git_set_identity") repo.identity = { name: args.name, email: args.email };
         if (cmd === "git_commit") {
@@ -274,16 +322,12 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
         }
         const commit = repo.log.find((c) => c.id === args.id);
         const kindIn = (c: FakeCommit, path: string) => (c.before[path] === undefined ? "added" : c.after[path] === undefined ? "deleted" : "modified");
-        const put = (path: string, text: string | undefined) => {
-          if (text === undefined) delete files[path];
-          else files[path] = text;
-        };
         const ahead = (b: FakeBranch) => b.log.filter((c) => !repo.log.includes(c)).length;
         const about = (log: FakeCommit[]) => ({ time: 1_790_000_000, subject: log.at(-1)?.message.split("\n")[0] ?? "" });
         if (cmd === "git_branches") {
           if (!repo.head) return [];
-          const others = Object.entries(repo.others).map(([name, b]) => ({ name, current: false, ahead: ahead(b), ...about(b.log) }));
-          return [{ name: repo.branch, current: true, ahead: 0, ...about(repo.log) }, ...others].sort((a, b) => a.name.localeCompare(b.name));
+          const others = Object.entries(repo.others).map(([name, b]) => ({ name, current: false, remote: false, ahead: ahead(b), ...about(b.log) }));
+          return [{ name: repo.branch, current: true, remote: false, ahead: 0, ...about(repo.log) }, ...others].sort((a, b) => a.name.localeCompare(b.name));
         }
         if (cmd === "git_create_branch") {
           if (args.name in repo.others || args.name === repo.branch) throw `There's a branch ${args.name} already`;

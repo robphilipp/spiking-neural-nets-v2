@@ -1,8 +1,9 @@
-import { BookOpen, Copy, FilePlus, FileText, FolderOpen, FolderPlus, GitBranch, Pencil, RefreshCw, X } from "lucide-react";
+import { BookOpen, CloudDownload, Copy, FilePlus, FileText, FolderOpen, FolderPlus, GitBranch, Pencil, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Heading, Notice, Panel } from "@/components/kit";
 import { Button } from "@/components/ui/button";
+import { CloneDialog } from "./CloneDialog";
 import { docBrief } from "../docComment";
 import { pickFolder } from "../files";
 import { baseName } from "../topic";
@@ -14,7 +15,7 @@ import { ProjectRow } from "./ProjectRow";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type Asking = { kind: "new" } | { kind: "convert"; folder: string } | { kind: "edit"; folder: string; name: string; doc: string } | { kind: "project" | "versions"; folder: string } | null;
+type Asking = { kind: "new" | "clone" } | { kind: "convert"; folder: string } | { kind: "edit"; folder: string; name: string; doc: string } | { kind: "project" | "versions"; folder: string } | null;
 
 /**
  * The topics (folders of related projects): a list on the left, and the chosen one's description and projects on the
@@ -75,11 +76,13 @@ export function TopicsPanel({
       setBusy(false);
     }
   };
-  const openTopic = attempt(async () => {
-    const folder = await pickFolder("Open a topic: a folder of projects");
-    if (!folder) return;
+  const openFolder = async (folder: string) => {
     if (await isTopic(folder)) topicOpened(folder);
     else setAsking({ kind: "convert", folder });
+  };
+  const openTopic = attempt(async () => {
+    const folder = await pickFolder("Open a topic: a folder of projects");
+    if (folder) await openFolder(folder);
   });
   const shown = read?.folder === selected ? read : null;
   const topic = shown?.topic?.topic;
@@ -94,6 +97,10 @@ export function TopicsPanel({
         <Button variant="outline" size="sm" disabled={busy} onClick={openTopic} data-testid="topic-open">
           <FolderOpen data-icon="inline-start" />
           Open topic…
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => setAsking({ kind: "clone" })} data-testid="topic-clone">
+          <CloudDownload data-icon="inline-start" />
+          Clone…
         </Button>
       </div>
       {error && (
@@ -163,7 +170,7 @@ export function TopicsPanel({
                   </Button>
                   <Button variant="outline" size="sm" title="Whether versions of the topic's files are kept" onClick={() => setAsking({ kind: "versions", folder: selected })} data-testid="topic-versions">
                     <GitBranch data-icon="inline-start" />
-                    {versions === "local" ? "Local git" : "No git"}
+                    {versions === "remote" ? "Git, with a remote" : versions === "local" ? "Local git" : "No git"}
                   </Button>
                   <Button variant="ghost" size="icon-sm" title="Change the topic's name and description" aria-label="Edit the topic" onClick={() => setAsking({ kind: "edit", folder: selected, name: topic.name, doc: topic.doc ?? "" })} data-testid="topic-edit">
                     <Pencil />
@@ -220,6 +227,7 @@ export function TopicsPanel({
       {(asking?.kind === "new" || asking?.kind === "convert") && (
         <TopicDialog folder={asking.kind === "convert" ? asking.folder : null} onClose={() => setAsking(null)} onCreated={topicOpened} />
       )}
+      {asking?.kind === "clone" && <CloneDialog onClose={() => setAsking(null)} onCloned={(folder) => void attempt(() => openFolder(folder))()} />}
       {asking?.kind === "edit" && (
         <TopicDialog
           folder={asking.folder}

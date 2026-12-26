@@ -32,7 +32,7 @@ export function GitHistory({ topic, projects, status, path, onPath, onAction }: 
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    git.branches(topic).then((b) => live && setBranches(b.map((x) => x.name)), () => live && setBranches([]));
+    git.branches(topic).then((b) => live && setBranches(b.filter((x) => !x.remote).map((x) => x.name)), () => live && setBranches([]));
     git.log(topic, { branch, path, skip: 0, limit: count }).then(
       (log) => live && setRead({ log, error: null }),
       (e: unknown) => live && setRead({ log: null, error: errorText(e) }),

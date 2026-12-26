@@ -766,3 +766,105 @@ fn a_conflict_outside_the_topic_undoes_the_merge() {
     assert_eq!(git().status(&t).unwrap().busy, None);
     assert_eq!(read(&base, "outside.txt"), "mine");
 }
+
+// ----- a remote: a folder standing in for a server -----
+
+/// An empty shared repository.
+fn server() -> (TempDir, String) {
+    let (dir, path) = temp();
+    cli(&path, &["init", "-q", "--bare", "--initial-branch=main"]);
+    (dir, path.to_string_lossy().into_owned())
+}
+
+#[test]
+fn shares_commits_through_a_remote() {
+    let (_server, url) = server();
+    let (_dir, a) = topic();
+    assert_eq!(git().status(&a).unwrap().remote, None);
+    assert!(git().push(&a, None).unwrap_err().contains("no remote"));
+    assert!(git().set_remote(&a, "http://x.org/a").is_err());
+    git().set_remote(&a, "/elsewhere").unwrap();
+    git().set_remote(&a, &url).unwrap();
+    assert_eq!(git().remote(&a).unwrap().unwrap().url, url);
+    assert!(git().pull(&a, None).unwrap_err().contains("push it first"));
+    git().push(&a, None).unwrap();
+    let counts = |t: &Path| git().status(t).unwrap().upstream.map(|u| (u.name, u.ahead, u.behind));
+    assert_eq!(counts(&a), Some(("origin/main".into(), 0, 0)));
+
+    let (_other, base) = temp();
+    let b = base.join("copy of rings");
+    git().try_remote(&b, &url, None).unwrap();
+    git().clone_to(&url, &b, None).unwrap();
+    identify(&b);
+    assert_eq!(read(&b, "ring/network.boo"), "one\ntwo\n");
+    assert!(git().clone_to(&url, &b, None).unwrap_err().contains("there already"));
+    save(&b, "b.txt", "b", "From b");
+    git().push(&b, None).unwrap();
+
+    // Commits on both sides: a push is refused until they're pulled.
+    save(&a, "a.txt", "a", "From a");
+    assert!(git().push(&a, None).unwrap_err().contains("pull first"));
+    git().fetch(&a, None).unwrap();
+    assert_eq!(counts(&a), Some(("origin/main".into(), 1, 1)));
+    assert!(!a.join("b.txt").exists());
+    assert!(matches!(git().pull(&a, None).unwrap(), Merged::Done { .. }));
+    assert_eq!(read(&a, "b.txt"), "b");
+    git().push(&a, None).unwrap();
+    assert!(matches!(git().pull(&b, None).unwrap(), Merged::Done { .. }));
+    assert_eq!(git().pull(&b, None).unwrap(), Merged::UpToDate);
+
+    // A conflict waits, as with any merge.
+    save(&a, "ring/network.boo", "a\n", "A");
+    git().push(&a, None).unwrap();
+    save(&b, "ring/network.boo", "b\n", "B");
+    assert!(matches!(git().pull(&b, None).unwrap(), Merged::Conflicts { .. }));
+    git().resolve(&b, "ring/network.boo", &Resolution::Theirs).unwrap();
+    git().finish_merge(&b).unwrap();
+    assert_eq!(read(&b, "ring/network.boo"), "a\n");
+}
+
+#[test]
+fn a_branch_on_the_remote_can_be_switched_to() {
+    let (_server, url) = server();
+    let (_dir, a) = topic();
+    git().set_remote(&a, &url).unwrap();
+    git().push(&a, None).unwrap();
+    let (_other, base) = temp();
+    let b = base.join("b");
+    git().clone_to(&url, &b, None).unwrap();
+    git().create_branch(&a, "try").unwrap();
+    save(&a, "try.txt", "t", "Try");
+    git().push(&a, None).unwrap();
+    git().fetch(&b, None).unwrap();
+    let list: Vec<_> = git()
+        .branches(&b)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.name, b.remote, b.ahead))
+        .collect();
+    assert_eq!(list, [("main".to_string(), false, 0), ("try".into(), true, 1)]);
+    git().switch(&b, "try").unwrap();
+    assert_eq!(read(&b, "try.txt"), "t");
+    assert_eq!(git().status(&b).unwrap().upstream.unwrap().name, "origin/try");
+}
+
+#[test]
+fn says_whats_wrong_with_a_remote() {
+    let (_dir, t) = topic();
+    let (_empty, folder) = temp();
+    let failed = git().try_remote(&t, &folder.to_string_lossy(), None).unwrap_err();
+    assert!(failed.contains("There's no repository there"), "{failed}");
+    // One with a history of its own.
+    let (_server, url) = server();
+    let (_other, other) = temp();
+    git().set_up(&other, &other).unwrap();
+    identify(&other);
+    git().set_remote(&other, &url).unwrap();
+    save(&other, "x.txt", "x", "Other");
+    git().push(&other, None).unwrap();
+    git().set_remote(&t, &url).unwrap();
+    save(&t, "y.txt", "y", "Mine");
+    let failed = git().pull(&t, None).unwrap_err();
+    assert!(failed.contains("nothing in common"), "{failed}");
+    assert_eq!(git().status(&t).unwrap().busy, None);
+}
