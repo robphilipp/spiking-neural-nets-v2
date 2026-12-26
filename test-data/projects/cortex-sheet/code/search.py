@@ -82,6 +82,9 @@ def answers(r, p, count, length, start=1., untouched=False):
             if untouched and j != H.CUES[cue][1]:
                 c = np.setdiff1d(c, p[s][H.CUES[cue][1]])
             rel = np.concatenate([r[0][np.isin(r[1], c)] - a for a in at])
+            if not len(c):
+                out[cue].append(None)
+                continue
             out[cue].append(round((((rel >= 0) & (rel < .3)).sum() - 1.5 * ((rel >= -.2) & (rel < 0)).sum()) / len(c) / count, 3))
     return out
 

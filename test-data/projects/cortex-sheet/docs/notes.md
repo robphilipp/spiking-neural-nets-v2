@@ -856,7 +856,7 @@ Strength and direction pull against each other, and depend on many settings at o
 
 ## A search for a sheet that works
 
-*Proposed on 2026-12-26:* let a genetic algorithm look for settings, wiring rules included, that meet the goals, within what is known of biology. The first 60 candidates are being run.
+*Proposed on 2026-12-26:* let a genetic algorithm look for settings, wiring rules included, that meet the goals, within what is known of biology. The first 60 candidates, spread evenly over the limits, have been run ([results](#the-first-60-candidates)); nothing has been evolved yet.
 
 **Rules**
 
@@ -917,6 +917,44 @@ and the balance of inhibition are much faster than in cortex.
 **Cost.** A sheet that learns takes about 16 s of one core per simulated second. A candidate that passes step 1 takes 10-15 minutes, so 4 cores manage some 15-25 of
 them per hour. A few hundred candidates take a night, not a minute. So: start with some 60 candidates spread evenly over the limits. That already shows how large the
 region that works is, which is the measure of sturdiness, and whether the exam tells good from bad. Evolve from the best only then.
+
+### The first 60 candidates
+
+`search.py spread`, one wiring; data: [search.jsonl](data/search.jsonl), and `search.py show`.
+
+| Test | Result |
+| --- | --- |
+| Stable and irregular, alone and during 24 s of lessons | 41 of 60. The others: 11 too silent, 7 too regular, 1 too active |
+| Links forwards over 10% stronger than back, for both shapes | 36 of the 41 |
+| ... and over 20% stronger than the mean link of the sheet | 20 of the 41 |
+| Replays a shape in order | none |
+
+- **Stability isn't delicate**: two thirds of the space within the limits works, in this wiring.
+- **Direction is common.** With the settings used before, lessons gave either strong links or direction. Here many sheets have both.
+- **What was learned is hardly used.** In a typical sheet the second place answers as much to a cue at the first place as the fourth does to one at the last
+  (median difference 0). Places overlap, so a cue activates some cells of the next place itself.
+- **Which genes matter** (rank correlations over 41 sheets, 26 genes, so only the largest mean something): links along a shape grow with the starting strength (0.6); the ratio
+  of forwards to back goes weakly with a longer window for weakening and slower scaling (0.4 each).
+- **The score was a bad one.** Replay is about 0 nearly everywhere, so it can't tell better from worse; and with 4 cues its noise is as large as its best values.
+
+**The two best looking ones again** (`search.py again`; [again.jsonl](data/again.jsonl)): 12 cues instead of 4, only cells the cue doesn't activate itself, and the same sheet before
+its lessons. Extra spikes per cell of the next place in 300 ms, mean of P and Q:
+
+| Sheet | Wiring | Forwards, taught | Back, taught | Forwards, untaught | Back, untaught |
+| --- | --- | --- | --- | --- | --- |
+| t10 | 1 | 4.1 | -1.5 | 3.0 | 3.1 |
+| t10 | 2 | 3.0 | -1.7 | 2.8 | 3.0 |
+| t10 | 3 | 1.9 | -1.3 | 3.2 | 3.0 |
+| t29 | 1 | 1.5 | 1.2 | -0.1 | 0.1 |
+
+- **t29 was a false alarm**: its links got stronger both ways, and activity spreads both ways.
+- **t10 uses the direction it learned, in all three wirings.** Before the lessons a cue activates the next place equally in both directions. After them only forwards; backwards the
+  next place fires less than before the cue. So the lessons closed the way back; on average they didn't open the way forwards any further (3.0 before and after).
+- **It is one step, not a replay.** The third place gets 0.6 on average (from -1.0 to 1.7), no more than before the lessons (0.9), and the fourth and fifth nothing.
+- t10 is among the most active sheets (9.7 Hz, bursts of up to 37 Hz), its settings haven't been varied by 20%, and the three wirings share the positions of the cells and the lessons.
+
+**Next score**: how much more the lessons made activity travel forwards than back, over all places, in cells the cue doesn't touch, against the same sheet untaught. It gives credit for
+one step, so a search has something to climb.
 
 ## Limits
 
