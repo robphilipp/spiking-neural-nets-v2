@@ -7,7 +7,7 @@ import { WebSocketClient } from "@spikes/client";
 // input neurons named input-<col><row> (1…7 each) on a 7×7 lattice in the xy plane, with no incoming connections, so
 // what an input neuron does is what its source sent.
 
-const PULSE_CSV = readFileSync(fileURLToPath(new URL("../../../test-data/projects/ring/pulse.csv", import.meta.url)));
+const PULSE_CSV = readFileSync(fileURLToPath(new URL("../../../test-data/topics/rings/ring/pulse.csv", import.meta.url)));
 
 async function openLineSensor(page: Page) {
   await page.goto("/");

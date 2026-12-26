@@ -1,0 +1,52 @@
+# 08 Topics, and version control
+
+Status: **G1 done** (2026-12-26); G2–G5 planned.
+
+A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
+projects have versions and history. Desktop only: a web page can't open folders.
+
+## The topic file
+
+```toml
+# @doc[start]
+# # Rings
+#
+# What happens to waves of spikes going round a ring of neurons?
+# @doc[end]
+
+name = "Rings"
+docs = "docs/notes.md"
+projects = ["ring", "ring-even-spaced", "ring-jitter"]
+```
+
+- A topic is a folder with a `topic.toml`. Its projects are the folders directly inside it that have a `project.toml` or a
+  `.boo` file. `projects` only sets the order; a folder it doesn't list is shown after those it does.
+- A project belongs to one topic, since it lives in the topic's folder. Using it in another topic makes a copy.
+- Project files don't change, and a project outside any topic opens as before.
+- The topics opened on a computer are remembered there, not in any file.
+
+The sample projects are in topics too: `test-data/topics/<topic>/<project>`. Projects that use each other's files are in the
+same topic, so `../other-project` still works.
+
+## Version control, per topic
+
+- **Local git (the default):** history on this computer only. **Local git and a remote:** the same, with fetch, pull and
+  push. **None:** files only.
+- Both git choices ask where the repository is, starting with the topic's folder: an existing one is used, or one is
+  created. The topic must be inside it. A folder already inside a repository uses that one; none is nested.
+- Without git installed, both are disabled, with how to install it and a button to check again.
+- Save writes files; committing is separate. Only the topic's own files are shown and committed.
+- Three ways to undo: discard changes (asks first), restore an old version (as an uncommitted change), and revert a commit (a
+  new commit). No rewritten history and no force push.
+- An access token is kept in the system's keychain, and never shown again or written to a file.
+- The desktop side (Rust) runs the installed `git` through a fixed list of operations; the UI can't run other commands.
+
+## Steps
+
+| Step | What | |
+| --- | --- | --- |
+| G1 | Topics: `topic.toml`, the Topics page, new, open, convert, copy a project in; the sample projects grouped | done |
+| G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | |
+| G3 | History, discard, restore, revert | |
+| G4 | Branches, merging, conflicts | |
+| G5 | A remote and its token, clone, fetch, pull, push | |

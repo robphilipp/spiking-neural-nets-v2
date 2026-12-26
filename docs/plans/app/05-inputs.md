@@ -261,7 +261,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
   `inputFile.test.ts`, `project.test.ts` (with every sample project), the parity test; e2e `input-files.spec.ts`
   (the background input as a file's source, downloaded; `setInputs` and `fire` through the server); the desktop
   self-test writes and reads an input file.
-- `test-data/projects/ring` uses input files (`background.inputs.toml`, and `wave.inputs.toml`: a traveling wave
+- `test-data/topics/rings/ring` uses input files (`background.inputs.toml`, and `wave.inputs.toml`: a traveling wave
   and taps).
 - **Not yet**: trials (I2), the Inputs view (I3), realtime sources (I4), `data(…)` and file sources (I5). Fire has
   no button until the Inputs view; Stimulate stays on the Run page until then.
@@ -521,7 +521,7 @@ Each phase: unit tests (engine and TS), e2e tests through the view, docs.
   input file; `sample` is 1 ms for every file source; values are f32; a signal with `data("x", t, c)` and `layout`
   `order` gets one channel per target (all must exist in the file, or it is refused); the data bytes are not part of the
   "rebuild needed" check (only the `[[data]]` list is).
-- **Examples**: `test-data/projects/ring/pulse.csv` and `pulse.inputs.toml` (a file source: three channels on in turn).
+- **Examples**: `test-data/topics/rings/ring/pulse.csv` and `pulse.inputs.toml` (a file source: three channels on in turn).
 - **Tests**: Rust `data.rs` (CSV, WAV, errors, interpolation, bounds, base64), formula `data()`, `parity.rs` (CSV and WAV
   built in the test, written with the formulas to the fixture the TS test loads), `tests/data_inputs.rs` (a signal
   follows the data in simulated time; errors name the source; repeats exactly across seeds and shards; Reset keeps the

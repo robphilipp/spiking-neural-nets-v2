@@ -29,6 +29,7 @@ import { ProjectDocButtons } from "./components/ProjectDocButtons";
 import { SessionPicker } from "./components/SessionPicker";
 import { useConnection, useEngineError } from "./connection";
 import { useRealtimeHost } from "./realtime";
+import { inTauri } from "./tauriClient";
 import { DeploymentPage } from "./pages/DeploymentPage";
 import { InputsPage } from "./pages/InputsPage";
 import { NetworkPage } from "./pages/NetworkPage";
@@ -40,7 +41,8 @@ import { SettingsPage } from "./pages/SettingsPage";
 type Page =
   "projects" | "network" | "run" | "deployment" | "inputs" | "recordings" | "settings";
 const PAGES: Array<{ id: Page; label: string; icon: ReactNode }> = [
-  { id: "projects", label: "Project", icon: <FolderOpen /> },
+  // (Topics are folders, which only the desktop app can open.)
+  { id: "projects", label: inTauri() ? "Topics" : "Project", icon: <FolderOpen /> },
   { id: "network", label: "Network", icon: <Code2 /> },
   { id: "inputs", label: "Inputs", icon: <Radio /> },
   { id: "run", label: "Run", icon: <PlayCircle /> },

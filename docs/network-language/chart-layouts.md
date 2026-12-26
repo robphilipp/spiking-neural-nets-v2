@@ -66,7 +66,7 @@ Errors in `[[views]]` stop the project from loading:
 
 ## A complete example
 
-The engram-ei project (in `test-data/projects/engram-ei/`, as `views/assemblies.view.toml`) encodes three assemblies
+The engram-ei project (in `test-data/topics/engrams/engram-ei/`, as `views/assemblies.view.toml`) encodes three assemblies
 one after another, then cues each one: A is `exc-0` to `exc-79`, B is `exc-80` to `exc-159`, and C is `exc-140` to
 `exc-219`, so B and C share 20 cells. This view shows the assemblies' cells and some inhibitory cells in a raster,
 each assembly's rate in its own color, the input's on-times shaded behind both, and the 3D view colored like the

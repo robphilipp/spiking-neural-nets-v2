@@ -1,6 +1,6 @@
 # Adversarial review: the neuron model (spikes-model / spikes-network)
 
-Scope: `crates/spikes-model/src/{neuron,currents,intrinsic,crossing,units,modulation}.rs`, `crates/spikes-network/src/{neuron,build,inputs}.rs`, DSL mapping in `crates/spikes-dna/src/convert.rs`, the docs, and how `test-data/projects/engram-ei` uses them. The small checks are in [checks/](checks/) (`noise.boo`, `floor.py`, `mem.py`, `cmp.py`); the recordings they read were not kept.
+Scope: `crates/spikes-model/src/{neuron,currents,intrinsic,crossing,units,modulation}.rs`, `crates/spikes-network/src/{neuron,build,inputs}.rs`, DSL mapping in `crates/spikes-dna/src/convert.rs`, the docs, and how `test-data/topics/engrams/engram-ei` uses them. The small checks are in [checks/](checks/) (`noise.boo`, `floor.py`, `mem.py`, `cmp.py`); the recordings they read were not kept.
 
 ## Summary
 

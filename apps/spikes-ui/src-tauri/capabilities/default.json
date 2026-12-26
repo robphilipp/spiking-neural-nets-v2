@@ -13,6 +13,7 @@
     "fs:allow-read-file",
     "fs:allow-write-text-file",
     "fs:allow-exists",
+    "fs:allow-copy-file",
     "fs:allow-mkdir",
     "fs:allow-rename",
     "fs:allow-read-dir",

@@ -28,6 +28,12 @@ function same(a: unknown, b: unknown, path: string): void {
   }
 }
 
+/** The sample projects' folders (test-data/topics/<topic>/<project>), by project name. */
+const topics = join(root, "test-data/topics");
+const folderOf = Object.fromEntries(
+  readdirSync(topics).flatMap((t) => readdirSync(join(topics, t)).map((p) => [p, join(topics, t, p)])),
+);
+
 const files = readdirSync(golden).filter((f) => f.endsWith(".json"));
 
 describe("resolving input files: the UI agrees with the engine", () => {
@@ -36,7 +42,7 @@ describe("resolving input files: the UI agrees with the engine", () => {
     it(f.replace(/\.json$/, ""), () => {
       const g = JSON.parse(readFileSync(join(golden, f), "utf8"));
       const project = f.split("__")[0]!;
-      const dir = join(root, "test-data/projects", project);
+      const dir = folderOf[project]!;
       const network = {
         neurons: g.network.neurons,
         sets: g.network.sets,

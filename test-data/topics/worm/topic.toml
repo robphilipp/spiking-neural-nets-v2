@@ -1,0 +1,11 @@
+# @doc[start]
+# # Worm
+#
+# **The nervous system of the worm *C. elegans*:** all 302 neurons, wired as in the published connectome.
+# @doc[end]
+
+name = "Worm"
+docs = "docs/notes.md"
+projects = [
+  "nemotode",
+]

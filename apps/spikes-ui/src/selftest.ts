@@ -5,12 +5,14 @@
 import { type Frame, spikeCount } from "@spikes/client";
 import { invoke } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
-import { mkdir, writeTextFile } from "@tauri-apps/plugin-fs";
+import { copyFile, mkdir, writeTextFile } from "@tauri-apps/plugin-fs";
 import { examples } from "./examples";
 import { readProject, writeProject } from "./files";
 import { parseInputFile } from "./inputFile";
 import { newProject } from "./project";
 import { LiveView } from "./live";
+import { serializeTopic, TOPIC_FILE } from "./topic";
+import { readTopic } from "./topicFiles";
 import { TauriClient } from "./tauriClient";
 
 export async function selftest(): Promise<void> {
@@ -45,6 +47,13 @@ export async function selftest(): Promise<void> {
     await writeTextFile(await join(looser, "two.boo"), "(neurons=[(name=two, position=[0, 0, 0])])");
     const several = await readProject(looser);
     const chosen = await readProject(looser, "two.boo");
+    // A topic: a folder of projects, one of them copied in file by file.
+    const topicFolder = await join(await appDataDir(), "selftest-topic");
+    const copied = await join(topicFolder, "copied");
+    await mkdir(copied, { recursive: true });
+    await copyFile(await join(loose, "one.boo"), await join(copied, "one.boo"));
+    await writeTextFile(await join(topicFolder, TOPIC_FILE), serializeTopic({ name: "Selftest", projects: [] }));
+    const topic = await readTopic(topicFolder);
     // Each check by name, so a failure says which.
     const projectChecks: Record<string, boolean> = {
       read: back.kind === "project",
@@ -55,6 +64,7 @@ export async function selftest(): Promise<void> {
       singleNetwork:
         single.kind === "project" && !single.saved && single.project.network === "one.boo" && single.description.includes("name=one"),
       severalNetworks: several.kind === "choose" && several.networks.join() === "one.boo,two.boo",
+      topic: topic.topic.name === "Selftest" && topic.projects.map((p) => p.name).join() === "copied",
       chosenNetwork: chosen.kind === "project" && chosen.description.includes("name=two"),
     };
     const projectFailed = Object.entries(projectChecks).filter(([, ok]) => !ok).map(([name]) => name);

@@ -2,7 +2,7 @@
 
 Scope: project-level choices (fixes, parameters, structures, input protocols, engine features added for an experiment).
 Neuron code and synapse/plasticity code are reviewed separately. Paths are relative to
-`test-data/projects/engram-ei/` unless they start with `crates/` or `docs/network-language/`. "N:" means docs/notes.md.
+`test-data/topics/engrams/engram-ei/` unless they start with `crates/` or `docs/network-language/`. "N:" means docs/notes.md.
 
 ## Summary
 

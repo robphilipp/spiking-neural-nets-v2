@@ -1,0 +1,11 @@
+# @doc[start]
+# # Cortex
+#
+# **What does a small patch of cortex do by itself, and what can it learn?**
+# @doc[end]
+
+name = "Cortex"
+docs = "docs/notes.md"
+projects = [
+  "cortex-sheet",
+]

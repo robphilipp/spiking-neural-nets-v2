@@ -1,13 +1,13 @@
 # Engrams: review, findings and recommendations
 
-A review of `test-data/projects/engrams` (the memory-engram network: 35 pixel neurons, 6 engrams of 8 neurons, an
+A review of `test-data/topics/engrams/engrams` (the memory-engram network: 35 pixel neurons, 6 engrams of 8 neurons, an
 inhibitory pool), written to answer three questions:
 
 1. Can the engrams be made more stable to noise?
 2. The network has one engram per symbol. Can a collection of engrams learn more symbols than there are engrams?
 3. Can recall stay accurate for longer?
 
-It builds on the project's own notes (`test-data/projects/engrams/docs/notes.md`), which hold the architecture, the
+It builds on the project's own notes (`test-data/topics/engrams/engrams/docs/notes.md`), which hold the architecture, the
 baseline measurements and the earlier fixes (more depression, weight decay). Read those first for the tables called
 "as built" below.
 
@@ -26,7 +26,7 @@ Contents: [Summary](#summary) · [Why recall decays](#why-recall-decays) · [Wha
   an engram's symbol creep up toward the 1.2 cap.
 - **The engine can stop learning during a run, and doing so removes the decay completely.** The project notes say it
   can't, which is out of date. A receptor's `plasticity_gain` scales STDP down to zero while a modulator is present.
-  In `test-data/projects/engrams-learning-off-neuromodulator`, a gate neuron starts releasing the modulator at 36 s
+  In `test-data/topics/engrams/engrams-learning-off-neuromodulator`, a gate neuron starts releasing the modulator at 36 s
   and the engrams stop learning. The result is 100% accuracy to 200 s at 0, 2.5, 5 and 10 Hz of noise, and 99–100%
   at 20 Hz, with the lead flat at about 135 spikes and the weights unchanged. This answers Q3, and most of Q1: even
   the short-term noise limit in the project notes turns out to be drift.
@@ -39,7 +39,7 @@ Contents: [Summary](#summary) · [Why recall decays](#why-recall-decays) · [Wha
   `stdp_soft`, a 40 ms depression window, and `homeostasis=(target_rate=3 Hz, …, min_shift=-1.5 mV, max_shift=0 mV)`.
   At 2.5 Hz it holds 96–100% to 180 s and 85% at the end, against 15% as built. At 5 Hz it's 90% in 94–122 s,
   against 17%, but it still collapses by 180 s. Homeostasis that can also *raise* excitability (a 7 Hz target, ±3 mV)
-  made everything worse, including without noise. The new project `test-data/projects/engram-soft-stdp` uses the
+  made everything worse, including without noise. The new project `test-data/topics/engrams/engram-soft-stdp` uses the
   damping-only version.
 - **Cost:** the winner's lead is about 40–50 spikes per presentation instead of 140, and recall dips to about 91% in
   the first 30 s after training (homeostasis damps the engrams during training).
@@ -71,7 +71,7 @@ Gathered from the engine source and confirmed by the `spikes-dev` session:
 
 | Need | Available | How |
 | --- | --- | --- |
-| Turn learning off (or on) during a run | **yes** | `modulators=[(name, clearance_time, reach, falloff, latency, …)]`; neurons `releases=[(modulator, amount)]` (released when they spike); receptor `plasticity_gain` (STDP × `max(0, 1 + gain·c)`, so a negative gain stops it), or `eligibility_time` + `learning_rate` (three-factor: weights change only while the modulator is present). Also the live request `ReleaseModulator`. See `test-data/projects/reward`. |
+| Turn learning off (or on) during a run | **yes** | `modulators=[(name, clearance_time, reach, falloff, latency, …)]`; neurons `releases=[(modulator, amount)]` (released when they spike); receptor `plasticity_gain` (STDP × `max(0, 1 + gain·c)`, so a negative gain stops it), or `eligibility_time` + `learning_rate` (three-factor: weights change only while the modulator is present). Also the live request `ReleaseModulator`. See `test-data/topics/basics/reward`. |
 | Learning rules | `stdp_hard`, `stdp_soft`, `stdp_alpha` | pair-based only. No triplet, voltage-based, BCM or heterosynaptic rule, and no synaptic scaling or weight normalization |
 | Soft bounds | yes | `stdp_soft`: potentiation × (max − w), depression × (w − min) |
 | Homeostasis | yes | neuron `homeostasis=(target_rate, strength, window, min_shift, max_shift)`: an excitability shift `b`, `db/dt = strength·(target − rate)` |
@@ -254,13 +254,13 @@ Lead for the variant kept in `engram-soft-stdp` (soft, 40 ms, damping, floor −
 
 ### The project
 
-`test-data/projects/engram-soft-stdp` is the `engrams` project with the kept variant: `stdp_soft`, a 40 ms depression
+`test-data/topics/engrams/engram-soft-stdp` is the `engrams` project with the kept variant: `stdp_soft`, a 40 ms depression
 window, and `homeostasis=(target_rate=3 Hz, strength=0.02, window=10 s, min_shift=-1.5 mV, max_shift=0 mV)` on the
 `engram` type. Its input files are the same as in `engrams`, with their documentation updated to these results.
 
 ## Experiment: learning switched off with a neuromodulator
 
-`test-data/projects/engrams-learning-off-neuromodulator` is the `engrams` project (same `stdp_hard` rule and
+`test-data/topics/engrams/engrams-learning-off-neuromodulator` is the `engrams` project (same `stdp_hard` rule and
 training) with:
 
 - `modulators=[(name=consolidate, clearance_time=500 ms, latency=1 ms)]` (no `reach`/`falloff`: it reaches every
@@ -367,7 +367,7 @@ features in place of raw pixels, would help either scheme.
    - **Three-factor (learning only while taught).** On the engram type
      `receptors=[(modulator=learn, eligibility_time=…, learning_rate=…)]`, and have the teacher source also drive a gate
      neuron that releases `learn`. STDP only marks synapses; weights change only while the teacher is on. Needs
-     `learning_rate` tuned. `test-data/projects/reward` is a working example.
+     `learning_rate` tuned. `test-data/topics/basics/reward` is a working example.
    - Either way the weights stop changing at 36 s. **Tried with the plasticity gain**
      (`engrams-learning-off-neuromodulator`): 100% to 200 s at every noise level up to 10 Hz, 99–100% at 20 Hz.
 2. **If learning stays on:** `stdp_soft`, a 40 ms depression window, and homeostasis that only damps

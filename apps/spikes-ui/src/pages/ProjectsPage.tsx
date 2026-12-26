@@ -1,5 +1,5 @@
-import { BookOpen, Download, FilePlus, FileText, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Download, FilePlus, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { Field, Heading, Notice, Panel } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,9 @@ import { OpenProjectDialog } from "../components/OpenProjectDialog";
 import { useConnection } from "../connection";
 import { NotesDrawer } from "../components/NotesDrawer";
 import { DescriptionDrawer } from "../components/DescriptionDrawer";
-import { inFolderPath, pickFolder, pickInputFile, readProject, readProjectInfo } from "../files";
+import { RecentProject } from "../components/ProjectRow";
+import { TopicsPanel } from "../components/TopicsPanel";
+import { inFolderPath, pickFolder, pickInputFile, readProject } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
 import { saveProjectTo, useUnsaved } from "../saveProject";
 import { emptyInputFile, parseInputFile, serializeInputFile } from "../inputFile";
@@ -30,6 +32,8 @@ import {
   writableProject,
 } from "../store";
 import { inTauri } from "../tauriClient";
+import { baseName, topicOf } from "../topic";
+import { useTopics } from "../topicFiles";
 
 function download(name: string, content: string | Uint8Array) {
   const url = URL.createObjectURL(new Blob([content as BlobPart], { type: typeof content === "string" ? "text/plain" : "application/octet-stream" }));
@@ -38,10 +42,11 @@ function download(name: string, content: string | Uint8Array) {
   URL.revokeObjectURL(url);
 }
 
-/** Projects: a folder with project.toml and the network (desktop), or files in and out (browser). Once one is opened,
+/** The open project (a folder with project.toml and the network on the desktop, files in and out in the browser), the
+ *  topics with their projects, and recent projects outside them. Once a project is opened,
  *  it asks whether to run it (`onRun`, once it's built) or edit its network (`onEdit`). */
 export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () => void }) {
-  const { folder, project, inputFiles, dataFiles, networkTexts, networkErrors, recent } = useProject();
+  const { folder, project, inputFiles, dataFiles, networkTexts, networkErrors, recent, savedProject } = useProject();
   const description = useSession((s) => s.description);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -52,6 +57,9 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
   /** The project whose description is open in its drawer. */
   const [openDescription, setOpenDescription] = useState<{ folder: string; doc: string } | null>(null);
   const unsaved = useUnsaved();
+  const topics = useTopics((s) => s.folders);
+  const topic = topicOf(folder, topics);
+  const others = recent.filter((dir) => topicOf(dir, topics) === null);
   const { client } = useConnection();
   const loose = useProject((s) => s.loose);
   // The project was just opened: run it or edit it?
@@ -125,7 +133,7 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     }
     if (!text) {
       // No network to run: straight to the editor (Save writes the files).
-      toast.info(`${dir} has no project.toml or .boo file`, { description: "A new project there, with an empty network: Save writes them." });
+      if (!saved) toast.info(`${dir} has no project.toml or .boo file`, { description: "A new project there, with an empty network: Save writes them." });
       onEdit();
       return;
     }
@@ -138,7 +146,7 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
   };
 
   return (
-    <div className="flex max-w-3xl flex-col gap-3">
+    <div className="flex max-w-4xl flex-col gap-3">
       <Panel>
         <div className="flex items-end gap-3">
           <Field
@@ -157,6 +165,7 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           )}
         </div>
         <p className="text-sm text-muted-foreground">
+          {topic !== null && <span data-testid="project-topic">In the topic {baseName(topic)}: </span>}
           {folder ?? (desktop ? "Not saved to a folder yet." : "In this browser only; download the files to keep them.")}
         </p>
         {desktop ? (
@@ -316,11 +325,20 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           </Notice>
         )}
       </Panel>
-      {desktop && recent.length > 0 && (
+      {desktop && (
+        <TopicsPanel
+          current={folder}
+          refresh={savedProject}
+          onOpen={(dir) => void attempt(() => open(dir))()}
+          onNotes={(dir, entry) => setNotes({ folder: dir, entry })}
+          onDescription={(dir, doc) => setOpenDescription({ folder: dir, doc })}
+        />
+      )}
+      {desktop && others.length > 0 && (
         <Panel className="gap-1">
-          <Heading>Recent projects</Heading>
+          <Heading>Other projects</Heading>
           <ul className="flex flex-col">
-            {recent.map((dir) => (
+            {others.map((dir) => (
               <li key={dir} className="flex items-center gap-2 rounded-md hover:bg-muted">
                 <RecentProject
                   dir={dir}
@@ -368,60 +386,5 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         onClose={() => setAsking(false)}
       />
     </div>
-  );
-}
-
-/** A recent project's entry: a Notes button (enabled when the project's project.toml names a notes page, `docs`), a
- *  Description button (enabled when its project.toml has `@doc` comments, which it opens in a drawer), and the project. */
-function RecentProject({
-  dir,
-  onOpen,
-  onNotes,
-  onDescription,
-}: {
-  dir: string;
-  onOpen: () => void;
-  onNotes: (entry: string) => void;
-  onDescription: (doc: string) => void;
-}) {
-  const [info, setInfo] = useState<{ doc: string | null; docs: string | null }>({ doc: null, docs: null });
-  useEffect(() => {
-    let live = true;
-    void readProjectInfo(dir).then((i) => live && setInfo(i));
-    return () => {
-      live = false;
-    };
-  }, [dir]);
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="sm"
-        className="ml-1 shrink-0"
-        disabled={info.docs === null}
-        title={info.docs === null ? "This project has no notes (no docs entry in its project.toml)" : `Read ${info.docs}`}
-        onClick={() => info.docs !== null && onNotes(info.docs)}
-        data-testid="recent-notes"
-      >
-        <BookOpen data-icon="inline-start" />
-        Notes
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        className="shrink-0"
-        disabled={info.doc === null}
-        title={info.doc === null ? "This project has no description (no @doc comments in its project.toml)" : "Read the project's description"}
-        onClick={() => info.doc !== null && onDescription(info.doc)}
-        data-testid="recent-description"
-      >
-        <FileText data-icon="inline-start" />
-        Description
-      </Button>
-      <button type="button" className="flex-1 px-2 py-1.5 text-left" onClick={onOpen} data-testid="recent-project">
-        <div className="text-sm">{dir.split(/[\\/]/).pop()}</div>
-        <div className="text-xs text-muted-foreground">{dir}</div>
-      </button>
-    </>
   );
 }

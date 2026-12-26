@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parseView, viewErrorPath, ViewError } from "../src/chartView";
 import { completionsAt, keyDoc, lineOfError, tableAt } from "../src/viewText";
 
-const ENGRAMS = readFileSync(fileURLToPath(new URL("../../../test-data/projects/engrams/views/learn-and-recall.view.toml", import.meta.url)), "utf8");
+const ENGRAMS = readFileSync(fileURLToPath(new URL("../../../test-data/topics/engrams/engrams/views/learn-and-recall.view.toml", import.meta.url)), "utf8");
 const INLINE = `name = "x"
 [[chart]]
 type = "raster"

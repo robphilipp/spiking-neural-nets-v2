@@ -232,6 +232,13 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
             dirs.add(args.path);
             return null;
           }
+          if (cmd === "plugin:fs|copy_file") {
+            files[args.toPath] = files[args.fromPath]!;
+            written[args.toPath] = files[args.toPath]!;
+            return null;
+          }
+          // The folder the next dialog picks: `window.__pick`.
+          if (cmd === "plugin:dialog|open") return (window as any).__pick ?? null;
           if (cmd === "plugin:fs|write_text_file") {
             // invoke(cmd, bytes, { headers: { path: encodeURIComponent(path), options } })
             const path = decodeURIComponent(options.headers.path);

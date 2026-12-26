@@ -63,7 +63,7 @@ describe("sample projects' [[views]]", () => {
 });
 
 describe("engram-ei assemblies view", () => {
-  const view = parseView(readFileSync(join(TEST_DATA, "projects/engram-ei/views/assemblies.view.toml"), "utf8"));
+  const view = parseView(readFileSync(join(TEST_DATA, "topics/engrams/engram-ei/views/assemblies.view.toml"), "utf8"));
   // The network's neurons: exc-0..999, inh-0..249, gate (populations exc and inh, and the single neuron gate).
   const neurons = [
     ...Array.from({ length: 1000 }, (_, i) => ({ name: `exc-${i}`, population: "exc" })),
@@ -131,7 +131,7 @@ describe("engram-ei assemblies view", () => {
 });
 
 describe("engrams views", () => {
-  // The network (test-data/projects/engrams/network.boo): pixel-0..34 (a 5 × 7 retina), six engrams of 8
+  // The network (test-data/topics/engrams/engrams/network.boo): pixel-0..34 (a 5 × 7 retina), six engrams of 8
   // (engram-L-0..7, then T, X, 2, 4, 7) and inhibitory-0..11, in that order.
   const SYMBOLS = ["L", "T", "X", "2", "4", "7"];
   const neurons = [
@@ -143,7 +143,7 @@ describe("engrams views", () => {
 
   for (const file of ["learn-and-recall", "learn-and-recall-noise", "untrained"]) {
     describe(file, () => {
-      const view = parseView(readFileSync(join(TEST_DATA, `projects/engrams/views/${file}.view.toml`), "utf8"));
+      const view = parseView(readFileSync(join(TEST_DATA, `topics/engrams/engrams/views/${file}.view.toml`), "utf8"));
       const rates = view.charts.filter((c): c is Extract<ChartSpec, { type: "rate" }> => c.type === "rate");
       const engrams = rateGroups(neurons, rates[0]!);
 

@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { WebSocketClient } from "@spikes/client";
 
-const PULSE_CSV = readFileSync(fileURLToPath(new URL("../../../test-data/projects/ring/pulse.csv", import.meta.url)));
-const TRIALS = fileURLToPath(new URL("../../../test-data/projects/ring/trials.inputs.toml", import.meta.url));
+const PULSE_CSV = readFileSync(fileURLToPath(new URL("../../../test-data/topics/rings/ring/pulse.csv", import.meta.url)));
+const TRIALS = fileURLToPath(new URL("../../../test-data/topics/rings/ring/trials.inputs.toml", import.meta.url));
 
 async function openExample(page: Page, name: string) {
   await page.goto("/");

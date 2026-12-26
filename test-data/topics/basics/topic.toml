@@ -1,0 +1,15 @@
+# @doc[start]
+# # Basics
+#
+# **Small networks that each show one feature of the simulator.** Good first projects to open.
+# @doc[end]
+
+name = "Basics"
+docs = "docs/notes.md"
+projects = [
+  "populations",
+  "wta-learning",
+  "reward",
+  "several-networks",
+  "pinned-nodes",
+]

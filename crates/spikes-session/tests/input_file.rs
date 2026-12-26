@@ -8,8 +8,16 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use spikes_session::{BuildSettings, Engine, input_file};
 
-fn projects() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/projects")
+/// Every sample project's folder (`test-data/topics/<topic>/<project>`), by project name.
+fn projects() -> Vec<PathBuf> {
+    let topics = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/topics");
+    let folders = |dir: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        entries.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()
+    };
+    let mut all: Vec<PathBuf> = folders(&topics).iter().flat_map(|t| folders(t)).collect();
+    all.sort_by_key(|p| p.file_name().unwrap().to_owned());
+    all
 }
 
 /// The project's networks, the usual one first: `network`, or `networks` with `selected_network`.
@@ -39,12 +47,7 @@ fn strings(list: &toml::Value) -> Vec<String> {
 /// (project folder, network file, input file) of every input file in a project, with its usual network.
 fn cases() -> Vec<(PathBuf, String, PathBuf)> {
     let mut out = Vec::new();
-    let mut dirs: Vec<_> = std::fs::read_dir(projects())
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    dirs.sort();
-    for dir in dirs {
+    for dir in projects() {
         // Projects still being designed change under the golden files.
         if ["engram-soft-stdp", "engrams-learning-off-neuromodulator"]
             .contains(&dir.file_name().unwrap().to_str().unwrap())
@@ -151,8 +154,7 @@ fn the_sample_projects_resolve_as_recorded() {
 #[test]
 fn every_listed_network_takes_every_listed_input_file() {
     let mut pairs = 0;
-    for entry in std::fs::read_dir(projects()).unwrap() {
-        let dir = entry.unwrap().path();
+    for dir in projects() {
         let Ok(project) = std::fs::read_to_string(dir.join("project.toml")) else {
             continue;
         };
