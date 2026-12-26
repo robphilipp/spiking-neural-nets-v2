@@ -27,7 +27,7 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -37,9 +37,11 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     nmda: the synapses between excitatory cells also have NMDA receptors: their charge if fully open, as a multiple of the fast part's,
     or None.
     adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None.
+    more: this many times as many inputs per cell, each weaker by the same factor.
     cap: the highest weight between excitatory cells, as a multiple of ee.
     ring: the inhibitory cells are resonators: their frequency (Hz), damping time (ms) and threshold above rest (mV), or None. Such
     cells have no reversal potentials, and take the slow inhibition onto them as jumps."""
+    ee, ei, ie, ii = (w / more for w in (ee, ei, ie, ii))
     groups = [str(g) for g in range(GROUPS)] if own else [""]
 
     def goal(mean, g):
@@ -61,7 +63,7 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
            + (f", learning=istdp{g}" if istdp else "") + ")," for g in groups])
     # The order of the connections seeds the wiring: the same with and without groups.
     wires = "\n".join(
-        f"    (from={a}, to={b}{g}, pattern=fan_in, count={n}, within={d} um, type={t}{g}),"
+        f"    (from={a}, to={b}{g}, pattern=fan_in, count={n * more}, within={d} um, type={t}{g}),"
         for a, b, t, near, far in (("exc", "exc", "ee", 59, 118), ("exc", "inh", "ei", 59, 118), ("inh", "exc", "ie", 25, 20),
                                    ("inh", "inh", "ii", 25, 20))
         for g in (groups if b == "exc" else [""]) for n, d in ((near, 250), (far, 500)))

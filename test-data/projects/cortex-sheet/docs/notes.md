@@ -3,6 +3,8 @@
 The ring projects had few cells, strong synapses and a loop built in. This is a flat sheet of cells wired at random to cells
 nearby, with input that has no pattern. Does it fire like cortex, and what arises by itself?
 
+New here? [The sheet explained, step by step](explained.md) tells the story of the groups with drawings and without details.
+
 ## Summary
 
 - **With weak excitation it fires like awake cortex**: 3 Hz, irregular, and cells hardly fire together.
@@ -36,7 +38,7 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 
 ## Goals, and where we are
 
-*As of 2026-12-25.*
+*As of 2026-12-26.*
 
 **Goals**
 
@@ -105,6 +107,16 @@ a few ms as well.
 *Added after the first results:* and it goes on by itself. Three groups learn a loop, A to B to C and back to A. Left alone, at least two of three
 turns go on to the group that is next in training (half would be chance), and the other way when the loop is trained the other way. In three wirings.
 
+**2b. A sturdier network.** (Added 2026-12-26.) A recipe that only works with exact settings wouldn't survive in nature. So a result only counts from now on
+if it holds with its settings 20% off. The call from one group to the next passes this, the loop set by hand mostly, learning the loop doesn't
+([results](#sturdy-or-delicate)). The guess: with some 220 strong inputs per cell, chance matters too much.
+
+- More inputs per cell, each weaker, so that the total stays the same. First twice as many, then more, as far as computing time allows.
+- Then again: irregular firing, groups that hold, the call. And a smaller slow part: is less needed?
+
+*Test:* the loop is learned with one lesson in three wirings, both ways, and still with training time, weakening and activation each 20% more or less.
+Two thirds of the turns go the trained way. If twice as many inputs don't widen the range of settings that work, the guess is wrong.
+
 **3. Groups that form by themselves.** Varied input that activates overlapping patches of cells, none of them chosen as a group.
 
 *Test:* after learning there are sets of cells that light up together without input, and that didn't before. Found by a method that
@@ -120,7 +132,9 @@ doesn't know the input.
   lights up, as it [rises together with the one it calls](#why-the-first-group-stays-quiet).
 - The loop, added to stage 2: not passed. As learned, the three groups rise together. With weights changed by hand the sheet
   [goes around](#a-loop-that-runs-by-itself) in the trained direction in all six runs, but only three of them reach two thirds of the turns.
-  With [learning alone](#learning-the-loop-without-help) it does so faintly in one wiring and not in the others.
+  With [learning alone](#learning-the-loop-without-help) it does so faintly in one wiring and not in the others. After a [rest](#a-rest-after-the-lesson) it
+  does so in all, but still faintly.
+- Stage 2b: begun.
 - Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -665,8 +679,61 @@ wirings. `code/studies.py made`; [data](data/made.txt), in the order they were t
   instead of 1.2 before and 1.4 in the sheet set by hand, and one group ends up ahead.
 - In four of the six sheets it is the group that came last in the laps that stays on top. This may be chance.
 
+### A rest after the lesson
+
+After the best lesson the sheet is left alone for 20 s. Learning by spike timing is off, and only the balance is learned: either the scaling of excitation is
+ten times faster than before (20 s), or inhibitory learning (0.1 mV). Two attempts were allowed for this.
+
+| Rest | Laps | Trained | Laps per second, the trained way, wiring 1, 2, 3 | Within groups | Clear turns |
+| --- | --- | --- | --- | --- | --- |
+| none | 3 | A B C | 1.04, 0.00, 0.03 | 6.2-6.4 mV | none |
+| none | 3 | A C B | 0.56, 0.04, 0.34 | 6.2-6.6 | none |
+| Excitation scaled | 3 | A B C | 0.61, 0.32, 0.44 | 3.6-3.7 | none |
+| Inhibition learns | 3 | A B C | 0.83, 0.17, 0.37 | 5.5-5.8 | none |
+| Inhibition learns | 3 | A C B | 0.63, 0.38, 0.50 | 5.6-5.9 | none |
+| Inhibition learns | 1 | A B C | 0.34, 0.12, 0.45 | 5.4-5.6 | none |
+
+- **With a rest, all twelve sheets go the trained way.** Some of the numbers are no larger than the 0.37 of a sheet that learned no order, but twelve of
+  twelve with the right sign, both ways, isn't chance.
+- **The test still isn't passed**: the waves are a few Hz high, and there are no turns. The rest makes the groups equal by calming them.
+
 **Not realistic here:** the laps activate groups at about 200 Hz over a loop of 300 ms, and the learning rule is switched to much stronger weakening
 for them. Fast replay and learning that depends on the state of the brain do exist in cortex, but these numbers were chosen because they work.
+
+## Sturdy or delicate?
+
+All weights between excitatory cells, or all from inhibitory to excitatory ones, are made 20% stronger or weaker after learning. Wiring 1. `code/studies.py
+sturdy`; [data](data/sturdy.txt).
+
+| Change | A activated: the trained group is next | the other one | Loop set by hand: steps the trained way | Laps per second |
+| --- | --- | --- | --- | --- |
+| none | 20 of 20 | 0 | 31 of 43 (72%) | 0.83 |
+| Excitation -20% | 20 of 20 | 0 | 35 of 49 (71%) | 0.62 |
+| Excitation +20% | 18 of 20 | 0 | 24 of 36 (67%) | 0.19 |
+| Inhibition -20% | 20 of 20 | 0 | 51 of 61 (84%) | 0.78 |
+| Inhibition +20% | 20 of 20 | 0 | 9 of 21 (43%) | 0.59 |
+
+(The call: 10 cues each in the sheets trained A then B and A then C.)
+
+**Once the connections are there, the behaviors are fairly sturdy. Learning them is what is delicate**: of about 60 lessons for the loop, nearly all
+merged the groups, wore them down or left one ahead, often by a change of 20-30% in weakening or training time.
+
+## More inputs per cell: a first look
+
+The untrained sheet with two and three times as many inputs per cell, each weaker by the same factor (`more` in `code/sheet.py`), with the settings for
+learning with a slow part. 6 s, wiring 1:
+
+| | Inputs from excitatory cells | From inhibitory | Within a group of 300 | Rate, excitatory | Variation of the intervals (LV) | Computing time |
+| --- | --- | --- | --- | --- | --- | --- |
+| as before | 177 | 45 | 37 | 3.2 Hz | 0.94 | 1 |
+| twice | 352 | 82 | 75 | 3.1 | 0.83 | 1.3 |
+| three times | 514 | 103 | 112 | 3.3 | 0.78 | 1.8 |
+
+- **It still fires irregularly**, at the same rate, somewhat more regularly than before. Neighbors remain uncorrelated (0.01 or less).
+- **Twice is about the limit for this sheet.** Cells near the edge run out of neighbors, inhibitory ones first (82 instead of 90, and 103 instead of 135).
+  More inputs than that need more cells in the same space.
+
+Learning in this sheet hasn't been tried yet.
 
 ## Limits
 
@@ -682,9 +749,8 @@ for them. Fast replay and learning that depends on the state of the brain do exi
 
 ## Next steps
 
-**Next: keep the turns while learning the order.** The groups take turns before the order is taught and no longer do after. The likely cure is a step that
-levels the groups again: rest with slow scaling and inhibitory learning on, as is thought to happen in sleep. Then an even smaller dose of order: links of
-0.8 mV forwards may be enough, as they only have to tip the balance.
+**Next: a sturdier network**, stage 2b of [the plan](#the-plan): twice as many inputs per cell, each half as strong. Does it still fire irregularly, and do
+groups form, hold and call each other over a wider range of settings?
 
 **To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 
@@ -710,6 +776,7 @@ groups, then half of one) and `turns.inputs.toml` (36 s of two larger groups, th
 | `network-learning.boo` | Starts with excitation too strong and inhibition too weak; both adapt |
 
 - `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and all inputs but `outside`.
-- `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures.
+- `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures. `code/diagrams.py`: the drawings of
+  [the explanation](explained.md).
 - One second takes 5-7 s of computing on one worker for irregular firing and waves, and about 20 s for bursts and at the start of
   learning.

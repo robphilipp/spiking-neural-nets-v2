@@ -70,3 +70,16 @@ tN ABC 2 | own 6.18 next 1.45 back 0.34 | 0 of 0 turns the trained way, 0.00 lap
 tN ACB 2 | own 6.22 next 1.27 back 0.32 | 0 of 0 turns the trained way, 0.04 laps/s, unequal 0.14 | mean Hz 6.3 5.6 8.2 | 1 turns of 24.50 s: C
 tN ABC 3 | own 6.40 next 1.41 back 0.26 | 0 of 0 turns the trained way, 0.03 laps/s, unequal 0.17 | mean Hz 6.8 5.0 9.0 | 1 turns of 21.70 s: C
 tN ACB 3 | own 6.36 next 1.30 back 0.27 | 1 of 2 turns the trained way, 0.34 laps/s, unequal 0.14 | mean Hz 5.5 7.7 6.5 | 3 turns of 8.08 s: BCB
+# With a rest of 20 s (REST in code/studies.py) after the lesson.
+tN~scale ABC 1 | own 3.68 next 1.04 back 0.14 | 0 of 0 turns the trained way, 0.61 laps/s, unequal 0.07 | mean Hz 4.2 4.1 4.3 | 0 turns of 0.00 s: 
+tN~scale ABC 2 | own 3.55 next 1.02 back 0.15 | 0 of 0 turns the trained way, 0.32 laps/s, unequal 0.07 | mean Hz 4.1 3.9 4.3 | 0 turns of 0.00 s: 
+tN~scale ABC 3 | own 3.67 next 1.02 back 0.13 | 0 of 0 turns the trained way, 0.44 laps/s, unequal 0.07 | mean Hz 4.1 4.1 4.4 | 0 turns of 0.00 s: 
+tN~inhibit ABC 1 | own 5.77 next 1.32 back 0.23 | 0 of 0 turns the trained way, 0.83 laps/s, unequal 0.09 | mean Hz 5.2 5.5 5.3 | 0 turns of 0.00 s: 
+tN~inhibit ABC 2 | own 5.50 next 1.30 back 0.28 | 0 of 0 turns the trained way, 0.17 laps/s, unequal 0.14 | mean Hz 5.5 4.2 6.5 | 0 turns of 0.00 s: 
+tN~inhibit ABC 3 | own 5.72 next 1.28 back 0.22 | 0 of 0 turns the trained way, 0.37 laps/s, unequal 0.11 | mean Hz 5.2 4.6 6.2 | 0 turns of 0.00 s: 
+tQ~inhibit ABC 1 | own 5.57 next 0.57 back 0.32 | 0 of 0 turns the trained way, 0.34 laps/s, unequal 0.18 | mean Hz 4.7 5.2 5.0 | 1 turns of 0.95 s: B
+tQ~inhibit ABC 2 | own 5.39 next 0.64 back 0.39 | 0 of 0 turns the trained way, 0.12 laps/s, unequal 0.16 | mean Hz 5.0 4.2 6.2 | 1 turns of 11.55 s: C
+tQ~inhibit ABC 3 | own 5.57 next 0.62 back 0.32 | 0 of 0 turns the trained way, 0.45 laps/s, unequal 0.18 | mean Hz 4.7 4.5 6.0 | 1 turns of 12.40 s: C
+tN~inhibit ACB 1 | own 5.94 next 1.08 back 0.16 | 0 of 0 turns the trained way, 0.63 laps/s, unequal 0.14 | mean Hz 4.7 6.0 4.6 | 0 turns of 0.00 s: 
+tN~inhibit ACB 2 | own 5.57 next 1.16 back 0.27 | 0 of 0 turns the trained way, 0.38 laps/s, unequal 0.10 | mean Hz 5.3 4.6 5.9 | 0 turns of 0.00 s: 
+tN~inhibit ACB 3 | own 5.71 next 1.19 back 0.24 | 0 of 0 turns the trained way, 0.50 laps/s, unequal 0.10 | mean Hz 4.8 5.5 5.5 | 0 turns of 0.00 s: 

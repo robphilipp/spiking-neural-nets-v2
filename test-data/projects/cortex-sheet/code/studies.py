@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, made, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, made, sturdy, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -871,7 +871,7 @@ CHANGES = {"none": {}, "within": dict(AA=1.18), "uncalled": dict(AB=.15), "uncal
 
 def changed(work, name, seed, change):
     """The trained weights with one of CHANGES, or with factors for kinds of links, as in "next.5-inh1.2": "next" for those from each group onto the next
-    of its loop, "back" for those the other way, "own" for those within the groups, "a" for those within A (after "own"), "inh" for those from inhibitory onto all excitatory cells.
+    of its loop, "back" for those the other way, "own" for those within the groups, "a" for those within A (after "own"), "inh" for those from inhibitory onto all excitatory cells, "exc" for those between all excitatory cells.
     Returns the file."""
     file, to = os.path.join(work, f"train-trio-{name}-{seed}.weights"), os.path.join(work, f"changed-{name}-{seed}-{change}.weights")
     post, pre, w, where = weights(file)
@@ -881,10 +881,11 @@ def changed(work, name, seed, change):
     else:
         factors, steps = {}, [name[i:i + 2] for i in range(3)]
         for kind, x in re.findall(r"([a-z]+)([.\d]+)", change):
-            factors |= {q: float(x) for q in {"next": steps, "back": [q[::-1] for q in steps], "own": ["AA", "BB", "CC"], "a": ["AA"], "inh": ["i*"]}[kind]}
+            factors |= {q: float(x) for q in {"next": steps, "back": [q[::-1] for q in steps], "own": ["AA", "BB", "CC"], "a": ["AA"], "inh": ["i*"], "exc": ["e*"]}[kind]}
     for (a, b), factor in factors.items():
-        for i in np.where((pre >= S.N_EXC if a == "i" else np.isin(pre, g[a])) & (post < S.N_EXC if b == "*" else np.isin(post, g[b])))[0]:
-            struct.pack_into("<f", data, where[i], w[i] * factor)
+        for i in np.where((pre >= S.N_EXC if a == "i" else pre < S.N_EXC if a == "e" else np.isin(pre, g[a])) & (post < S.N_EXC if b == "*" else np.isin(post, g[b])))[0]:
+            w[i] *= factor
+            struct.pack_into("<f", data, where[i], w[i])
     open(to, "wb").write(data)
     return to
 
@@ -989,11 +990,15 @@ MADE = {f"{n}{p}": dict(cap=cap, down=down, alone=alone, pairs=pairs)
                              "A": (6, 100, None, 4), "B": (3, 100, None, 3), "C": (6, 100, None, 5), "D": (12, 100, None, 5), "E": (9, 100, None, 4),
                              "F": (6, 100, None, 5, 7000), "G": (3, 100, None, 5, 7000), "H": (6, 100, None, 8, 7000), "I": (3, 100, None, 8, 7000), "J": (6, 100, None, 6, 7000),
                              "K": (2, 100, None, 8, 7000), "L": (2, 100, None, 6, 7000), "M": (3.5, 100, None, 8, 7000), "N": (1.4, 100, None, 6, 7000), "O": (2, 100, None, 7, 7000),
-                             "P": (1.4, 100, None, 8, 7000)}.items()}
+                             "P": (1.4, 100, None, 8, 7000), "Q": (0.8, 100, None, 6, 7000)}.items()}
 
 # The loop from the start, without a first part: highest weight, weakening, seconds, ms from one group to the next, events per second.
 MADE |= {n: dict(cap=cap, down=down, alone=None, pairs=(train, step, None, down, hz)) for n, (cap, down, train, step, hz) in {
     "l1": (11, 2.5, 14, 200, 7000), "l2": (11, 3, 20, 200, 7000), "l3": (11, 2.5, 10, 130, 7000), "l4": (11, 3, 14, 130, 7000)}.items()}
+
+# A rest after the lesson, "tN~scale": 20 s without cues in which only the balance is learned, not from spike timing: time constant of scaling (s) and
+# rate of the inhibitory synapses (mV).
+REST = {"scale": (20, .01), "inhibit": (200, .1), "both": (20, .1)}
 
 
 def made(work, jobs=None, seconds=30):
@@ -1008,6 +1013,7 @@ def made(work, jobs=None, seconds=30):
 
     def one(job):
         name, way, seed = job
+        name, _, rest = name.partition("~")
         name, _, again = name.partition("+")
         x = MADE[name]
         g = {c: named(cells) for c, cells in even_trio(work).items()}
@@ -1033,6 +1039,10 @@ def made(work, jobs=None, seconds=30):
         if again:
             before, last = last, f"made-{name}+{again}-{way}-{seed}"
             go(work, last, int(again), load=file(before), frozen=False, seed=seed, course=course([{c: 0} for c in "ABC"], int(again), x["alone"][1]), **k)
+        if rest:
+            before, last = last, f"made-{name}~{rest}-{way}-{seed}"
+            tau, rate = REST[rest]
+            go(work, last, 20, load=file(before), frozen=False, seed=seed, **dict(k, stdp=(0, 0), scaling=(4, tau), istdp=(4, rate)))
         return last, go(work, "free-" + last, seconds, load=file(last), seed=seed, **k)
 
     # The first part is shared by several lessons, so run it before those that need it.
@@ -1052,6 +1062,33 @@ def made(work, jobs=None, seconds=30):
         print(text, flush=True)
 
 
+SHIFTS = ("none", "exc.8", "exc1.2", "inh.8", "inh1.2")
+
+
+def sturdy(work, jobs=None, count=10, length=1500):
+    """Does A still call the group trained after it when all weights of a kind are 20% off? As `call`, with changed weights."""
+    k = lesson("slow-l")
+
+    def one(job):
+        name, seed, change = job
+        g = {x: named(c) for x, c in trio(work).items()}
+        return go(work, f"sturdy-{name}-{seed}-{change}", .5 + count * length / 1000, load=changed(work, *job), seed=seed,
+                  course=dict(WAKE, hz=4000, groups=g, plan=[dict(A=0)], count=count, length=length), **{**LEARNING, **k, **FREE}, **OUTSIDE)
+
+    for (name, seed, change), r in many(one, jobs or [(n, 1, c) for c in SHIFTS for n in ("AB", "AC")]):
+        g = trio(work)
+        h = after_cue(work, r, g, count, length)
+        late = {o: h[o][:, 2:6].mean(1) for o in "ABC"}
+        called, other = name[1], "C" if name[1] == "B" else "B"
+        on = [next((q[0] for q in follow(r, g, .3)[0] if q[0] != "A" and 0 < q[1] - .5 - i * length / 1000 < .301), "-") for i in range(count)]
+        rest = r[0][(r[1] < S.N_EXC) & ~np.isin(r[1], np.concatenate(list(g.values())))]
+        print(name, seed, change, f"| {called} next after {on.count(called)} of {count}, {other} after {on.count(other)} | 100-300 ms: called {late[called].mean():.1f}, "
+              f"other {late[other].mean():.1f} Hz | cells outside the groups {len(rest) / (S.N_EXC - 3 * BIG) / r[0][-1]:.1f} Hz", flush=True)
+    if not jobs:
+        print("# The loop set by hand (AROUND), left alone")
+        loop(work, [("ABCA-pairs", 1, AROUND)] + [("ABCA-pairs", 1, f"{AROUND}-{c}") for c in SHIFTS[1:]])
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "made": made, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "made": made, "sturdy": sturdy, "control": control}[sys.argv[1]](sys.argv[2])

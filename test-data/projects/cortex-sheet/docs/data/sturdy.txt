@@ -1,0 +1,15 @@
+AB 1 none | B next after 10 of 10, C after 0 | 100-300 ms: called 22.0, other 2.8 Hz | cells outside the groups 2.5 Hz
+AC 1 none | C next after 10 of 10, B after 0 | 100-300 ms: called 19.6, other 3.7 Hz | cells outside the groups 2.5 Hz
+AB 1 exc.8 | B next after 10 of 10, C after 0 | 100-300 ms: called 25.1, other 2.3 Hz | cells outside the groups 2.5 Hz
+AC 1 exc.8 | C next after 10 of 10, B after 0 | 100-300 ms: called 24.9, other 2.8 Hz | cells outside the groups 2.5 Hz
+AB 1 exc1.2 | B next after 9 of 10, C after 0 | 100-300 ms: called 19.7, other 7.3 Hz | cells outside the groups 2.5 Hz
+AC 1 exc1.2 | C next after 9 of 10, B after 0 | 100-300 ms: called 21.0, other 6.2 Hz | cells outside the groups 2.4 Hz
+AB 1 inh.8 | B next after 10 of 10, C after 0 | 100-300 ms: called 33.1, other 4.2 Hz | cells outside the groups 2.6 Hz
+AC 1 inh.8 | C next after 10 of 10, B after 0 | 100-300 ms: called 39.9, other 6.6 Hz | cells outside the groups 2.5 Hz
+AB 1 inh1.2 | B next after 10 of 10, C after 0 | 100-300 ms: called 18.6, other 3.4 Hz | cells outside the groups 2.4 Hz
+AC 1 inh1.2 | C next after 10 of 10, B after 0 | 100-300 ms: called 17.1, other 3.8 Hz | cells outside the groups 2.4 Hz
+# The loop set by hand (AROUND in code/studies.py), left alone. Without a change: 31 of 43 steps, 0.83 laps/s.
+ABCA-pairs 1 own1.4-a1.7-next.45-back.4-exc.8 | weights from-onto AA 7.00 AB 0.85 AC 0.29 BA 0.24 BB 6.33 BC 0.84 CA 0.78 CB 0.31 CC 6.29 | mean Hz 4.7 6.2 6.4 | 50 turns of 0.32 s: CBCBCBCABCABCABCBCABCABCABCBACABCBCBACBCABCBABCABC | A>B 10, A>C 2, B>A 3, B>C 16, C>A 9, C>B 9 | steps A>B>C>A 35, the other way 14 | 0.62 laps/s, unequal 0.47 | together now, at best, delay ms: AB -0.44 0.65 440, BC -0.62 0.72 500, CA -0.34 0.55 410
+ABCA-pairs 1 own1.4-a1.7-next.45-back.4-exc1.2 | weights from-onto AA 10.49 AB 1.28 AC 0.44 BA 0.37 BB 9.49 BC 1.26 CA 1.18 CB 0.46 CC 9.43 | mean Hz 7.2 8.3 8.0 | 37 turns of 0.25 s: BCABCBCBABCBCBCACABCBACACBCABCACABCAB | A>B 6, A>C 4, B>A 2, B>C 10, C>A 8, C>B 6 | steps A>B>C>A 24, the other way 12 | 0.19 laps/s, unequal 0.27 | together now, at best, delay ms: AB -0.40 0.40 -500, BC -0.40 0.47 340, CA -0.33 0.53 340
+ABCA-pairs 1 own1.4-a1.7-next.45-back.4-inh.8 | weights from-onto AA 8.75 AB 1.06 AC 0.36 BA 0.30 BB 7.91 BC 1.05 CA 0.98 CB 0.39 CC 7.86 | mean Hz 7.1 8.1 8.1 | 62 turns of 0.28 s: BCABCABCABCABCABCBCABCBACABCBABCABCABCBCABCABCABCABCBACABCABCA | A>B 16, A>C 2, B>A 3, B>C 19, C>A 16, C>B 5 | steps A>B>C>A 51, the other way 10 | 0.78 laps/s, unequal 0.48 | together now, at best, delay ms: AB -0.39 0.55 360, BC -0.47 0.62 390, CA -0.36 0.61 370
+ABCA-pairs 1 own1.4-a1.7-next.45-back.4-inh1.2 | weights from-onto AA 8.75 AB 1.06 AC 0.36 BA 0.30 BB 7.91 BC 1.05 CA 0.98 CB 0.39 CC 7.86 | mean Hz 4.6 5.8 5.6 | 22 turns of 0.31 s: BACBCBABCACBACBCBCABCB | A>B 2, A>C 3, B>A 3, B>C 5, C>A 2, C>B 6 | steps A>B>C>A 9, the other way 12 | 0.59 laps/s, unequal 0.28 | together now, at best, delay ms: AB -0.47 0.46 410, BC -0.37 0.43 360, CA -0.35 0.48 340
