@@ -133,6 +133,9 @@ little too much weakening destroys them. In a brain that wouldn't do.
 
 ## What comes next
 
-A likely reason is that each cell has few inputs, and each of these is strong. Then chance matters a lot: which cells happen to be connected, and
-which connections happen to fail. In cortex a cell has thousands of weak inputs, and chance averages out. So the next step is a network with more and weaker
-inputs. This is a guess, to be tested ([the plan](notes.md#the-plan)).
+The first guess was that each cell has too few inputs, each too strong, so that chance matters too much. That was tested and is wrong: with twice as many inputs, half
+as strong, the groups merge sooner.
+
+The larger question is whether separate groups are the right idea at all. In a complex system a state doesn't need its own cells. It can be a pattern the
+whole sheet comes back to, more or less, with the timing of the spikes as a part of it. The loop of three groups is therefore set aside, and the work goes on
+with [patterns as orbits](notes.md#patterns-as-orbits).

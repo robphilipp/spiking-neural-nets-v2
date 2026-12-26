@@ -27,7 +27,7 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1, brake=None):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1, brake=None, sure=False):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -38,11 +38,12 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     or None.
     adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None.
     more: this many times as many inputs per cell, each weaker by the same factor, as are the steps of learning.
+    sure: every signal gets through, at half the strength, instead of half of them at random: the sheet without dice. (Halve loaded weights, too.)
     brake: learning by spike timing weakens more the more the receiver fired lately: (rate in Hz at which the weakening is as given, seconds it looks back).
     cap: the highest weight between excitatory cells, as a multiple of ee.
     ring: the inhibitory cells are resonators: their frequency (Hz), damping time (ms) and threshold above rest (mV), or None. Such
     cells have no reversal potentials, and take the slow inhibition onto them as jumps."""
-    ee, ei, ie, ii = (w / more for w in (ee, ei, ie, ii))
+    ee, ei, ie, ii = (w / more / (2 if sure else 1) for w in (ee, ei, ie, ii))
     stdp, istdp = stdp and tuple(x / more for x in stdp), istdp and (istdp[0], istdp[1] / more)
     groups = [str(g) for g in range(GROUPS)] if own else [""]
 
@@ -50,6 +51,8 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
         return targets(mean)[int(g)] if own else mean
 
     release = "release=(facilitation_base=0.07, facilitation_step=0.007, depletion_time=200 ms)"
+    if sure:
+        release = "weight_noise=0"
     rules = [f"(name=istdp{g}, rule=istdp, rate={istdp[1]:g}, time=20 ms, target_rate={goal(istdp[0], g):.4g} Hz)" for g in groups if istdp]
     if stdp:
         rules.append(f"(name=triplet, rule=stdp_triplet, potentiation=0, triplet_potentiation={stdp[1]:g}, depression={stdp[0]:g},\n"

@@ -134,7 +134,8 @@ doesn't know the input.
   [goes around](#a-loop-that-runs-by-itself) in the trained direction in all six runs, but only three of them reach two thirds of the turns.
   With [learning alone](#learning-the-loop-without-help) it does so faintly in one wiring and not in the others. After a [rest](#a-rest-after-the-lesson) it
   does so in all, but still faintly.
-- Stage 2b: begun.
+- Stage 2b: more, weaker inputs make learning run away sooner. Set aside, as is the loop of three groups.
+- Since 2026-12-26: [patterns as orbits](#patterns-as-orbits). The sheet is chaotic, and there is a way to find patterns that come back.
 - Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -746,7 +747,8 @@ learning with a slow part. 6 s, wiring 1:
 Trained cells get 6% less inhibition in the denser sheet. With that made up for, links between the groups still start to grow after 19.5 s.
 
 Learning by "what fires together, links together" feeds on itself. A brake was tried: weakening that grows with how much a cell fired lately (`brake` in
-`code/sheet.py`). Looking back over 10 s it comes too late, and the groups run away all the same. Faster ones are being tried.
+`code/sheet.py`). Looking back over 10 s it comes too late, and the groups run away all the same. Over 2 s it stops the runaway in both
+sheets, but also most of the learning: 1.2-1.5 mV within the groups after 20-32 s, where about 5 are needed to hold.
 
 ### Are groups the right way to look at it?
 
@@ -756,6 +758,60 @@ triggers other patterns? The separate, fixed groups are a choice made here becau
 In the loop set by hand, about 70% of a group's cells fire in 300 ms of a turn, and nearly the same ones each time (of those that fire in either of two turns, 84-90%
 fire in both). About a fifth hardly ever do. Cells outside the groups show no pattern that depends on which group is on. So these states are rigid blocks,
 which is probably not how it is in cortex.
+
+## Patterns as orbits
+
+*The view proposed on 2026-12-26:* the sheet is a non-linear, chaotic system, and patterns that recur are orbits in its space of states. The timing of spikes
+belongs to the pattern. `code/orbits.py`; [data](data/orbits.txt).
+
+![Two runs that differ by one spike, and states that come back](figures/orbits.png)
+
+### Is the sheet chaotic?
+
+It is run twice with the same outside input, spike for spike. In the second run one cell gets one extra spike. Which signals fail is normally up to chance, and an
+extra spike would change that, too. So here every signal gets through, at half the strength.
+
+- **Yes, for single spikes.** Before the extra spike the runs are the same. 0.1-0.2 s after it, 80-90% of all spikes differ as much as in unrelated
+  stretches. This holds before learning and with two learned groups. (The rest is what the shared outside input keeps alike.)
+- **The groups keep taking turns, but whose turn it is also becomes unpredictable, more slowly.** With one of the three cells kicked, the turns stay in step
+  for the 6 s measured. With another they drift apart after about 3 s, and with the third A soon is on where B was.
+
+So the shape of the large pattern survives, and where in it the sheet is does not. That is how a chaotic system with an attractor behaves.
+
+Measured with three cells in one wiring. No Lyapunov exponent has been worked out.
+
+### Do patterns come back?
+
+Every two stretches of 10 steps, at least 1 s apart, are compared: which cells fire in which step. The steps are 5, 20 or 50 ms, so the finest includes the order of the
+spikes. By chance means: the spikes dealt anew among the cells, with the activity of the whole sheet kept. "Finer" means dealt anew only within 5 steps,
+which keeps slower patterns: what is left is precise timing.
+
+Alike pairs, as a multiple of chance (1: chance), by wiring:
+
+| Sheet | 5 ms | 20 ms | 50 ms | Finer than 100 ms (20 ms steps) |
+| --- | --- | --- | --- | --- |
+| before learning | 1 | 1 | 3 | 1 |
+| before learning, 200 cells made to repeat a pattern of 50 ms | 4 | 21 | 90 | 18 |
+| waves, no learning | 664, 727, 598 | 2197, 2607, 2098 | 619, 596, 528 | 1159, 2077, 1608 |
+| two groups | 5, 3, 7 | 1432, 980, 1709 | 3185, 2954, 3361 | 0, 1, 0 |
+| loop set by hand | 20, 5, 6 | 661, 186, 242 | 2424, 1263, 1297 | 4, 5, 1 |
+
+- **The method works**: it finds a pattern that was put in, down to 100 of the 4000 cells, and nothing in the sheet before learning.
+- **Learned groups come back only as "who is active"**, not in the timing of their spikes. Learning in this form didn't create timing. (In the loop there is a slight
+  excess at 5 ms. Mostly it is cells of a group firing together.)
+- **Waves come back with their timing**, without any learning. Much of this is that neighbors fire together. It isn't tested whether whole paths repeat.
+
+### Do they follow a path?
+
+After a return, the loop goes on much as it did the time before for about a second, while moving away from the state it came back to (figure, bottom right).
+So it retraces a path, loosely, and doesn't just stay. The likeness is small (0.02-0.04, against 0.12-0.16 at the return), but the same in three wirings.
+
+### What this means
+
+- **The view fits**, with two amendments. The sheet never returns exactly, and noise and outside input push it all the time. So these are not closed orbits but
+  neighborhoods it comes back to.
+- **Precise timing and chaos work against each other.** One spike is enough to scramble timing in 0.1-0.2 s. So a precisely timed pattern must be shorter than
+  that, or its links must pull the timing back into place. Longer ones can be only approximate, or be chains of short ones.
 
 ## Limits
 
@@ -771,10 +827,9 @@ which is probably not how it is in cortex.
 
 ## Next steps
 
-**Next: a sturdier network**, stage 2b of [the plan](#the-plan): twice as many inputs per cell, each half as strong. Does it still fire irregularly, and do
-groups form, hold and call each other over a wider range of settings?
-
-**To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
+**Next: timed patterns that overlap.** Instead of separate groups that are switched on, short patterns (50-100 ms) in which each cell has its own moment, and many
+cells take part in several. Do they come back by themselves after learning, found by `code/orbits.py` without being told what was taught? And does one
+tend to follow another? A result counts if it survives settings 20% off.
 
 Then the last stage of [the plan](#the-plan): groups that form by themselves. After that:
 
@@ -799,6 +854,6 @@ groups, then half of one) and `turns.inputs.toml` (36 s of two larger groups, th
 
 - `code/sheet.py`: the network, a run, the measures. `code/networks.py` writes the networks and all inputs but `outside`.
 - `code/studies.py`: the studies, with their numbers in [data](data). `code/plots.py`: the figures. `code/diagrams.py`: the drawings of
-  [the explanation](explained.md).
+  [the explanation](explained.md). `code/orbits.py`: chaos, and patterns that come back.
 - One second takes 5-7 s of computing on one worker for irregular firing and waves, and about 20 s for bursts and at the start of
   learning.
