@@ -27,7 +27,8 @@ def targets(mean):
     return mean * f / f.mean()
 
 
-def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1, brake=None, sure=False):
+def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1, brake=None, sure=False,
+            inputs=((59, 118), (25, 20)), slow=100, windows=(16.8, 33.7), release=0.07):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -38,6 +39,8 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     or None.
     adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None.
     more: this many times as many inputs per cell, each weaker by the same factor, as are the steps of learning.
+    inputs: per cell, excitatory (within 250 um, within 500 um) and inhibitory ones. slow: decay time of the NMDA receptors (ms).
+    windows: of learning by spike timing, for strengthening and weakening (ms). release: about a tenth of -ln(share of signals that fail at rest).
     sure: every signal gets through, at half the strength, instead of half of them at random: the sheet without dice. (Halve loaded weights, too.)
     brake: learning by spike timing weakens more the more the receiver fired lately: (rate in Hz at which the weakening is as given, seconds it looks back).
     cap: the highest weight between excitatory cells, as a multiple of ee.
@@ -50,19 +53,19 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     def goal(mean, g):
         return targets(mean)[int(g)] if own else mean
 
-    release = "release=(facilitation_base=0.07, facilitation_step=0.007, depletion_time=200 ms)"
+    release = f"release=(facilitation_base={release:g}, facilitation_step=0.007, depletion_time=200 ms)"
     if sure:
         release = "weight_noise=0"
     rules = [f"(name=istdp{g}, rule=istdp, rate={istdp[1]:g}, time=20 ms, target_rate={goal(istdp[0], g):.4g} Hz)" for g in groups if istdp]
     if stdp:
         rules.append(f"(name=triplet, rule=stdp_triplet, potentiation=0, triplet_potentiation={stdp[1]:g}, depression={stdp[0]:g},\n"
-                     "        potentiation_time=16.8 ms, depression_time=33.7 ms, triplet_time=114 ms"
+                     f"        potentiation_time={windows[0]:g} ms, depression_time={windows[1]:g} ms, triplet_time=114 ms"
                      + (f", homeostatic_rate={brake[0]:g} Hz, homeostatic_window={brake[1]:g} s" if brake else "") + ")")
     rule = "learning_rules=[\n" + "".join(f"    {x},\n" for x in rules) + "],\n" if rules else ""
     types = "\n".join(
         [f"    (name=ee{g}, weight=normal({ee:g}, {ee / 2:g}), delay=0.8 ms, limits=(min=0, max={ee * cap:g}), {release}"
          + (f", scaling=(target_rate={goal(scaling[0], g):.4g} Hz, time={scaling[1]:g} s)" if scaling else "")
-         + (f", current=(time=100 ms, magnesium=1, ratio={nmda:g})" if nmda else "")
+         + (f", current=(time={slow:g} ms, magnesium=1, ratio={nmda:g})" if nmda else "")
          + (", learning=triplet" if stdp else "") + ")," for g in groups]
         + [f"    (name=ei, weight=normal({ei:g}, {ei / 2:g}), delay=0.8 ms, limits=(min=0, max={ei * 5:g}), {release}),"]
         + [f"    (name=ie{g}, weight={ie:g}, delay=0.8 ms, limits=(min=0, max=30), current=(time=6 ms), {release}"
@@ -70,8 +73,8 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     # The order of the connections seeds the wiring: the same with and without groups.
     wires = "\n".join(
         f"    (from={a}, to={b}{g}, pattern=fan_in, count={n * more}, within={d} um, type={t}{g}),"
-        for a, b, t, near, far in (("exc", "exc", "ee", 59, 118), ("exc", "inh", "ei", 59, 118), ("inh", "exc", "ie", 25, 20),
-                                   ("inh", "inh", "ii", 25, 20))
+        for a, b, t, near, far in (("exc", "exc", "ee", *inputs[0]), ("exc", "inh", "ei", *inputs[0]), ("inh", "exc", "ie", *inputs[1]),
+                                   ("inh", "inh", "ii", *inputs[1]))
         for g in (groups if b == "exc" else [""]) for n, d in ((near, 250), (far, 500)))
     box = f"random=(box=(corner=[0, 0, 0], size=[{SIDE}, {SIDE}, 100]))"
     if spread:
