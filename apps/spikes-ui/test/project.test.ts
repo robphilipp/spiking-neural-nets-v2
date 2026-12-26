@@ -68,9 +68,9 @@ describe("project.toml", () => {
   });
 });
 
-describe("the sample projects (test-data/topics)", () => {
-  const root = new URL("../../../test-data/topics/", import.meta.url);
-  const dirs = readdirSync(root).flatMap((t) => readdirSync(new URL(`${t}/`, root)).map((p) => `${t}/${p}`));
+describe("the sample projects (test-data/samples)", () => {
+  const root = new URL("../../../test-data/samples/", import.meta.url);
+  const dirs = readdirSync(root).filter((t) => t !== "README.md").flatMap((t) => readdirSync(new URL(`${t}/`, root)).map((p) => `${t}/${p}`));
   for (const dir of dirs) {
     it(`${dir} reads, with its input files`, () => {
       const folder = new URL(`${dir}/`, root);

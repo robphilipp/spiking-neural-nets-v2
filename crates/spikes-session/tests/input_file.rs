@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use spikes_session::{BuildSettings, Engine, input_file};
 
-/// Every sample project's folder (`test-data/topics/<topic>/<project>`), by project name.
+/// Every sample project's folder (`test-data/samples/<topic>/<project>`), by project name.
 fn projects() -> Vec<PathBuf> {
-    let topics = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/topics");
+    let topics = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/samples");
     let folders = |dir: &Path| -> Vec<PathBuf> {
         let entries = std::fs::read_dir(dir).unwrap();
         entries.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()
@@ -48,12 +48,6 @@ fn strings(list: &toml::Value) -> Vec<String> {
 fn cases() -> Vec<(PathBuf, String, PathBuf)> {
     let mut out = Vec::new();
     for dir in projects() {
-        // Projects still being designed change under the golden files.
-        if ["engram-soft-stdp", "engrams-learning-off-neuromodulator"]
-            .contains(&dir.file_name().unwrap().to_str().unwrap())
-        {
-            continue;
-        }
         let Ok(project) = std::fs::read_to_string(dir.join("project.toml")) else {
             continue;
         };

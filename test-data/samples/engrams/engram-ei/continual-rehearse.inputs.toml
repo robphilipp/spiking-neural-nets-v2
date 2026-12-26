@@ -1,0 +1,160 @@
+# @doc[start]
+# # Continual learning, 310 s, with rehearsal
+#
+# | Time | Phase |
+# | --- | --- |
+# | 0-20 s | **Encoding A** (exc-0 to exc-79), 1 s on, 1 s off |
+# | 20-40 s | **Encoding B** (exc-80 to exc-159), 1 s on, 1 s off |
+# | 40-60 s | **Encoding C** (exc-140 to exc-219), 1 s on, 1 s off |
+# | 60-280 s | Background only; every 30 s, 5 cue kicks to half of each assembly (rehearsal) |
+# | 280-310 s | **Recall:** cues to half of A, B and C, then a quarter of each, 5 s each |
+#
+# Learning stays on the whole time: the gate never fires. Step 7: do the memories last, and do they stay
+# separate? See `docs/notes.md`.
+# @doc[end]
+
+description = "Three assemblies with learning always on, 310 s."
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { prefix = "exc-" }
+hz = 200
+mv = 2.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 200
+mv = 2.5
+
+# Encoding A (exc-0 to exc-79): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, 0-20 s.
+[[source]]
+name = "encode-A"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79)$" }
+duration = "310 s"
+formula = "(t >= 0 ? 1 : 0) * (t < 20000 ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 400, mv = 2.5 }
+
+# Encoding B (exc-80 to exc-159): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, 20-40 s.
+[[source]]
+name = "encode-B"
+kind = "signal"
+neurons = { regex = "^exc-(80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156|157|158|159)$" }
+duration = "310 s"
+formula = "(t >= 20000 ? 1 : 0) * (t < 40000 ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 400, mv = 2.5 }
+
+# Encoding C (exc-140 to exc-219): 400 Hz x 2.5 mV of extra input, 1 s on and 1 s off, 40-60 s.
+[[source]]
+name = "encode-C"
+kind = "signal"
+neurons = { regex = "^exc-(140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156|157|158|159|160|161|162|163|164|165|166|167|168|169|170|171|172|173|174|175|176|177|178|179|180|181|182|183|184|185|186|187|188|189|190|191|192|193|194|195|196|197|198|199|200|201|202|203|204|205|206|207|208|209|210|211|212|213|214|215|216|217|218|219)$" }
+duration = "310 s"
+formula = "(t >= 40000 ? 1 : 0) * (t < 60000 ? 1 : 0) * pulse(t, 2000, 1000)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 400, mv = 2.5 }
+
+# Recall cue A-50: exc-0 to exc-39, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 280-285 s.
+[[source]]
+name = "cue-A-50"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39)$" }
+duration = "310 s"
+formula = "(t >= 280000 ? 1 : 0) * (t < 285000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue B-50: exc-80 to exc-119, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 285-290 s.
+[[source]]
+name = "cue-B-50"
+kind = "signal"
+neurons = { regex = "^exc-(80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119)$" }
+duration = "310 s"
+formula = "(t >= 285000 ? 1 : 0) * (t < 290000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue C-50: exc-180 to exc-219, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 290-295 s.
+[[source]]
+name = "cue-C-50"
+kind = "signal"
+neurons = { regex = "^exc-(180|181|182|183|184|185|186|187|188|189|190|191|192|193|194|195|196|197|198|199|200|201|202|203|204|205|206|207|208|209|210|211|212|213|214|215|216|217|218|219)$" }
+duration = "310 s"
+formula = "(t >= 290000 ? 1 : 0) * (t < 295000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue A-25: exc-0 to exc-19, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 295-300 s.
+[[source]]
+name = "cue-A-25"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19)$" }
+duration = "310 s"
+formula = "(t >= 295000 ? 1 : 0) * (t < 300000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue B-25: exc-80 to exc-99, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 300-305 s.
+[[source]]
+name = "cue-B-25"
+kind = "signal"
+neurons = { regex = "^exc-(80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99)$" }
+duration = "310 s"
+formula = "(t >= 300000 ? 1 : 0) * (t < 305000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Recall cue C-25: exc-200 to exc-219, a 20 ms kick (500 Hz x 4 mV) every 500 ms, 305-310 s.
+[[source]]
+name = "cue-C-25"
+kind = "signal"
+neurons = { regex = "^exc-(200|201|202|203|204|205|206|207|208|209|210|211|212|213|214|215|216|217|218|219)$" }
+duration = "310 s"
+formula = "(t >= 305000 ? 1 : 0) * (t < 310000 ? 1 : 0) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Rehearsal of A: 5 kicks to exc-0 to exc-39, 500 ms apart, every 30 s, 60-270 s.
+[[source]]
+name = "rehearse-A"
+kind = "signal"
+neurons = { regex = "^exc-(0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39)$" }
+duration = "310 s"
+formula = "(t >= 60000 ? 1 : 0) * (t < 270000 ? 1 : 0) * pulse(t - 60000, 30000, 2500) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Rehearsal of B: 5 kicks to exc-80 to exc-119, 500 ms apart, every 30 s, 70-270 s.
+[[source]]
+name = "rehearse-B"
+kind = "signal"
+neurons = { regex = "^exc-(80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119)$" }
+duration = "310 s"
+formula = "(t >= 70000 ? 1 : 0) * (t < 270000 ? 1 : 0) * pulse(t - 70000, 30000, 2500) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Rehearsal of C: 5 kicks to exc-180 to exc-219, 500 ms apart, every 30 s, 80-270 s.
+[[source]]
+name = "rehearse-C"
+kind = "signal"
+neurons = { regex = "^exc-(180|181|182|183|184|185|186|187|188|189|190|191|192|193|194|195|196|197|198|199|200|201|202|203|204|205|206|207|208|209|210|211|212|213|214|215|216|217|218|219)$" }
+duration = "310 s"
+formula = "(t >= 80000 ? 1 : 0) * (t < 270000 ? 1 : 0) * pulse(t - 80000, 30000, 2500) * pulse(t, 500, 20)"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 500, mv = 4 }
+
+# Learning on throughout: the gate never fires.
+[[source]]
+name = "gate"
+kind = "signal"
+neurons = { prefix = "gate" }
+duration = "310 s"
+formula = "0"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 10 }

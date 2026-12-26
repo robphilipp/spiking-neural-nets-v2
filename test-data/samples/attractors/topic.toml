@@ -1,0 +1,7 @@
+# @doc[start]
+# Sample projects for the tests: attractors.
+# @doc[end]
+
+name = "Attractors"
+docs = "docs/notes.md"
+projects = ["thought-attractors"]

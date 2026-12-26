@@ -5,7 +5,7 @@ import { inputBands } from "../src/inputBands";
 import { parseInputFile, type InputFile, type Source } from "../src/inputFile";
 
 const real = parseInputFile(
-  readFileSync(new URL("../../../test-data/topics/engrams/engram-ei/three-assemblies.inputs.toml", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../test-data/samples/engrams/engram-ei/three-assemblies.inputs.toml", import.meta.url), "utf8"),
 );
 const src = (name: string, start: number, duration: number | null, extra: Partial<Source> = {}) =>
   ({ name, kind: "poisson", enabled: true, start, duration, neurons: { prefix: "a" }, hz: 1, mv: 1, ...extra }) as unknown as Source;

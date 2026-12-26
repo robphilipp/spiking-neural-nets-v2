@@ -1,5 +1,5 @@
 // Save layout writes a view with serializeView: what it writes must read back as the same layout. For every view file
-// in test-data and every view example on the Chart layouts help page (the ```toml blocks without a `[[views]]` table,
+// in test-data/samples and every view example on the Chart layouts help page (the ```toml blocks without a `[[views]]` table,
 // the rule chartLayoutsDoc.test.ts uses), parse → write → parse gives what the first parse gave, and writing that
 // again gives the same text.
 
@@ -108,7 +108,7 @@ legend = true
 const samples: Array<[string, string]> = [
   ["every key", EVERY_KEY],
   ["the default layout", serializeView(DEFAULT_VIEW)],
-  ...viewFiles(join(root, "test-data")).map((p): [string, string] => [relative(root, p), readFileSync(p, "utf8")]),
+  ...viewFiles(join(root, "test-data/samples")).map((p): [string, string] => [relative(root, p), readFileSync(p, "utf8")]),
   ...docViews.map((b, i): [string, string] => [`chart-layouts.md, view example ${i + 1}`, b]),
 ];
 

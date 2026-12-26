@@ -1,0 +1,94 @@
+name = "Learn and recall"
+window_s = 20
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 200
+cadence = true
+
+[[style]]
+regex = "^(L|engram-L-[0-7])$"
+color = "#1f77b4"
+
+[[style]]
+regex = "^(T|engram-T-[0-7])$"
+color = "#ff7f0e"
+
+[[style]]
+regex = "^(X|engram-X-[0-7])$"
+color = "#2ca02c"
+
+[[style]]
+regex = "^(2|engram-2-[0-7])$"
+color = "#d62728"
+
+[[style]]
+regex = "^(4|engram-4-[0-7])$"
+color = "#9467bd"
+
+[[style]]
+regex = "^(7|engram-7-[0-7])$"
+color = "#8c564b"
+
+[[style]]
+regex = "^(inhibitory|inhibitory-[0-9]+)$"
+color = "#7f7f7f"
+
+[[style]]
+regex = "^(pixels|pixel-[0-9]+)$"
+color = "#b5b5b5"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+
+[[chart]]
+type = "raster"
+title = "Retina (35 pixels), engrams (6 × 8) and inhibition (12)"
+height = 750
+max_rows = 100
+
+[chart.neurons]
+regex = "^(pixel|engram|inhibitory)-"
+
+[[chart]]
+type = "rate"
+title = "Engram rates (Hz per neuron)"
+group_by = "regex"
+aggregate = "mean"
+bin_ms = 50
+
+[[chart.groups]]
+name = "L"
+prefix = "engram-L-"
+
+[[chart.groups]]
+name = "T"
+prefix = "engram-T-"
+
+[[chart.groups]]
+name = "X"
+prefix = "engram-X-"
+
+[[chart.groups]]
+name = "2"
+prefix = "engram-2-"
+
+[[chart.groups]]
+name = "4"
+prefix = "engram-4-"
+
+[[chart.groups]]
+name = "7"
+prefix = "engram-7-"
+
+[chart.y]
+min = 0
+max = 100
+auto = true
+
+[[chart]]
+type = "weights"
+

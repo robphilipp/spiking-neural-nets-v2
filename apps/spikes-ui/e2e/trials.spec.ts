@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { WebSocketClient } from "@spikes/client";
 
-const TRIALS = fileURLToPath(new URL("../../../test-data/topics/rings/ring/trials.inputs.toml", import.meta.url));
+const TRIALS = fileURLToPath(new URL("../../../test-data/samples/rings/ring/trials.inputs.toml", import.meta.url));
 
 test("an input file's trials run, show on the Run page, and reach the engine", async ({ page, baseURL }) => {
   test.setTimeout(60_000);

@@ -51,9 +51,9 @@ it("names folders after topics and projects", () => {
   expect(parentOf("/a/b/c/")).toBe("/a/b");
 });
 
-describe("the sample topics (test-data/topics)", () => {
-  const root = new URL("../../../test-data/topics/", import.meta.url);
-  for (const dir of readdirSync(root)) {
+describe("the sample topics (test-data/samples)", () => {
+  const root = new URL("../../../test-data/samples/", import.meta.url);
+  for (const dir of readdirSync(root).filter((t) => t !== "README.md")) {
     it(`${dir} lists exactly its projects, and has its notes`, () => {
       const folder = new URL(`${dir}/`, root);
       const topic = parseTopic(readFileSync(new URL("topic.toml", folder), "utf8"));

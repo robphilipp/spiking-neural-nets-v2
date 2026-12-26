@@ -1,0 +1,32 @@
+# @doc[start]
+# # Baseline
+#
+# Independent Poisson background to every neuron, nothing else, and learning off. Step 1: the network should
+# sit in an asynchronous, irregular state at a few Hz. See `docs/notes.md`.
+# @doc[end]
+
+description = "Background input only, learning off."
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { prefix = "exc-" }
+hz = 200
+mv = 2.5
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 200
+mv = 2.5
+
+# Learning off throughout: the gate fires at about 100 Hz the whole time.
+[[source]]
+name = "gate"
+kind = "signal"
+neurons = { prefix = "gate" }
+duration = "50 s"
+formula = "1"
+sample = "1 ms"
+encoding = { kind = "rate", max_hz = 100, mv = 10 }

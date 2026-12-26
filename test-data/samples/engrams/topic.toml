@@ -1,0 +1,7 @@
+# @doc[start]
+# Sample projects for the tests: engrams.
+# @doc[end]
+
+name = "Engrams"
+docs = "docs/notes.md"
+projects = ["engrams", "engram-ei"]

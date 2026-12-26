@@ -1,0 +1,70 @@
+name = "Assembly A"
+window_s = 5
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 60
+cadence = true
+
+[[style]]
+regex = "^(A|exc-([0-9]|[1-7][0-9]))$"
+color = "#257de0"
+
+[[style]]
+regex = "^inh"
+color = "#9a8fb5"
+
+[[style]]
+prefix = "exc-"
+color = "#8c8c8c"
+
+[[style]]
+regex = "gate"
+color = "#d62728"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+
+[[chart]]
+type = "raster"
+title = "Assembly A and other cells"
+height = 300
+bands = true
+
+[chart.neurons]
+regex = "^(exc-([0-9]|[1-9][0-9]|1[01][0-9])|inh-([0-9]|[1-3][0-9]))$"
+
+[[chart]]
+type = "rate"
+title = "Rate (Hz per neuron)"
+bands = true
+group_by = "regex"
+aggregate = "mean"
+bin_ms = 100
+
+[chart.legend]
+position = "above"
+
+[[chart.groups]]
+name = "A"
+regex = "^exc-([0-9]|[1-7][0-9])$"
+
+[[chart.groups]]
+name = "other exc"
+regex = "^exc-(8[0-9]|9[0-9]|[1-9][0-9][0-9])$"
+
+[[chart.groups]]
+name = "inh"
+prefix = "inh-"
+
+[chart.y]
+min = 0
+max = 30
+auto = true
+
+[[chart]]
+type = "weights"
+

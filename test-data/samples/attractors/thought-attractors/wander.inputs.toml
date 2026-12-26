@@ -1,0 +1,21 @@
+# @doc[start]
+# # Spontaneous wandering
+#
+# Background only, for 30 s. One cluster at a time takes over, holds for a while, tires and lets go, and another takes
+# over: a sequence of "thoughts" nobody asked for. The readout cells (out0-out7) trace it. Run it on `network.boo`
+# (no cluster preferred) or on `network-linked.boo` (a train of thought: after cluster k, cluster k+3 is likelier).
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^(c[0-9]+|rest)-" }
+hz = 1000
+mv = 0.8
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.8

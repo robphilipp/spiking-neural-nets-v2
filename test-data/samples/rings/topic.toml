@@ -1,0 +1,7 @@
+# @doc[start]
+# Sample projects for the tests: rings.
+# @doc[end]
+
+name = "Rings"
+docs = "docs/notes.md"
+projects = ["ring", "ring-even-spaced"]

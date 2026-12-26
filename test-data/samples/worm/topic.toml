@@ -1,0 +1,7 @@
+# @doc[start]
+# Sample projects for the tests: worm.
+# @doc[end]
+
+name = "Worm"
+docs = "docs/notes.md"
+projects = ["nemotode"]

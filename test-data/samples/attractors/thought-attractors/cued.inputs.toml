@@ -1,0 +1,111 @@
+# @doc[start]
+# # Cued jumps
+#
+# Background, plus a 50 ms cue (1000 Hz x 1 mV per cell) to one cluster every 2.5 s: the network jumps to
+# that cluster, then goes back to wandering.
+#
+# | Time | Cue |
+# | --- | --- |
+# | 2 s | cluster 5 |
+# | 4.5 s | cluster 2 |
+# | 7 s | cluster 7 |
+# | 9.5 s | cluster 0 |
+# | 12 s | cluster 3 |
+# | 14.5 s | cluster 6 |
+# | 17 s | cluster 1 |
+# | 19.5 s | cluster 4 |
+# @doc[end]
+
+[[source]]
+name = "background-exc"
+kind = "poisson"
+neurons = { regex = "^(c[0-9]+|rest)-" }
+hz = 1000
+mv = 0.8
+
+[[source]]
+name = "background-inh"
+kind = "poisson"
+neurons = { prefix = "inh-" }
+hz = 1000
+mv = 0.8
+
+# cue: cluster 5, 50 ms at 2000 ms
+[[source]]
+name = "cue-5-2000"
+kind = "poisson"
+neurons = { prefix = "c5-" }
+hz = 1000
+mv = 1
+start = "2000 ms"
+duration = "50 ms"
+
+# cue: cluster 2, 50 ms at 4500 ms
+[[source]]
+name = "cue-2-4500"
+kind = "poisson"
+neurons = { prefix = "c2-" }
+hz = 1000
+mv = 1
+start = "4500 ms"
+duration = "50 ms"
+
+# cue: cluster 7, 50 ms at 7000 ms
+[[source]]
+name = "cue-7-7000"
+kind = "poisson"
+neurons = { prefix = "c7-" }
+hz = 1000
+mv = 1
+start = "7000 ms"
+duration = "50 ms"
+
+# cue: cluster 0, 50 ms at 9500 ms
+[[source]]
+name = "cue-0-9500"
+kind = "poisson"
+neurons = { prefix = "c0-" }
+hz = 1000
+mv = 1
+start = "9500 ms"
+duration = "50 ms"
+
+# cue: cluster 3, 50 ms at 12000 ms
+[[source]]
+name = "cue-3-12000"
+kind = "poisson"
+neurons = { prefix = "c3-" }
+hz = 1000
+mv = 1
+start = "12000 ms"
+duration = "50 ms"
+
+# cue: cluster 6, 50 ms at 14500 ms
+[[source]]
+name = "cue-6-14500"
+kind = "poisson"
+neurons = { prefix = "c6-" }
+hz = 1000
+mv = 1
+start = "14500 ms"
+duration = "50 ms"
+
+# cue: cluster 1, 50 ms at 17000 ms
+[[source]]
+name = "cue-1-17000"
+kind = "poisson"
+neurons = { prefix = "c1-" }
+hz = 1000
+mv = 1
+start = "17000 ms"
+duration = "50 ms"
+
+# cue: cluster 4, 50 ms at 19500 ms
+[[source]]
+name = "cue-4-19500"
+kind = "poisson"
+neurons = { prefix = "c4-" }
+hz = 1000
+mv = 1
+start = "19500 ms"
+duration = "50 ms"

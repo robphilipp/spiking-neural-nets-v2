@@ -28,10 +28,10 @@ function same(a: unknown, b: unknown, path: string): void {
   }
 }
 
-/** The sample projects' folders (test-data/topics/<topic>/<project>), by project name. */
-const topics = join(root, "test-data/topics");
+/** The sample projects' folders (test-data/samples/<topic>/<project>), by project name. */
+const topics = join(root, "test-data/samples");
 const folderOf = Object.fromEntries(
-  readdirSync(topics).flatMap((t) => readdirSync(join(topics, t)).map((p) => [p, join(topics, t, p)])),
+  readdirSync(topics).filter((t) => t !== "README.md").flatMap((t) => readdirSync(join(topics, t)).map((p) => [p, join(topics, t, p)])),
 );
 
 const files = readdirSync(golden).filter((f) => f.endsWith(".json"));

@@ -1,0 +1,125 @@
+name = "Three assemblies"
+window_s = 20
+legend = true
+
+[stream]
+buffer_ms = 50
+update_ms = 50
+keep_s = 100
+cadence = true
+
+[[style]]
+regex = "^(A|exc-([0-9]|[1-7][0-9]))$"
+color = "#257de0"
+
+[[style]]
+regex = "^(B|exc-(8[0-9]|9[0-9]|1[0-5][0-9]))$"
+color = "#f47230"
+
+[[style]]
+regex = "^(C|exc-(1[4-9][0-9]|2[01][0-9]))$"
+color = "#00a888"
+
+[[style]]
+regex = "^inh"
+color = "#9a8fb5"
+
+[[style]]
+prefix = "exc-"
+color = "#8c8c8c"
+
+[[chart]]
+type = "network3d"
+color_by = "style"
+shown = false
+
+[[chart]]
+type = "raster"
+title = "Assemblies A, B, C and some inhibitory cells"
+height = 320
+bands = true
+
+[chart.neurons]
+regex = "^(exc-([0-9]|[1-9][0-9]|1[0-9][0-9]|2[01][0-9])|inh-([0-9]|[1-3][0-9]))$"
+
+[[chart]]
+type = "rate"
+title = "Rate per assembly (Hz per neuron)"
+bands = true
+group_by = "regex"
+aggregate = "mean"
+bin_ms = 100
+
+[[chart.groups]]
+name = "A"
+regex = "^exc-([0-9]|[1-7][0-9])$"
+
+[[chart.groups]]
+name = "B"
+regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$"
+
+[[chart.groups]]
+name = "C"
+regex = "^exc-(1[4-9][0-9]|2[01][0-9])$"
+
+[[chart.groups]]
+name = "inh"
+prefix = "inh-"
+
+[chart.y]
+min = 0
+max = 30
+auto = true
+
+# The large scale: every cell (10 to a row, the assemblies first; C's first cells are B's last, so they show in B),
+# how much each group fires together, and which blocks of weights learn and which unlearn.
+[[chart]]
+type = "activity"
+title = "Activity: A, B, C, the other exc cells, inh (Hz per neuron)"
+bands = true
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
+]
+bin_ms = 100
+scale_max = 30
+
+[[chart]]
+type = "synchrony"
+title = "Synchrony (χ) per assembly"
+group_by = "regex"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
+  { name = "inh", prefix = "inh-" },
+]
+sample = 80
+
+[[chart]]
+type = "learning"
+show = "matrix"
+title = "Learning: each block's weight change (red stronger, blue weaker)"
+bands = true
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
+]
+bin_ms = 1000
+scale_max = 3
+
+[[chart]]
+type = "learning"
+title = "Learning: mean weight per class"
+groups = [
+  { name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" },
+  { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
+  { name = "C", regex = "^exc-(1[4-9][0-9]|2[01][0-9])$" },
+]
+bin_ms = 1000
+
+[[chart]]
+type = "weights"
+

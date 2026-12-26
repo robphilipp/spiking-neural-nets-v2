@@ -1,0 +1,7 @@
+# @doc[start]
+# Sample projects for the tests: basics.
+# @doc[end]
+
+name = "Basics"
+docs = "docs/notes.md"
+projects = ["pinned-nodes", "populations", "reward", "wta-learning"]
