@@ -26,6 +26,7 @@ GENES = {
     "ii": (1, 5, True),               # mV, among inhibitory cells
     "near": (.05, .25, False),        # share of the excitatory cells within 0.25 mm that connect to a cell
     "far": (.2, .8, False),           # the same between 0.25 and 0.5 mm, as a share of `near`
+    "onto_inh": (.25, .6, False),     # share of the excitatory cells within 0.5 mm that connect to an inhibitory cell, near or far
     "inh_near": (.3, .7, False), "inh_far": (.05, .3, False),  # the same for inhibitory cells, `inh_far` as a share of `inh_near`
     "nmda": (3, 25, True),            # charge of the slow part, unblocked, against the fast
     "slow": (50, 100, False),         # ms, its decay
@@ -33,6 +34,7 @@ GENES = {
     "spread": (1, 4, False),          # mV, SD of the thresholds
     "tired": (5, 60, True), "tired_ms": (50, 500, True),  # adaptation: charge per spike (mV), decay (ms)
     "drive": (14, 24, False),         # mV, mean of the outside input
+    "drive_inh": (8, 18, False),      # mV, the same for inhibitory cells
     "drive_mv": (.3, 1, True),        # mV, its single events
     "ltp_ms": (10, 25, False), "ltd_ms": (20, 50, False),  # windows of learning by spike timing
     "weaken": (.5, 1.5, True),        # its weakening, as a multiple of the fit to visual cortex
@@ -57,6 +59,7 @@ def settings(g):
     f = g["ee"] / .9
     return dict(ee=g["ee"], cap=g["strongest"] / g["ee"], ei=g["ei"], ie=g["ie"], ii=g["ii"], spread=g["spread"], own=True,
                 inputs=(count(g["near"], g["near"] * g["far"], r2[0]), count(g["inh_near"], g["inh_near"] * g["inh_far"], r2[1])),
+                onto_inh=(1, round(g["onto_inh"] * 4 * r2[0])), drive_inh=g["drive_inh"] / .01 / g["drive_mv"],
                 nmda=g["nmda"], slow=g["slow"], release=-np.log(g["fails"]) / 10, adapt=(g["tired"], g["tired_ms"]),
                 stdp=(U.STDP[0] * f * g["weaken"], U.STDP[1] * f), windows=(g["ltp_ms"], g["ltd_ms"]), istdp=(4, g["inh_learns"]), scaling=(4, g["scale_s"]),
                 brake=(g["brake_hz"], g["brake_s"]) if g["brake"] > .5 else None, drive=g["drive"] / .02 / g["drive_mv"], drive_mv=g["drive_mv"])
@@ -155,7 +158,7 @@ def run(work, jobs):
 
 def line(x):
     a = x.get("alone", {})
-    s = f"{x['tag']} {x['seed']} | {x['failed'] or 'passed':10} | alone {a.get('hz')} Hz, LV {a.get('lv')}, corr {a.get('corr')}, burst {a.get('burst')}"
+    s = f"{x['tag']} {x['seed']} | {x['failed'] or 'passed':10} | alone {a.get('hz')} Hz, inhibitory {a.get('inh')}, LV {a.get('lv')}, corr {a.get('corr')}, burst {a.get('burst')}"
     for c in (1, 2):
         if f"links{c}" in x:
             l, t = x[f"links{c}"], x[f"taught{c}"]
@@ -166,7 +169,7 @@ def line(x):
 
 
 def spread(work, first, last):
-    run(work, [(f"s{i}", g, 1) for i, g in enumerate(spread_out(int(last))) if i >= int(first)])
+    run(work, [(f"t{i}", g, 1) for i, g in enumerate(spread_out(int(last))) if i >= int(first)])
 
 
 def show():

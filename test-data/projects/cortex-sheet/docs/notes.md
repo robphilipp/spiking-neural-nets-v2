@@ -856,7 +856,7 @@ Strength and direction pull against each other, and depend on many settings at o
 
 ## A search for a sheet that works
 
-*Proposed on 2026-12-26:* let a genetic algorithm look for settings, wiring rules included, that meet the goals, within what is known of biology. Nothing has been run yet.
+*Proposed on 2026-12-26:* let a genetic algorithm look for settings, wiring rules included, that meet the goals, within what is known of biology. The first 60 candidates are being run.
 
 **Rules**
 
@@ -870,30 +870,49 @@ Strength and direction pull against each other, and depend on many settings at o
 
 | Step | Asked | Simulated |
 | --- | --- | --- |
-| 1 | Without learning: irregular, 1-10 Hz, no epilepsy, no silence | 5 s |
+| 1 | Without learning, once inhibition has settled: irregular, 0.5-10 Hz, no runaway, no silence | 9 s |
 | 2 | Taught P and Q: stays stable, links forwards stronger than back | 24 s |
 | 3 | The first place activated: the rest follows, in order; not from the last place | 8 s |
 | 4 | Left alone: do P and Q come back, more than their mirror images? Does one lead to another? | 15 s |
 | 5 | Steps 2-4 in other wirings and with settings 20% off | the best only |
 
-**Genes and limits** (a first draft; "check" means from memory, to be checked against measurements before use)
+**Genes and limits** (`GENES` in `code/search.py`). Measured: found in a publication, mostly from its summary. Assumed: a usual value or a guess, not checked.
 
-| Gene | Now | Limits | From |
+| Gene | Before | Limits | From |
 | --- | --- | --- | --- |
-| Strength of a link, mean | 0.9 mV | 0.2-1.5 mV | median 0.5 mV over many studies (review of 2023, Frontiers in Synaptic Neuroscience 15:1274383) |
-| Strongest a link may become | 9-18 mV with the slow part | up to about 5 mV | check |
-| Share of near cells connected | 30% within 0.25 mm | 5-25% | 7.3% of all pairs probed (Campagnola et al. 2022), more for near pairs of the same kind: check |
-| Reach of links | 0.25 and 0.5 mm | 0.1-0.5 mm | check |
-| Charge of the slow (NMDA) part, unblocked, against the fast | 40 times | 5-25 times | check |
-| Decay of the slow part | 100 ms | 50-150 ms | slower in prefrontal than in visual cortex, layer 5 (Wang et al. 2008, PNAS); range: check |
-| Signals that fail | 50% | 10-60% | check |
-| Inhibitory cells | 20% | 15-25% | check |
-| Learning windows | 17 / 34 ms | 10-25 / 20-50 ms | check |
-| Learning, strengthening against weakening | 1 | 0.5-2 | check |
-| Tiredness (adaptation): size, time | 300 ms | 50-500 ms | check |
-| Outside input | 1000/s of 1 mV | 500-5000/s of 0.1-1 mV | check |
+| Excitatory link, mean, per signal that gets through | 0.2 mV + slow part | 0.3-1.5 mV | measured: median 0.5 mV [1] |
+| Strongest a link may become | 1.9-3.8 mV + slow part | 2-7 mV | measured: 0.5-7.2 mV in layer 5 [2] |
+| Excitatory cells within 0.25 mm that connect to a cell | **45%** | 5-25% | measured: mouse layer 2/3 about 8% (20 of 255), human layer 3 22% (42 of 187) [3] |
+| Between 0.25 and 0.5 mm, as a share of that | a third | 20-80% | assumed |
+| Excitatory cells within 0.5 mm that connect to an inhibitory cell | 22% | 25-60% | measured: 44% (17 of 39) onto PV cells, in vivo, whatever the distance [7] |
+| Inhibitory cells within 0.25 mm that connect | about 60% | 30-70% | measured: up to 70% within 0.2 mm [4]; rare beyond 0.25 mm [4], so far ones 5-30% of that |
+| Charge of the slow (NMDA) part against the fast | **40 times** | 3-25 | worked out: peaks 0.27-0.28 of the fast part's, decaying in 67-69 ms [5], fast part 2-5 ms (assumed) |
+| Decay of the slow part | 100 ms | 50-100 ms | measured: 67-69 ms [5] |
+| Signals that fail | 50% | 30-70% | measured: release probability 0.47 ± 0.20 in layer 2/3 [2] |
+| Learning windows | 17 / 34 ms | 10-25 / 20-50 ms | measured: 13 / 35 ms [6] |
+| Learning, weakening | 1 | 0.5-1.5 times the fit to visual cortex | assumed |
+| Weakening that grows with recent activity | off | off, or from 6-20 Hz over 1-10 s | assumed |
+| Tiredness | 40 mV, 300 ms | 5-60 mV, 50-500 ms | assumed; decay at least tens of ms |
+| Links onto and among inhibitory cells, inhibition | 2, 2.5, 5 mV | 0.5-3, 1-5, 2-10 mV | assumed |
+| Outside input, mean; single events | 20 mV; 1 mV | 14-24 mV; 0.3-1 mV | assumed |
+| The same onto inhibitory cells, mean | 10 mV | 8-18 mV | assumed |
+| Spread of thresholds | 3 mV | 1-4 mV | assumed |
 
-**At least two of today's settings are outside these limits**: the slow part is too strong, and too many near cells are connected. The search has to do without them.
+[1] Review in [Frontiers in Synaptic Neuroscience 2023](https://www.frontiersin.org/articles/10.3389/fnsyn.2023.1274383/full).
+[2] Loebel et al. 2009 and a study of 2010 on layers 2/3 and 5, as summarized in a search; the second to be looked up.
+[3] [Seeman et al. 2018](https://elifesciences.org/articles/37349); shares worked out here from its counts, over all distances probed.
+[4] Fino & Yuste 2011 and Packer & Yuste 2011, as cited in [a review](https://pmc.ncbi.nlm.nih.gov/articles/PMC3968298) and related papers.
+[5] [Rat layer 2/3, prefrontal and visual cortex](https://www.scilit.net/publications/9afdbc71806873e4751d9c6ace33d366); young animals.
+[6] Froemke & Dan 2002, as given in [a later model](https://arxiv.org/pdf/1410.0557).
+
+[7] [Mouse somatosensory cortex, layer 2/3](https://pmc.ncbi.nlm.nih.gov/articles/PMC5906477).
+
+A first try without limits of their own for the input of inhibitory cells was stopped: these cells fired about once a second, less than the excitatory ones, and the sheets were too active or fired like clocks.
+
+**Two of the earlier settings are outside**: the slow part was too strong, and far too many near cells were connected. The results above depend on them.
+
+**Not realistic, and kept:** the sheet has far fewer cells than cortex, so with realistic shares a cell gets only 10-120 excitatory inputs instead of thousands. Learning, scaling
+and the balance of inhibition are much faster than in cortex.
 
 **Cost.** A sheet that learns takes about 16 s of one core per simulated second. A candidate that passes step 1 takes 10-15 minutes, so 4 cores manage some 15-25 of
 them per hour. A few hundred candidates take a night, not a minute. So: start with some 60 candidates spread evenly over the limits. That already shows how large the

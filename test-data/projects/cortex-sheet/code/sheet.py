@@ -28,7 +28,7 @@ def targets(mean):
 
 
 def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=False, stdp=None, nmda=None, adapt=None, cap=5, ring=None, more=1, brake=None, sure=False,
-            inputs=((59, 118), (25, 20)), slow=100, windows=(16.8, 33.7), release=0.07):
+            inputs=((59, 118), (25, 20)), onto_inh=None, slow=100, windows=(16.8, 33.7), release=0.07):
     """Weights are the size of one successful release at rest, in mV. Half of the releases fail.
     istdp: target rate (Hz) and learning rate (mV) of the inhibitory synapses onto excitatory cells, or None.
     scaling: target rate (Hz) and time constant (s) of the excitatory synapses between excitatory cells, or None.
@@ -39,7 +39,8 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     or None.
     adapt: the adaptation of excitatory cells: the charge each spike adds (mV) and its decay time (ms), or None.
     more: this many times as many inputs per cell, each weaker by the same factor, as are the steps of learning.
-    inputs: per cell, excitatory (within 250 um, within 500 um) and inhibitory ones. slow: decay time of the NMDA receptors (ms).
+    inputs: per cell, excitatory (within 250 um, within 500 um) and inhibitory ones; onto_inh: the excitatory ones of
+    inhibitory cells, if different. slow: decay time of the NMDA receptors (ms).
     windows: of learning by spike timing, for strengthening and weakening (ms). release: about a tenth of -ln(share of signals that fail at rest).
     sure: every signal gets through, at half the strength, instead of half of them at random: the sheet without dice. (Halve loaded weights, too.)
     brake: learning by spike timing weakens more the more the receiver fired lately: (rate in Hz at which the weakening is as given, seconds it looks back).
@@ -73,7 +74,7 @@ def network(ee=0.6, ei=0.6, ie=3, ii=3, istdp=None, scaling=None, spread=0, own=
     # The order of the connections seeds the wiring: the same with and without groups.
     wires = "\n".join(
         f"    (from={a}, to={b}{g}, pattern=fan_in, count={n * more}, within={d} um, type={t}{g}),"
-        for a, b, t, near, far in (("exc", "exc", "ee", *inputs[0]), ("exc", "inh", "ei", *inputs[0]), ("inh", "exc", "ie", *inputs[1]),
+        for a, b, t, near, far in (("exc", "exc", "ee", *inputs[0]), ("exc", "inh", "ei", *(onto_inh or inputs[0])), ("inh", "exc", "ie", *inputs[1]),
                                    ("inh", "inh", "ii", *inputs[1]))
         for g in (groups if b == "exc" else [""]) for n, d in ((near, 250), (far, 500)))
     box = f"random=(box=(corner=[0, 0, 0], size=[{SIDE}, {SIDE}, 100]))"
@@ -154,15 +155,15 @@ def cell(name):
     return int(i) + (N_EXC if group == "inh" else int(group[3:] or 0) * N_EXC // GROUPS)
 
 
-def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, frozen=True, trials=None, course=None, **net):
+def run(work, name, seconds, drive=1000, drive_mv=0.5, seed=1, shards=1, kick=None, load=None, frozen=True, trials=None, course=None, drive_inh=None, **net):
     """(times in s, cell index, x and y in µm of every cell); excitatory cells come first. drive: outside input, events per
-    second and cell. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
+    second and cell; drive_inh: that of inhibitory cells, if different. kick: a list of (names of cells, times in ms, mV), a single event for all of these cells at each of the times.
     trials: the arguments of `trials_source`; course: those of `course_source`.
     load: a file of weights to start from; nothing learns then, unless frozen is False."""
     p = os.path.join(work, name)
     open(p + ".boo", "w").write(network(**net))
     open(p + ".inputs.toml", "w").write("".join(
-        f'[[source]]\nname = "outside-{x}"\nkind = "poisson"\nneurons = {{ prefix = "{x}" }}\nhz = {drive:g}\nmv = {drive_mv:g}\n\n'
+        f'[[source]]\nname = "outside-{x}"\nkind = "poisson"\nneurons = {{ prefix = "{x}" }}\nhz = {drive_inh if x == "inh" and drive_inh else drive:g}\nmv = {drive_mv:g}\n\n'
         for x in ("exc", "inh")) + "\n".join(kick_source(*k, i) for i, k in enumerate(kick or []))
         + (trials_source(**trials) if trials else "") + (course_source(**course) if course else ""))
     r = subprocess.run([ENGINE, "run", p + ".boo", "--for", f"{seconds}s", "--seed", str(seed), "--shards", str(shards), "--record", p,
