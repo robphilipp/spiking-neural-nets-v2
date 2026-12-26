@@ -797,9 +797,29 @@ Alike pairs, as a multiple of chance (1: chance), by wiring:
 | loop set by hand | 20, 5, 6 | 661, 186, 242 | 2424, 1263, 1297 | 4, 5, 1 |
 
 - **The method works**: it finds a pattern that was put in, down to 100 of the 4000 cells, and nothing in the sheet before learning.
-- **Learned groups come back only as "who is active"**, not in the timing of their spikes. Learning in this form didn't create timing. (In the loop there is a slight
-  excess at 5 ms. Mostly it is cells of a group firing together.)
+- **Learned groups come back as "who is active"**, not in the exact timing of each cell. (But see the looser comparison below.)
 - **Waves come back with their timing**, without any learning. Much of this is that neighbors fire together. It isn't tested whether whole paths repeat.
+
+### Looser: where and when, not which cell
+
+The comparison above asks for the same cell at the same moment. That is stricter than what is meant by a pattern here: *approximately the same shape of
+activity in time*, whichever cells fire. So the sheet is divided into 100 patches of 0.2 mm (40 cells each), and only how active each patch is in each step
+counts (`code/orbits.py loosely`). Steps of 20 ms, stretches of 200 ms; alike pairs as a multiple of chance, by wiring:
+
+| Sheet | All patterns | Finer than 100 ms | The same, pulses of whole groups kept |
+| --- | --- | --- | --- |
+| before learning | 3 | 3 | |
+| waves, no learning | 226, 274, 222 | 60, 136, 113 | |
+| two groups | 11, 10, 15 | 1, 2, 1 | 1, 2, 1 |
+| three groups | 14 | 9 | 4 |
+| loop set by hand | 65, 53, 45 | **42, 33, 32** | 3, 2, 1 |
+
+- **Seen this way, the loop does come back with its timing**, in three wirings. The strict comparison hardly shows it.
+- **That timing is a rhythm**: an active group pulses as a whole, 20-50 times per second. Within the group no order in space comes back.
+- Two groups, which weren't changed by hand, have this rhythm less clearly.
+
+Patterns with an exact moment for every cell were also tried, with links set by hand (`code/timed.py`; [data](data/timed.txt)): a pattern of 100 ms hardly goes on after its first
+20 ms, with up to three times as many inputs per cell. This wasn't taken further, as it isn't the kind of timing that is meant.
 
 ### Do they follow a path?
 
@@ -827,9 +847,8 @@ So it retraces a path, loosely, and doesn't just stay. The likeness is small (0.
 
 ## Next steps
 
-**Next: timed patterns that overlap.** Instead of separate groups that are switched on, short patterns (50-100 ms) in which each cell has its own moment, and many
-cells take part in several. Do they come back by themselves after learning, found by `code/orbits.py` without being told what was taught? And does one
-tend to follow another? A result counts if it survives settings 20% off.
+**Next: approximate patterns in time.** A pattern is a shape of activity that moves through the sheet over some 100-500 ms, whichever cells carry it. Teach a few that share
+places and cells. Do they come back by themselves after learning, found without being told what was taught? And does one tend to follow another? A result counts if it survives settings 20% off.
 
 Then the last stage of [the plan](#the-plan): groups that form by themselves. After that:
 

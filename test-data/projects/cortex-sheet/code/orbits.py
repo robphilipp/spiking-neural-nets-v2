@@ -1,6 +1,6 @@
 """The sheet as a dynamical system: do its paths part (chaos), and do they come back (orbits)?
 
-    python orbits.py twins|recur|paths|figure <folder with the runs of studies.py>
+    python orbits.py twins|recur|paths|loosely|figure <folder with the runs of studies.py>
 """
 import os
 import struct
@@ -221,6 +221,59 @@ def paths(work):
                 a, b = ahead(t, w, 1, stop, bin=bin)
                 k = [0, 1, 2, 3, 5, 7, 10, 15, 20]
                 print(kind, "|", int(1000 * bin), "|", " ".join(f"{a[i]:.3f}" for i in k), "|", " ".join(f"{b[i]:.3f}" for i in k), flush=True)
+
+
+def patches(work, name, n=10):
+    """The patch of 200 um that every excitatory cell lies in."""
+    d = np.load(os.path.join(work, name + ".npz"))
+    x, y = (np.minimum((d[v][:S.N_EXC] / S.SIDE * n).astype(int), n - 1) for v in "xy")
+    return x * n + y
+
+
+def field(t, w, where, bin, start, stop):
+    """Patches x steps of time: as `states_of`, but of all cells of a patch together, whichever of them fired."""
+    b = int(round((stop - start) / bin))
+    x = np.zeros((where.max() + 1, b))
+    k = (t >= start) & (t < stop) & (w < S.N_EXC)
+    np.add.at(x, (where[w[k]], np.minimum(((t[k] - start) / bin).astype(int), b - 1)), 1)
+    x = np.sqrt(x)
+    x -= x.mean(1, keepdims=True)
+    x /= np.maximum(x.std(1, keepdims=True), .02)
+    return x - x.mean(0)
+
+
+def loosely(work):
+    """As `recur`, but a pattern is where and when the sheet is active, not which cell fires."""
+    def sims(x, length, gap):
+        g, e = x.T @ x, np.cumsum(np.r_[0, (x ** 2).sum(0)])
+        e = e[length:] - e[:-length]
+        out = []
+        for lag in range(gap, len(e)):
+            c = np.cumsum(np.r_[0, np.diagonal(g, lag)])
+            out.append((c[length:] - c[:-length]) / np.sqrt(e[:len(e) - lag] * e[lag:]))
+        return np.concatenate(out)
+
+    print("# sheet | step ms: pairs more alike than all but one in 1000 by chance, as a multiple (likeness of the best 0.1%, by chance) | the same, only timing finer than "
+          "5 steps | the same, with the pulses of whole groups kept")
+    for kind, names in RUNS.items():
+        for name in names:
+            if not os.path.exists(os.path.join(work, name + ".npz")):
+                continue
+            t, w, stop = spikes(work, name, 15)
+            p, blocks = patches(work, name), None
+            if "group" in kind or "loop" in kind:
+                blocks = np.zeros(S.N_EXC, int)
+                for i, c in enumerate((U.trio(work) if "trio" in name else U.groups(work, U.BIG)).values()):
+                    blocks[c] = i + 1
+            out = []
+            for bin in (.01, .02, .05):
+                x, r = sims(field(t, w, p, bin, 1, stop), 10, int(1 / bin)), []
+                for span, b in [(stop + 1, None), (5 * bin, None)] + [(5 * bin, blocks)] * (blocks is not None):
+                    rng = np.random.default_rng(1)
+                    z = np.concatenate([sims(field(*dealt(t, w, span, rng, b), p, bin, 1, stop), 10, int(1 / bin)) for _ in range(3)])
+                    r.append(f"x{(x > np.quantile(z, .999)).mean() / 1e-3:.0f} ({np.quantile(x, .999):.2f}, {np.quantile(z, .999):.2f})")
+                out.append(f"{1000 * bin:.0f}: " + " | ".join(r))
+            print(kind, "||", " || ".join(out), flush=True)
 
 
 def figure(work):
