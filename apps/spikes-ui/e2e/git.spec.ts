@@ -558,6 +558,9 @@ test("a remote is set with a token that goes to the keychain, and commits are pu
 
   // The first push of a branch asks, and says where it goes.
   await openGit(page);
+  // (Also one that follows another branch, as "git switch -c try origin/other" makes it.)
+  await fake(page, (g) => void (g.repos["/t/rings"].upstream = { name: "origin/other", ahead: 0, behind: 0 }));
+  await page.getByRole("button", { name: "Refresh" }).click();
   await page.getByTestId("sync-push").click();
   await expect(page.getByTestId("git-action")).toContainText(URL);
   await page.getByTestId("git-action-ok").click();

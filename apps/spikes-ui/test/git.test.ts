@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Change, committable, groupChanges, hasMarks, hasWebPage, repositoryName, sizeText, statusLabel, touches, usesToken } from "../src/git";
+import { allPushed, followsItself, type Change, committable, groupChanges, hasMarks, hasWebPage, repositoryName, sizeText, statusLabel, touches, usesToken } from "../src/git";
 
 const change = (path: string, kind: Change["kind"] = "modified"): Change => ({ path, kind });
 
@@ -50,4 +50,19 @@ it("knows addresses", () => {
   expect(["git@x.org:a", "/shared", "ssh://x"].some(usesToken)).toBe(false);
   expect(["https://x.org/a", "git@x.org:a", "ssh://git@x.org/a"].every(hasWebPage)).toBe(true);
   expect(hasWebPage("/shared/a")).toBe(false);
+});
+
+it("tells a branch that follows itself from one that follows another", () => {
+  const of = (upstream: string | null, ahead: number) => ({
+    root: "/t",
+    branch: "try",
+    hasCommits: true,
+    busy: null,
+    identity: null,
+    changes: [],
+    remote: { name: "origin", url: "https://x.org/a" },
+    upstream: upstream === null ? null : { name: upstream, ahead, behind: 0 },
+  });
+  expect([of("origin/try", 1), of("origin/main", 1), of(null, 0)].map(followsItself)).toEqual([true, false, false]);
+  expect([of("origin/try", 0), of("origin/try", 1), of("origin/main", 0)].map(allPushed)).toEqual([true, false, false]);
 });

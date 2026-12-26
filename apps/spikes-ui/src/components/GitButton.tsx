@@ -2,7 +2,7 @@ import { ChevronDown, GitBranch, Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { type Branch, git, statusLabel } from "../git";
+import { allPushed, type Branch, git, statusLabel } from "../git";
 import { type GitView, gitViewChanged, useGit, useVersionControl } from "../gitStore";
 import { sync, type SyncKind, useSync } from "../gitSync";
 import { switchTo } from "./GitBranches";
@@ -36,7 +36,7 @@ export function GitButton({ onOpen }: { onOpen: () => void }) {
           <>
             <DropdownMenuSeparator />
             {(["fetch", "pull", "push"] as SyncKind[]).map((kind) => (
-              <DropdownMenuItem key={kind} disabled={busy !== null || (kind !== "fetch" && (status.branch === null || status.busy !== null)) || (kind === "push" && (!status.hasCommits || status.upstream?.ahead === 0))} onSelect={() => void sync(topic, kind, status)} data-testid={`git-menu-${kind}`}>
+              <DropdownMenuItem key={kind} disabled={busy !== null || (kind !== "fetch" && (status.branch === null || status.busy !== null)) || (kind === "push" && (!status.hasCommits || allPushed(status)))} onSelect={() => void sync(topic, kind, status)} data-testid={`git-menu-${kind}`}>
                 {{ fetch: "Fetch", pull: "Pull", push: "Push" }[kind]}
               </DropdownMenuItem>
             ))}

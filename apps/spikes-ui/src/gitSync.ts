@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import type { GitAction } from "./components/GitAction";
 import { filesChanged, openProjectAmong } from "./diskChange";
-import { errorText, git, type GitStatus } from "./git";
+import { errorText, followsItself, git, type GitStatus } from "./git";
 import { gitViewChanged, refreshGit } from "./gitStore";
 import { projectHasEdits } from "./saveProject";
 import { useProject } from "./store";
@@ -55,10 +55,10 @@ export async function sync(topic: string, kind: SyncKind, status: GitStatus): Pr
 }
 
 function asking(topic: string, kind: SyncKind, status: GitStatus): GitAction | null {
-  if (kind === "push" && status.upstream === null) {
+  if (kind === "push" && !followsItself(status)) {
     return {
       title: `Push ${status.branch} to the remote?`,
-      about: `It isn't there yet. Its commits, with everything in them, go to ${status.remote?.url}, where whoever can see that repository can read them.`,
+      about: `As far as is known here, it isn't there yet. Its commits, with everything in them, go to ${status.remote?.url}, where whoever can see that repository can read them.`,
       ...(topic.replace(/[\\/]+$/, "") === status.root ? {} : { note: `The repository holds more than this topic, and all of it goes: ${status.root}` }),
       button: "Push",
       paths: [],

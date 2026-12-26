@@ -244,10 +244,16 @@ pub fn git_clone<R: Runtime>(app: AppHandle<R>, url: &str, folder: &str, token: 
 pub fn git_open_remote<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
     let status = Git::find()?.status(&opened(&app, topic)?)?;
     // (A branch that isn't there yet has no page.)
-    let branch = status.upstream.as_ref().and(status.branch.as_deref());
+    let own = |remote: &Remote, branch: &str| {
+        status
+            .upstream
+            .as_ref()
+            .is_some_and(|u| u.name == format!("{}/{branch}", remote.name))
+    };
     let page = status
         .remote
-        .and_then(|r| web_page(&r.url, branch))
+        .as_ref()
+        .and_then(|r| web_page(&r.url, status.branch.as_deref().filter(|b| own(r, b))))
         .ok_or("The remote has no web page")?;
     // (`page` is https, of plain characters only: nothing for a command to trip over.)
     let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {

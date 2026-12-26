@@ -169,6 +169,12 @@ export function statusLabel(s: GitStatus, shared = false): string {
   return [`${s.branch ?? "no branch"} · ${s.changes.length ? `${s.changes.length} changed` : "no changes"}`, ...counts].join(" ");
 }
 
+/** Whether the branch follows its own copy on the remote. (One made from "origin/main" in a terminal may follow that.) */
+export const followsItself = (s: GitStatus): boolean => s.upstream !== null && s.remote !== null && s.upstream.name === `${s.remote.name}/${s.branch}`;
+
+/** Whether the remote has every commit of the branch, on a branch of the same name. */
+export const allPushed = (s: GitStatus): boolean => followsItself(s) && s.upstream!.ahead === 0;
+
 /** Whether an address is one that a token is for (while it's empty, it may become one). */
 export const usesToken = (url: string): boolean => url === "" || "https://".startsWith(url.slice(0, 8));
 

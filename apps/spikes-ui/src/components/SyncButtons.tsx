@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ExternalLink, RefreshCw, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { errorText, git, type GitStatus, hasWebPage } from "../git";
+import { allPushed, errorText, git, type GitStatus, hasWebPage } from "../git";
 import { sync, useSync } from "../gitSync";
 
 /** The Git page's buttons for the topic's remote. */
@@ -28,7 +28,7 @@ export function SyncButtons({ topic, status, onSettings }: { topic: string; stat
         {busy === "pull" ? "Pulling…" : "Pull"}
         {upstream && upstream.behind > 0 && ` ${upstream.behind}`}
       </Button>
-      <Button variant="outline" size="sm" disabled={off || !status.hasCommits || upstream?.ahead === 0} title={upstream?.ahead === 0 ? "The remote has every commit of this branch" : "Send this branch's commits to the remote"} onClick={() => void sync(topic, "push", status)} data-testid="sync-push">
+      <Button variant="outline" size="sm" disabled={off || !status.hasCommits || allPushed(status)} title={allPushed(status) ? "The remote has every commit of this branch" : "Send this branch's commits to the remote"} onClick={() => void sync(topic, "push", status)} data-testid="sync-push">
         <ArrowUp data-icon="inline-start" />
         {busy === "push" ? "Pushing…" : "Push"}
         {upstream && upstream.ahead > 0 && ` ${upstream.ahead}`}
