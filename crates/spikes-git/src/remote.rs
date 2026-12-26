@@ -188,15 +188,22 @@ impl Git {
             .ok_or_else(|| "The repository has no remote yet".into())
     }
 
-    /// Sets where the topic's commits are shared.
+    /// Sets where the topic's commits are shared. `whole`: also when that changes the remote of a repository that holds
+    /// more than the topic.
     ///
     /// # Errors
-    /// When the address isn't one to use.
-    pub fn set_remote(&self, topic: &Path, url: &str) -> Result<()> {
+    /// When the address isn't one to use, or (without `whole`) others in the repository use the remote it has.
+    pub fn set_remote(&self, topic: &Path, url: &str, whole: bool) -> Result<()> {
         match self.remote(topic)? {
             Some(remote) if remote.url == url => {} // (as it is, whatever it is)
             Some(remote) => {
                 check_url(url)?;
+                if !whole && !self.prefix(topic)?.is_empty() {
+                    return Err(format!(
+                        "The repository holds more than this topic, and all of it uses the remote {}",
+                        remote.url
+                    ));
+                }
                 self.output(topic, &["remote", "set-url", &remote.name, url], b"")?;
             }
             None => {

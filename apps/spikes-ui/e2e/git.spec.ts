@@ -661,3 +661,28 @@ test("a topic is cloned from a remote, and one that isn't a topic yet becomes on
   await expect(page.getByTestId("topic-name")).toHaveText("plain");
   await expect(page.getByTestId("topic-versions")).toHaveText("Git, with a remote");
 });
+
+test("a remote that more than the topic uses is changed only when that's agreed to", async ({ page }) => {
+  const [mine, all] = ["https://github.com/someone/rings.git", "https://github.com/someone/everything.git"];
+  await fake(page, (g) => {
+    g.repos["/t"] = { head: null, identity: null, log: [], busy: null, branch: "main", others: {}, conflicts: {}, merging: null, remote: "https://github.com/someone/everything.git", upstream: null };
+  });
+  await openRings(page);
+  await page.getByTestId("topic-versions").click();
+  await expect(page.getByTestId("vc-plan")).toHaveText("Uses the repository that's there: /t");
+  await page.getByTestId("vc-remote").click();
+  await expect(page.getByTestId("remote-url")).toHaveValue(all);
+  await expect(page.getByTestId("remote-takes-over")).toHaveCount(0); // (as it is)
+  await expect(page.getByTestId("vc-ok")).toBeEnabled();
+  await page.getByTestId("remote-url").fill(mine);
+  await expect(page.getByTestId("remote-takes-over")).toContainText(all);
+  await expect(page.getByTestId("vc-ok")).toBeDisabled();
+  await page.getByTestId("vc-dialog").screenshot({ path: "test-results/git-takes-over.png" });
+  await page.getByTestId("remote-take-over").click();
+  await page.getByTestId("remote-url").fill(`${mine}2`); // another address: asked again
+  await expect(page.getByTestId("vc-ok")).toBeDisabled();
+  await page.getByTestId("remote-take-over").click();
+  await page.getByTestId("vc-ok").click();
+  await expect(page.getByTestId("vc-dialog")).toHaveCount(0);
+  expect(await fake(page, (g) => g.repos["/t"].remote)).toBe(`${mine}2`);
+});

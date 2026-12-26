@@ -11,6 +11,8 @@ export interface RemoteForm {
   /** Whether a token is kept for the address (it's never shown). */
   kept: boolean;
   removeToken: () => Promise<void>;
+  /** The remote the repository has now. */
+  current: string | null;
   /** The token as given to git: null when none was typed. */
   typed: string | null;
 }
@@ -19,6 +21,7 @@ export interface RemoteForm {
 export function useRemoteForm(topic: string | null): RemoteForm {
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
+  const [current, setCurrent] = useState<string | null>(null);
   /** The address that a token is kept for. */
   const [keptFor, setKeptFor] = useState<string | null>(null);
   useEffect(() => {
@@ -27,6 +30,7 @@ export function useRemoteForm(topic: string | null): RemoteForm {
     void (async () => {
       const remote = await git.remote(topic).catch(() => null); // (not in a repository yet)
       if (!live || remote === null) return;
+      setCurrent(remote.url);
       setUrl((typed) => typed || remote.url);
       if (await git.hasToken(remote.url).catch(() => false)) if (live) setKeptFor(remote.url);
     })();
@@ -39,6 +43,7 @@ export function useRemoteForm(topic: string | null): RemoteForm {
     setUrl,
     token,
     setToken,
+    current,
     kept: keptFor !== null && keptFor === url.trim(),
     removeToken: async () => {
       if (keptFor !== null) await git.removeToken(keptFor);

@@ -109,6 +109,10 @@ An address is one of these:
 | `git@github.com:name/repository.git` | The SSH keys you have already |
 | `/Volumes/shared/repository.git` (a folder) | Nothing |
 
+A repository has one remote. If yours holds more than the topic, a new address would change it for everything in there, so the
+app asks first. To give a topic a remote of its own, move its folder out of that repository, open it from its new place, and set up
+version control for it there.
+
 ### The access token
 
 A token is a password made for one purpose, which you can cancel without changing your own. On GitHub:

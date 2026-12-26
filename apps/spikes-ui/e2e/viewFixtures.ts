@@ -283,6 +283,7 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
         if (cmd === "git_status") return { root, branch: repo.branch, hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, upstream: repo.upstream, remote: repo.remote === null ? null : { name: "origin", url: repo.remote }, changes: changes(topic, repo) };
         if (cmd === "git_remote") return repo.remote === null ? null : { name: "origin", url: repo.remote };
         if (cmd === "git_set_remote") {
+          if (!args.whole && root !== topic && repo.remote !== null && repo.remote !== args.url) throw "The repository holds more than this topic";
           repo.remote = args.url;
           if (args.token) fake.tokens[args.url] = args.token;
         }

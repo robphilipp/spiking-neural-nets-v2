@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { Notice } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { pickFolder } from "../files";
@@ -19,6 +20,8 @@ export interface VersionControlForm {
   plan: GitPlan | null;
   error: string | null;
   remote: RemoteForm;
+  /** The remote would change for a repository that holds more than the topic: from which, and whether that's agreed to. */
+  takesOver: { from: string; root: string; agreed: boolean; agree: (yes: boolean) => void } | null;
   /** Whether it can be applied as it is. */
   ready: boolean;
   /** Creates the repository if need be, and remembers the choice. */
@@ -54,6 +57,12 @@ export function useVersionControlForm(topic: string | null, first: VersionContro
   const plan = now?.plan ?? null;
   // (Read once the repository is there.)
   const remote = useRemoteForm(plan?.kind === "uses" ? topic : null);
+  const [agreedTo, setAgreedTo] = useState<string | null>(null); // (an address: another one asks again)
+  const holdsMore = plan?.kind === "uses" && topic !== null && topic.replace(/[\\/]+$/, "") !== plan.root;
+  const takesOver =
+    choice === "remote" && holdsMore && remote.current !== null && remote.url !== "" && remote.url !== remote.current
+      ? { from: remote.current, root: plan.root, agreed: agreedTo === remote.url, agree: (yes: boolean) => setAgreedTo(yes ? remote.url : null) }
+      : null;
   return {
     choice,
     setChoice,
@@ -64,10 +73,11 @@ export function useVersionControlForm(topic: string | null, first: VersionContro
     plan,
     error: now?.error ?? null,
     remote,
-    ready: check !== null && (choice === "none" || ((plan?.kind === "uses" || plan?.kind === "creates") && (choice === "local" || remote.url !== ""))),
+    takesOver,
+    ready: check !== null && (choice === "none" || ((plan?.kind === "uses" || plan?.kind === "creates") && (choice === "local" || (remote.url !== "" && takesOver?.agreed !== false)))),
     apply: async (folder) => {
       if (choice !== "none") await git.setUp(folder, picked ?? folder);
-      if (choice === "remote") await git.setRemote(folder, remote.url, remote.typed);
+      if (choice === "remote") await git.setRemote(folder, remote.url, remote.typed, takesOver?.agreed === true);
       versionControlChosen(folder, choice);
       await refreshGit();
     },
@@ -131,6 +141,20 @@ export function VersionControlFields({ form }: { form: VersionControlForm }) {
         </div>
       )}
       {choice === "remote" && <RemoteFields form={form.remote} folder={location} />}
+      {form.takesOver && (
+        <Notice tone="warning" data-testid="remote-takes-over">
+          <span className="grid gap-2 break-words">
+            <span>
+              This repository holds more than the topic ({form.takesOver.root}), and all of it uses the remote {form.takesOver.from}. A new address replaces that for everything in it. To give the topic a remote of
+              its own, move its folder out of this repository first.
+            </span>
+            <Label className="font-normal">
+              <Checkbox checked={form.takesOver.agreed} onCheckedChange={(v) => form.takesOver?.agree(v === true)} data-testid="remote-take-over" />
+              Change it for the whole repository
+            </Label>
+          </span>
+        </Notice>
+      )}
     </fieldset>
   );
 }

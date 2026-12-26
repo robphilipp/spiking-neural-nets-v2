@@ -197,8 +197,9 @@ pub fn git_set_remote<R: Runtime>(
     topic: &str,
     url: &str,
     token: Option<&str>,
+    whole: bool,
 ) -> Result<(), String> {
-    Git::find()?.set_remote(&opened(&app, topic)?, url)?;
+    Git::find()?.set_remote(&opened(&app, topic)?, url, whole)?;
     typed(token).map_or(Ok(()), |t| tokens::set(url, t))
 }
 

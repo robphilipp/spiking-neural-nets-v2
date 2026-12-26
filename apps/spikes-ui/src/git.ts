@@ -109,8 +109,9 @@ export const git = {
   /** Whether the keychain has a token for an address. (The token itself never comes back.) */
   hasToken: (url: string) => invoke<boolean>("git_has_token", { url }),
   removeToken: (url: string) => invoke<void>("git_remove_token", { url }),
-  /** Sets the topic's remote, and keeps `token` for it (null: whatever there is stays). */
-  setRemote: (topic: string, url: string, token: string | null) => invoke<void>("git_set_remote", { topic, url, token }),
+  /** Sets the topic's remote, and keeps `token` for it (null: whatever there is stays). `whole`: even if a repository
+   *  that holds more than the topic has another. */
+  setRemote: (topic: string, url: string, token: string | null, whole: boolean) => invoke<void>("git_set_remote", { topic, url, token, whole }),
   /** Fails, with why, when the address can't be read (with this token, or the one kept for it). */
   tryRemote: (folder: string, url: string, token: string | null) => invoke<void>("git_try_remote", { folder, url, token }),
   fetch: (topic: string) => invoke<void>("git_fetch", { topic }),

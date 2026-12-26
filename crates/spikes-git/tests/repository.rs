@@ -782,9 +782,9 @@ fn shares_commits_through_a_remote() {
     let (_dir, a) = topic();
     assert_eq!(git().status(&a).unwrap().remote, None);
     assert!(git().push(&a, None).unwrap_err().contains("no remote"));
-    assert!(git().set_remote(&a, "http://x.org/a").is_err());
-    git().set_remote(&a, "/elsewhere").unwrap();
-    git().set_remote(&a, &url).unwrap();
+    assert!(git().set_remote(&a, "http://x.org/a", false).is_err());
+    git().set_remote(&a, "/elsewhere", false).unwrap();
+    git().set_remote(&a, &url, false).unwrap();
     assert_eq!(git().remote(&a).unwrap().unwrap().url, url);
     assert!(git().pull(&a, None).unwrap_err().contains("push it first"));
     git().push(&a, None).unwrap();
@@ -827,7 +827,7 @@ fn shares_commits_through_a_remote() {
 fn a_branch_on_the_remote_can_be_switched_to() {
     let (_server, url) = server();
     let (_dir, a) = topic();
-    git().set_remote(&a, &url).unwrap();
+    git().set_remote(&a, &url, false).unwrap();
     git().push(&a, None).unwrap();
     let (_other, base) = temp();
     let b = base.join("b");
@@ -859,12 +859,28 @@ fn says_whats_wrong_with_a_remote() {
     let (_other, other) = temp();
     git().set_up(&other, &other).unwrap();
     identify(&other);
-    git().set_remote(&other, &url).unwrap();
+    git().set_remote(&other, &url, false).unwrap();
     save(&other, "x.txt", "x", "Other");
     git().push(&other, None).unwrap();
-    git().set_remote(&t, &url).unwrap();
+    git().set_remote(&t, &url, false).unwrap();
     save(&t, "y.txt", "y", "Mine");
     let failed = git().pull(&t, None).unwrap_err();
     assert!(failed.contains("nothing in common"), "{failed}");
     assert_eq!(git().status(&t).unwrap().busy, None);
+}
+
+#[test]
+fn a_remote_that_more_than_the_topic_uses_is_kept_unless_told() {
+    let (_dir, base) = temp();
+    let topic = base.join("topics/rings");
+    std::fs::create_dir_all(&topic).unwrap();
+    std::fs::write(topic.join("topic.toml"), "name = \"rings\"\n").unwrap();
+    git().set_up(&topic, &base).unwrap();
+    git().set_remote(&topic, "/all", false).unwrap(); // (there was none)
+    git().set_remote(&topic, "/all", false).unwrap(); // (nor is this a change)
+    let refused = git().set_remote(&topic, "/rings", false).unwrap_err();
+    assert!(refused.contains("holds more than this topic"), "{refused}");
+    assert_eq!(git().remote(&topic).unwrap().unwrap().url, "/all");
+    git().set_remote(&topic, "/rings", true).unwrap();
+    assert_eq!(git().remote(&base).unwrap().unwrap().url, "/rings");
 }
