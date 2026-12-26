@@ -833,6 +833,72 @@ So it retraces a path, loosely, and doesn't just stay. The likeness is small (0.
 - **Precise timing and chaos work against each other.** One spike is enough to scramble timing in 0.1-0.2 s. So a precisely timed pattern must be shorter than
   that, or its links must pull the timing back into place. Longer ones can be only approximate, or be chains of short ones.
 
+## Teaching shapes that move
+
+A pattern is a shape of activity that moves through the sheet, whichever cells carry it. The same shape elsewhere is another pattern (decided on 2026-12-26). Two are
+taught: P runs from left to right and Q from bottom to top, over five places 0.28 mm apart, crossing in the middle. Each repetition uses one of four random choices
+of 60% of the cells. Settings of the groups that hold (slow part included). `code/shapes.py`; [data](data/shapes.txt). Wiring 1 so far.
+
+| Lesson | Place to place / time at each | Taught | Links forwards / back, P | Q |
+| --- | --- | --- | --- | --- |
+| slow | 60 / 100 ms | 24 s | 6.29 / 6.43 mV | 5.84 / 5.87 |
+| fast | 30 / 60 | 24 s | 2.03 / 1.64 | 2.09 / 1.77 |
+| quick | 15 / 25 | 24 s | 0.80 / **0.62** | 0.79 / **0.60** |
+| quickest | 10 / 20 | 24 s | 0.85 / 0.67 | 0.83 / 0.65 |
+| quick, places in scrambled order | 15 / 25 | 24 s | 0.70 / 0.70 | 0.66 / 0.71 |
+
+- **The direction is learned if the shape moves quickly**: links forwards are 1.3 times as strong as back, for both shapes. With scrambled places they are not.
+- **But then all of them get weaker** (0.85 before), so nothing can come back by itself. Slow lessons strengthen the links, and lose the direction.
+- After the fast lesson (36 s) activating the first place spreads activity to the places after it, getting weaker. Activating the last place spreads it backwards even better. So
+  this is spreading, not a shape that comes back.
+
+Strength and direction pull against each other, and depend on many settings at once.
+
+## A search for a sheet that works
+
+*Proposed on 2026-12-26:* let a genetic algorithm look for settings, wiring rules included, that meet the goals, within what is known of biology. Nothing has been run yet.
+
+**Rules**
+
+1. **The limits are hard.** A candidate outside them isn't tried.
+2. **Wirings (seeds) are exams, not genes.** A setting that needs a lucky wiring is a delicate recipe. The rules of the wiring may evolve; the wiring they give may not.
+3. **Sturdiness is part of the score.** The best are run again in other wirings and with settings 20% off, and count as much as their worst result, not their best.
+4. **Three wirings are kept back** and used once, at the end.
+5. **The measures are those of [the orbits](#patterns-as-orbits)**, each with its control (scrambled lessons, backwards cues, chance), so that a trick such as everything firing at once doesn't pay.
+
+**The exam**, from cheap to costly; most candidates should fail early:
+
+| Step | Asked | Simulated |
+| --- | --- | --- |
+| 1 | Without learning: irregular, 1-10 Hz, no epilepsy, no silence | 5 s |
+| 2 | Taught P and Q: stays stable, links forwards stronger than back | 24 s |
+| 3 | The first place activated: the rest follows, in order; not from the last place | 8 s |
+| 4 | Left alone: do P and Q come back, more than their mirror images? Does one lead to another? | 15 s |
+| 5 | Steps 2-4 in other wirings and with settings 20% off | the best only |
+
+**Genes and limits** (a first draft; "check" means from memory, to be checked against measurements before use)
+
+| Gene | Now | Limits | From |
+| --- | --- | --- | --- |
+| Strength of a link, mean | 0.9 mV | 0.2-1.5 mV | median 0.5 mV over many studies (review of 2023, Frontiers in Synaptic Neuroscience 15:1274383) |
+| Strongest a link may become | 9-18 mV with the slow part | up to about 5 mV | check |
+| Share of near cells connected | 30% within 0.25 mm | 5-25% | 7.3% of all pairs probed (Campagnola et al. 2022), more for near pairs of the same kind: check |
+| Reach of links | 0.25 and 0.5 mm | 0.1-0.5 mm | check |
+| Charge of the slow (NMDA) part, unblocked, against the fast | 40 times | 5-25 times | check |
+| Decay of the slow part | 100 ms | 50-150 ms | slower in prefrontal than in visual cortex, layer 5 (Wang et al. 2008, PNAS); range: check |
+| Signals that fail | 50% | 10-60% | check |
+| Inhibitory cells | 20% | 15-25% | check |
+| Learning windows | 17 / 34 ms | 10-25 / 20-50 ms | check |
+| Learning, strengthening against weakening | 1 | 0.5-2 | check |
+| Tiredness (adaptation): size, time | 300 ms | 50-500 ms | check |
+| Outside input | 1000/s of 1 mV | 500-5000/s of 0.1-1 mV | check |
+
+**At least two of today's settings are outside these limits**: the slow part is too strong, and too many near cells are connected. The search has to do without them.
+
+**Cost.** A sheet that learns takes about 16 s of one core per simulated second. A candidate that passes step 1 takes 10-15 minutes, so 4 cores manage some 15-25 of
+them per hour. A few hundred candidates take a night, not a minute. So: start with some 60 candidates spread evenly over the limits. That already shows how large the
+region that works is, which is the measure of sturdiness, and whether the exam tells good from bad. Evolve from the best only then.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -847,8 +913,7 @@ So it retraces a path, loosely, and doesn't just stay. The likeness is small (0.
 
 ## Next steps
 
-**Next: approximate patterns in time.** A pattern is a shape of activity that moves through the sheet over some 100-500 ms, whichever cells carry it. Teach a few that share
-places and cells. Do they come back by themselves after learning, found without being told what was taught? And does one tend to follow another? A result counts if it survives settings 20% off.
+**Next: [a search](#a-search-for-a-sheet-that-works)** for settings within biological limits, where shapes that were taught come back by themselves, in any wiring.
 
 Then the last stage of [the plan](#the-plan): groups that form by themselves. After that:
 
