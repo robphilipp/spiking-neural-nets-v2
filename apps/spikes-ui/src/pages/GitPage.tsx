@@ -17,6 +17,7 @@ import { KindMark } from "../components/KindMark";
 import { ListButton, listKeys } from "../components/ListButton";
 import { RepositoryPlace } from "../components/RepositoryPlace";
 import { SyncButtons } from "../components/SyncButtons";
+import { TopicsHelp } from "../components/TopicsHelp";
 import { VersionControlDialog } from "../components/VersionControl";
 import { type Change, committable, errorText, git, type GitStatus, groupChanges } from "../git";
 import { gitViewChanged, refreshGit, useGit, useGitView, usesGit, useVersionControl } from "../gitStore";
@@ -46,7 +47,8 @@ export function GitPage() {
       live = false;
     };
   }, [selected, status]);
-  if (selected === null) return <Notice>Open a topic first (on the Topics page): each has its own version control.</Notice>;
+  const help = <TopicsHelp page="git.md" label="Help" title="Commits, history, branches and sharing: how they work here" />;
+  if (selected === null) return <Notice action={help}>Open a topic first (on the Topics page): each has its own version control.</Notice>;
   const about = read?.folder === selected ? read.topic : null;
   const name = about?.topic.name ?? baseName(selected);
   const projects = about?.projects.map((p) => p.name) ?? [];
@@ -58,9 +60,12 @@ export function GitPage() {
           <p className="text-sm text-muted-foreground">
             {choice === "none" ? "This topic has no version control." : "Version control isn't set up for this topic."} With it, you can commit versions of its files, and see what changed since.
           </p>
-          <Button className="self-start" onClick={() => setSettingUp(true)} data-testid="git-set-up">
-            Set up version control…
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setSettingUp(true)} data-testid="git-set-up">
+              Set up version control…
+            </Button>
+            {help}
+          </div>
         </Panel>
       ) : (
         <>
@@ -80,18 +85,21 @@ export function GitPage() {
           {topic === selected && status && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-              <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && gitViewChanged({ tab: v as typeof tab })} aria-label="What to show">
-                <ToggleGroupItem value="changes" data-testid="git-tab-changes">
-                  Changes{status.changes.length > 0 && ` (${status.changes.length})`}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="history" data-testid="git-tab-history">
-                  History
-                </ToggleGroupItem>
-                <ToggleGroupItem value="branches" data-testid="git-tab-branches">
-                  Branches
-                </ToggleGroupItem>
-              </ToggleGroup>
-                {choice === "remote" && <SyncButtons topic={topic} status={status} onSettings={() => setSettingUp(true)} />}
+                <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && gitViewChanged({ tab: v as typeof tab })} aria-label="What to show">
+                  <ToggleGroupItem value="changes" data-testid="git-tab-changes">
+                    Changes{status.changes.length > 0 && ` (${status.changes.length})`}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="history" data-testid="git-tab-history">
+                    History
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="branches" data-testid="git-tab-branches">
+                    Branches
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                <div className="flex flex-wrap items-center gap-2">
+                  {choice === "remote" && <SyncButtons topic={topic} status={status} onSettings={() => setSettingUp(true)} />}
+                  {help}
+                </div>
               </div>
               {/* (Hidden rather than gone, to keep the message being written.) */}
               <div hidden={tab !== "changes"}>

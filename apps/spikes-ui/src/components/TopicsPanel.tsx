@@ -12,6 +12,7 @@ import { useVersionControl } from "../gitStore";
 import { VersionControlDialog } from "./VersionControl";
 import { NewProjectDialog, TopicDialog } from "./TopicDialogs";
 import { ProjectRow } from "./ProjectRow";
+import { TopicsHelp } from "./TopicsHelp";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -90,6 +91,7 @@ export function TopicsPanel({
     <Panel data-testid="topics">
       <div className="flex flex-wrap items-center gap-2">
         <Heading className="flex-1">Topics</Heading>
+        <TopicsHelp page="README.md" label="Help" title="What topics are, and keeping versions of them with git" />
         <Button variant="outline" size="sm" onClick={() => setAsking({ kind: "new" })} data-testid="topic-new">
           <FolderPlus data-icon="inline-start" />
           New topic…

@@ -3,7 +3,8 @@
 Status: **done** (G1–G5, 2026-12-26).
 
 A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
-projects have versions and history. Desktop only: a web page can't open folders.
+projects have versions and history. Desktop only: a web page can't open folders. How to use it is in the app's help
+(`docs/topics-and-git/`).
 
 ## The topic file
 
