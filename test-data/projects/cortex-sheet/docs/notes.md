@@ -733,7 +733,29 @@ learning with a slow part. 6 s, wiring 1:
 - **Twice is about the limit for this sheet.** Cells near the edge run out of neighbors, inhibitory ones first (82 instead of 90, and 103 instead of 135).
   More inputs than that need more cells in the same space.
 
-Learning in this sheet hasn't been tried yet.
+**Learning runs away sooner, not later.** Each group is activated alone, and the weights are read every 6.5 s (`code/studies.py window`; [data](data/window.txt)):
+
+| Inputs | Weakening | Within / between groups after 13 s | 19.5 s | 26 s | 52 s |
+| --- | --- | --- | --- | --- | --- |
+| as before | 1 | 3.1 / 0.7 mV | 4.7 / 0.6 | 6.2 / 0.6 | 9.4 / 1.4 |
+| as before | 1.25 | 2.3 / 0.7 | 3.4 / 0.6 | 4.5 / 0.5 | 7.3 / 0.7 |
+| twice | 1 | 3.6 / 0.7 | **6.6 / 4.6** | | |
+| twice | 1.25 | 2.7 / 0.7 | 4.7 / 1.1 | **5.7 / 3.5** | |
+
+(Bold: merged.) So the guess that more, weaker inputs make learning less delicate is wrong, at least in this form: the range of settings that work gets narrower.
+Trained cells get 6% less inhibition in the denser sheet. With that made up for, links between the groups still start to grow after 19.5 s.
+
+Learning by "what fires together, links together" feeds on itself. A brake was tried: weakening that grows with how much a cell fired lately (`brake` in
+`code/sheet.py`). Looking back over 10 s it comes too late, and the groups run away all the same. Faster ones are being tried.
+
+### Are groups the right way to look at it?
+
+*Question raised on 2026-12-26:* does a state have to be the same group of cells? Could it be a firing pattern that is only approximately stable, and that
+triggers other patterns? The separate, fixed groups are a choice made here because they are easy to train and measure, not a finding.
+
+In the loop set by hand, about 70% of a group's cells fire in 300 ms of a turn, and nearly the same ones each time (of those that fire in either of two turns, 84-90%
+fire in both). About a fifth hardly ever do. Cells outside the groups show no pattern that depends on which group is on. So these states are rigid blocks,
+which is probably not how it is in cortex.
 
 ## Limits
 

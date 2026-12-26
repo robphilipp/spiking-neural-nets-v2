@@ -2,7 +2,7 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, made, sturdy, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, made, sturdy, window, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
@@ -979,6 +979,8 @@ def even_trio(work):
 # both parts; "alone" and "pairs": seconds, ms from one activation (or pair) to the next, alone: also events per second, if not 4000; pairs: also ms from the start of one group to the next.
 # Without that, the whole loop is practiced over and over, with these ms from one group to the next. Then the weakening in this part and the events per second,
 # if others.
+# "tN@2" is lesson "tN" in a sheet with twice as many inputs per cell (its weights are given times 2), "tN^down1.2time.8hz1.2" with the weakening, the time
+# of the first part and the activation changed by these factors.
 # "tA+24" is lesson "tA" and then 24 s of each group alone again, as in the first part.
 MADE = {f"{n}{p}": dict(cap=cap, down=down, alone=alone, pairs=pairs)
         for n, (cap, down, alone) in {"p": (20, 1, (36, 400)), "q": (20, 1.5, (36, 400)), "r": (20, 2, (36, 400)), "s": (10, 2, (36, 400)), "t": (20, 1.25, (42, 400)), "u": (20, 1.5, (56, 400)), "v": (20, 1.25, (64, 400)),
@@ -1013,34 +1015,39 @@ def made(work, jobs=None, seconds=30):
 
     def one(job):
         name, way, seed = job
+        name, _, vary = name.partition("^")
+        name, _, more = name.partition("@")
         name, _, rest = name.partition("~")
         name, _, again = name.partition("+")
+        tag = ("@" + more if more else "") + ("^" + vary if vary else "")
         x = MADE[name]
+        by = dict(time=1, down=1, hz=1) | {a: float(b) for a, b in re.findall(r"([a-z]+)([.\d]+)", vary)}
         g = {c: named(cells) for c, cells in even_trio(work).items()}
-        k = {**LEARNING, **base, "cap": x["cap"], "stdp": (STDP[0] * x["down"] / total, base["stdp"][1]), **OUTSIDE}
+        k = {**LEARNING, **base, "cap": x["cap"], "stdp": (STDP[0] * x["down"] * by["down"] / total, base["stdp"][1]), "more": int(more or 1), **OUTSIDE}
 
         def course(plan, train, length, hz=4000):
-            return dict(WAKE, hz=hz, groups=g, plan=plan, count=round((train - .5) * 1000 / length / len(plan)), length=length,
+            return dict(WAKE, hz=hz * by["hz"], groups=g, plan=plan, count=round((train - .5) * 1000 / length / len(plan)), length=length,
                         order="shuffled" if len(plan) > 1 else "alternating")
 
-        first = x["alone"] and f"made-{x['cap']}-{x['down']}-{'-'.join(map(str, x['alone']))}-{seed}"
+        first = x["alone"] and f"made-{x['cap']}-{x['down']}-{'-'.join(map(str, x['alone']))}{tag}-{seed}"
         if first:
-            go(work, first, x["alone"][0], course=course([{c: 0} for c in "ABC"], *x["alone"]), seed=seed, **k)
+            train = round(x["alone"][0] * by["time"])
+            go(work, first, train, course=course([{c: 0} for c in "ABC"], train, *x["alone"][1:]), seed=seed, **k)
         if x["pairs"] is None:
             return first, None
         if not x["pairs"]:
             return first, go(work, f"free-{first}", seconds, load=file(first), seed=seed, **k)
         train, length, after, down, hz = (*x["pairs"], None, None, None)[:5]
-        k2 = dict(k, stdp=(STDP[0] * (down or x["down"]) / total, base["stdp"][1]))
+        k2 = dict(k, stdp=(STDP[0] * (down or x["down"]) * by["down"] / total, base["stdp"][1]))
         order = (course([{a: 0, b: after} for a, b in zip(way, way[1:] + way[0])], train, length) if after
                  else course([{c: i * length for i, c in enumerate(way)}], train, 3 * length, hz or 4000))
-        go(work, f"made-{name}-{way}-{seed}", train, load=first and file(first), frozen=False, seed=seed, course=order, **k2)
-        last = f"made-{name}-{way}-{seed}"
+        go(work, f"made-{name}{tag}-{way}-{seed}", train, load=first and file(first), frozen=False, seed=seed, course=order, **k2)
+        last = f"made-{name}{tag}-{way}-{seed}"
         if again:
-            before, last = last, f"made-{name}+{again}-{way}-{seed}"
+            before, last = last, f"made-{name}+{again}{tag}-{way}-{seed}"
             go(work, last, int(again), load=file(before), frozen=False, seed=seed, course=course([{c: 0} for c in "ABC"], int(again), x["alone"][1]), **k)
         if rest:
-            before, last = last, f"made-{name}~{rest}-{way}-{seed}"
+            before, last = last, f"made-{name}~{rest}{tag}-{way}-{seed}"
             tau, rate = REST[rest]
             go(work, last, 20, load=file(before), frozen=False, seed=seed, **dict(k, stdp=(0, 0), scaling=(4, tau), istdp=(4, rate)))
         return last, go(work, "free-" + last, seconds, load=file(last), seed=seed, **k)
@@ -1049,7 +1056,7 @@ def made(work, jobs=None, seconds=30):
     first, then = (jobs, []) if jobs else ([("t0", "ABC", w) for w in (1, 2, 3)], [("tN", way, w) for w in (1, 2, 3) for way in ("ABC", "ACB")])
     for (name, way, seed), (run, r) in chain(many(one, first), many(one, then)):
         g = even_trio(work)
-        m = trio_weights(work, file(run), g, total)
+        m = trio_weights(work, file(run), g, total * int((re.findall(r"@(\d)", name) or [1])[0]))
         steps = [a + b for a, b in zip(way, way[1:] + way[0])]
         own, on, back = (np.mean([m[q] for q in kind]) for kind in (("AA", "BB", "CC"), steps, [q[::-1] for q in steps]))
         text = f"{name} {way} {seed} | own {own:.2f} next {on:.2f} back {back:.2f}"
@@ -1089,6 +1096,34 @@ def sturdy(work, jobs=None, count=10, length=1500):
         loop(work, [("ABCA-pairs", 1, AROUND)] + [("ABCA-pairs", 1, f"{AROUND}-{c}") for c in SHIFTS[1:]])
 
 
+def window(work, jobs=None, chunks=8):
+    """How long can groups be taught before they merge? Each group alone every 400 ms, in pieces of 6.5 s after which the weights are read. jobs: (times as many
+    inputs, weakening as a multiple, wiring, more settings of the sheet)."""
+    base = lesson("slow-l")
+    total = 1 + .094 * base["nmda"]
+    g = even_trio(work)
+
+    def one(job):
+        more, down, seed, *others = job
+        others = others[0] if others else {}
+        k = {**LEARNING, **base, "cap": 20, "stdp": (STDP[0] * down / total, base["stdp"][1]), "more": more, **others, **OUTSIDE}
+        tag = f"window-{more}-{down}-{seed}" + "".join(f"-{a}{'_'.join(map(str, np.atleast_1d(b)))}" for a, b in others.items())
+        course = dict(WAKE, hz=4000, groups={c: named(x) for c, x in g.items()}, plan=[{c: 0} for c in "ABC"], count=5, length=400, order="shuffled")
+        rows, before = [], None
+        for i in range(chunks):
+            r = go(work, f"{tag}-{i}", 6.5, course=course, seed=seed, load=before, frozen=False, **k)
+            before = os.path.join(work, f"{tag}-{i}.weights")
+            m = trio_weights(work, before, g, total * more)
+            own, between = np.mean([m[a + a] for a in "ABC"]), np.mean([m[a + b] for a in "ABC" for b in "ABC" if a != b])
+            rows.append((own, between, np.isin(r[1], np.concatenate(list(g.values()))).sum() / 900 / 6.5))
+            if between > 2:
+                break
+        return rows
+
+    for job, rows in many(one, jobs or [(m, d, 1) for m in (1, 2) for d in (1, 1.25, 1.6)]):
+        print(*job, "| every 6.5 s, within/between mV, Hz in the groups:", "  ".join(f"{a:.1f}/{b:.2f} {c:.0f}" for a, b, c in rows), flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "made": made, "sturdy": sturdy, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "made": made, "sturdy": sturdy, "window": window, "control": control}[sys.argv[1]](sys.argv[2])

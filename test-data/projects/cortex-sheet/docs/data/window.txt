@@ -1,0 +1,12 @@
+# Times as many inputs, weakening, wiring
+1 1 1 | every 6.5 s, within/between mV, Hz in the groups: 1.8/0.77 10  3.1/0.67 11  4.7/0.59 13  6.2/0.59 16  7.6/0.66 19  8.5/1.01 22  9.0/1.38 22  9.4/1.42 19
+1 1.25 1 | every 6.5 s, within/between mV, Hz in the groups: 1.5/0.77 10  2.3/0.65 11  3.4/0.56 12  4.5/0.50 13  5.5/0.46 15  6.3/0.48 16  6.9/0.56 18  7.3/0.65 18
+1 1.6 1 | every 6.5 s, within/between mV, Hz in the groups: 1.1/0.75 10  1.5/0.62 10  2.2/0.52 11  2.9/0.44 11  3.5/0.38 12  4.0/0.33 12  4.3/0.31 13  4.6/0.29 13
+2 1 1 | every 6.5 s, within/between mV, Hz in the groups: 1.9/0.77 10  3.6/0.70 13  6.6/4.61 50
+2 1.25 1 | every 6.5 s, within/between mV, Hz in the groups: 1.6/0.76 10  2.7/0.65 12  4.7/1.12 21  5.7/3.53 76
+2 1.6 1 | every 6.5 s, within/between mV, Hz in the groups: 1.1/0.74 10  1.7/0.61 11  2.6/0.53 13  3.5/0.75 19  3.9/1.59 46  4.1/1.93 58  4.3/2.21 58
+# With 6% more inhibition (ie), or a brake (Hz, s) on learning, stopped early. In brackets: Hz of the cells outside the groups.
+2-1-1-ie5.3 1.7/0.78 10(2.7)  3.0/0.68 11(2.6)  5.0/0.99 19(2.2)
+2-1-1-brake12_10 3.3/0.83 11(2.7)  9.7/7.04 71(2.1)
+1-1-1-brake12_10 3.0/0.82 11(2.8)  6.4/0.91 15(2.5)  10.9/1.24 26(2.1)  12.7/1.44 26(1.9)  13.1/1.59 27(1.8)  12.2/1.91 31(1.8)
+2-1-1-brake8_10 3.1/0.81 11(2.7)  6.5/0.95 24(2.2)  1.6/2.96 61(2.2)
