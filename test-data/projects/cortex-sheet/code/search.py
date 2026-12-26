@@ -1,6 +1,7 @@
 """A search for a sheet that works, within the limits of biology (docs/notes.md, "A search for a sheet that works").
 
     python search.py spread <folder> <first> <last>    candidates spread evenly over the limits; adds to docs/data/search.jsonl, skips those already there
+    python search.py again <folder> <tag:wiring> ...    candidates again, in any wiring, with a stricter test of recall; adds to docs/data/again.jsonl
     python search.py show
 """
 import json
@@ -17,6 +18,7 @@ import sheet as S
 import studies as U
 
 FILE = os.path.join(S.HERE, "..", "docs", "data", "search.jsonl")
+AGAIN = os.path.join(os.path.dirname(FILE), "again.jsonl")
 # name: (lowest, highest, on a logarithmic scale). Where they come from: docs/notes.md.
 GENES = {
     "ee": (.3, 1.5, True),            # mV, excitatory link onto an excitatory cell, fast part, per signal that gets through
@@ -70,21 +72,23 @@ def bursts(r, start, stop):
     return np.histogram(r[0][r[1] < S.N_EXC], np.arange(start, stop + .01, .02))[0].max() / S.N_EXC / .02
 
 
-def answers(r, p, count, length, start=1.):
-    """Extra spikes per cell in the five places in the 300 ms after each cue of `shapes.CUES`."""
+def answers(r, p, count, length, start=1., untouched=False):
+    """Extra spikes per cell in the five places in the 300 ms after each cue of `shapes.CUES`; `untouched`: leaving out cells that the cue activates itself (places overlap)."""
     out = {}
     for i, (cue, (s, _)) in enumerate(H.CUES.items()):
         at = start + (np.arange(count) * len(H.CUES) + i) * length
         out[cue] = []
-        for c in p[s]:
+        for j, c in enumerate(p[s]):
+            if untouched and j != H.CUES[cue][1]:
+                c = np.setdiff1d(c, p[s][H.CUES[cue][1]])
             rel = np.concatenate([r[0][np.isin(r[1], c)] - a for a in at])
             out[cue].append(round((((rel >= 0) & (rel < .3)).sum() - 1.5 * ((rel >= -.2) & (rel < 0)).sum()) / len(c) / count, 3))
     return out
 
 
-def exam(work, tag, g, seed=1):
-    """What a candidate does, from cheap to costly tests; stops at the first failure ("failed")."""
-    k, out, name = settings(g), dict(tag=tag, seed=seed, genes={a: round(b, 4) for a, b in g.items()}), f"search-{tag}-{seed}"
+def exam(work, tag, g, seed=1, strict=False):
+    """What a candidate does, from cheap to costly tests; stops at the first failure ("failed"). `strict`: more cues, untouched cells only as well, and the sheet before the lessons."""
+    k, out, name = settings(g), dict(tag=tag, seed=seed, genes={a: round(b, 4) for a, b in g.items()}), f"search-{tag}{'s' * strict}-{seed}"
     file = lambda x: os.path.join(work, f"{name}-{x}.weights")
 
     def clean():
@@ -118,11 +122,14 @@ def exam(work, tag, g, seed=1):
             if out["failed"]:
                 return out
         # 3. One end of a shape is activated.
-        count, length = 4, 700
+        count, length = 12 if strict else 4, 700
         course = dict(groups={f"C{i}": U.named(p[s][at]) for i, (s, at) in enumerate(H.CUES.values())}, plan=[{f"C{i}": 0} for i in range(len(H.CUES))],
                       count=count, length=length, ms=60, hz=4000, mv=2, start=1000, order="alternating")
-        r = U.go(work, name + "-3", 1 + count * len(H.CUES) * length / 1000, load=before, seed=seed, course=course, **k)
-        out["cued"] = answers(r, p, count, length / 1000)
+        for key, weights in [("cued", before)] + strict * [("untaught", file(1))]:
+            r = U.go(work, f"{name}-3{key}", 1 + count * len(H.CUES) * length / 1000, load=weights, seed=seed, course=course, **k)
+            out[key] = answers(r, p, count, length / 1000)
+            if strict:
+                out[key + " untouched"] = answers(r, p, count, length / 1000, untouched=True)
         out["replay"] = replay(out["cued"])
         return out
     except Exception as e:
@@ -138,18 +145,18 @@ def replay(cued):
     return [round(float(v), 3) for v in min(x, key=lambda q: q[0] - max(q[1], 0))]
 
 
-def read():
-    return [json.loads(x) for x in open(FILE)] if os.path.exists(FILE) else []
+def read(file=FILE):
+    return [json.loads(x) for x in open(file)] if os.path.exists(file) else []
 
 
-def run(work, jobs):
+def run(work, jobs, file=FILE, strict=False):
     """jobs: (tag, genes, seed)."""
-    done, lock = {(x["tag"], x["seed"]) for x in read()}, threading.Lock()
+    done, lock = {(x["tag"], x["seed"]) for x in read(file)}, threading.Lock()
 
     def one(j):
-        x = exam(work, *j)
+        x = exam(work, *j, strict=strict)
         with lock:
-            open(FILE, "a").write(json.dumps(x) + "\n")
+            open(file, "a").write(json.dumps(x) + "\n")
             print(line(x), flush=True)
 
     with ThreadPoolExecutor(4) as ex:
@@ -170,6 +177,11 @@ def line(x):
 
 def spread(work, first, last):
     run(work, [(f"t{i}", g, 1) for i, g in enumerate(spread_out(int(last))) if i >= int(first)])
+
+
+def again(work, *which):
+    genes = {f"t{i}": g for i, g in enumerate(spread_out(60))}
+    run(work, [(t, genes[t], int(s)) for t, s in (w.split(":") for w in which)], AGAIN, True)
 
 
 def show():
