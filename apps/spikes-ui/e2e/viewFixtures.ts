@@ -213,7 +213,8 @@ export const DEFAULT_TYPES = ["modulators", "network3d", "raster", "rate", "weig
 
 /** The desktop app with the project folder in memory, and a real server as its engine. Writes land in `files` and
  *  are recorded in `window.__written`. Its git is a stand-in: `window.__git` holds its repositories (by top folder, with
- *  the last commit's files, and each commit), whether it's `installed`, and why it refuses the next commit (`refuse`). */
+ *  the last commit's files, and each commit), whether it's `installed`, why it refuses the next commit (`refuse`), and how
+ *  many ms it takes for each answer (`delay`). */
 export async function mockDesktop(page: Page, overrides: Record<string, string> = {}) {
   await page.addInitScript(
     ({ files, folder }) => {
@@ -224,8 +225,9 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
       const dirs = new Set<string>();
       for (const path of Object.keys(files)) for (let d = path.replace(/\/[^/]*$/, ""); d.length > 1; d = d.replace(/\/[^/]*$/, "")) dirs.add(d);
       (window as any).__written = written;
-      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: Array<{ paths: string[]; message: string }>; busy: string | null };
-      const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null };
+      type FakeCommit = { id: string; paths: string[]; message: string; before: Record<string, string>; after: Record<string, string> };
+      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: FakeCommit[]; busy: string | null };
+      const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null, delay: 0 };
       (window as any).__git = fake;
       const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
       const repoOf = (path: string) => Object.keys(fake.repos).find((root) => inside(path, root));
@@ -238,6 +240,11 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
           .filter((p) => files[p] !== repo.head?.[p])
           .sort()
           .map((p) => ({ path: at(p), kind: repo.head?.[p] === undefined ? "added" : files[p] === undefined ? "deleted" : "modified" }));
+      };
+      const committed = (repo: Repo, paths: string[], message: string, before: Record<string, string>) => {
+        const id = (0xabc0001 + repo.log.length).toString(16).padEnd(40, "0");
+        repo.log.push({ id, paths, message, before, after: { ...repo.head } });
+        return id.slice(0, 7);
       };
       const gitCommand = (cmd: string, args: any) => {
         if (cmd === "git_check") return fake.installed ? { kind: "ready", version: "2.50.1" } : { kind: "missing" };
@@ -255,20 +262,57 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
         if (cmd === "git_set_identity") repo.identity = { name: args.name, email: args.email };
         if (cmd === "git_commit") {
           if (fake.refuse) throw fake.refuse;
+          const before = { ...repo.head };
           repo.head ??= {};
           for (const path of args.paths.map((p: string) => `${topic}/${p}`)) {
             if (files[path] === undefined) delete repo.head[path];
             else repo.head[path] = files[path];
           }
-          repo.log.push({ paths: args.paths, message: args.message });
-          return "abc1234";
+          return committed(repo, args.paths, args.message, before);
+        }
+        const commit = repo.log.find((c) => c.id === args.id);
+        const kindIn = (c: FakeCommit, path: string) => (c.before[path] === undefined ? "added" : c.after[path] === undefined ? "deleted" : "modified");
+        const put = (path: string, text: string | undefined) => {
+          if (text === undefined) delete files[path];
+          else files[path] = text;
+        };
+        if (cmd === "git_branches") return ["main", "older"];
+        if (cmd === "git_log") {
+          const list = [...repo.log].reverse().filter((c) => args.path === null || c.paths.some((p) => p === args.path || p.startsWith(`${args.path}/`)));
+          const shown = args.branch === "older" ? list.slice(1) : list;
+          return {
+            commits: shown.slice(args.skip, args.skip + args.limit).map((c) => ({ id: c.id, short: c.id.slice(0, 7), author: repo.identity!.name, time: 1_790_000_000, merge: false, message: c.message })),
+            more: shown.length > args.skip + args.limit,
+          };
+        }
+        if (cmd === "git_commit_changes") return commit!.paths.map((p) => ({ path: p, kind: kindIn(commit!, `${topic}/${p}`) }));
+        if (cmd === "git_commit_versions") return { old: content(args.path, commit!.before[`${topic}/${args.path}`]), new: content(args.path, commit!.after[`${topic}/${args.path}`]) };
+        if (cmd === "git_discard") for (const p of args.paths) put(`${topic}/${p}`, repo.head?.[`${topic}/${p}`]);
+        if (cmd === "git_restore") {
+          const full = `${topic}/${args.path}`;
+          if (!args.overwrite && changes(topic, repo).some((c) => inside(`${topic}/${c.path}`, full))) throw `${args.path} has changes that aren't committed`;
+          const version = args.before ? commit!.before : commit!.after;
+          for (const p of new Set([...Object.keys(repo.head!), ...Object.keys(version)])) if (inside(p, full)) put(p, version[p]);
+        }
+        if (cmd === "git_revert") {
+          if (fake.refuse) throw fake.refuse;
+          const before = { ...repo.head };
+          for (const p of commit!.paths.map((x) => `${topic}/${x}`)) {
+            put(p, commit!.before[p]);
+            if (commit!.before[p] === undefined) delete repo.head![p];
+            else repo.head![p] = commit!.before[p]!;
+          }
+          return committed(repo, commit!.paths, `Revert "${commit!.message}"`, before);
         }
         return null;
       };
       (window as any).__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: any, options?: any) => {
-          if (cmd.startsWith("git_")) return gitCommand(cmd, args);
+          if (cmd.startsWith("git_")) {
+            if (fake.delay) await new Promise((r) => setTimeout(r, fake.delay));
+            return gitCommand(cmd, args);
+          }
           if (cmd === "plugin:path|join") return args.paths.join("/").replace(/\/+/g, "/");
           if (cmd === "plugin:fs|exists") return args.path in files || dirs.has(args.path);
           if (cmd === "plugin:fs|read_text_file") return Array.from(new TextEncoder().encode(files[args.path] ?? ""));

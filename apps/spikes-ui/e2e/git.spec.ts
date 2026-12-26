@@ -108,7 +108,7 @@ test("shows each change old against new, and commits only the ticked files", asy
   await page.getByTestId("git-commit").click();
   await expect(page.getByTestId("git-button")).toHaveText("main · 2 changed");
   const last = await fake(page, (g) => g.repos["/t/rings"].log[1]);
-  expect(last).toEqual({ paths: ["ring-a/network.boo", "ring-a/project.toml", "ring-b/notes.md"].sort(), message: "Higher threshold" });
+  expect(last).toMatchObject({ paths: ["ring-a/network.boo", "ring-a/project.toml", "ring-b/notes.md"], message: "Higher threshold" });
 });
 
 test("a refused commit says why and keeps the message; a merge under way blocks committing", async ({ page }) => {
@@ -180,4 +180,217 @@ test("the repository can be a folder around the topic, one that's there is used,
   await expect(page.getByTestId("topic-versions")).toHaveText("No git");
   await expect(page.getByTestId("git-button")).toHaveCount(0);
   expect(await fake(page, (g) => Object.keys(g.repos))).toEqual(["/t"]);
+});
+
+// ----- history, and undoing -----
+
+const A = "/t/rings/ring-a/network.boo";
+const SECOND = NETWORK.replace("threshold=10 mV", "threshold=11 mV");
+const onDisk = (page: Page, path: string) => page.evaluate((p) => (window as any).__files[p] as string | undefined, path);
+
+/** Two commits: everything, then ring-a's network changed. */
+async function twoCommits(page: Page) {
+  await setUp(page);
+  await commitAll(page);
+  await edit(page, A, SECOND);
+  await expect(page.getByTestId("git-button")).toHaveText("main · 1 changed");
+  await page.getByTestId("git-message").fill("Higher threshold\n\nIt fired too often.");
+  await page.getByTestId("git-commit").click();
+  await expect(page.getByTestId("git-clean")).toBeVisible();
+}
+
+test("the history lists commits by project, file and branch, each with its files", async ({ page }) => {
+  await setUp(page);
+  await page.getByTestId("git-tab-history").click();
+  await expect(page.getByTestId("history-empty")).toBeVisible();
+  await page.getByTestId("git-tab-changes").click();
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("nav-git").click();
+  await commitAll(page);
+  await edit(page, A, SECOND);
+  await page.getByTestId("git-message").fill("Higher threshold\n\nIt fired too often.");
+  await page.getByTestId("git-commit").click();
+  await page.getByTestId("git-tab-history").click();
+  const commits = page.getByTestId("history-commit");
+  await expect(commits).toHaveCount(2);
+  await expect(commits.first()).toContainText("Higher threshold");
+  await expect(page.getByTestId("history-path")).toHaveText("Anything in the topic");
+  await expect(page.getByTestId("history-branch")).toHaveText("main (current)");
+  await expect(page.getByTestId("commit")).toContainText("It fired too often.");
+  await expect(page.getByTestId("diff-text").locator(".original-in-monaco-diff-editor")).toContainText("threshold=10");
+  await expect(page.getByTestId("diff-text").locator(".modified-in-monaco-diff-editor")).toContainText("threshold=11");
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: "test-results/git-history.png", animations: "disabled" });
+  await commits.nth(1).click();
+  await expect(page.getByTestId("commit-file")).toHaveCount(7);
+
+  await page.getByTestId("history-path").click();
+  await page.getByRole("option", { name: "ring-b" }).click();
+  await expect(commits).toHaveCount(1);
+  await expect(commits).toContainText("First");
+  // One file's: from the commit it's in.
+  await page.getByTestId("commit-file").filter({ hasText: "network.boo" }).last().click();
+  await page.getByTestId("commit-file-history").click();
+  await expect(commits).toHaveCount(2);
+  await expect(page.getByTestId("history-path")).toContainText("ring-a/network.boo");
+  await page.getByTestId("history-branch").click();
+  await page.getByRole("option", { name: "older" }).click();
+  await expect(commits).toHaveCount(1);
+});
+
+test("discarding asks first, deletes new files, and leaves the others", async ({ page }) => {
+  await twoCommits(page);
+  await edit(page, A, NETWORK);
+  await edit(page, "/t/rings/ring-a/new.txt", "new");
+  await edit(page, "/t/rings/topic.toml", 'name = "Rings"\n');
+  await expect(page.getByTestId("git-button")).toHaveText("main · 3 changed");
+  await page.getByTestId("git-file").filter({ hasText: "network.boo" }).click();
+  await page.getByTestId("git-discard").click();
+  await expect(page.getByTestId("git-action")).toContainText("ring-a/network.boo");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(await onDisk(page, A)).toBe(NETWORK);
+  await page.getByTestId("git-discard").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · 2 changed");
+  expect(await onDisk(page, A)).toBe(SECOND);
+  await row(page, "topic.toml").click();
+  await page.getByTestId("git-discard-ticked").click();
+  await expect(page.getByTestId("git-action")).toContainText("New files are deleted");
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · 1 changed");
+  expect(await onDisk(page, "/t/rings/ring-a/new.txt")).toBeUndefined();
+  expect(await onDisk(page, "/t/rings/topic.toml")).toBe('name = "Rings"\n');
+});
+
+test("restoring saves the open project's edits first, reads it again, and leaves the built network alone", async ({ page }) => {
+  await twoCommits(page);
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("topic-project").nth(1).click(); // ring-a
+  await page.getByTestId("open-project-run").click();
+  await expect(page.getByTestId("state")).toHaveText("ready", { timeout: 20_000 });
+  await page.getByTestId("nav-projects").click();
+  await page.getByLabel("Project name").fill("ring-a, renamed");
+  await page.getByTestId("git-button").click();
+  await page.getByTestId("git-tab-history").click();
+  await page.getByTestId("history-commit").nth(1).click();
+  await page.getByTestId("commit-file").filter({ hasText: "network.boo" }).last().click();
+  await page.getByTestId("restore-file").click();
+  await expect(page.getByTestId("git-action-unsaved")).toContainText("ring-a is open, and has unsaved edits");
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-action")).toHaveCount(0);
+  expect(await onDisk(page, A)).toBe(NETWORK); // as in the first commit, uncommitted
+  expect(await onDisk(page, "/t/rings/ring-a/project.toml")).toContain("ring-a, renamed");
+  await expect(page.getByTestId("git-button")).toHaveText("main · 2 changed");
+  // The editor has the old version; the run still has the network it was built from.
+  await page.getByTestId("nav-network").click();
+  await expect(page.locator(".monaco-editor").first()).toContainText("threshold=10");
+  await page.getByTestId("nav-projects").click();
+  await expect(page.getByTestId("unsaved")).toHaveCount(0);
+  await expect(page.getByLabel("Project name")).toHaveValue("ring-a, renamed");
+  await page.getByTestId("nav-run").click();
+  await expect(page.getByTestId("state")).toHaveText("ready");
+
+  // Again, over a change that isn't committed: it says what's lost.
+  await page.getByTestId("nav-git").click();
+  await page.getByTestId("git-tab-history").click();
+  await page.getByTestId("restore-project").first().click();
+  await expect(page.getByTestId("git-action-loses")).toContainText("ring-a/network.boo, ring-a/project.toml");
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes");
+  expect(await onDisk(page, A)).toBe(SECOND);
+});
+
+test("reverting a commit makes a new one, or says why it can't", async ({ page }) => {
+  await twoCommits(page);
+  await page.getByTestId("git-tab-history").click();
+  await fake(page, (g) => void (g.refuse = "Later commits changed the same places"));
+  await page.getByTestId("commit-revert").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-action-error")).toContainText("Later commits changed");
+  await fake(page, (g) => void (g.refuse = null));
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("history-commit")).toHaveCount(3);
+  await expect(page.getByTestId("history-commit").first()).toContainText('Revert "Higher threshold');
+  expect(await onDisk(page, A)).toBe(NETWORK);
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes");
+});
+
+test("the arrows go through the commits, a commit's files, and the changed files", async ({ page }) => {
+  await twoCommits(page);
+  await page.getByTestId("git-tab-history").click();
+  const commits = page.getByTestId("history-commit");
+  await commits.first().click();
+  await expect(commits.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(commits.nth(1)).toBeFocused();
+  await expect(commits.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("commit-file")).toHaveCount(7);
+  await page.keyboard.press("ArrowDown"); // the last one: it stays
+  await expect(commits.nth(1)).toBeFocused();
+
+  // A file chosen: now the arrows are that list's.
+  const files = page.getByTestId("commit-file");
+  await files.nth(1).click();
+  await expect(files.nth(1)).toBeFocused();
+  const second = await files.nth(2).textContent();
+  await page.keyboard.press("ArrowDown");
+  await expect(files.nth(2)).toBeFocused();
+  await expect(files.nth(2)).toHaveAttribute("aria-current", "true");
+  expect(await files.nth(2).textContent()).toBe(second);
+  await page.keyboard.press("End");
+  await expect(files.nth(6)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Home");
+  await expect(files.first()).toHaveAttribute("aria-current", "true");
+  await expect(commits.nth(1)).toHaveAttribute("aria-current", "true");
+
+  await page.getByTestId("git-tab-changes").click();
+  await edit(page, A, NETWORK);
+  await edit(page, "/t/rings/topic.toml", 'name = "Rings"\n');
+  const changed = page.getByTestId("git-file");
+  await expect(changed).toHaveCount(2);
+  await changed.first().click();
+  await page.keyboard.press("ArrowDown");
+  await expect(changed.nth(1)).toBeFocused();
+  await expect(changed.nth(1)).toHaveAttribute("aria-current", "true");
+});
+
+test("going from one commit or file to the next never blanks the page", async ({ page }) => {
+  await twoCommits(page);
+  await edit(page, A, NETWORK.replace("threshold=10 mV", "threshold=12 mV"));
+  await page.getByTestId("git-message").fill("Third");
+  await page.getByTestId("git-commit").click();
+  await expect(page.getByTestId("git-clean")).toBeVisible();
+  await page.getByTestId("git-tab-history").click();
+  const right = page.getByTestId("diff-text").locator(".modified-in-monaco-diff-editor");
+  await expect(right).toContainText("threshold=12");
+  await expect(right).toContainText("mV");
+  await expect(page.getByTestId("diff-text")).toContainText("hidden lines");
+  // Every frame from here on: what's on the page while git takes its time.
+  await fake(page, (g) => void (g.delay = 60));
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__blanks = [];
+    w.__editor = document.querySelector('[data-testid="diff-text"]');
+    const look = () => {
+      const diff = document.querySelector('[data-testid="diff-text"]');
+      const text = diff?.querySelector(".modified-in-monaco-diff-editor .view-lines")?.textContent ?? "";
+      const why = !document.querySelector('[data-testid="commit-file"]') ? "no files" : diff !== w.__editor ? "another editor" : !text ? "no text" : !diff?.textContent?.includes("hidden lines") ? "not folded yet" : null;
+      if (why) w.__blanks.push(why);
+      w.__looks = (w.__looks ?? 0) + 1;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.getByTestId("history-commit").first().click();
+  await page.keyboard.press("ArrowDown");
+  await expect(right).toContainText("threshold=11");
+  await page.keyboard.press("ArrowUp");
+  await expect(right).toContainText("threshold=12");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp"); // back before the other was read
+  await page.keyboard.press("ArrowDown");
+  await expect(right).toContainText("threshold=11");
+  const { blanks, looks } = await page.evaluate(() => ({ blanks: (window as any).__blanks, looks: (window as any).__looks }));
+  expect(looks).toBeGreaterThan(10);
+  expect(blanks).toEqual([]);
 });

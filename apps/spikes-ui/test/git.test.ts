@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Change, committable, groupChanges, sizeText, statusLabel } from "../src/git";
+import { type Change, committable, groupChanges, sizeText, statusLabel, touches } from "../src/git";
 
 const change = (path: string, kind: Change["kind"] = "modified"): Change => ({ path, kind });
 
@@ -24,4 +24,11 @@ it("puts the state and sizes in words", () => {
   expect(statusLabel(status)).toBe("main · 2 changed");
   expect(statusLabel({ ...status, branch: null, changes: [] })).toBe("no branch · no changes");
   expect([12, 1500, 2_345_678].map(sizeText)).toEqual(["12 bytes", "1.5 kB", "2.3 MB"]);
+});
+
+it("knows which paths are in, or around, another", () => {
+  expect(touches(["ring-a/network.boo"], "ring-a")).toBe(true);
+  expect(touches(["ring-a"], "ring-a/network.boo")).toBe(true);
+  expect(touches(["ring-a"], "ring-a")).toBe(true);
+  expect(touches(["ring-ab/network.boo", "topic.toml"], "ring-a")).toBe(false);
 });

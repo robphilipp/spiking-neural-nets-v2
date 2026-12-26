@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use spikes_git::{Check, Git, Identity, Plan, Status, Versions};
+use spikes_git::{Change, Check, Filter, Git, Identity, Log, Plan, Status, Versions};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_fs::FsExt;
 
@@ -57,4 +57,58 @@ pub fn git_commit<R: Runtime>(
 #[tauri::command(async)]
 pub fn git_set_identity<R: Runtime>(app: AppHandle<R>, topic: &str, name: String, email: String) -> Result<(), String> {
     Git::find()?.set_identity(&opened(&app, topic)?, &Identity { name, email })
+}
+
+#[tauri::command(async)]
+pub fn git_branches<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<Vec<String>, String> {
+    Git::find()?.branches(&opened(&app, topic)?)
+}
+
+#[tauri::command(async)]
+pub fn git_log<R: Runtime>(
+    app: AppHandle<R>,
+    topic: &str,
+    branch: Option<&str>,
+    path: Option<&str>,
+    skip: usize,
+    limit: usize,
+) -> Result<Log, String> {
+    Git::find()?.log(&opened(&app, topic)?, Filter { branch, path }, skip, limit)
+}
+
+#[tauri::command(async)]
+pub fn git_commit_changes<R: Runtime>(app: AppHandle<R>, topic: &str, id: &str) -> Result<Vec<Change>, String> {
+    Git::find()?.commit_changes(&opened(&app, topic)?, id)
+}
+
+#[tauri::command(async)]
+pub fn git_commit_versions<R: Runtime>(
+    app: AppHandle<R>,
+    topic: &str,
+    id: &str,
+    path: &str,
+) -> Result<Versions, String> {
+    Git::find()?.commit_versions(&opened(&app, topic)?, id, path)
+}
+
+#[tauri::command(async)]
+pub fn git_discard<R: Runtime>(app: AppHandle<R>, topic: &str, paths: Vec<String>) -> Result<(), String> {
+    Git::find()?.discard(&opened(&app, topic)?, &paths)
+}
+
+#[tauri::command(async)]
+pub fn git_restore<R: Runtime>(
+    app: AppHandle<R>,
+    topic: &str,
+    path: &str,
+    id: &str,
+    before: bool,
+    overwrite: bool,
+) -> Result<(), String> {
+    Git::find()?.restore(&opened(&app, topic)?, path, id, before, overwrite)
+}
+
+#[tauri::command(async)]
+pub fn git_revert<R: Runtime>(app: AppHandle<R>, topic: &str, id: &str) -> Result<String, String> {
+    Git::find()?.revert(&opened(&app, topic)?, id)
 }

@@ -4,6 +4,7 @@
 //! files in it, even when the repository holds others: paths are relative to the topic's folder, with `/`.
 
 mod find;
+mod history;
 mod status;
 
 use std::ffi::OsStr;
@@ -16,6 +17,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 pub use find::Check;
+pub use history::{Commit, Filter, Log};
 pub use status::{Change, Kind};
 
 /// What went wrong, in words for the user.
@@ -376,8 +378,6 @@ impl Git {
                 _ => {}
             }
         }
-        let list = |paths: &[&str]| paths.join("\0").into_bytes();
-        const FROM_INPUT: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
         if !new.is_empty() {
             // Git commits only files it knows: tell it of the new ones, without their content.
             self.output(
@@ -410,28 +410,10 @@ impl Git {
         self.line(topic, &["rev-parse", "--short", "HEAD"])
     }
 
-    /// A file as it was in the last commit, and as it is now.
-    ///
-    /// # Errors
-    /// When the path leaves the topic's folder, or the file can't be read.
-    pub fn versions(&self, topic: &Path, path: &str) -> Result<Versions> {
-        inside(path)?;
-        Ok(Versions {
-            old: self.committed(topic, path)?,
-            new: on_disk(topic, path)?,
-        })
-    }
-
-    fn committed(&self, topic: &Path, path: &str) -> Result<Content> {
-        if !self
-            .run(topic, &["rev-parse", "--quiet", "--verify", "HEAD"], b"")?
-            .status
-            .success()
-        {
-            return Ok(Content::Missing); // no commits yet
-        }
+    /// A file in a commit.
+    fn committed(&self, topic: &Path, revision: &str, path: &str) -> Result<Content> {
         // "<mode> <type> <id>\t<path>"
-        let entry = self.output(topic, &["ls-tree", "-z", "HEAD", "--", path], b"")?;
+        let entry = self.output(topic, &["ls-tree", "-z", revision, "--", path], b"")?;
         let entry = String::from_utf8_lossy(&entry).into_owned();
         let mut fields = entry.split(['\t', ' ']);
         let (Some(mode), Some("blob"), Some(id)) = (fields.next(), fields.next(), fields.next()) else {
@@ -453,6 +435,13 @@ impl Git {
         };
         Ok(content(path, bytes))
     }
+}
+
+/// Options that take the paths from git's input, as `list` gives them (a command line has a length limit).
+const FROM_INPUT: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+fn list(paths: &[&str]) -> Vec<u8> {
+    paths.join("\0").into_bytes()
 }
 
 /// The nearest folder that's there, resolved, and the rest of the path.
@@ -548,11 +537,7 @@ fn on_disk(topic: &Path, path: &str) -> Result<Content> {
         }
         Err(e) => return Err(failed(e)),
     };
-    // A folder on the way could be a link to somewhere else.
-    let folder = full.parent().unwrap_or(topic).canonicalize().map_err(failed)?;
-    if !folder.starts_with(topic.canonicalize().map_err(failed)?) {
-        return Err(format!("{path} isn't a file in the topic's folder"));
-    }
+    in_topic(topic, path)?;
     if meta.is_symlink() {
         return Ok(Content::Text {
             text: fs::read_link(&full).map_err(failed)?.to_string_lossy().into_owned(),
@@ -565,4 +550,15 @@ fn on_disk(topic: &Path, path: &str) -> Result<Content> {
         return Ok(Content::Large { size: meta.len() });
     }
     Ok(content(path, fs::read(&full).map_err(failed)?))
+}
+
+/// Checks that the folder a file is in is really the topic's (one on the way could be a link to somewhere else).
+fn in_topic(topic: &Path, path: &str) -> Result<()> {
+    let real = |folder: &Path| folder.canonicalize().map_err(|e| format!("{path}: {e}"));
+    let full = topic.join(path);
+    if real(full.parent().unwrap_or(topic))?.starts_with(real(topic)?) {
+        Ok(())
+    } else {
+        Err(format!("{path} isn't a file in the topic's folder"))
+    }
 }

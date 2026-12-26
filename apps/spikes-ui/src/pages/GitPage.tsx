@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { History, RefreshCw, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -7,30 +7,38 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { FileDiff } from "../components/FileDiff";
+import { type GitAction, GitActionDialog } from "../components/GitAction";
+import { GitHistory } from "../components/GitHistory";
+import { KindMark } from "../components/KindMark";
+import { ListButton, listKeys } from "../components/ListButton";
 import { VersionControlDialog } from "../components/VersionControl";
-import { type Change, type ChangeKind, committable, errorText, git, type GitStatus, groupChanges } from "../git";
+import { type Change, committable, errorText, git, type GitStatus, groupChanges } from "../git";
 import { refreshGit, useGit, useVersionControl } from "../gitStore";
 import { saveProject, useUnsaved } from "../saveProject";
 import { useProject } from "../store";
 import { baseName, topicOf } from "../topic";
 import { type ReadTopic, readTopic, useTopics } from "../topicFiles";
 
-const KINDS: Record<ChangeKind, { letter: string; title: string; className: string }> = {
-  added: { letter: "A", title: "New", className: "text-success" },
-  modified: { letter: "M", title: "Changed", className: "text-warning" },
-  deleted: { letter: "D", title: "Deleted", className: "text-destructive" },
-  conflicted: { letter: "!", title: "In conflict: two branches changed it", className: "text-destructive" },
-  repository: { letter: "R", title: "A repository of its own: its files aren't committed here", className: "text-muted-foreground" },
-};
-
-/** The chosen topic's changes since its last commit, each shown old against new, and committing them. */
+/** The chosen topic's version control: its changes since the last commit, and its history. */
 export function GitPage() {
   const selected = useTopics((s) => s.selected);
   const choice = useVersionControl((s) => (selected === null ? undefined : s.choices[selected]));
   const { topic, status, error } = useGit();
   const [read, setRead] = useState<{ folder: string; topic: ReadTopic } | null>(null);
   const [settingUp, setSettingUp] = useState(false);
+  const [tab, setTab] = useState<"changes" | "history">("changes");
+  /** The file or project whose history is shown. */
+  const [path, setPath] = useState<string | null>(null);
+  const [action, setAction] = useState<GitAction | null>(null);
+  // (Another topic: nothing of this one's carries over.)
+  const [of, setOf] = useState(selected);
+  if (of !== selected) {
+    setOf(selected);
+    setPath(null);
+    setAction(null);
+  }
   useEffect(() => void refreshGit(), []);
   useEffect(() => {
     if (selected === null) return;
@@ -46,6 +54,7 @@ export function GitPage() {
   if (selected === null) return <Notice>Open a topic first (on the Topics page): each has its own version control.</Notice>;
   const about = read?.folder === selected ? read.topic : null;
   const name = about?.topic.name ?? baseName(selected);
+  const projects = about?.projects.map((p) => p.name) ?? [];
   return (
     <div className="flex flex-col gap-4">
       {choice !== "local" ? (
@@ -73,7 +82,35 @@ export function GitPage() {
               {error}
             </Notice>
           )}
-          {topic === selected && status && <Changes key={topic} topic={topic} name={name} projects={about?.projects.map((p) => p.name) ?? []} status={status} />}
+          {topic === selected && status && (
+            <>
+              <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && setTab(v as typeof tab)} aria-label="What to show">
+                <ToggleGroupItem value="changes" data-testid="git-tab-changes">
+                  Changes{status.changes.length > 0 && ` (${status.changes.length})`}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="history" data-testid="git-tab-history">
+                  History
+                </ToggleGroupItem>
+              </ToggleGroup>
+              {/* (Hidden rather than gone, to keep the message being written.) */}
+              <div hidden={tab !== "changes"}>
+                <Changes
+                  key={topic}
+                  topic={topic}
+                  name={name}
+                  projects={projects}
+                  status={status}
+                  onHistory={(p) => {
+                    setPath(p);
+                    setTab("history");
+                  }}
+                  onAction={setAction}
+                />
+              </div>
+              {tab === "history" && <GitHistory key={topic} topic={topic} projects={projects} status={status} path={path} onPath={setPath} onAction={setAction} />}
+              {action && <GitActionDialog topic={topic} action={action} onClose={() => setAction(null)} />}
+            </>
+          )}
         </>
       )}
       {settingUp && <VersionControlDialog topic={selected} name={name} current={choice === "none" ? undefined : choice} onClose={() => setSettingUp(false)} />}
@@ -81,7 +118,22 @@ export function GitPage() {
   );
 }
 
-function Changes({ topic, name, projects, status }: { topic: string; name: string; projects: string[]; status: GitStatus }) {
+/** The files that changed since the last commit, each old against new, and committing (or discarding) them. */
+function Changes({
+  topic,
+  name,
+  projects,
+  status,
+  onHistory,
+  onAction,
+}: {
+  topic: string;
+  name: string;
+  projects: string[];
+  status: GitStatus;
+  onHistory: (path: string) => void;
+  onAction: (action: GitAction) => void;
+}) {
   /** The files left out of the next commit (every other one is in it, also one that changes later). */
   const [left, setLeft] = useState<Set<string>>(new Set());
   const [chosen, setChosen] = useState<string | null>(null);
@@ -96,6 +148,20 @@ function Changes({ topic, name, projects, status }: { topic: string; name: strin
       else next.add(c.path);
       return next;
     });
+  const discard = (paths: string[]) => {
+    const added = status.changes.filter((c) => c.kind === "added" && paths.includes(c.path)).length;
+    onAction({
+      title: paths.length === 1 ? `Discard the changes to ${paths[0]}?` : `Discard the changes to ${paths.length} files?`,
+      about: added === paths.length ? "New files are deleted." : `They go back to the last commit.${added ? ` New ones (${added}) are deleted.` : ""}`,
+      loses: "Changes that were never committed can't be brought back.",
+      button: "Discard",
+      paths,
+      run: async () => {
+        await git.discard(topic, paths);
+        return paths.length === 1 ? `Discarded the changes to ${paths[0]}` : `Discarded the changes to ${paths.length} files`;
+      },
+    });
+  };
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <Panel>
@@ -121,7 +187,7 @@ function Changes({ topic, name, projects, status }: { topic: string; name: strin
             Nothing has changed since the last commit.
           </p>
         ) : (
-          <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto" data-testid="git-changes">
+          <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto" onKeyDown={listKeys} data-testid="git-changes">
             {groups.map((g) => {
               const can = g.changes.filter(committable);
               const on = can.filter((c) => !left.has(c.path)).length;
@@ -135,16 +201,13 @@ function Changes({ topic, name, projects, status }: { topic: string; name: strin
                   <ul>
                     {g.changes.map((c) => {
                       const file = g.project === null || c.path === g.project ? c.path : c.path.slice(g.project.length + 1);
-                      const kind = KINDS[c.kind];
                       return (
                         <li key={c.path} className={cn("flex items-center gap-2 rounded-md pl-4 hover:bg-muted", c === shown && "bg-muted")}>
                           <Checkbox checked={committable(c) && !left.has(c.path)} disabled={!committable(c)} onCheckedChange={(v) => take([c], v === true)} aria-label={`Commit ${c.path}`} />
-                          <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm" title={`${c.path}: ${kind.title}`} aria-current={c === shown || undefined} disabled={c.kind === "repository"} onClick={() => setChosen(c.path)} data-testid="git-file">
+                          <ListButton chosen={c === shown} className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm" title={c.path} disabled={c.kind === "repository"} onClick={() => setChosen(c.path)} data-testid="git-file">
                             <span className="min-w-0 flex-1 truncate">{file}</span>
-                            <span className={cn("w-4 shrink-0 text-center font-mono text-xs", kind.className)} aria-label={kind.title}>
-                              {kind.letter}
-                            </span>
-                          </button>
+                            <KindMark kind={c.kind} />
+                          </ListButton>
                         </li>
                       );
                     })}
@@ -155,12 +218,30 @@ function Changes({ topic, name, projects, status }: { topic: string; name: strin
           </div>
         )}
         {status.identity === null ? <WhoForm topic={topic} /> : <CommitForm topic={topic} paths={taken} status={status} />}
+        {status.changes.length > 0 && (
+          <Button variant="ghost" size="sm" className="justify-self-start text-destructive" disabled={taken.length === 0 || status.busy !== null} onClick={() => discard(taken)} data-testid="git-discard-ticked">
+            <Undo2 data-icon="inline-start" />
+            Discard the ticked changes…
+          </Button>
+        )}
       </Panel>
       {shown && (
         <Panel className="min-w-0">
-          <Heading className="break-all">{shown.path}</Heading>
-          <p className="text-xs text-muted-foreground">Last commit on the left, the file as it is now on the right.</p>
-          <FileDiff key={shown.path} topic={topic} path={shown.path} version={status} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <Heading className="break-all">{shown.path}</Heading>
+              <p className="text-xs text-muted-foreground">Last commit on the left, the file as it is now on the right.</p>
+            </div>
+            <Button variant="outline" size="sm" disabled={shown.kind === "added"} onClick={() => onHistory(shown.path)} data-testid="git-file-history">
+              <History data-icon="inline-start" />
+              History
+            </Button>
+            <Button variant="outline" size="sm" disabled={!committable(shown) || status.busy !== null} onClick={() => discard([shown.path])} data-testid="git-discard">
+              <Undo2 data-icon="inline-start" />
+              Discard…
+            </Button>
+          </div>
+          <FileDiff topic={topic} path={shown.path} version={status} />
         </Panel>
       )}
     </div>

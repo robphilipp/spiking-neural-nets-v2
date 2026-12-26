@@ -35,6 +35,23 @@ export interface Versions {
   new: Content;
 }
 
+export interface Commit {
+  id: string;
+  /** The id's first characters. */
+  short: string;
+  author: string;
+  /** Seconds since 1970. */
+  time: number;
+  merge: boolean;
+  message: string;
+}
+export interface Log {
+  /** Newest first. */
+  commits: Commit[];
+  /** Whether there are older ones. */
+  more: boolean;
+}
+
 export const git = {
   check: () => invoke<GitCheck>("git_check"),
   plan: (topic: string, location: string) => invoke<GitPlan>("git_plan", { topic, location }),
@@ -44,11 +61,26 @@ export const git = {
   versions: (topic: string, path: string) => invoke<Versions>("git_versions", { topic, path }),
   /** Commits these files as they are on disk; the commit's short id. */
   commit: (topic: string, paths: string[], message: string) => invoke<string>("git_commit", { topic, paths, message }),
+  branches: (topic: string) => invoke<string[]>("git_branches", { topic }),
+  /** The commits that changed the topic (or just `path`, a file or folder of it), on a branch (null: what's checked out). */
+  log: (topic: string, filter: { branch: string | null; path: string | null; skip: number; limit: number }) => invoke<Log>("git_log", { topic, ...filter }),
+  commitChanges: (topic: string, id: string) => invoke<Change[]>("git_commit_changes", { topic, id }),
+  /** A file before a commit, and after it. */
+  commitVersions: (topic: string, id: string, path: string) => invoke<Versions>("git_commit_versions", { topic, id, path }),
+  /** Puts files back as in the last commit; new ones are deleted. */
+  discard: (topic: string, paths: string[]) => invoke<void>("git_discard", { topic, paths }),
+  /** Brings a file or folder back as it was in (or just before) a commit, uncommitted. */
+  restore: (topic: string, path: string, id: string, before: boolean, overwrite: boolean) => invoke<void>("git_restore", { topic, path, id, before, overwrite }),
+  /** Undoes a commit with a new one; its short id. */
+  revert: (topic: string, id: string) => invoke<string>("git_revert", { topic, id }),
   setIdentity: (topic: string, name: string, email: string) => invoke<void>("git_set_identity", { topic, name, email }),
 };
 
 /** Whether a change can be committed from the Git page. */
 export const committable = (c: Change): boolean => c.kind !== "conflicted" && c.kind !== "repository";
+
+/** Whether any of these files or folders is `path`, in it, or around it. */
+export const touches = (paths: string[], path: string): boolean => paths.some((p) => p === path || p.startsWith(`${path}/`) || path.startsWith(`${p}/`));
 
 export interface ChangeGroup {
   /** The project's folder; null: the topic's own files. */

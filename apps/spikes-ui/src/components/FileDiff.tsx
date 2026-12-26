@@ -1,10 +1,8 @@
-import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Notice } from "@/components/kit";
-import "../monaco";
 import { type Content, errorText, git, sizeText, type Versions } from "../git";
 import { LANGUAGE_ID } from "../language/register";
-import { useThemeMode } from "../theme";
+import { DiffText } from "./DiffText";
 
 function Side({ label, content }: { label: string; content: Content }) {
   return (
@@ -27,56 +25,34 @@ function Side({ label, content }: { label: string; content: Content }) {
 
 const textOf = (c: Content): string | null => (c.kind === "text" ? c.text : c.kind === "missing" ? "" : null);
 
-/** A changed file: the last commit's version on the left, and the one on disk on the right. `version` changes when the
- *  file may have. */
-export function FileDiff({ topic, path, version }: { topic: string; path: string; version: unknown }) {
+/** A changed file, old on the left and new on the right: the last commit's version and the one on disk, or before and after
+ *  `commit`. `version` changes when the file may have. (Not to be given
+ *  a `key` for each file: it goes from one to the next without a blank in between.) */
+export function FileDiff({ topic, path, commit, version }: { topic: string; path: string; commit?: string; version: unknown }) {
   const [read, setRead] = useState<{ path: string; versions: Versions | null; error: string | null } | null>(null);
-  const mode = useThemeMode();
-  // The editor's texts are let go of here, before the editor itself: the other way round, Monaco reports an error.
-  const editor = useRef<Parameters<DiffOnMount>[0] | null>(null);
-  useEffect(
-    () => () => {
-      const texts = editor.current?.getModel();
-      editor.current?.setModel(null);
-      texts?.original.dispose();
-      texts?.modified.dispose();
-    },
-    [],
-  );
   useEffect(() => {
     let live = true;
-    git.versions(topic, path).then(
+    (commit === undefined ? git.versions(topic, path) : git.commitVersions(topic, commit, path)).then(
       (versions) => live && setRead({ path, versions, error: null }),
       (e: unknown) => live && setRead({ path, versions: null, error: errorText(e) }),
     );
     return () => {
       live = false;
     };
-  }, [topic, path, version]);
-  if (read?.path !== path) return null;
+  }, [topic, path, commit, version]);
+  if (read === null) return null; // (after that, the file before stays until the next one is read)
   if (read.error !== null || !read.versions) return <Notice tone="error">{read.error}</Notice>;
   const { old, new: now } = read.versions;
   const [before, after] = [textOf(old), textOf(now)];
   if (before === null || after === null) {
     return (
       <div className="grid gap-4 md:grid-cols-2" data-testid="diff-sides">
-        <Side label="Last commit" content={old} />
-        <Side label="Now" content={now} />
+        <Side label={commit === undefined ? "Last commit" : "Before"} content={old} />
+        <Side label={commit === undefined ? "Now" : "After"} content={now} />
       </div>
     );
   }
   return (
-    <div className="h-[70vh] overflow-hidden rounded-md border" data-testid="diff-text">
-      <DiffEditor
-        original={before}
-        modified={after}
-        language={path.endsWith(".boo") ? LANGUAGE_ID : "plaintext"}
-        theme={mode === "dark" ? "vs-dark" : "vs"}
-        keepCurrentOriginalModel
-        keepCurrentModifiedModel
-        onMount={(e) => (editor.current = e)}
-        options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, hideUnchangedRegions: { enabled: true } }}
-      />
-    </div>
+    <DiffText path={read.path} before={before} after={after} language={read.path.endsWith(".boo") ? LANGUAGE_ID : "plaintext"} />
   );
 }

@@ -10,8 +10,9 @@ import { NotesDrawer } from "../components/NotesDrawer";
 import { DescriptionDrawer } from "../components/DescriptionDrawer";
 import { RecentProject } from "../components/ProjectRow";
 import { TopicsPanel } from "../components/TopicsPanel";
-import { inFolderPath, pickFolder, pickInputFile, readProject } from "../files";
+import { pickFolder, pickInputFile, readProject } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
+import { projectLoaded } from "../openProject";
 import { saveProjectTo, useUnsaved } from "../saveProject";
 import { emptyInputFile, parseInputFile, serializeInputFile } from "../inputFile";
 import { serializeProject } from "../project";
@@ -24,7 +25,6 @@ import {
   lastNetworkSelected,
   networkSelected,
   newProjectStarted,
-  projectOpened,
   projectRenamed,
   setDescription,
   useProject,
@@ -116,11 +116,9 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setChoose(null);
     const read = await readProject(dir, network);
     if (read.kind === "choose") return setChoose({ folder: dir, networks: read.networks });
-    const { project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, skipped, viewTexts, networkTexts: texts, networkErrors: errors, saved } = read;
+    const { description: text, looseFiles, skipped, saved } = read;
     forget(); // a new engine session is created when the network is applied
-    projectOpened({ folder: dir, project: p, description: text, inputFiles: files, dataFiles: data, looseFiles, viewTexts, networkTexts: texts, networkErrors: errors, saved });
-    for (const name of Object.keys(looseFiles)) inputFileSaved(name, await inFolderPath(dir, name));
-    setDescription({ name: p.name, description: text });
+    await projectLoaded(dir, read);
     lastNetworkSelected();
     const unlisted = Object.keys(looseFiles);
     if (unlisted.length > 0 || skipped.length > 0) {

@@ -1,6 +1,6 @@
 # 08 Topics, and version control
 
-Status: **G1 and G2 done** (2026-12-26); G3–G5 planned.
+Status: **G1–G3 done** (2026-12-26); G4 and G5 planned.
 
 A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
 projects have versions and history. Desktop only: a web page can't open folders.
@@ -39,7 +39,10 @@ same topic, so `../other-project` still works.
 - Without git installed, both are disabled, with how to install it and a button to check again.
 - Save writes files; committing is separate. Only the topic's own files are shown and committed.
 - Three ways to undo: discard changes (asks first), restore an old version (as an uncommitted change), and revert a commit (a
-  new commit). No rewritten history and no force push.
+  new commit). No rewritten history and no force push. Each asks first; the open project's unsaved edits are saved before,
+  and the project is read again after, while a running simulation goes on. A file, or a whole project, can be restored.
+- A revert that later commits get in the way of is refused, with everything left as it was, and so is one of a merge, or of a
+  commit that also changed files outside the topic.
 - An access token is kept in the system's keychain, and never shown again or written to a file.
 - A commit takes the ticked files as they are on disk, and nothing else: files staged by hand stay staged. Hooks run as
   usual, and a refused commit leaves everything as it was.
@@ -51,6 +54,6 @@ same topic, so `../other-project` still works.
 | --- | --- | --- |
 | G1 | Topics: `topic.toml`, the Topics page, new, open, convert, copy a project in; the sample projects grouped | done |
 | G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | done |
-| G3 | History, discard, restore, revert | |
+| G3 | History, discard, restore, revert | done |
 | G4 | Branches, merging, conflicts | |
 | G5 | A remote and its token, clone, fetch, pull, push | |

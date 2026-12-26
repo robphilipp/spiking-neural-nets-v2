@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use spikes_git::{Content, Git, Identity, Kind, Plan};
+use spikes_git::{Content, Filter, Git, Identity, Kind, Plan};
 use tempfile::TempDir;
 
 fn git() -> Git {
@@ -334,4 +334,235 @@ fn a_folder_outside_any_repository_says_so() {
     let (_dir, path) = temp();
     assert!(git().status(&path).unwrap_err().contains("not a git repository"));
     assert_eq!(git().locate(&path).unwrap(), None);
+}
+
+/// Writes a file, and commits it; the commit's id.
+fn save(topic: &Path, path: &str, text: &str, message: &str) -> String {
+    write(topic, path, text);
+    git().commit(topic, &strings(&[path]), message).unwrap();
+    cli(topic, &["rev-parse", "HEAD"])
+}
+
+fn read(topic: &Path, path: &str) -> String {
+    fs::read_to_string(topic.join(path)).unwrap()
+}
+
+#[test]
+fn lists_the_history_by_file_project_and_branch() {
+    let (_dir, t) = temp();
+    git().set_up(&t, &t).unwrap();
+    let all = Filter::default();
+    let empty = git().log(&t, all, 0, 10).unwrap();
+    assert_eq!((empty.commits.len(), empty.more), (0, false));
+    identify(&t);
+    save(&t, "a/x.txt", "1", "First\n\nWith a body.\n\nAnd more.");
+    let second = save(&t, "b/y.txt", "1", "Second");
+    save(&t, "a/x.txt", "2", "Third");
+    let subjects = |filter, skip, limit| {
+        let log = git().log(&t, filter, skip, limit).unwrap();
+        (
+            log.commits
+                .iter()
+                .map(|c| c.message.lines().next().unwrap().to_string())
+                .collect::<Vec<_>>(),
+            log.more,
+        )
+    };
+    assert_eq!(subjects(all, 0, 2), (strings(&["Third", "Second"]), true));
+    assert_eq!(subjects(all, 2, 2), (strings(&["First"]), false));
+    let under = |path| Filter {
+        path: Some(path),
+        branch: None,
+    };
+    assert_eq!(subjects(under("a"), 0, 9).0, ["Third", "First"]);
+    assert_eq!(subjects(under("b/y.txt"), 0, 9).0, ["Second"]);
+    cli(&t, &["branch", "old", &second]);
+    assert_eq!(git().branches(&t).unwrap(), ["main", "old"]);
+    assert_eq!(
+        subjects(
+            Filter {
+                path: None,
+                branch: Some("old")
+            },
+            0,
+            9
+        )
+        .0,
+        ["Second", "First"]
+    );
+    assert!(
+        git()
+            .log(
+                &t,
+                Filter {
+                    path: None,
+                    branch: Some("--all")
+                },
+                0,
+                9
+            )
+            .is_err()
+    );
+    let first = git().log(&t, all, 2, 1).unwrap().commits.remove(0);
+    assert_eq!((first.author.as_str(), first.merge), ("Test", false));
+    assert_eq!(first.message, "First\n\nWith a body.\n\nAnd more.");
+    assert!(first.id.starts_with(&first.short) && first.time > 1_600_000_000);
+}
+
+#[test]
+fn shows_what_a_commit_changed_in_the_topic() {
+    let (_dir, base) = temp();
+    let t = base.join("rings");
+    write(&t, "x.txt", "1");
+    git().set_up(&t, &base).unwrap();
+    identify(&t);
+    commit_all(&t);
+    let first = cli(&t, &["rev-parse", "HEAD"]);
+    write(&t, "x.txt", "2");
+    write(&t, "new é.txt", "n");
+    write(&base, "outside.txt", "o");
+    cli(&base, &["add", "."]);
+    cli(&base, &["commit", "-qm", "Both"]);
+    let second = cli(&t, &["rev-parse", "HEAD"]);
+    let changed = |id: &str| {
+        git()
+            .commit_changes(&t, id)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.path, c.kind))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&first), [("x.txt".to_string(), Kind::Added)]);
+    assert_eq!(
+        changed(&second),
+        [("new é.txt".to_string(), Kind::Added), ("x.txt".into(), Kind::Modified)]
+    );
+    let text = |s: &str| Content::Text { text: s.into() };
+    let v = git().commit_versions(&t, &second, "x.txt").unwrap();
+    assert_eq!((v.old, v.new), (text("1"), text("2")));
+    let v = git().commit_versions(&t, &first, "x.txt").unwrap();
+    assert_eq!((v.old, v.new), (Content::Missing, text("1")));
+    // It isn't only the topic's to undo.
+    assert!(git().revert(&t, &second).unwrap_err().contains("outside the topic"));
+    for bad in ["HEAD", "--all", "main", "abc", "deadbeef"] {
+        assert!(git().commit_changes(&t, bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn discards_only_the_files_named() {
+    let (_dir, t) = topic();
+    write(&t, "ring/network.boo", "changed");
+    write(&t, "new/deep/a.txt", "new");
+    write(&t, "staged.txt", "staged");
+    cli(&t, &["add", "staged.txt"]);
+    write(&t, "kept.txt", "kept");
+    fs::remove_file(t.join("topic.toml")).unwrap();
+    git()
+        .discard(
+            &t,
+            &strings(&["ring/network.boo", "new/deep/a.txt", "staged.txt", "topic.toml"]),
+        )
+        .unwrap();
+    assert_eq!(changes(&t), [("kept.txt".to_string(), Kind::Added)]);
+    assert_eq!(read(&t, "ring/network.boo"), "one\ntwo\n");
+    assert!(!t.join("new").exists() && !t.join("staged.txt").exists());
+    assert!(git().discard(&t, &strings(&["kept.txt", "ring/network.boo"])).is_err()); // one hasn't changed: neither goes
+    assert_eq!(read(&t, "kept.txt"), "kept");
+    assert!(git().discard(&t, &strings(&["../x"])).is_err());
+
+    // Before the first commit, too.
+    let (_dir, t) = temp();
+    write(&t, "a.txt", "a");
+    git().set_up(&t, &t).unwrap();
+    cli(&t, &["add", "a.txt"]);
+    git().discard(&t, &strings(&["a.txt"])).unwrap();
+    assert!(!t.join("a.txt").exists());
+}
+
+#[test]
+fn restores_old_versions_as_uncommitted_changes() {
+    let (_dir, t) = topic();
+    let first = cli(&t, &["rev-parse", "HEAD"]);
+    save(&t, "ring/network.boo", "second", "Second");
+    let added = save(&t, "ring/late.txt", "late", "Late");
+    fs::remove_file(t.join("topic.toml")).unwrap();
+    git().commit(&t, &strings(&["topic.toml"]), "Deleted").unwrap();
+    let deleted = cli(&t, &["rev-parse", "HEAD"]);
+
+    git().restore(&t, "ring/network.boo", &first, false, false).unwrap();
+    assert_eq!(read(&t, "ring/network.boo"), "one\ntwo\n");
+    assert_eq!(changes(&t), [("ring/network.boo".to_string(), Kind::Modified)]);
+    assert_eq!(cli(&t, &["rev-parse", "HEAD"]), deleted);
+    // Now it has changes: they aren't overwritten without saying so.
+    assert!(
+        git()
+            .restore(&t, "ring/network.boo", &added, false, false)
+            .unwrap_err()
+            .contains("aren't committed")
+    );
+    assert!(git().restore(&t, "ring", &added, false, false).is_err());
+    git().restore(&t, "ring/network.boo", &added, false, true).unwrap();
+    assert!(changes(&t).is_empty());
+
+    // A deleted file: the version before.
+    assert!(
+        git()
+            .restore(&t, "topic.toml", &deleted, false, false)
+            .unwrap_err()
+            .contains("wasn't there")
+    );
+    git().restore(&t, "topic.toml", &deleted, true, false).unwrap();
+    assert!(read(&t, "topic.toml").contains("Rings"));
+
+    // A whole project: what came later goes, unless it was never committed.
+    write(&t, "ring/mine.txt", "mine");
+    assert!(git().restore(&t, "ring", &first, false, false).is_err());
+    git().restore(&t, "ring", &first, false, true).unwrap();
+    assert!(!t.join("ring/late.txt").exists());
+    assert_eq!(
+        (
+            read(&t, "ring/network.boo").as_str(),
+            read(&t, "ring/mine.txt").as_str()
+        ),
+        ("one\ntwo\n", "mine")
+    );
+}
+
+#[test]
+fn reverts_a_commit_with_a_new_one_or_leaves_everything_as_it_was() {
+    let (_dir, t) = topic();
+    let second = save(&t, "ring/network.boo", "one\n2\n", "Second");
+    save(&t, "other.txt", "x", "Third");
+    write(&t, "left.txt", "uncommitted");
+    let id = git().revert(&t, &second).unwrap();
+    assert_eq!(cli(&t, &["rev-parse", "--short", "HEAD"]), id);
+    assert!(cli(&t, &["log", "-1", "--format=%s"]).contains("Revert \"Second\""));
+    assert_eq!(read(&t, "ring/network.boo"), "one\ntwo\n");
+    assert_eq!(changes(&t), [("left.txt".to_string(), Kind::Added)]);
+
+    let unchanged = |id: &str, why: &str| {
+        let (head, before) = (cli(&t, &["rev-parse", "HEAD"]), cli(&t, &["status", "--porcelain"]));
+        let said = git().revert(&t, id).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        assert_eq!(
+            (cli(&t, &["rev-parse", "HEAD"]), cli(&t, &["status", "--porcelain"])),
+            (head, before)
+        );
+        assert_eq!(git().status(&t).unwrap().busy, None);
+    };
+    unchanged(&second, "undone already");
+    let changed = save(&t, "ring/network.boo", "one\nII\n", "II");
+    save(&t, "ring/network.boo", "one\nzwei\n", "Zwei");
+    unchanged(&changed, "Later commits changed the same places");
+    write(&t, "ring/network.boo", "being edited");
+    unchanged(&changed, "aren't committed");
+    git().discard(&t, &strings(&["ring/network.boo"])).unwrap();
+
+    cli(&t, &["switch", "-q", "-c", "side"]);
+    save(&t, "side.txt", "s", "Side");
+    cli(&t, &["switch", "-q", "main"]);
+    save(&t, "main.txt", "m", "Main");
+    cli(&t, &["merge", "-q", "--no-edit", "side"]);
+    unchanged(&cli(&t, &["rev-parse", "HEAD"]), "merged two branches");
 }

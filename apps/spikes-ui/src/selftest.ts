@@ -67,8 +67,11 @@ export async function selftest(): Promise<void> {
       await writeTextFile(await join(versioned, "a.txt"), "two");
       const status = await git.status(versioned);
       const { old, new: now } = await git.versions(versioned, "a.txt");
+      const { commits } = await git.log(versioned, { branch: null, path: null, skip: 0, limit: 10 });
+      await git.restore(versioned, "a.txt", commits[0]!.id, false, true);
+      const restored = commits[0]!.message === "First" && !(await git.status(versioned)).changes.some((c) => c.path === "a.txt");
       const refused = await git.status(loose).then(() => false, () => true); // a folder that wasn't opened
-      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && refused;
+      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && restored && refused;
     }
     // Each check by name, so a failure says which.
     const projectChecks: Record<string, boolean> = {
