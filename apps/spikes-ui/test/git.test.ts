@@ -1,0 +1,27 @@
+import { expect, it } from "vitest";
+import { type Change, committable, groupChanges, sizeText, statusLabel } from "../src/git";
+
+const change = (path: string, kind: Change["kind"] = "modified"): Change => ({ path, kind });
+
+it("groups changes by project: the topic's own files, its projects in order, then folders that were projects", () => {
+  const changes = [change("docs/notes.md"), change("old/network.boo", "deleted"), change("ring-a/project.toml"), change("ring-b/views/a.view.toml"), change("topic.toml"), change(".github/x.yml"), change("nested", "repository")];
+  expect(groupChanges(changes, ["ring-b", "ring-a", "ring-c"]).map((g) => [g.project, g.changes.map((c) => c.path)])).toEqual([
+    [null, ["docs/notes.md", "topic.toml", ".github/x.yml"]],
+    ["ring-b", ["ring-b/views/a.view.toml"]],
+    ["ring-a", ["ring-a/project.toml"]],
+    ["old", ["old/network.boo"]],
+    ["nested", ["nested"]],
+  ]);
+  expect(groupChanges([], ["ring-a"])).toEqual([]);
+});
+
+it("knows which changes a commit can take", () => {
+  expect((["added", "modified", "deleted", "conflicted", "repository"] as const).filter((kind) => committable(change("a", kind)))).toEqual(["added", "modified", "deleted"]);
+});
+
+it("puts the state and sizes in words", () => {
+  const status = { root: "/t", branch: "main", hasCommits: true, busy: null, identity: null, changes: [change("a"), change("b")] };
+  expect(statusLabel(status)).toBe("main · 2 changed");
+  expect(statusLabel({ ...status, branch: null, changes: [] })).toBe("no branch · no changes");
+  expect([12, 1500, 2_345_678].map(sizeText)).toEqual(["12 bytes", "1.5 kB", "2.3 MB"]);
+});

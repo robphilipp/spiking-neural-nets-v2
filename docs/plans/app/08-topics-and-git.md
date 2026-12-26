@@ -1,6 +1,6 @@
 # 08 Topics, and version control
 
-Status: **G1 done** (2026-12-26); G2–G5 planned.
+Status: **G1 and G2 done** (2026-12-26); G3–G5 planned.
 
 A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
 projects have versions and history. Desktop only: a web page can't open folders.
@@ -33,20 +33,24 @@ same topic, so `../other-project` still works.
 - **Local git (the default):** history on this computer only. **Local git and a remote:** the same, with fetch, pull and
   push. **None:** files only.
 - Both git choices ask where the repository is, starting with the topic's folder: an existing one is used, or one is
-  created. The topic must be inside it. A folder already inside a repository uses that one; none is nested.
+  created. The topic must be inside it. A folder already inside a repository uses that one; none is nested. (A choice of
+  None only hides git in the app: the repository stays.)
+- The choice is remembered on the computer, not in `topic.toml`: a topic from someone else never runs git by itself.
 - Without git installed, both are disabled, with how to install it and a button to check again.
 - Save writes files; committing is separate. Only the topic's own files are shown and committed.
 - Three ways to undo: discard changes (asks first), restore an old version (as an uncommitted change), and revert a commit (a
   new commit). No rewritten history and no force push.
 - An access token is kept in the system's keychain, and never shown again or written to a file.
-- The desktop side (Rust) runs the installed `git` through a fixed list of operations; the UI can't run other commands.
+- A commit takes the ticked files as they are on disk, and nothing else: files staged by hand stay staged. Hooks run as
+  usual, and a refused commit leaves everything as it was.
+- The desktop side (Rust, `crates/spikes-git`) runs the installed `git` through a fixed list of operations; the UI can't run other commands.
 
 ## Steps
 
 | Step | What | |
 | --- | --- | --- |
 | G1 | Topics: `topic.toml`, the Topics page, new, open, convert, copy a project in; the sample projects grouped | done |
-| G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | |
+| G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | done |
 | G3 | History, discard, restore, revert | |
 | G4 | Branches, merging, conflicts | |
 | G5 | A remote and its token, clone, fetch, pull, push | |

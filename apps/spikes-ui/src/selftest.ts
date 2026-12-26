@@ -11,6 +11,7 @@ import { readProject, writeProject } from "./files";
 import { parseInputFile } from "./inputFile";
 import { newProject } from "./project";
 import { LiveView } from "./live";
+import { git } from "./git";
 import { serializeTopic, TOPIC_FILE } from "./topic";
 import { readTopic } from "./topicFiles";
 import { TauriClient } from "./tauriClient";
@@ -54,6 +55,21 @@ export async function selftest(): Promise<void> {
     await copyFile(await join(loose, "one.boo"), await join(copied, "one.boo"));
     await writeTextFile(await join(topicFolder, TOPIC_FILE), serializeTopic({ name: "Selftest", projects: [] }));
     const topic = await readTopic(topicFolder);
+    // Version control, in a repository of its own: set up, a commit, and a change after it.
+    const versioned = await join(await appDataDir(), "selftest-git");
+    let gitOk = (await git.check()).kind !== "ready"; // (without git, there's nothing to check)
+    if (!gitOk) {
+      await mkdir(versioned, { recursive: true });
+      await writeTextFile(await join(versioned, "a.txt"), "one");
+      const root = await git.setUp(versioned, versioned);
+      await git.setIdentity(versioned, "Selftest", "selftest@example.com");
+      await git.commit(versioned, ["a.txt"], "First");
+      await writeTextFile(await join(versioned, "a.txt"), "two");
+      const status = await git.status(versioned);
+      const { old, new: now } = await git.versions(versioned, "a.txt");
+      const refused = await git.status(loose).then(() => false, () => true); // a folder that wasn't opened
+      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && refused;
+    }
     // Each check by name, so a failure says which.
     const projectChecks: Record<string, boolean> = {
       read: back.kind === "project",
@@ -65,6 +81,7 @@ export async function selftest(): Promise<void> {
         single.kind === "project" && !single.saved && single.project.network === "one.boo" && single.description.includes("name=one"),
       severalNetworks: several.kind === "choose" && several.networks.join() === "one.boo,two.boo",
       topic: topic.topic.name === "Selftest" && topic.projects.map((p) => p.name).join() === "copied",
+      git: gitOk,
       chosenNetwork: chosen.kind === "project" && chosen.description.includes("name=two"),
     };
     const projectFailed = Object.entries(projectChecks).filter(([, ok]) => !ok).map(([name]) => name);

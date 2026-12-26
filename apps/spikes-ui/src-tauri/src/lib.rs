@@ -6,6 +6,8 @@
 //! Several clients can be connected at once. A connection ends when its page stops listening (e.g. a reload),
 //! which detaches its viewers.
 
+mod git;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
@@ -15,6 +17,7 @@ use spikes_api::protocol::{Outcome, ServerMessage};
 use spikes_session::{Connection, Engine, Outgoing};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{Manager, State};
+use tauri_plugin_fs::FsExt;
 
 enum Incoming {
     Text(String),
@@ -134,6 +137,12 @@ pub fn run() {
                 .map(|dir| dir.join("recordings"))
                 .unwrap_or_else(|_| PathBuf::from("recordings"));
             std::fs::create_dir_all(&recordings)?;
+            if selftest_enabled() {
+                // The self-test's topic isn't picked in a dialog, which is what opens a folder to the page.
+                let folder = app.path().app_data_dir()?.join("selftest-git");
+                let _ = std::fs::remove_dir_all(&folder); // (left by an earlier run)
+                app.fs_scope().allow_directory(&folder, true)?;
+            }
             app.manage(Desktop {
                 engine: Arc::new(Engine::new()),
                 recordings,
@@ -147,7 +156,14 @@ pub fn run() {
             engine_send,
             engine_send_binary,
             selftest_enabled,
-            selftest_report
+            selftest_report,
+            git::git_check,
+            git::git_plan,
+            git::git_set_up,
+            git::git_status,
+            git::git_versions,
+            git::git_commit,
+            git::git_set_identity
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Spikes app");

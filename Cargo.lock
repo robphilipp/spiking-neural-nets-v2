@@ -4244,6 +4244,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "spikes-api",
+ "spikes-git",
  "spikes-session",
  "tauri",
  "tauri-build",
@@ -4261,6 +4262,15 @@ dependencies = [
  "serde",
  "serde_json",
  "spikes-model",
+]
+
+[[package]]
+name = "spikes-git"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@ import {
   Activity,
   Code2,
   FolderOpen,
+  GitBranch,
   History,
   PlayCircle,
   Radio,
@@ -25,12 +26,16 @@ import {
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Button } from "@/components/ui/button";
 import { ProjectDocButtons } from "./components/ProjectDocButtons";
 import { SessionPicker } from "./components/SessionPicker";
 import { useConnection, useEngineError } from "./connection";
+import { statusLabel } from "./git";
+import { useGit, useGitHost } from "./gitStore";
 import { useRealtimeHost } from "./realtime";
 import { inTauri } from "./tauriClient";
 import { DeploymentPage } from "./pages/DeploymentPage";
+import { GitPage } from "./pages/GitPage";
 import { InputsPage } from "./pages/InputsPage";
 import { NetworkPage } from "./pages/NetworkPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -39,7 +44,7 @@ import { RunPage } from "./pages/RunPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 type Page =
-  "projects" | "network" | "run" | "deployment" | "inputs" | "recordings" | "settings";
+  "projects" | "network" | "run" | "deployment" | "inputs" | "recordings" | "settings" | "git";
 const PAGES: Array<{ id: Page; label: string; icon: ReactNode }> = [
   // (Topics are folders, which only the desktop app can open.)
   { id: "projects", label: inTauri() ? "Topics" : "Project", icon: <FolderOpen /> },
@@ -48,6 +53,7 @@ const PAGES: Array<{ id: Page; label: string; icon: ReactNode }> = [
   { id: "run", label: "Run", icon: <PlayCircle /> },
   { id: "recordings", label: "Recordings", icon: <History /> },
   { id: "deployment", label: "Deployment", icon: <Server /> },
+  ...(inTauri() ? [{ id: "git" as const, label: "Git", icon: <GitBranch /> }] : []),
   { id: "settings", label: "Settings", icon: <Settings /> },
 ];
 
@@ -55,6 +61,8 @@ export function App() {
   const [page, setPage] = useState<Page>("projects");
   const { status } = useConnection();
   const engineError = useEngineError();
+  const gitStatus = useGit((s) => s.status);
+  useGitHost();
   useRealtimeHost(); // realtime sources stream while the run goes, whatever page is showing
   return (
     <TooltipProvider>
@@ -98,6 +106,12 @@ export function App() {
             <SessionPicker />
             {page === "run" && <ProjectDocButtons />}
             <div className="flex-1" />
+            {gitStatus && (
+              <Button variant="ghost" size="sm" title="The topic's changes since its last commit" onClick={() => setPage("git")} data-testid="git-button">
+                <GitBranch data-icon="inline-start" />
+                {statusLabel(gitStatus)}
+              </Button>
+            )}
             <StateBadge state={status} data-testid="connection" />
           </header>
           <div className="min-w-0 flex-1 p-4">
@@ -123,6 +137,7 @@ export function App() {
             {page === "recordings" && (
               <RecordingsPage onOpen={() => setPage("run")} />
             )}
+            {page === "git" && <GitPage />}
             {page === "settings" && <SettingsPage />}
           </div>
         </SidebarInset>

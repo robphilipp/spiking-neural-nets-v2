@@ -1,0 +1,18 @@
+[package]
+name = "spikes-git"
+description = "Version control for topics: a fixed set of operations, run with the installed git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

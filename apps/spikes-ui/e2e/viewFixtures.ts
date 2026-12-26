@@ -212,19 +212,63 @@ export const FOLDER = "/p/layouts";
 export const DEFAULT_TYPES = ["modulators", "network3d", "raster", "rate", "weights"];
 
 /** The desktop app with the project folder in memory, and a real server as its engine. Writes land in `files` and
- *  are recorded in `window.__written`. */
+ *  are recorded in `window.__written`. Its git is a stand-in: `window.__git` holds its repositories (by top folder, with
+ *  the last commit's files, and each commit), whether it's `installed`, and why it refuses the next commit (`refuse`). */
 export async function mockDesktop(page: Page, overrides: Record<string, string> = {}) {
   await page.addInitScript(
     ({ files, folder }) => {
       localStorage.setItem("spikes.recentProjects", JSON.stringify([folder]));
       localStorage.setItem("spikes.settings", JSON.stringify({ server: location.origin, theme: "light" }));
       const written: Record<string, string> = {};
+      (window as any).__files = files;
       const dirs = new Set<string>();
       for (const path of Object.keys(files)) for (let d = path.replace(/\/[^/]*$/, ""); d.length > 1; d = d.replace(/\/[^/]*$/, "")) dirs.add(d);
       (window as any).__written = written;
+      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: Array<{ paths: string[]; message: string }>; busy: string | null };
+      const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null };
+      (window as any).__git = fake;
+      const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
+      const repoOf = (path: string) => Object.keys(fake.repos).find((root) => inside(path, root));
+      const content = (path: string, text: string | undefined) =>
+        text === undefined ? { kind: "missing" } : path.endsWith(".png") ? { kind: "image", mime: "image/png", base64: text } : path.endsWith(".arrow") ? { kind: "binary", size: text.length } : { kind: "text", text };
+      const changes = (topic: string, repo: Repo) => {
+        const at = (path: string) => path.slice(topic.length + 1);
+        const paths = new Set([...Object.keys(files), ...Object.keys(repo.head ?? {})].filter((p) => inside(p, topic) && !p.includes("/.git/")));
+        return [...paths]
+          .filter((p) => files[p] !== repo.head?.[p])
+          .sort()
+          .map((p) => ({ path: at(p), kind: repo.head?.[p] === undefined ? "added" : files[p] === undefined ? "deleted" : "modified" }));
+      };
+      const gitCommand = (cmd: string, args: any) => {
+        if (cmd === "git_check") return fake.installed ? { kind: "ready", version: "2.50.1" } : { kind: "missing" };
+        const { topic } = args;
+        const root = repoOf(topic);
+        if (cmd === "git_plan") return root ? { kind: "uses", root } : inside(topic, args.location) ? { kind: "creates", root: args.location } : { kind: "outside" };
+        if (cmd === "git_set_up") {
+          if (!root) fake.repos[args.location] = { head: null, identity: null, log: [], busy: null };
+          return root ?? args.location;
+        }
+        if (!root) throw "not a git repository (or any of the parent directories): .git";
+        const repo = fake.repos[root]!;
+        if (cmd === "git_status") return { root, branch: "main", hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, changes: changes(topic, repo) };
+        if (cmd === "git_versions") return { old: content(args.path, repo.head?.[`${topic}/${args.path}`]), new: content(args.path, files[`${topic}/${args.path}`]) };
+        if (cmd === "git_set_identity") repo.identity = { name: args.name, email: args.email };
+        if (cmd === "git_commit") {
+          if (fake.refuse) throw fake.refuse;
+          repo.head ??= {};
+          for (const path of args.paths.map((p: string) => `${topic}/${p}`)) {
+            if (files[path] === undefined) delete repo.head[path];
+            else repo.head[path] = files[path];
+          }
+          repo.log.push({ paths: args.paths, message: args.message });
+          return "abc1234";
+        }
+        return null;
+      };
       (window as any).__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: any, options?: any) => {
+          if (cmd.startsWith("git_")) return gitCommand(cmd, args);
           if (cmd === "plugin:path|join") return args.paths.join("/").replace(/\/+/g, "/");
           if (cmd === "plugin:fs|exists") return args.path in files || dirs.has(args.path);
           if (cmd === "plugin:fs|read_text_file") return Array.from(new TextEncoder().encode(files[args.path] ?? ""));

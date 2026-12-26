@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { inFolderPath, pathExists, pickFolder } from "../files";
 import { baseName, folderNameFor } from "../topic";
+import { useVersionControlForm, VersionControlFields } from "./VersionControl";
 import { createTopic, isTopic } from "../topicFiles";
 
 /** Runs a dialog's action: busy while it does, closed after, or open with what went wrong. */
@@ -64,13 +65,15 @@ export function TopicDialog({
       live = false;
     };
   }, [parent, folderName]);
+  const versions = useVersionControlForm(editing ? null : (folder ?? target?.path ?? null));
   const { busy, error, submit } = useSubmit(async () => {
     if (editing) return onSave?.(name.trim(), doc);
     const at = folder ?? target!.path;
-    await createTopic(at, name.trim(), doc);
+    if (!(await isTopic(at))) await createTopic(at, name.trim(), doc); // (there already if only git failed before)
+    await versions.apply(at);
     onCreated?.(at);
   }, onClose);
-  const ready = name.trim() !== "" && (folder !== null || (target !== null && !target.topic));
+  const ready = name.trim() !== "" && (editing !== undefined || versions.ready) && (folder !== null || (target !== null && !target.topic));
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent data-testid="topic-dialog">
@@ -110,6 +113,7 @@ export function TopicDialog({
               </p>
             </div>
           )}
+          {!editing && <VersionControlFields form={versions} />}
           {error && <Notice tone="error">{error}</Notice>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
