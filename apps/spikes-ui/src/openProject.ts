@@ -2,7 +2,7 @@
 // changed on disk.
 
 import { inFolderPath, readProject, type ReadProject } from "./files";
-import { inputFileSaved, inputsSelected, projectOpened, setDescription, useProject } from "./store";
+import { forget, inputFileSaved, inputsSelected, newProjectStarted, projectOpened, setDescription, useProject } from "./store";
 
 type Read = Extract<ReadProject, { kind: "project" }>;
 
@@ -13,6 +13,13 @@ export async function projectLoaded(folder: string, read: Read): Promise<void> {
   projectOpened({ folder, project, description, inputFiles, dataFiles, looseFiles, viewTexts, networkTexts, networkErrors, saved });
   for (const [name, path] of paths) inputFileSaved(name, path);
   setDescription({ name: project.name, description });
+}
+
+/** Closes the open project (its unsaved edits are lost: ask first), leaving an empty one with no folder. */
+export function projectClosed() {
+  forget();
+  newProjectStarted();
+  setDescription({ name: "untitled", description: "" });
 }
 
 /**

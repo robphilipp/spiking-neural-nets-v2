@@ -8,6 +8,7 @@
 
 mod git;
 mod tokens;
+mod trash;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -189,7 +190,8 @@ pub fn run() {
             git::git_pull,
             git::git_push,
             git::git_clone,
-            git::git_open_remote
+            git::git_open_remote,
+            trash::trash_project
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Spikes app");

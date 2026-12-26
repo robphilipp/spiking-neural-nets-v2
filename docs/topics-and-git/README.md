@@ -30,6 +30,18 @@ A topic's projects are the folders directly inside it that have a `project.toml`
 - **Copy a project here…** copies a project's folder into the topic. The original stays where it is, and the two don't affect
   each other afterwards.
 
+Choosing a project asks whether to run it or edit its network, and opens it then. The open one is marked, with a **Close**
+button. Closing it, or opening another, asks first if it has unsaved edits.
+
+The folder button at the end of a project's row removes it from the topic. As the project is a folder in the topic's, its files
+have to go somewhere:
+
+- **Move to…** moves its folder to a place you choose. It's then listed under *Other projects*.
+- **Move to Trash** does what it says. You can get it back from there. (On a Mac; elsewhere, move it to another folder.)
+
+If other projects in the topic use its files, the app says which: they won't find them any more. A project that `topic.toml` lists
+but that isn't there has an × instead, which takes it off the list.
+
 A project belongs to one topic, because it lives in that topic's folder. A project outside any topic opens and runs as usual.
 
 ## Description and notes

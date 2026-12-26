@@ -1,6 +1,6 @@
 import { Download, FilePlus, FolderOpen, FolderPlus, Save, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { Field, Heading, Notice, Panel } from "@/components/kit";
+import { Field, Heading, Notice, Panel, PanelHeader } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -10,10 +10,11 @@ import { NotesDrawer } from "../components/NotesDrawer";
 import { DescriptionDrawer } from "../components/DescriptionDrawer";
 import { RecentProject } from "../components/ProjectRow";
 import { TopicsPanel } from "../components/TopicsPanel";
-import { pickFolder, pickInputFile, readProject } from "../files";
+import { LeaveProjectDialog } from "../components/LeaveProjectDialog";
+import { pickFolder, pickInputFile, readProject, type ReadProject } from "../files";
 import { applyAndBuild, NetworkErrors } from "../launch";
-import { projectLoaded } from "../openProject";
-import { saveProjectTo, useUnsaved } from "../saveProject";
+import { projectClosed, projectLoaded } from "../openProject";
+import { edited, saveProjectTo, useUnsaved } from "../saveProject";
 import { emptyInputFile, parseInputFile, serializeInputFile } from "../inputFile";
 import { serializeProject } from "../project";
 import {
@@ -22,9 +23,9 @@ import {
   inputFileChanged,
   inputFileSaved,
   inputsSelected,
+  lastNetworkIn,
   lastNetworkSelected,
   networkSelected,
-  newProjectStarted,
   projectRenamed,
   setDescription,
   useProject,
@@ -43,8 +44,8 @@ function download(name: string, content: string | Uint8Array) {
 }
 
 /** The open project (a folder with project.toml and the network on the desktop, files in and out in the browser), the
- *  topics with their projects, and recent projects outside them. Once a project is opened,
- *  it asks whether to run it (`onRun`, once it's built) or edit its network (`onEdit`). */
+ *  topics with their projects, and recent projects outside them. Choosing a project asks whether to run it (`onRun`, once
+ *  it's built) or edit its network (`onEdit`), and only then opens it. */
 export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () => void }) {
   const { folder, project, inputFiles, dataFiles, networkTexts, networkErrors, recent, savedProject } = useProject();
   const description = useSession((s) => s.description);
@@ -62,7 +63,12 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
   const others = recent.filter((dir) => topicOf(dir, topics) === null);
   const { client } = useConnection();
   const loose = useProject((s) => s.loose);
-  // The project was just opened: run it or edit it?
+  /** A project that was read, to open once it's chosen what to do with it (until then, the one before stays). */
+  const [pending, setPending] = useState<{ folder: string; read: Extract<ReadProject, { kind: "project" }> } | null>(null);
+  /** What to do once the open project's unsaved edits are saved, or given up. */
+  const [leaving, setLeaving] = useState<{ then: () => void } | null>(null);
+  const leave = (then: () => void) => (edited() ? setLeaving({ then }) : then());
+  // Run the project, or edit it?
   const [asking, setAsking] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -70,8 +76,16 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setLaunchError(null);
     setAsking(true);
   };
+  /** Makes the project that was read the open one. */
+  const opened = async (folder: string, read: Extract<ReadProject, { kind: "project" }>) => {
+    forget(); // a new engine session is created when the network is applied
+    await projectLoaded(folder, read);
+    lastNetworkSelected();
+    setPending(null);
+  };
   const run = async (inputs: string | null, network: string) => {
     if (!client) return setLaunchError("Not connected to the engine: check the connection (Settings), then try again.");
+    if (pending) await opened(pending.folder, pending.read);
     if (inputs !== null) inputsSelected(inputs);
     networkSelected(network);
     setLaunchError(null);
@@ -117,9 +131,6 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     const read = await readProject(dir, network);
     if (read.kind === "choose") return setChoose({ folder: dir, networks: read.networks });
     const { description: text, looseFiles, skipped, saved } = read;
-    forget(); // a new engine session is created when the network is applied
-    await projectLoaded(dir, read);
-    lastNetworkSelected();
     const unlisted = Object.keys(looseFiles);
     if (unlisted.length > 0 || skipped.length > 0) {
       setMessage({
@@ -131,11 +142,18 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     }
     if (!text) {
       // No network to run: straight to the editor (Save writes the files).
+      await opened(dir, read);
       if (!saved) toast.info(`${dir} has no project.toml or .boo file`, { description: "A new project there, with an empty network: Save writes them." });
       onEdit();
       return;
     }
+    setPending({ folder: dir, read });
     ask();
+  };
+  /** Chooses a project: the open one is left first. */
+  const chooseProject = (dir: string) => {
+    if (dir === folder && unsaved) return ask(); // (it's here, with its edits: not read again)
+    leave(() => void attempt(() => open(dir))());
   };
 
   const save = async (dir: string) => {
@@ -143,8 +161,25 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
     setMessage({ ok: true, text: `Saved to ${dir}` });
   };
 
+  // What's asked about: the project that was read, or the open one.
+  const askedFolder = pending?.folder ?? folder;
+  const from = pending?.read;
+  const asked = from
+    ? {
+        project: from.project.name,
+        names: [...from.project.inputs, ...Object.keys(from.looseFiles)],
+        loose: Object.keys(from.looseFiles),
+        selected: from.project.selectedInputs,
+        networks: from.project.networks,
+        network: lastNetworkIn(pending.folder, from.networkTexts) ?? from.project.network,
+        networkTexts: from.networkTexts,
+        networkErrors: from.networkErrors,
+        docs: from.project.docs ?? null,
+      }
+    : { project: project.name, names: project.inputs, loose, selected: project.selectedInputs, networks: project.networks, network: project.network, networkTexts, networkErrors, docs: project.docs ?? null };
+
   return (
-    <div className="flex max-w-4xl flex-col gap-3">
+    <div className="mx-auto flex w-[90%] flex-col gap-3">
       <Panel>
         <div className="flex items-end gap-3">
           <Field
@@ -170,12 +205,12 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-              onClick={() => {
-                forget();
-                newProjectStarted();
-                setDescription({ name: "untitled", description: "" });
-                onEdit(); // a new project starts with writing its network
-              }}
+              onClick={() =>
+                leave(() => {
+                  projectClosed();
+                  onEdit(); // a new project starts with writing its network
+                })
+              }
             >
               <FilePlus data-icon="inline-start" />
               New
@@ -184,7 +219,7 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
               variant="outline"
               onClick={attempt(async () => {
                 const dir = await pickFolder("Open a project folder");
-                if (dir) await open(dir);
+                if (dir) chooseProject(dir);
               })}
             >
               <FolderOpen data-icon="inline-start" />
@@ -210,6 +245,12 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
               <FolderPlus data-icon="inline-start" />
               Save as…
             </Button>
+            {folder !== null && (
+              <Button variant="outline" title="Close the project; its files stay where they are" onClick={() => leave(projectClosed)} data-testid="project-close">
+                <X data-icon="inline-start" />
+                Close
+              </Button>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
@@ -327,20 +368,23 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
         <TopicsPanel
           current={folder}
           refresh={savedProject}
-          onOpen={(dir) => void attempt(() => open(dir))()}
+          onOpen={chooseProject}
+          onCloseProject={() => leave(projectClosed)}
           onNotes={(dir, entry) => setNotes({ folder: dir, entry })}
           onDescription={(dir, doc) => setOpenDescription({ folder: dir, doc })}
         />
       )}
       {desktop && others.length > 0 && (
         <Panel className="gap-1">
-          <Heading>Other projects</Heading>
+          <PanelHeader className="mb-1">
+            <Heading>Other projects</Heading>
+          </PanelHeader>
           <ul className="flex flex-col">
             {others.map((dir) => (
               <li key={dir} className="flex items-center gap-2 rounded-md hover:bg-muted">
                 <RecentProject
                   dir={dir}
-                  onOpen={attempt(() => open(dir))}
+                  onOpen={() => chooseProject(dir)}
                   onNotes={(entry) => setNotes({ folder: dir, entry })}
                   onDescription={(doc) => setOpenDescription({ folder: dir, doc })}
                 />
@@ -360,28 +404,37 @@ export function ProjectsPage({ onRun, onEdit }: { onRun: () => void; onEdit: () 
           onClose={() => setOpenDescription(null)}
         />
       )}
+      {leaving && (
+        <LeaveProjectDialog
+          name={project.name}
+          onClose={() => setLeaving(null)}
+          onLeave={() => {
+            setLeaving(null);
+            leaving.then();
+          }}
+        />
+      )}
       <OpenProjectDialog
         open={asking}
-        project={project.name}
-        names={project.inputs}
-        loose={loose}
-        selected={project.selectedInputs}
-        networks={project.networks}
-        network={project.network}
-        networkTexts={networkTexts}
-        networkErrors={networkErrors}
+        {...asked}
         busy={launching}
         error={launchError}
-        docs={project.docs ?? null}
         hidden={notes !== null}
-        onDocs={() => folder !== null && project.docs && setNotes({ folder, entry: project.docs })}
+        onDocs={() => askedFolder !== null && asked.docs && setNotes({ folder: askedFolder, entry: asked.docs })}
         onRun={(inputs, network) => void run(inputs, network)}
-        onEdit={(network) => {
-          networkSelected(network);
+        onEdit={(network) =>
+          void attempt(async () => {
+            if (pending) await opened(pending.folder, pending.read);
+            networkSelected(network);
+            setAsking(false);
+            onEdit();
+          })()
+        }
+        onClose={() => {
           setAsking(false);
-          onEdit();
+          if (pending) setMessage(null); // (what it said was about the project that's not opened)
+          setPending(null);
         }}
-        onClose={() => setAsking(false)}
       />
     </div>
   );

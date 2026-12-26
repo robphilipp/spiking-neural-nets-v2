@@ -349,6 +349,11 @@ export function forgetRecent(folder: string) {
   useProject.setState((s) => ({ recent: s.recent.filter((f) => f !== folder) }));
 }
 
+/** A project's folder moved: its new place takes the old one's in the recent list. */
+export function recentMoved(from: string, to: string) {
+  useProject.setState((s) => ({ recent: withRecent(s.recent.filter((f) => f !== from), to) }));
+}
+
 export function newProjectStarted() {
   const project = newProject("untitled");
   useProject.setState({ folder: null, project, inputFiles: freshInputs(project), dataFiles: {}, viewTexts: {}, networkTexts: {}, savedNetworks: {}, networkErrors: {}, savedProject: null, savedInputs: null, loose: [], inputPaths: {}, savedFile: {} });
@@ -426,8 +431,14 @@ export function networkSelected(network: string) {
 /** Uses the network last used in this project, on this computer, if there's one (and it's still there). */
 export function lastNetworkSelected() {
   const { folder, networkTexts } = useProject.getState();
-  const last = folder === null ? undefined : recall<Record<string, string>>(LAST_NETWORK_KEY, {})[folder];
-  if (last !== undefined && last in networkTexts) networkSelected(last);
+  const last = folder === null ? null : lastNetworkIn(folder, networkTexts);
+  if (last !== null) networkSelected(last);
+}
+
+/** The network last used in the project at `folder`, on this computer, if it's still there. */
+export function lastNetworkIn(folder: string, networkTexts: Record<string, string>): string | null {
+  const last = recall<Record<string, string>>(LAST_NETWORK_KEY, {})[folder];
+  return last !== undefined && last in networkTexts ? last : null;
 }
 
 export function applied({ id, description }: { id: number; description: string }) {

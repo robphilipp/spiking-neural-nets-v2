@@ -33,13 +33,13 @@ async function mockDesktop(page: Page) {
   );
 }
 
-/** Opens a recent project (the nth), dismisses the run-or-edit question, and goes to the Run page. */
+/** Opens a recent project (the nth), to edit it, and goes to the Run page. */
 async function openOnRunPage(page: Page, nth: number) {
   await page.getByTestId("nav-projects").click();
   await page.getByTestId("recent-project").nth(nth).click();
   const ask = page.getByTestId("open-project-dialog");
   await expect(ask).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByTestId("open-project-edit").click();
   await expect(ask).toHaveCount(0);
   await page.getByTestId("nav-run").click();
 }

@@ -4303,6 +4303,7 @@ name = "spikes-desktop"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "objc2-foundation",
  "serde_json",
  "spikes-api",
  "spikes-git",

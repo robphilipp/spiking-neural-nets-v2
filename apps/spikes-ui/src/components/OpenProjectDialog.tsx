@@ -12,7 +12,7 @@ import { networkLabel } from "../project";
 import { Markdown } from "./Markdown";
 
 /**
- * What to do with a project just opened (with several networks, which of them: listed with their descriptions; read its notes first, if it has any): run it (applied, built with the chosen input file, ready on the Run page) or
+ * What to open a project for (with several networks, which of them: listed with their descriptions; read its notes first, if it has any): run it (applied, built with the chosen input file, ready on the Run page) or
  * edit its network. The input files are listed only when there's a choice; files found in the folder but not in the
  * project are marked so.
  */
@@ -86,7 +86,7 @@ export function OpenProjectDialog({
         data-testid="open-project-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Opened {project}</DialogTitle>
+          <DialogTitle>Open {project}</DialogTitle>
           <DialogDescription>{networks ? "Choose a network, then run it or edit it." : "Run it now, or edit its network first."}</DialogDescription>
         </DialogHeader>
         {networks && (

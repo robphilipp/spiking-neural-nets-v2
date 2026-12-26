@@ -433,6 +433,18 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
             written[args.toPath] = files[args.toPath]!;
             return null;
           }
+          if (cmd === "plugin:fs|rename" || cmd === "trash_project") {
+            const [from, to] = cmd === "trash_project" ? [args.folder, `/trash/${args.folder.split("/").pop()}`] : [args.oldPath, args.newPath];
+            for (const path of Object.keys(files).filter((p) => inside(p, from))) {
+              files[to + path.slice(from.length)] = files[path]!;
+              delete files[path];
+            }
+            for (const d of [...dirs].filter((d) => inside(d, from))) {
+              dirs.delete(d);
+              dirs.add(to + d.slice(from.length));
+            }
+            return null;
+          }
           // The folder the next dialog picks: `window.__pick`.
           if (cmd === "plugin:dialog|open") return (window as any).__pick ?? null;
           if (cmd === "plugin:fs|write_text_file") {

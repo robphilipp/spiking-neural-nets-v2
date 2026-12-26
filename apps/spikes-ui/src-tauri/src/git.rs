@@ -12,7 +12,7 @@ use tauri_plugin_fs::FsExt;
 
 use crate::tokens;
 
-fn opened<R: Runtime>(app: &AppHandle<R>, folder: &str) -> Result<PathBuf, String> {
+pub(crate) fn opened<R: Runtime>(app: &AppHandle<R>, folder: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(folder);
     let allowed = app.try_fs_scope().is_some_and(|scope| scope.is_allowed(&path));
     if allowed {

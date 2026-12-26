@@ -19,6 +19,11 @@ export function Panel({ className, ...props }: ComponentProps<"div">) {
   return <Card className={cn("gap-3 px-4 py-3 shadow-none", className)} {...props} />;
 }
 
+/** A panel's top: its heading and buttons on a shaded band, with a line under it. */
+export function PanelHeader({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("-mx-4 -mt-3 flex flex-wrap items-center gap-2 border-b bg-muted/60 px-4 py-2", className)} {...props} />;
+}
+
 /** A panel's heading. */
 export function Heading({ children, className }: { children: ReactNode; className?: string }) {
   return <h3 className={cn("text-sm font-medium", className)}>{children}</h3>;

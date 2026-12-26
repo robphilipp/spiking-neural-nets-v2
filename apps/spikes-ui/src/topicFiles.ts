@@ -1,11 +1,12 @@
 // Topic folders on disk (desktop app only), and the topics this computer knows.
 
 import { join } from "@tauri-apps/api/path";
-import { copyFile, exists, mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { invoke } from "@tauri-apps/api/core";
+import { copyFile, exists, mkdir, readDir, readTextFile, rename, writeTextFile } from "@tauri-apps/plugin-fs";
 import { create } from "zustand";
 import { PROJECT_FILE, readProjectInfo, writeProject } from "./files";
 import { newProject } from "./project";
-import { recall, rememberIn } from "./store";
+import { forgetRecent, recall, recentMoved, rememberIn } from "./store";
 import { baseName, orderProjects, parseTopic, serializeTopic, type Topic, TOPIC_FILE, TOPIC_NOTES, TopicError } from "./topic";
 
 // ----- the topics opened on this computer -----
@@ -141,4 +142,58 @@ export async function copyProjectInto(topic: string, source: string): Promise<st
   };
   await copy(source, folder);
   return folder;
+}
+
+// ----- taking a project out of a topic -----
+
+/** What would break if a project left its topic: the projects that use its files, and whether it uses others'. */
+export interface ProjectLinks {
+  usedBy: string[];
+  usesOthers: boolean;
+}
+
+/** Looks for `../project/` paths in the projects' .toml files. */
+export async function projectLinks(topic: string, name: string): Promise<ProjectLinks> {
+  const all = await projectsIn(topic);
+  const texts = async (project: string) => {
+    const folder = await join(topic, project);
+    const files = (await readDir(folder)).filter((e) => e.isFile && e.name.toLowerCase().endsWith(".toml"));
+    return Promise.all(files.map(async (e) => readTextFile(await join(folder, e.name))));
+  };
+  const uses = async (project: string, others: string[]) => (await texts(project)).some((t) => others.some((o) => t.includes(`../${o}/`)));
+  const others = all.filter((p) => p !== name);
+  const using = await Promise.all(others.map((p) => uses(p, [name])));
+  return { usedBy: others.filter((_, i) => using[i]), usesOthers: all.includes(name) && (await uses(name, others)) };
+}
+
+/** Takes a project off topic.toml's list, if it's there. */
+export async function projectUnlisted(topic: string, name: string): Promise<void> {
+  const file = await join(topic, TOPIC_FILE);
+  const read = parseTopic(await readTextFile(file));
+  if (read.projects.includes(name)) await writeTextFile(file, serializeTopic({ ...read, projects: read.projects.filter((p) => p !== name) }));
+}
+
+/** Moves a project's folder out of its topic, into `to`; its new folder. */
+export async function moveProjectOut(topic: string, name: string, to: string): Promise<string> {
+  const from = await join(topic, name);
+  if (to === topic) throw new TopicError("That's the topic's own folder: choose another");
+  if (to === from || to.startsWith(`${from}/`) || to.startsWith(`${from}\\`)) throw new TopicError("That's inside the project itself: choose another folder");
+  const target = await join(to, name);
+  if (await exists(target)) throw new TopicError(`${to} already has a folder called ${name}`);
+  try {
+    await rename(from, target);
+  } catch (e) {
+    throw new TopicError(`The folder couldn't be moved (to another disk, copy it in the Finder instead): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  recentMoved(from, target);
+  await projectUnlisted(topic, name);
+  return target;
+}
+
+/** Moves a project's folder to the system's trash. */
+export async function trashProject(topic: string, name: string): Promise<void> {
+  const folder = await join(topic, name);
+  await invoke<void>("trash_project", { folder });
+  forgetRecent(folder);
+  await projectUnlisted(topic, name);
 }

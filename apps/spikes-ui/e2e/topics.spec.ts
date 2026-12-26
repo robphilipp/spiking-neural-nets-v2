@@ -125,3 +125,96 @@ test("a folder of projects becomes a topic, its projects untouched; its name can
   await expect(page.getByTestId("topic-entry")).toHaveText("Odds and ends");
   expect((await written(page))["/loose/topic.toml"]).toMatch(/projects = \[\s*"alpha",\s*"beta"\s*\]/);
 });
+
+test("a project opens only once it's chosen what for, and can be closed", async ({ page }) => {
+  await openRings(page);
+  const mark = page.getByTestId("topic-project-open");
+  await projects(page).nth(0).click();
+  await expect(page.getByTestId("open-project-dialog")).toContainText("Open ring-b");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("open-project-dialog")).toHaveCount(0);
+  await expect(mark).toHaveCount(0);
+  await expect(page.getByLabel("Project name")).toHaveValue("untitled");
+  await projects(page).nth(0).click();
+  await page.getByTestId("open-project-edit").click();
+  await page.getByTestId("nav-projects").click();
+  await expect(mark).toHaveCount(1);
+  await page.screenshot({ path: "test-results/topics-open.png", animations: "disabled" });
+
+  // Unsaved edits: closing it, or opening another, asks.
+  await page.getByLabel("Project name").fill("renamed");
+  await projects(page).nth(2).click();
+  await expect(page.getByTestId("leave-project")).toContainText("Save the changes to renamed?");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Project name")).toHaveValue("renamed");
+  await page.getByTestId("topic-project-close").click();
+  await page.getByTestId("leave-project-save").click();
+  await expect(mark).toHaveCount(0);
+  await expect(page.getByLabel("Project name")).toHaveValue("untitled");
+  expect((await written(page))["/t/rings/ring-b/project.toml"]).toContain('name = "renamed"');
+
+  // Giving them up, and going on to the other project.
+  await projects(page).nth(0).click();
+  await page.getByTestId("open-project-edit").click();
+  await page.getByTestId("nav-projects").click();
+  await page.getByLabel("Project name").fill("again");
+  await projects(page).nth(2).click();
+  await page.getByTestId("leave-project-discard").click();
+  await page.getByTestId("open-project-edit").click();
+  await page.getByTestId("nav-projects").click();
+  await expect(page.getByLabel("Project name")).toHaveValue("ring-a");
+  await page.getByTestId("project-close").click(); // nothing to ask
+  await expect(mark).toHaveCount(0);
+  expect((await written(page))["/t/rings/ring-b/project.toml"]).not.toContain("again");
+});
+
+test("a project is removed from its topic: moved elsewhere, or to the Trash", async ({ page }) => {
+  await openRings(page);
+  const remove = (i: number) => page.getByTestId("topic-project-remove").nth(i).click();
+  const dialog = page.getByTestId("remove-project");
+  await remove(1); // the one that isn't there: only off the list
+  await expect(projects(page)).toHaveCount(2);
+  expect((await written(page))["/t/rings/topic.toml"]).toMatch(/projects = \[\s*"ring-b"\s*\]/);
+
+  // An open one with unsaved edits has to be settled first.
+  await projects(page).nth(0).click();
+  await page.getByTestId("open-project-edit").click();
+  await page.getByTestId("nav-projects").click();
+  await page.getByLabel("Project name").fill("renamed");
+  await remove(0);
+  await expect(page.getByTestId("remove-project-unsaved")).toBeVisible();
+  await expect(page.getByTestId("remove-project-trash")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await remove(0);
+  await dialog.screenshot({ path: "test-results/remove-project.png" });
+  await pick(page, "/t/rings");
+  await page.getByTestId("remove-project-move").click();
+  await expect(page.getByTestId("remove-project-error")).toContainText("the topic's own folder");
+  await pick(page, "/loose");
+  await page.getByTestId("remove-project-move").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(projects(page)).toHaveCount(1);
+  await expect(page.getByTestId("topic-project-open")).toHaveCount(0);
+  await expect(page.getByLabel("Project name")).toHaveValue("untitled");
+  await expect(page.getByTestId("recent-project").first()).toContainText("/loose/ring-b"); // still easy to find
+  expect((await written(page))["/t/rings/topic.toml"]).not.toContain("ring-b");
+
+  await remove(0);
+  await page.getByTestId("remove-project-trash").click();
+  await expect(projects(page)).toHaveCount(0);
+});
+
+test("removing a project says which others use its files", async ({ page }) => {
+  await page.evaluate(() => {
+    const invoke = (window as any).__TAURI_INTERNALS__.invoke;
+    const text = 'name = "ring-a"\nnetwork = "../ring-b/network.boo"\n';
+    return invoke("plugin:fs|write_text_file", new TextEncoder().encode(text), { headers: { path: encodeURIComponent("/t/rings/ring-a/project.toml") } });
+  });
+  await openRings(page);
+  await page.getByTestId("topic-project-remove").nth(0).click();
+  await expect(page.getByTestId("remove-project-used")).toContainText("ring-a uses its files");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("topic-project-remove").nth(2).click();
+  await expect(page.getByTestId("remove-project")).toContainText("It uses files of other projects");
+});
