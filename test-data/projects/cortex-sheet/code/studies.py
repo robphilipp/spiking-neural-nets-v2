@@ -2,13 +2,14 @@
 
     python3 studies.py PART WORKDIR > ../docs/data/PART.txt
 
-PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
+PART: border, states, seeds, learn, ends (after learn), targets, rates, kick (after rates), level, own, trained (after rates), traces and recall (after trained), assemblies, complete (after both), again, unprompted, emerge, strengthen, hold, taught, proof, succession, calls, quiet, loop, made, control (see each function). Needs numpy, pyarrow and target/release/spikes. Spikes of the runs that
 the figures show are kept in WORKDIR (*.npz).
 """
 import os
 import re
 import struct
 import sys
+from itertools import chain
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -965,6 +966,92 @@ def loop(work, jobs=None, seconds=30):
               ", ".join(f"{a}{b} {x:.2f} {y:.2f} {z:.0f}" for a, b in ("AB", "BC", "CA") for x, y, z in [together(r, g, a, b)]), flush=True)
 
 
+def even_trio(work):
+    """Three groups as in `trio`, but each with the same number of cells of each threshold."""
+    cells = np.concatenate(list(trio(work).values()))
+    kind = np.array([int(n[3]) for n in named(cells)])
+    cells = cells[np.argsort(kind, kind="stable")]
+    return {g: cells[i::3] for i, g in enumerate("ABC")}
+
+
+# Lessons for a loop in two parts: first each group alone, then the pairs. The highest weight as a multiple of ee and the weakening as a multiple, for
+# both parts; "alone" and "pairs": seconds, ms from one activation (or pair) to the next, alone: also events per second, if not 4000; pairs: also ms from the start of one group to the next.
+# Without that, the whole loop is practiced over and over, with these ms from one group to the next. Then the weakening in this part and the events per second,
+# if others.
+# "tA+24" is lesson "tA" and then 24 s of each group alone again, as in the first part.
+MADE = {f"{n}{p}": dict(cap=cap, down=down, alone=alone, pairs=pairs)
+        for n, (cap, down, alone) in {"p": (20, 1, (36, 400)), "q": (20, 1.5, (36, 400)), "r": (20, 2, (36, 400)), "s": (10, 2, (36, 400)), "t": (20, 1.25, (42, 400)), "u": (20, 1.5, (56, 400)), "v": (20, 1.25, (64, 400)),
+                                      "w": (10, 2, (24, 400, 7000)), "x": (10, 3, (24, 400, 7000)), "y": (12, 3, (24, 400, 7000)), "z": (10, 4, (24, 400, 7000)),
+                                      "W": (11, 2, (14, 400, 7000)), "X": (11, 2.5, (24, 400, 7000)),
+                                      "S": (11, 2, (20, 600, 7000)), "T": (11, 1.7, (16, 500, 7000))}.items()
+        for p, pairs in {"": None, "0": (), "1": (6, 500, 100), "2": (12, 500, 100), "3": (9, 250), "4": (6, 150), "5": (18, 250), "6": (5, 250),
+                             "7": (6, 100, None, 2), "8": (6, 100, None, 1.5), "9": (6, 100, None, 3),
+                             "A": (6, 100, None, 4), "B": (3, 100, None, 3), "C": (6, 100, None, 5), "D": (12, 100, None, 5), "E": (9, 100, None, 4),
+                             "F": (6, 100, None, 5, 7000), "G": (3, 100, None, 5, 7000), "H": (6, 100, None, 8, 7000), "I": (3, 100, None, 8, 7000), "J": (6, 100, None, 6, 7000),
+                             "K": (2, 100, None, 8, 7000), "L": (2, 100, None, 6, 7000), "M": (3.5, 100, None, 8, 7000), "N": (1.4, 100, None, 6, 7000), "O": (2, 100, None, 7, 7000),
+                             "P": (1.4, 100, None, 8, 7000)}.items()}
+
+# The loop from the start, without a first part: highest weight, weakening, seconds, ms from one group to the next, events per second.
+MADE |= {n: dict(cap=cap, down=down, alone=None, pairs=(train, step, None, down, hz)) for n, (cap, down, train, step, hz) in {
+    "l1": (11, 2.5, 14, 200, 7000), "l2": (11, 3, 20, 200, 7000), "l3": (11, 2.5, 10, 130, 7000), "l4": (11, 3, 14, 130, 7000)}.items()}
+
+
+def made(work, jobs=None, seconds=30):
+    """The loop, learned with one of MADE in groups that are alike, nothing changed by hand: weights, and does the sheet go around by itself?
+    jobs: (lesson, "ABC" or "ACB", wiring). Lessons without a second part: only the weights, or with
+    "0" also the run, as a control."""
+    base = lesson("slow-l")
+    total = 1 + .094 * base["nmda"]
+
+    def file(run):
+        return os.path.join(work, run + ".weights")
+
+    def one(job):
+        name, way, seed = job
+        name, _, again = name.partition("+")
+        x = MADE[name]
+        g = {c: named(cells) for c, cells in even_trio(work).items()}
+        k = {**LEARNING, **base, "cap": x["cap"], "stdp": (STDP[0] * x["down"] / total, base["stdp"][1]), **OUTSIDE}
+
+        def course(plan, train, length, hz=4000):
+            return dict(WAKE, hz=hz, groups=g, plan=plan, count=round((train - .5) * 1000 / length / len(plan)), length=length,
+                        order="shuffled" if len(plan) > 1 else "alternating")
+
+        first = x["alone"] and f"made-{x['cap']}-{x['down']}-{'-'.join(map(str, x['alone']))}-{seed}"
+        if first:
+            go(work, first, x["alone"][0], course=course([{c: 0} for c in "ABC"], *x["alone"]), seed=seed, **k)
+        if x["pairs"] is None:
+            return first, None
+        if not x["pairs"]:
+            return first, go(work, f"free-{first}", seconds, load=file(first), seed=seed, **k)
+        train, length, after, down, hz = (*x["pairs"], None, None, None)[:5]
+        k2 = dict(k, stdp=(STDP[0] * (down or x["down"]) / total, base["stdp"][1]))
+        order = (course([{a: 0, b: after} for a, b in zip(way, way[1:] + way[0])], train, length) if after
+                 else course([{c: i * length for i, c in enumerate(way)}], train, 3 * length, hz or 4000))
+        go(work, f"made-{name}-{way}-{seed}", train, load=first and file(first), frozen=False, seed=seed, course=order, **k2)
+        last = f"made-{name}-{way}-{seed}"
+        if again:
+            before, last = last, f"made-{name}+{again}-{way}-{seed}"
+            go(work, last, int(again), load=file(before), frozen=False, seed=seed, course=course([{c: 0} for c in "ABC"], int(again), x["alone"][1]), **k)
+        return last, go(work, "free-" + last, seconds, load=file(last), seed=seed, **k)
+
+    # The first part is shared by several lessons, so run it before those that need it.
+    first, then = (jobs, []) if jobs else ([("t0", "ABC", w) for w in (1, 2, 3)], [("tN", way, w) for w in (1, 2, 3) for way in ("ABC", "ACB")])
+    for (name, way, seed), (run, r) in chain(many(one, first), many(one, then)):
+        g = even_trio(work)
+        m = trio_weights(work, file(run), g, total)
+        steps = [a + b for a, b in zip(way, way[1:] + way[0])]
+        own, on, back = (np.mean([m[q] for q in kind]) for kind in (("AA", "BB", "CC"), steps, [q[::-1] for q in steps]))
+        text = f"{name} {way} {seed} | own {own:.2f} next {on:.2f} back {back:.2f}"
+        if r:
+            order = "".join(x[0] for x in follow(r, g)[0])
+            right = sum(x + y in steps for x, y in zip(order, order[1:]))
+            laps, size = around(r, g)
+            text += (f" | {right} of {max(len(order) - 1, 0)} turns the trained way, {laps if way == 'ABC' else -laps:.2f} laps/s, unequal {size:.2f} | "
+                     + show_follow(r, g).split(" | A>B")[0])
+        print(text, flush=True)
+
+
 if __name__ == "__main__":
     {"border": border, "states": states, "learn": learn, "seeds": seeds, "ends": ends, "targets": targets, "rates": rates, "kick": kick, "level": level, "own": own, "trained": trained, "traces": traces, "recall": recall,
-     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "control": control}[sys.argv[1]](sys.argv[2])
+     "assemblies": assemblies, "complete": complete, "again": again, "unprompted": unprompted, "emerge": emerge, "strengthen": strengthen, "hold": hold, "taught": taught, "proof": proof, "succession": succession, "calls": calls, "quiet": quiet, "loop": loop, "made": made, "control": control}[sys.argv[1]](sys.argv[2])

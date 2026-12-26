@@ -1,4 +1,4 @@
-"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls|quiet|loop WORKDIR (after studies.py, with the same WORKDIR)."""
+"""The figures of docs/notes.md: python3 plots.py states|border|kick|memory|completion|emergence|holding|lessons|calls|quiet|loop|made WORKDIR (after studies.py, with the same WORKDIR)."""
 import os
 import re
 import sys
@@ -386,5 +386,24 @@ def loop(work):
     fig.savefig(os.path.join(DOCS, "figures", "loop.png"), dpi=140)
 
 
+def made(work):
+    """A loop learned without changing weights by hand, left alone: in one wiring it goes around faintly, in another one group stays on top."""
+    fig, ax = plt.subplots(3, 1, figsize=(12, 7), layout="constrained", sharex=True, sharey=True)
+    g = studies.even_trio(work)
+    for a, (file, title) in zip(ax, (("free-made-tN-ABC-1", "Learned the groups, then the order. Wiring 1: small waves that go around, A B C"),
+                                     ("free-made-tN-ABC-2", "The same lesson, wiring 2: C stays on top"),
+                                     ("free-made-20-1.25-42-400-1", "Learned the groups only, wiring 1: turns, but in no order"))):
+        d = np.load(os.path.join(work, file + ".npz"))
+        edges = np.arange(9.9, 20.11, .05)
+        for n, c in (("A", "#1f5fb4"), ("B", "#e07b1f"), ("C", "#2ca05a")):
+            h = np.histogram(d["t"][np.isin(d["who"], g[n])], edges)[0] / studies.BIG / .05
+            a.plot(edges[2:-2] + .025, np.convolve(h, np.ones(4) / 4, "valid"), c=c, label=n)
+        a.set(ylim=(0, 28), xlim=(10, 20), ylabel="Hz, over 200 ms")
+        a.set_title(title, loc="left")
+    ax[0].legend(frameon=False, ncols=3, loc="upper right")
+    ax[2].set_xlabel("s")
+    fig.savefig(os.path.join(DOCS, "figures", "made.png"), dpi=140)
+
+
 if __name__ == "__main__":
-    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls, "quiet": quiet, "loop": loop}[sys.argv[1]](sys.argv[2])
+    {"states": states, "border": border, "kick": kick, "memory": memory, "completion": completion, "emergence": emergence, "holding": holding, "lessons": lessons, "calls": calls, "quiet": quiet, "loop": loop, "made": made}[sys.argv[1]](sys.argv[2])

@@ -1,0 +1,72 @@
+# lesson (MADE in code/studies.py), direction, wiring | mean links in mV | the sheet left alone for 30 s. In the order they were tried.
+# "a" was an earlier lesson, no longer in the code: pairs in random order from the start, 100 ms from one group to the next, 36 s.
+a ABC 1 | own 5.70 next 2.28 back 1.23 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.06 | mean Hz 9.2 10.7 9.0 | 0 turns of 0.00 s: 
+p ABC 1 | own 8.20 next 1.02 back 0.97
+q ABC 1 | own 4.35 next 0.35 back 0.36
+r ABC 1 | own 2.08 next 0.28 back 0.29
+s ABC 1 | own 1.29 next 0.28 back 0.28
+p1 ABC 1 | own 9.45 next 3.46 back 3.32 | 0 of 0 turns the trained way, 0.04 laps/s, unequal 0.03 | mean Hz 23.4 22.1 21.4 | 0 turns of 0.00 s: 
+q2 ABC 1 | own 5.51 next 1.57 back 1.11 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.05 | mean Hz 12.1 10.8 12.9 | 0 turns of 0.00 s: 
+t ABC 1 | own 6.74 next 0.59 back 0.53
+u ABC 1 | own 5.43 next 0.34 back 0.33
+t3 ABC 1 | own 7.56 next 1.32 back 1.19 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.11 | mean Hz 12.1 15.3 10.7 | 0 turns of 0.00 s: 
+u3 ABC 1 | own 5.81 next 0.49 back 0.36 | 0 of 1 turns the trained way, 0.35 laps/s, unequal 0.19 | mean Hz 6.9 5.8 4.2 | 2 turns of 8.83 s: BA
+t4 ABC 1 | own 7.95 next 2.73 back 2.71 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.05 | mean Hz 31.1 30.3 26.4 | 0 turns of 0.00 s: 
+u4 ABC 1 | own 5.91 next 0.91 back 0.67 | 0 of 0 turns the trained way, -0.00 laps/s, unequal 0.11 | mean Hz 9.4 8.3 6.6 | 0 turns of 0.00 s: 
+t7 ABC 1 | own 7.58 next 5.24 back 4.43 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.04 | mean Hz 21.1 22.1 19.3 | 0 turns of 0.00 s: 
+u7 ABC 1 | own 6.13 next 3.55 back 2.17 | 0 of 0 turns the trained way, -0.00 laps/s, unequal 0.07 | mean Hz 19.2 17.6 15.0 | 0 turns of 0.00 s: 
+t9 ABC 1 | own 6.12 next 2.61 back 1.03 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.10 | mean Hz 10.1 11.6 8.2 | 0 turns of 0.00 s: 
+u8 ABC 1 | own 6.66 next 4.25 back 3.17 | 0 of 0 turns the trained way, -0.00 laps/s, unequal 0.04 | mean Hz 26.6 24.3 23.1 | 0 turns of 0.00 s: 
+pA ABC 1 | own 4.98 next 1.51 back 0.55 | 0 of 0 turns the trained way, 0.04 laps/s, unequal 0.11 | mean Hz 6.0 4.8 4.4 | 0 turns of 0.00 s: 
+pC ABC 1 | own 3.06 next 0.74 back 0.15 | 0 of 0 turns the trained way, 0.07 laps/s, unequal 0.09 | mean Hz 3.7 2.7 3.2 | 0 turns of 0.00 s: 
+tA ABC 1 | own 4.69 next 1.23 back 0.26 | 0 of 0 turns the trained way, 0.60 laps/s, unequal 0.07 | mean Hz 5.1 4.5 4.8 | 0 turns of 0.00 s: 
+tB ABC 1 | own 6.39 next 1.78 back 0.89 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.12 | mean Hz 10.4 12.5 8.1 | 0 turns of 0.00 s: 
+tA+16 ABC 1 | own 5.41 next 1.33 back 0.49 | 0 of 0 turns the trained way, 0.08 laps/s, unequal 0.05 | mean Hz 6.2 6.1 6.1 | 0 turns of 0.00 s: 
+tA+24 ABC 1 | own 5.59 next 1.41 back 0.62 | 0 of 0 turns the trained way, 0.15 laps/s, unequal 0.05 | mean Hz 6.7 6.8 6.2 | 0 turns of 0.00 s: 
+tA+32 ABC 1 | own 5.77 next 1.48 back 0.75 | 0 of 0 turns the trained way, 0.10 laps/s, unequal 0.06 | mean Hz 6.8 7.7 6.6 | 0 turns of 0.00 s: 
+pC+24 ABC 1 | own 5.05 next 0.87 back 0.38 | 0 of 0 turns the trained way, 0.04 laps/s, unequal 0.11 | mean Hz 6.0 4.3 4.7 | 0 turns of 0.00 s: 
+tF ABC 1 | own 7.55 next 6.45 back 4.03 | 0 of 0 turns the trained way, -0.00 laps/s, unequal 0.02 | mean Hz 21.5 22.5 21.1 | 0 turns of 0.00 s: 
+tH ABC 1 | own 3.93 next 2.58 back 0.10 | 0 of 0 turns the trained way, 0.23 laps/s, unequal 0.09 | mean Hz 4.1 3.6 4.5 | 0 turns of 0.00 s: 
+pH ABC 1 | own 4.13 next 2.52 back 0.11 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.17 | mean Hz 5.2 2.9 4.7 | 0 turns of 0.00 s: 
+v ABC 1 | own 7.85 next 0.94 back 0.94
+w ABC 1 | own 7.10 next 2.63 back 2.44
+x ABC 1 | own 4.28 next 0.43 back 0.23
+y ABC 1 | own 5.12 next 0.55 back 0.26
+z ABC 1 | own 2.43 next 0.21 back 0.13
+W ABC 1 | own 7.18 next 0.89 back 1.24
+X ABC 1 | own 6.13 next 0.89 back 0.63
+wG ABC 1 | own 5.92 next 4.43 back 3.35 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.14 | mean Hz 13.8 22.2 19.8 | 0 turns of 0.00 s: 
+wI ABC 1 | own 0.80 next 1.67 back 0.01 | 0 of 0 turns the trained way, -0.04 laps/s, unequal 0.08 | mean Hz 2.5 3.3 3.0 | 0 turns of 0.00 s: 
+l1 ABC 1 | own 6.68 next 5.78 back 5.90 | (not left alone)
+l2 ABC 1 | own 5.10 next 1.56 back 1.54 | (not left alone)
+l3 ABC 1 | own 7.90 next 7.50 back 7.51 | (not left alone)
+WK ABC 1 | own 3.45 next 1.27 back 0.09 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.30 | mean Hz 6.1 2.1 6.3 | 0 turns of 0.00 s: 
+WL ABC 1 | own 6.19 next 2.72 back 0.76 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.11 | mean Hz 9.8 7.1 10.5 | 0 turns of 0.00 s: 
+WA ABC 1 | own 2.42 next 0.63 back 0.05 | 0 of 0 turns the trained way, 0.08 laps/s, unequal 0.09 | mean Hz 3.4 2.7 3.5 | 0 turns of 0.00 s: 
+tK ABC 1 | own 5.10 next 1.20 back 0.07 | 0 of 0 turns the trained way, 1.05 laps/s, unequal 0.17 | mean Hz 4.5 4.4 5.8 | 1 turns of 0.05 s: C
+vK ABC 1 | own 4.53 next 1.04 back 0.15 | 0 of 0 turns the trained way, 0.59 laps/s, unequal 0.08 | mean Hz 4.5 3.9 4.0 | 0 turns of 0.00 s: 
+pK ABC 1 | own 5.65 next 1.47 back 0.13 | 0 of 0 turns the trained way, 0.51 laps/s, unequal 0.16 | mean Hz 6.1 4.2 6.5 | 1 turns of 0.05 s: A
+tK ACB 1 | own 5.28 next 1.19 back 0.05 | 0 of 0 turns the trained way, 0.59 laps/s, unequal 0.23 | mean Hz 4.2 6.8 3.9 | 1 turns of 26.85 s: B
+vK ACB 1 | own 4.53 next 1.07 back 0.14 | 0 of 0 turns the trained way, 0.21 laps/s, unequal 0.10 | mean Hz 4.8 4.0 3.8 | 0 turns of 0.00 s: 
+pN ABC 1 | own 7.58 next 1.67 back 0.62 | 0 of 0 turns the trained way, 0.40 laps/s, unequal 0.07 | mean Hz 9.7 9.1 9.5 | 0 turns of 0.00 s: 
+pO ABC 1 | own 7.01 next 1.91 back 0.33 | 0 of 0 turns the trained way, 0.24 laps/s, unequal 0.11 | mean Hz 7.8 6.1 8.2 | 1 turns of 0.05 s: A
+pP ABC 1 | own 5.87 next 1.13 back 0.20 | 0 of 0 turns the trained way, 0.27 laps/s, unequal 0.16 | mean Hz 5.5 4.5 6.9 | 1 turns of 0.15 s: C
+tO ABC 1 | own 6.05 next 1.49 back 0.13 | 0 of 0 turns the trained way, 0.53 laps/s, unequal 0.14 | mean Hz 5.3 5.4 7.0 | 1 turns of 0.05 s: C
+WN ABC 1 | own 6.31 next 1.93 back 0.59 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.21 | mean Hz 8.7 5.2 11.1 | 1 turns of 0.10 s: C
+WO ABC 1 | own 5.18 next 1.72 back 0.22 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.37 | mean Hz 11.6 2.8 6.8 | 1 turns of 28.25 s: A
+WP ABC 1 | own 4.22 next 0.99 back 0.10 | 2 of 3 turns the trained way, 0.00 laps/s, unequal 0.33 | mean Hz 6.7 2.2 6.4 | 4 turns of 4.84 s: CACA
+tN ABC 1 | own 6.43 next 1.44 back 0.27 | 0 of 0 turns the trained way, 1.04 laps/s, unequal 0.10 | mean Hz 6.5 7.5 6.8 | 0 turns of 0.00 s: 
+S ABC 1 | own 6.67 next 0.78 back 0.94
+T ABC 1 | own 7.84 next 1.14 back 1.24
+SN ABC 1 | own 5.95 next 1.63 back 0.40 | 0 of 0 turns the trained way, 0.07 laps/s, unequal 0.25 | mean Hz 7.5 4.8 11.4 | 1 turns of 26.70 s: C
+SP ABC 1 | own 4.02 next 1.03 back 0.07 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.29 | mean Hz 6.4 2.3 6.2 | 0 turns of 0.00 s: 
+TN ABC 1 | own 7.03 next 2.59 back 0.97 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.16 | mean Hz 8.2 11.9 14.5 | 0 turns of 0.00 s: 
+TP ABC 1 | own 4.40 next 1.12 back 0.09 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.35 | mean Hz 5.3 2.1 8.3 | 1 turns of 26.90 s: C
+tN ACB 1 | own 6.55 next 1.16 back 0.19 | 0 of 0 turns the trained way, 0.56 laps/s, unequal 0.24 | mean Hz 5.7 8.7 4.5 | 1 turns of 28.00 s: B
+t0 ABC 1 | own 6.74 next 0.59 back 0.53 | 24 of 56 turns the trained way, -0.06 laps/s, unequal 0.36 | mean Hz 7.6 8.8 4.2 | 57 turns of 0.30 s: ABABABABABABABABABCBACBABACBACBABABABCBABABABABABABABABAB
+t0 ABC 2 | own 6.49 next 0.69 back 0.62 | 0 of 0 turns the trained way, -0.04 laps/s, unequal 0.16 | mean Hz 8.0 6.0 8.7 | 1 turns of 26.70 s: C
+t0 ABC 3 | own 6.68 next 0.66 back 0.50 | 9 of 24 turns the trained way, 0.37 laps/s, unequal 0.22 | mean Hz 7.6 6.0 6.5 | 25 turns of 0.55 s: ACBABACABABABACBCBABABABA
+tN ABC 2 | own 6.18 next 1.45 back 0.34 | 0 of 0 turns the trained way, 0.00 laps/s, unequal 0.22 | mean Hz 7.9 4.6 10.3 | 1 turns of 27.40 s: C
+tN ACB 2 | own 6.22 next 1.27 back 0.32 | 0 of 0 turns the trained way, 0.04 laps/s, unequal 0.14 | mean Hz 6.3 5.6 8.2 | 1 turns of 24.50 s: C
+tN ABC 3 | own 6.40 next 1.41 back 0.26 | 0 of 0 turns the trained way, 0.03 laps/s, unequal 0.17 | mean Hz 6.8 5.0 9.0 | 1 turns of 21.70 s: C
+tN ACB 3 | own 6.36 next 1.30 back 0.27 | 1 of 2 turns the trained way, 0.34 laps/s, unequal 0.14 | mean Hz 5.5 7.7 6.5 | 3 turns of 8.08 s: BCB

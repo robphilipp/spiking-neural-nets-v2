@@ -31,7 +31,8 @@ nearby, with input that has no pattern. Does it fire like cortex, and what arise
 - **One group can learn to call another.** After training A then B, activating A brings up B; after A then C, it brings up C, in the
   [same sheet](#one-group-calls-another). It works forwards only, and only when A is activated: left alone, the sheet doesn't play the sequence.
 - **Three groups can go around in a loop by themselves**, in the direction they were trained, [about 0.8 times a second](#a-loop-that-runs-by-itself). But
-  not with the weights as learned: the groups had to be made stronger and the links between them weaker by hand.
+  not with the weights as learned: the groups had to be made stronger and the links between them weaker by hand. Better lessons
+  [teach the links their direction](#learning-the-loop-without-help), but not yet the loop.
 
 ## Goals, and where we are
 
@@ -119,6 +120,7 @@ doesn't know the input.
   lights up, as it [rises together with the one it calls](#why-the-first-group-stays-quiet).
 - The loop, added to stage 2: not passed. As learned, the three groups rise together. With weights changed by hand the sheet
   [goes around](#a-loop-that-runs-by-itself) in the trained direction in all six runs, but only three of them reach two thirds of the turns.
+  With [learning alone](#learning-the-loop-without-help) it does so faintly in one wiring and not in the others.
 - Stage 3: not begun.
 
 **If a stage fails**, that is a result too, and goes into these notes. The first suspect is then the size of the network: some 220 inputs
@@ -625,6 +627,47 @@ The groups must compete, so the links between them must be weak. Then a small di
 
 **What this isn't yet:** learned from start to end. The learning rule gives the links their direction, but not the balance between groups and links.
 
+## Learning the loop without help
+
+Can training end with the balance that was set by hand above: 8-9 mV within groups, 1 mV forwards, 0.35 mV backwards? The groups now have the same number
+of cells of each threshold, so none is at a disadvantage. No weight is changed by hand. About 60 lessons and parts of lessons were tried in wiring 1, and the best one then in all
+wirings. `code/studies.py made`; [data](data/made.txt), in the order they were tried.
+
+![Learning a loop](figures/made.png)
+
+**What the lessons showed:**
+
+- **Order can't be learned before the groups are strong.** With both from the start, all groups come to fire between the cues, and link to each other as
+  strongly as within (up to 7.5 mV).
+- **First the groups, each alone. That works well.** After 42 s they hold 6.5-6.7 mV and only 0.5-0.7 mV between them. Left alone, they take large, clear
+  turns in wiring 1 and 3, in no order.
+- **Then the order, in a few fast laps.** Practiced slowly or in pairs, groups still fire when the wrong one comes, and links grow both ways. In laps of
+  300 ms, with weakening 6-8 times as strong as normal, only the forward links grow. Three to five laps are enough.
+- **What looks like a strong group can be half a group.** With a high limit for a synapse, half of those within a group end at zero and a quarter at the
+  limit, because the less excitable cells fire too little. Stronger activation prevents this, but then one group always wins.
+
+**The best lesson** (42 s of the groups, then three laps) in all wirings, and without the laps:
+
+| Wiring | Trained | Within | Forwards | Backwards | Laps per second, the trained way | Clear turns |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | A B C | 6.4 mV | 1.4 | 0.3 | 1.04 | none |
+| 1 | A C B | 6.6 | 1.2 | 0.2 | 0.56 | none, B on top |
+| 2 | A B C | 6.2 | 1.5 | 0.3 | 0.00 | none, C on top |
+| 2 | A C B | 6.2 | 1.3 | 0.3 | 0.04 | none, C on top |
+| 3 | A B C | 6.4 | 1.4 | 0.3 | 0.03 | none, C on top |
+| 3 | A C B | 6.4 | 1.3 | 0.3 | 0.34 | 2 |
+| 1, 2, 3 | groups only | 6.5-6.7 | 0.6-0.7 | 0.5-0.6 | -0.06, -0.04, 0.37 | 56, 0, 24, in no order |
+
+- **The links learn their direction**, in all six: 4-6 times as strong forwards as backwards.
+- **The sheet doesn't go around, except faintly in wiring 1.** There the waves are only a few Hz high, too small for turns. The test isn't passed. The 0.34 in
+  wiring 3 says nothing, as a sheet that learned no order has 0.37.
+- **Teaching the order costs the turns.** The groups that took large turns before the laps no longer do. The links between them add up to 1.6-1.8 mV,
+  instead of 1.2 before and 1.4 in the sheet set by hand, and one group ends up ahead.
+- In four of the six sheets it is the group that came last in the laps that stays on top. This may be chance.
+
+**Not realistic here:** the laps activate groups at about 200 Hz over a loop of 300 ms, and the learning rule is switched to much stronger weakening
+for them. Fast replay and learning that depends on the state of the brain do exist in cortex, but these numbers were chosen because they work.
+
 ## Limits
 
 - The sheet has far fewer cells than cortex and one layer, one kind of excitatory and one kind of inhibitory cell.
@@ -639,9 +682,9 @@ The groups must compete, so the links between them must be weak. Then a small di
 
 ## Next steps
 
-**Next: learn the loop without changing weights by hand.** Training has to end with stronger groups and weaker links between them. To try: more time between
-the two groups of a pair, more weakening in the learning rule, a higher limit for a synapse, and groups with the same mix of excitable cells, so that none
-is at a disadvantage.
+**Next: keep the turns while learning the order.** The groups take turns before the order is taught and no longer do after. The likely cure is a step that
+levels the groups again: rest with slow scaling and inhibitory learning on, as is thought to happen in sleep. Then an even smaller dose of order: links of
+0.8 mV forwards may be enough, as they only have to tip the balance.
 
 **To make it more realistic:** more inputs per cell that are each weaker. Do groups then hold with a smaller slow part?
 
