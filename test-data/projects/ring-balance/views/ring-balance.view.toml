@@ -76,10 +76,3 @@ prefix = "hidden-4"
 name = "col-5"
 prefix = "hidden-5"
 
-[[chart]]
-type = "synchrony"
-group_by = "population"
-
-[[chart]]
-type = "learning"
-
