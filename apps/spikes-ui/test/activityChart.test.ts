@@ -16,6 +16,8 @@ describe("activity charts", () => {
     expect(view.charts[0]).toEqual(activity());
     expect(serializeView(view)).toContain('type = "activity"');
     expect(serializeView(view)).not.toContain("rows_of");
+    // (The scale follows the data unless told not to, also with a scale_max for when it doesn't.)
+    expect(parseView(`[[chart]]\ntype = "activity"\nscale_max = 30\n`).charts[0]).toEqual(activity({ scaleAuto: true, scaleMax: 30 }));
   });
 
   it("read every setting, and round-trip", () => {
@@ -26,11 +28,12 @@ groups = [{ name = "A", regex = "^exc-1?[0-9]$" }]
 rows_of = 5
 order = "name"
 bin_ms = 20
+scale_auto = false
 scale_max = 40
 colormap = "viridis"
 `;
     const chart = parseView(text).charts[0] as Activity;
-    expect(chart).toMatchObject({ rowsOf: 5, order: "name", binMs: 20, scaleMax: 40, colormap: "viridis", neurons: { match: { mode: "prefix", pattern: "exc-" } } });
+    expect(chart).toMatchObject({ rowsOf: 5, order: "name", binMs: 20, scaleAuto: false, scaleMax: 40, colormap: "viridis", neurons: { match: { mode: "prefix", pattern: "exc-" } } });
     expect(chart.groups).toHaveLength(1);
     expect(parseView(serializeView(parseView(text)))).toEqual(parseView(text));
   });

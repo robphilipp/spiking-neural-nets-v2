@@ -92,6 +92,11 @@ describe("the learning meter", () => {
     expect(values[3]).toBe(0);
   });
 
+  it("gives the matrix a point per frame, for its heatmap to bin", () => {
+    const m = new LearningMeter(learningClasses(neurons, synapses, chart({ show: "matrix" })), initial, "matrix", 50);
+    expect([m.tick(0, 16), m.tick(16, 32)].flat().map((p) => p.t)).toEqual([16, 32]);
+  });
+
   it("keeps a frame's changes when it overlaps the last a little", () => {
     const m = new LearningMeter(classes, initial, "turnover", 100);
     m.tick(0, 100);

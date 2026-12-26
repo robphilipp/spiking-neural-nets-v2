@@ -302,12 +302,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         : [],
     [network, view],
   );
-  // The layout's activity heatmaps: a row per few cells, each row's mean rate binned the same way.
+  // The layout's activity heatmaps: a row per few cells, the spikes themselves, which the plot bins.
   const activitySpecs = useMemo(
     () =>
       network
         ? view.charts.flatMap((chart, index) =>
-            chart.type === "activity" ? [{ key: `activity-${index}`, groups: activityRows(network.neurons, chart), aggregate: "mean" as const, binMs: chart.binMs }] : [],
+            chart.type === "activity" ? [{ key: `activity-${index}`, groups: activityRows(network.neurons, chart), aggregate: "mean" as const, binMs: chart.binMs, raw: true }] : [],
           )
         : [],
     [network, view],
@@ -616,7 +616,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     const height = chart.height ?? Math.max(200, 60 + names.length * rowHeight);
     return (
       <div className="relative" data-testid={first ? "raster" : undefined} data-time-domain={timeDomain.join(",")}>
-        {chart.bands && raster && names.length > 0 && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {chart.bands && raster && names.length > 0 && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 30, bottom: 48 }} />}
         {raster && names.length > 0 && (
           <Chart
             key={chartKey}
@@ -661,7 +661,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     const height = chart.height ?? 180;
     return (
       <div className="relative" data-testid={first ? "rate" : undefined} data-time-domain={timeDomain.join(",")}>
-        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 30, bottom: 48 }} />}
         {source && (
           <Chart
             key={chartKey}
@@ -709,7 +709,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     const source = rateSources?.get(`synchrony-${index}`);
     return (
       <div className="relative" data-testid="synchrony" data-time-domain={timeDomain.join(",")}>
-        {bandsOn && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {bandsOn && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 30, bottom: 48 }} />}
         {source && (
           <Chart
             key={chartKey}
@@ -752,7 +752,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     const digits = chart.show === "turnover" ? 4 : 3;
     return (
       <div className="relative" data-testid="learning" data-time-domain={timeDomain.join(",")}>
-        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
+        {chart.bands && source && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: labelWidth, right: 20, top: 30, bottom: 48 }} />}
         {source && (
           <Chart
             key={chartKey}
@@ -828,7 +828,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               note ||
               (source && names.length > 0 && (
                 <div className="relative" data-testid="learning-matrix" data-time-domain={timeDomain.join(",")}>
-                  {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
                   <HeatmapChart
                     dataSource={source}
                     names={names}
@@ -836,6 +835,10 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                     width={width}
                     height={height}
                     timeDomain={timeDomain}
+                    binMs={chart.binMs}
+                    aggregation="latest"
+                    {...(chart.bands ? { bands } : {})}
+                    missingData="interpolate"
                     chartKey={chartKey}
                     bufferMs={bufferMs}
                     cadence={cadence}
@@ -882,7 +885,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           framed: true,
           content: source && names.length > 0 && (
             <div className="relative" data-testid="activity" data-time-domain={timeDomain.join(",")}>
-              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={width} height={height} margin={{ left: labelWidth, right: 20, top: 0, bottom: 48 }} />}
               <HeatmapChart
                 dataSource={source}
                 names={names}
@@ -890,13 +892,23 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 width={width}
                 height={height}
                 timeDomain={timeDomain}
+                binMs={chart.binMs}
+                aggregation="sum"
+                {...(chart.bands ? { bands } : {})}
                 chartKey={chartKey}
                 bufferMs={bufferMs}
                 cadence={cadence}
                 chartId={300 + index}
                 labelWidth={labelWidth}
                 colorInterpolator={COLORMAPS[chart.colormap]}
-                {...(chart.scaleMax === undefined ? {} : { max: chart.scaleMax })}
+                {...(chart.scaleAuto || chart.scaleMax === undefined ? {} : { max: chart.scaleMax })}
+                onFollow={(on, top) =>
+                  // (Off, the top stays at the layout's, or where it is.)
+                  setLayoutDraft(active, {
+                    ...view,
+                    charts: view.charts.map((c, i) => (i === index && c.type === "activity" ? { ...c, scaleAuto: on, ...(on || c.scaleMax !== undefined ? {} : { scaleMax: Math.max(1, Math.ceil(top)) }) } : c)),
+                  })
+                }
               />
             </div>
           ),
@@ -1018,7 +1030,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           framed: true,
           content: source && names.length > 0 && (
             <div className="relative">
-              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: 48, right: 20, top: 0, bottom: 48 }} />}
+              {chart.bands && <InputBands bands={bands} timeDomain={timeDomain} width={w} height={height} margin={{ left: 48, right: 20, top: 30, bottom: 48 }} />}
               <MembraneChart
                 dataSource={source}
                 names={names}

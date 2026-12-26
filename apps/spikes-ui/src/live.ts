@@ -17,6 +17,7 @@ import {
 } from "stream-charts";
 import { create } from "zustand";
 import { type Aggregate, binComplete, GroupBinner, type RateGroups } from "./chartView";
+import { SpikeRates } from "./spikeRates";
 import { SynchronyMeter, type SynchronySettings } from "./synchrony";
 import { RunGate } from "./runGate";
 import { chartSettings, useChartSettings } from "./chartSettings";
@@ -139,6 +140,8 @@ export interface RateSpec {
   groups: RateGroups;
   aggregate: Aggregate;
   binMs: number;
+  /** For a heatmap, which bins them itself: the spikes, not rates (see spikeRates.ts). */
+  raw?: boolean;
   /** Instead of rates: each group's synchrony (Golomb's χ, see synchrony.ts), with these settings. */
   synchrony?: SynchronySettings;
 }
@@ -149,15 +152,14 @@ interface Binner {
   add(t0Ms: number, t1Ms: number, neurons: ArrayLike<number>, times?: ArrayLike<number>): Array<{ t: number; values: number[] }>;
 }
 
-/** A rate chart's data source and its binner; `signature` says whether a new spec can keep it. */
+/** A rate chart's data source; `signature` says whether a new spec can keep it. */
 interface RateEntry {
   signature: string;
-  binner: Binner;
   source: TimeSeriesDataSource;
 }
 
-const rateSignature = ({ groups, aggregate, binMs, synchrony }: RateSpec) =>
-  `${groups.names.join("\u0000")}|${groups.sizes.join(",")}|${groups.groups.length}|${aggregate}|${binMs}|${synchrony ? JSON.stringify(synchrony) : ""}`;
+const rateSignature = ({ groups, aggregate, binMs, raw, synchrony }: RateSpec) =>
+  `${groups.names.join("\u0000")}|${groups.sizes.join(",")}|${groups.groups.length}|${aggregate}|${binMs}|${raw ? "raw" : ""}|${synchrony ? JSON.stringify(synchrony) : ""}`;
 
 export class LiveView {
   /** The whole network's mean rate (works at every level of detail, from the frames' spike counts). */
@@ -282,14 +284,14 @@ export class LiveView {
         next.set(spec.key, old);
         continue;
       }
-      const binner: Binner = spec.synchrony ? new SynchronyMeter(spec.groups, spec.synchrony) : new GroupBinner(spec.groups, spec.aggregate, spec.binMs);
+      const convert = spec.raw ? spikeRateData(spec) : rateGroupData(spec);
       const names = spec.groups.names;
       const source = new TimeSeriesDataSource({
         initialData: names.map((n) => emptySeries<Datum>(n)),
-        generator: () => this.rateFrames.pipe(map((f) => groupData(binner, names, f))),
+        generator: () => this.rateFrames.pipe(map(convert)),
         dropDataAfter: chartSettings().keepMs,
       });
-      next.set(spec.key, { signature, binner, source: this.gate.add(source) });
+      next.set(spec.key, { signature, source: this.gate.add(source) });
     }
     for (const [key, old] of this.rateEntries) {
       if (next.get(key) === old) continue;
@@ -429,12 +431,27 @@ function spikeNeurons(frame: Frame): ArrayLike<number> | null {
   return out;
 }
 
+/** A frame's spikes' times, ms (absent when the frame doesn't have them). */
+const spikeTimes = (frame: Frame) => (frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined);
+
+/** An activity heatmap's points from a frame: its spikes, in their rows. */
+function spikeRateData({ groups, binMs }: RateSpec): (frame: Frame) => TimeSeriesChartData {
+  const rates = new SpikeRates(groups, binMs);
+  return (frame) => chartData(groups.names, frame.header.t1Ms, rates.add(frame.header.t0Ms, frame.header.t1Ms, spikeNeurons(frame) ?? [], spikeTimes(frame)));
+}
+
+/** A rate or synchrony chart's points from a frame. */
+function rateGroupData(spec: RateSpec): (frame: Frame) => TimeSeriesChartData {
+  const binner: Binner = spec.synchrony ? new SynchronyMeter(spec.groups, spec.synchrony) : new GroupBinner(spec.groups, spec.aggregate, spec.binMs);
+  return (frame) => groupData(binner, spec.groups.names, frame);
+}
+
 /** A rate chart's points from a frame: a point per group whenever its binner completes a bin. */
 function groupData(binner: Binner, names: string[], frame: Frame): TimeSeriesChartData {
   const { t0Ms, t1Ms } = frame.header;
   const points = new Map<string, Datum[]>();
   // (Each spike's time, for a binner that wants it and a frame that has it.)
-  const times = binner.needsTimes && frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined;
+  const times = binner.needsTimes ? spikeTimes(frame) : undefined;
   for (const { t, values } of binner.add(t0Ms, t1Ms, spikeNeurons(frame) ?? [], times)) {
     values.forEach((y, g) => {
       const name = names[g]!;

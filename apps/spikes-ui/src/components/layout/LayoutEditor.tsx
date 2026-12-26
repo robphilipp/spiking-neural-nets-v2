@@ -58,7 +58,7 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
     case "learning":
       return { type, show: "mean", groups: [], relative: false, ...LEARNING_DEFAULT };
     case "activity":
-      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
+      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, scaleAuto: true, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":

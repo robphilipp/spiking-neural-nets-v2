@@ -317,6 +317,9 @@ function ActivityForm({ view, index, onChange, neurons }: { view: ChartView; ind
         />
         <NumberField label="Bin (ms)" width={100} min={1} value={chart.binMs} onChange={(binMs) => setChart({ binMs })} help={`default ${ACTIVITY_DEFAULT.binMs}`} />
         <OptionalNumberField label="Top color (Hz)" width={130} min={0} placeholder="the data's" value={chart.scaleMax} onChange={(scaleMax) => setChart({ scaleMax })} />
+        <Unlabeled>
+          <Toggle label="Scale to the data" checked={chart.scaleAuto || chart.scaleMax === undefined} onChange={(scaleAuto) => setChart({ scaleAuto, scaleMax: chart.scaleMax ?? (scaleAuto ? undefined : 50) })} />
+        </Unlabeled>
         <Choice<Colormap> label="Colors" width={130} value={chart.colormap} options={COLORMAP_CHOICES.map((c) => ({ value: c, label: c }))} onChange={(colormap) => setChart({ colormap })} />
       </Row>
     </>

@@ -92,7 +92,8 @@ export const KEYS: Record<string, Docs> = {
     rows_of: "Cells per row (default 10).",
     order: `The order of the cells in no group: ${RASTER_ORDER_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`index\`).`,
     bin_ms: "Each cell's time bin, in simulated ms (default 50).",
-    scale_max: "The rate (Hz) at the top of the colors (default: follows the data).",
+    scale_auto: "Whether the top of the colors follows the data (default `true`); `false` keeps it at `scale_max`.",
+    scale_max: "The rate (Hz) at the top of the colors when `scale_auto` is `false`.",
     colormap: `The colors, low to high: ${COLORMAP_CHOICES.map((c) => `\`${c}\``).join(", ")} (default \`magma\`).`,
   },
   "chart.membrane": { ...COMMON, neurons: "Whose membrane potentials to draw, a line each. Required." },
@@ -134,7 +135,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show", "relative"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {

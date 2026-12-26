@@ -45,7 +45,8 @@
 //   rows_of = 10                 # cells per row (the rest follow by order, a row never mixing populations)
 //   order = "index"              # index | name | population: the ungrouped cells' order
 //   bin_ms = 50                  # each cell's time bin
-//   scale_max = 40               # Hz at the top of the colors (absent: follows the data)
+//   scale_auto = true            # the top of the colors follows the data; false: it stays at scale_max
+//   scale_max = 40               # Hz at the top of the colors, with scale_auto = false
 //   colormap = "magma"           # magma | viridis | inferno | plasma | cividis | greys
 //
 //   [[chart]]
@@ -142,7 +143,9 @@ export type ChartSpec =
       /** The ungrouped cells' order. */
       order: RasterOrder;
       binMs: number;
-      /** Hz at the top of the colors (absent: follows the data). */
+      /** The top of the colors follows the data (it also does without a `scaleMax`). */
+      scaleAuto: boolean;
+      /** Hz at the top of the colors when it doesn't. */
       scaleMax?: number;
       colormap: Colormap;
     })
@@ -510,7 +513,7 @@ class Reader {
         };
       }
       case "activity": {
-        this.keys(t, at, [...COMMON, "neurons", "groups", "rows_of", "order", "bin_ms", "scale_max", "colormap"]);
+        this.keys(t, at, [...COMMON, "neurons", "groups", "rows_of", "order", "bin_ms", "scale_auto", "scale_max", "colormap"]);
         return {
           ...common,
           type,
@@ -519,6 +522,7 @@ class Reader {
           rowsOf: this.number(t.rows_of, `${at}.rows_of`, (n) => Number.isInteger(n) && n >= 1 && n <= 10_000) ?? ACTIVITY_DEFAULT.rowsOf,
           order: this.choice(t.order, `${at}.order`, RASTER_ORDER_CHOICES, "index"),
           binMs: this.number(t.bin_ms, `${at}.bin_ms`, (n) => n >= 1) ?? ACTIVITY_DEFAULT.binMs,
+          scaleAuto: this.boolean(t.scale_auto, `${at}.scale_auto`) ?? true,
           ...opt("scaleMax", this.number(t.scale_max, `${at}.scale_max`, (n) => n > 0)),
           colormap: this.choice(t.colormap, `${at}.colormap`, COLORMAP_CHOICES, "magma"),
         };
@@ -626,6 +630,7 @@ function chartToml(c: ChartSpec): Table {
       if (c.rowsOf !== ACTIVITY_DEFAULT.rowsOf) t.rows_of = c.rowsOf;
       if (c.order !== "index") t.order = c.order;
       if (c.binMs !== ACTIVITY_DEFAULT.binMs) t.bin_ms = c.binMs;
+      if (!c.scaleAuto) t.scale_auto = false;
       if (c.scaleMax !== undefined) t.scale_max = c.scaleMax;
       if (c.colormap !== "magma") t.colormap = c.colormap;
       break;
@@ -981,7 +986,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "learning":
       return { type, show: "mean", groups: [], relative: false, ...LEARNING_DEFAULT };
     case "activity":
-      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, colormap: "magma" };
+      return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, scaleAuto: true, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":

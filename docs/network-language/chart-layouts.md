@@ -300,7 +300,7 @@ Every chart takes these keys too, all optional:
 | `title` | the chart's usual title | The chart's title |
 | `height` | the chart's usual height | Height in px; at least 40 |
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
-| `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis |
+| `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis; on a heatmap (`activity`, or a `learning` chart's matrix), a strip above the cells |
 
 `weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
 `synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a color bar instead), so it ignores `legend`.
@@ -400,13 +400,17 @@ color of the rest changing.
 | `rows_of` | 10 | Cells per row, a whole number from 1 to 10000 |
 | `order` | `"index"` | The order of the cells in no group, as a raster's `order` |
 | `bin_ms` | 50 | Each cell's time bin, in simulated ms (at least 1) |
-| `scale_max` | follows the data | The rate (Hz) at the top of the colors. Left out, the top is the 99th percentile of the rates in view, rising at once and easing down |
+| `scale_auto` | `true` | The top of the colors follows the data: the 99th percentile of the rates in view, rising at once and easing down. The chart's *Scale to the data* checkbox sets it |
+| `scale_max` | none | The rate (Hz) at the top of the colors with `scale_auto = false` (without a `scale_max`, the top follows the data) |
 | `colormap` | `"magma"` | The colors, low to high: `"magma"`, `"viridis"`, `"inferno"`, `"plasma"`, `"cividis"` or `"greys"` (white to black) |
 
 The rows: each group's cells (in network order), `rows_of` to a row, named by the group and their places in it
 (`A 1–10`, `A 11–20`, …); then the other cells in `order`, a row never mixing two populations, named the same way by
 population (`exc 1–10`, …, `inh 1–10`). With `rows_of = 1` a row is a cell, named after it. Row names show up to 60
-rows; hovering a cell names its row and shows its bin, its rate, and the row's rates over the window.
+rows; hovering a cell names its row and shows its bin, its rate, and the row's mean and highest rates.
+
+The bins are exactly `bin_ms` long and start at its multiples (0, 50, 100, … ms); each spike counts in the bin it falls
+in. Diagonal gray lines mark a bin without data, where the stream lost frames: a silent bin has the color of 0 Hz.
 
 ```toml
 [[chart]]
@@ -417,6 +421,7 @@ groups = [
   { name = "B", regex = "^exc-(8[0-9]|9[0-9]|1[0-5][0-9])$" },
 ]
 bin_ms = 50
+scale_auto = false
 scale_max = 40
 ```
 
@@ -575,7 +580,7 @@ line and column. Every other error names the setting by its key path instead: `c
 | `… must be a table` | e.g. `stream = 5`, or a chart's `neurons = "exc-"` |
 | `… must be a list (of [[…]] tables, or an inline [{ … }, …])` | `style` or `chart` (or a chart's `groups`) isn't a list |
 | `… must be text` | e.g. `name = 3`, or a group without a `name` |
-| `… must be true or false` | `legend`, `bands`, `cadence`, `shown` or `y.auto` |
+| `… must be true or false` | `legend`, `bands`, `cadence`, `shown`, `scale_auto` or `y.auto` |
 | `… isn't valid (…)` | a number out of range, or not a number, e.g. `window_s isn't valid (-1)` |
 | `… must be one of … (got …)` | a choice not allowed, e.g. `chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators (got pie)` |
 | `chart[1].type is missing (one of …)` | a chart without `type` |

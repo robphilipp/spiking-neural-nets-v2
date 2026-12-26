@@ -19,26 +19,31 @@ export function bandRects(bands: Band[], domain: [number, number], width: number
     });
 }
 
-/** The input bands behind a time chart: an SVG over the plot area (inside `margin`), `timeDomain` in ms. */
+/**
+ * The input bands of a time chart: a light tint over the plot area (inside `margin`), `timeDomain` in ms. (Over it, not
+ * behind: the chart's canvas is opaque. The mouse goes through to the chart.)
+ */
 export function InputBands({
   bands,
   timeDomain,
   width,
   height,
   margin,
+  opacity = 0.15,
 }: {
   bands: Band[];
   timeDomain: [number, number];
   width: number;
   height: number;
   margin: { left: number; right: number; top: number; bottom: number };
+  opacity?: number;
 }) {
   const w = Math.max(0, width - margin.left - margin.right);
   const h = Math.max(0, height - margin.top - margin.bottom);
   return (
     <svg
       data-testid="view-bands"
-      className="absolute"
+      className="absolute z-[1]"
       style={{ left: margin.left, top: margin.top, width: w, height: h, pointerEvents: "none" }}
       width={w}
       height={h}
@@ -54,7 +59,7 @@ export function InputBands({
           width={bw}
           height={h}
           fill={band.color ?? "var(--muted-foreground)"}
-          fillOpacity={0.15}
+          fillOpacity={opacity}
         >
           <title>{band.label}</title>
         </rect>

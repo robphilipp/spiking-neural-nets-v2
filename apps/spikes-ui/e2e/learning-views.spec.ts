@@ -39,6 +39,8 @@ type = "activity"
 ${GROUPS}
 rows_of = 2
 bin_ms = 50
+bands = true
+scale_max = 30
 
 [[chart]]
 type = "synchrony"
@@ -103,10 +105,39 @@ test("the activity, synchrony and learning charts draw a plastic network's run",
   // (The synchrony chart's lines: more colors than its axes', and its time axis moved on with the data.)
   await expect.poll(() => colors(page, "synchrony")).toBeGreaterThan(6);
 
+  // The color bar's numbers keep their width as the range follows the data; the input bands are a strip between it and the cells.
+  await expect(page.getByTestId("activity-color-bar").first().locator("span span").first()).toHaveText("  0.0", { useInnerText: false });
+  const bar = (await page.getByTestId("activity-color-bar").first().boundingBox())!;
+  const strip = (await activity.getByTestId("view-bands").boundingBox())!;
+  expect(strip.height).toBe(8);
+  expect(strip.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  await expect(activity.getByTestId("view-band")).toHaveCount(2);
+  // (After the chart, whose canvas is opaque: before it, the strip wouldn't show.)
+  expect(await activity.getByTestId("view-bands").evaluate((svg) => !!svg.parentElement!.querySelector("canvas") && !!(svg.parentElement!.querySelector("canvas")!.compareDocumentPosition(svg) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+  // The top follows the data past the layout's scale_max, until the checkbox is off; the layout is then modified.
+  const follow = activity.getByTestId("scale-to-data");
+  const top = async () => Number((await page.getByTestId("activity-color-bar").first().textContent())!.match(/([\d.]+) Hz$/)![1]);
+  await expect(follow).toBeChecked();
+  expect(await top()).toBeGreaterThan(30);
+  await follow.click();
+  await expect(follow).not.toBeChecked();
+  expect(await top()).toBe(30);
+  await expect(page.getByTestId("view-revert")).toBeVisible();
+  await follow.click();
+  await expect.poll(top).toBeGreaterThan(30);
+
   // Hovering a cell of the heatmap names its row and its bin.
   const box = (await page.getByTestId("activity").locator("canvas").first().boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.6, box.y + 40);
-  await expect(page.getByText(/ Hz$/).first()).toBeVisible();
+  // The bin is exactly 50 ms, on the grid. (Moving until the tooltip shows: it does once the chart has paused.)
+  const bin = page.getByText(/^[\d,.]+ ms – [\d,.]+ ms$/).first();
+  let x = 0.6;
+  await expect(async () => {
+    await page.mouse.move(box.x + box.width * (x += 0.01), box.y + 40);
+    await expect(bin).toBeVisible({ timeout: 300 });
+  }).toPass({ timeout: 8_000 });
+  const [from, to] = (await bin.textContent())!.split("–").map((t) => Number(t.replace(/[^\d.]/g, "")));
+  expect([from! % 50, to! - from!]).toEqual([0, 50]);
 
   await page.screenshot({ path: test.info().outputPath("learning-views.png"), fullPage: true });
 });

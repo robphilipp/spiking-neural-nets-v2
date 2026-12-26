@@ -109,7 +109,8 @@ export function learningSeries(classes: LearningClasses, show: LearningShow): st
  *
  * - `mean`: each class's mean weight (with `relative`, over its starting mean);
  * - `turnover`: each class's potentiation and (as a negative) depression, summed over the bin, per synapse per s;
- * - `matrix`: each class's log₂ of its mean weight over its starting mean (0: unchanged; +1: doubled).
+ * - `matrix`: each class's log₂ of its mean weight over its starting mean (0: unchanged; +1: doubled), a
+ *   point for each frame (its heatmap does the binning).
  *
  * A change is the move between two weights the engine sent for a synapse, so moves back and forth within one frame
  * of the stream cancel.
@@ -155,6 +156,11 @@ export class LearningMeter {
     if (this.start === null) this.start = t0Ms;
     else if (t0Ms < this.start - RESTART_MS) this.reset(t0Ms);
     const span = t1Ms - this.start;
+    if (this.show === "matrix") {
+      if (span <= 0) return [];
+      this.reset(t1Ms);
+      return [{ t: t1Ms, values: this.blocks() }];
+    }
     if (span <= 0 || span < this.binMs) return [];
     const { sizes } = this.classes;
     let values: number[];
@@ -164,12 +170,20 @@ export class LearningMeter {
       values = sizes.map((n, c) => {
         const mean = n > 0 ? this.sum[c]! / n : 0;
         const start = this.startMean[c]!;
-        if (this.show === "matrix") return start > 0 && mean > 0 ? Math.log2(mean / start) : 0;
         return this.relative ? (start !== 0 ? mean / start : 0) : mean;
       });
     }
     this.reset(t1Ms);
     return [{ t: t1Ms, values }];
+  }
+
+  /** The matrix's values: log₂ of each block's mean weight over its starting mean. */
+  private blocks(): number[] {
+    return this.classes.sizes.map((n, c) => {
+      const mean = n > 0 ? this.sum[c]! / n : 0;
+      const start = this.startMean[c]!;
+      return start > 0 && mean > 0 ? Math.log2(mean / start) : 0;
+    });
   }
 
   private reset(start: number) {
