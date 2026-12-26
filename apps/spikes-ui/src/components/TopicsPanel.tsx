@@ -96,7 +96,7 @@ export function TopicsPanel({
     <Panel className="gap-0" data-testid="topics">
       <PanelHeader>
         <Heading className="flex-1">Topics</Heading>
-        <TopicsHelp page="README.md" label="Help" title="What topics are, and keeping versions of them with git" />
+        <TopicsHelp page="README.md" label="Help" title="What topics and projects are, and keeping versions of them with git" />
         <Button variant="outline" size="sm" onClick={() => setAsking({ kind: "new" })} data-testid="topic-new">
           <FolderPlus data-icon="inline-start" />
           New topic…

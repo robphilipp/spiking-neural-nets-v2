@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { topicsHelpPages } from "../topicsHelp";
 import { HelpDrawer } from "./HelpDrawer";
 
-/** A button that opens the help about topics and git, at one of its pages. */
+/** A button that opens the help about topics, projects and git, at one of its pages. */
 export function TopicsHelp({ page, label, title }: { page: "README.md" | "git.md"; label: string; title: string }) {
   const [open, setOpen] = useState(false);
   return (
@@ -13,7 +13,7 @@ export function TopicsHelp({ page, label, title }: { page: "README.md" | "git.md
         <BookOpen data-icon="inline-start" />
         {label}
       </Button>
-      {open && <HelpDrawer title="Topics and git" pages={topicsHelpPages} initialPath={page} onClose={() => setOpen(false)} />}
+      {open && <HelpDrawer title="Topics, projects and git" pages={topicsHelpPages} initialPath={page} onClose={() => setOpen(false)} />}
     </>
   );
 }
