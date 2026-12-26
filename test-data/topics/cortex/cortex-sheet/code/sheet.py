@@ -9,7 +9,7 @@ import pyarrow as pa
 from pyarrow import ipc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = os.path.join(HERE, "..", "..", "..", "..", "target", "release", "spikes")
+ENGINE = os.path.join(HERE, "..", "..", "..", "..", "..", "target", "release", "spikes")
 SIDE = 2000  # µm
 N_EXC, N_INH = 4000, 1000
 GROUPS = 8  # of excitatory cells with their own threshold
