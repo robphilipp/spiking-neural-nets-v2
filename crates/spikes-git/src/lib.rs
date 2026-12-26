@@ -3,6 +3,7 @@
 //! Callers get a fixed set of operations, never a command line. Every one takes the topic's folder and sees only the
 //! files in it, even when the repository holds others: paths are relative to the topic's folder, with `/`.
 
+mod branches;
 mod find;
 mod history;
 mod status;
@@ -16,6 +17,7 @@ use std::process::{Command, Output, Stdio};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
+pub use branches::{Branch, Conflict, Merged, Resolution};
 pub use find::Check;
 pub use history::{Commit, Filter, Log};
 pub use status::{Change, Kind};
@@ -419,6 +421,11 @@ impl Git {
         let (Some(mode), Some("blob"), Some(id)) = (fields.next(), fields.next(), fields.next()) else {
             return Ok(Content::Missing);
         };
+        self.blob(topic, id, path, mode == "120000")
+    }
+
+    /// A stored content, as the file `path` would have it.
+    fn blob(&self, topic: &Path, id: &str, path: &str, link: bool) -> Result<Content> {
         let size: u64 = self
             .line(topic, &["cat-file", "-s", id])?
             .parse()
@@ -426,7 +433,7 @@ impl Git {
         if size > limit(path) {
             return Ok(Content::Large { size });
         }
-        let bytes = if mode == "120000" {
+        let bytes = if link {
             self.output(topic, &["cat-file", "blob", id], b"")?
         } else {
             // As a checkout would write it (line endings, large-file storage), to compare with the file on disk.

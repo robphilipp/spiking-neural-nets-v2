@@ -26,12 +26,12 @@ import {
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Button } from "@/components/ui/button";
 import { ProjectDocButtons } from "./components/ProjectDocButtons";
 import { SessionPicker } from "./components/SessionPicker";
 import { useConnection, useEngineError } from "./connection";
-import { statusLabel } from "./git";
-import { useGit, useGitHost } from "./gitStore";
+import { GitActionDialog } from "./components/GitAction";
+import { GitButton } from "./components/GitButton";
+import { gitViewChanged, useGit, useGitHost, useGitView } from "./gitStore";
 import { useRealtimeHost } from "./realtime";
 import { inTauri } from "./tauriClient";
 import { DeploymentPage } from "./pages/DeploymentPage";
@@ -61,7 +61,8 @@ export function App() {
   const [page, setPage] = useState<Page>("projects");
   const { status } = useConnection();
   const engineError = useEngineError();
-  const gitStatus = useGit((s) => s.status);
+  const gitTopic = useGit((s) => s.topic);
+  const gitAction = useGitView((s) => s.action);
   useGitHost();
   useRealtimeHost(); // realtime sources stream while the run goes, whatever page is showing
   return (
@@ -106,12 +107,7 @@ export function App() {
             <SessionPicker />
             {page === "run" && <ProjectDocButtons />}
             <div className="flex-1" />
-            {gitStatus && (
-              <Button variant="ghost" size="sm" title="The topic's changes since its last commit" onClick={() => setPage("git")} data-testid="git-button">
-                <GitBranch data-icon="inline-start" />
-                {statusLabel(gitStatus)}
-              </Button>
-            )}
+            <GitButton onOpen={() => setPage("git")} />
             <StateBadge state={status} data-testid="connection" />
           </header>
           <div className="min-w-0 flex-1 p-4">
@@ -142,6 +138,7 @@ export function App() {
           </div>
         </SidebarInset>
       </SidebarProvider>
+      {gitTopic !== null && gitAction && <GitActionDialog topic={gitTopic} action={gitAction} onClose={() => gitViewChanged({ action: null })} />}
       <Toaster />
     </TooltipProvider>
   );

@@ -4,12 +4,11 @@ import { Notice } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLayoutDraft } from "../activeView";
-import { errorText, touches } from "../git";
+import { filesChanged, openProjectAmong } from "../diskChange";
+import { errorText } from "../git";
 import { refreshGit } from "../gitStore";
-import { reloadProject } from "../openProject";
 import { saveProject, useUnsaved } from "../saveProject";
 import { useProject } from "../store";
-import { baseName, topicOf } from "../topic";
 
 /** Something that changes a topic's files on disk, to confirm first. */
 export interface GitAction {
@@ -19,10 +18,12 @@ export interface GitAction {
   button: string;
   /** What would be lost for good, if anything. */
   loses?: string;
-  /** The files or folders it changes, from the topic's folder. */
-  paths: string[];
+  /** Something else to know. */
+  note?: string;
+  /** The files or folders it changes, from the topic's folder; null: it may be any. */
+  paths: string[] | null;
   /** Does it; what to say after. */
-  run: () => Promise<string>;
+  run: () => Promise<string | { warning: string }>;
 }
 
 /**
@@ -35,8 +36,8 @@ export function GitActionDialog({ topic, action, onClose }: { topic: string; act
   const draft = useLayoutDraft((s) => s.draft !== null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const open = topicOf(folder, [topic]) === null ? null : baseName(folder!);
-  const affected = open !== null && touches(action.paths, open);
+  const open = openProjectAmong(folder, topic, action.paths);
+  const affected = open !== null;
   const saveFirst = affected && unsaved;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -44,20 +45,16 @@ export function GitActionDialog({ topic, action, onClose }: { topic: string; act
     setError(null);
     try {
       if (saveFirst) await saveProject();
-      toast.success(await action.run());
+      const said = await action.run();
+      if (typeof said === "string") toast.success(said);
+      else toast.warning(said.warning, { duration: 10_000 });
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
       await refreshGit(); // (saved, perhaps)
       return;
     }
-    if (affected) {
-      try {
-        await reloadProject();
-      } catch (err) {
-        toast.error(`${open} couldn't be read again, so the app still has it as it was`, { description: errorText(err), duration: 10_000 });
-      }
-    }
+    await filesChanged(topic, action.paths);
     await refreshGit();
     onClose();
   };
@@ -69,6 +66,7 @@ export function GitActionDialog({ topic, action, onClose }: { topic: string; act
             <DialogTitle>{action.title}</DialogTitle>
             <DialogDescription>{action.about}</DialogDescription>
           </DialogHeader>
+          {action.note && <Notice className="break-all">{action.note}</Notice>}
           {action.loses && (
             <Notice tone="warning" data-testid="git-action-loses">
               {action.loses}

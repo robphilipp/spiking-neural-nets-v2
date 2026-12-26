@@ -226,7 +226,9 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
       for (const path of Object.keys(files)) for (let d = path.replace(/\/[^/]*$/, ""); d.length > 1; d = d.replace(/\/[^/]*$/, "")) dirs.add(d);
       (window as any).__written = written;
       type FakeCommit = { id: string; paths: string[]; message: string; before: Record<string, string>; after: Record<string, string> };
-      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: FakeCommit[]; busy: string | null };
+      /** Another branch: `base` is what it and the one checked out had when they parted. */
+      type FakeBranch = { head: Record<string, string>; base: Record<string, string>; log: FakeCommit[] };
+      type Repo = { head: Record<string, string> | null; identity: { name: string; email: string } | null; log: FakeCommit[]; busy: string | null; branch: string; others: Record<string, FakeBranch>; conflicts: Record<string, { mine?: string; theirs?: string }>; merging: string | null };
       const fake = { installed: true, repos: {} as Record<string, Repo>, refuse: null as string | null, delay: 0 };
       (window as any).__git = fake;
       const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`);
@@ -237,9 +239,9 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
         const at = (path: string) => path.slice(topic.length + 1);
         const paths = new Set([...Object.keys(files), ...Object.keys(repo.head ?? {})].filter((p) => inside(p, topic) && !p.includes("/.git/")));
         return [...paths]
-          .filter((p) => files[p] !== repo.head?.[p])
+          .filter((p) => files[p] !== repo.head?.[p] || p in repo.conflicts)
           .sort()
-          .map((p) => ({ path: at(p), kind: repo.head?.[p] === undefined ? "added" : files[p] === undefined ? "deleted" : "modified" }));
+          .map((p) => ({ path: at(p), kind: p in repo.conflicts ? "conflicted" : repo.head?.[p] === undefined ? "added" : files[p] === undefined ? "deleted" : "modified" }));
       };
       const committed = (repo: Repo, paths: string[], message: string, before: Record<string, string>) => {
         const id = (0xabc0001 + repo.log.length).toString(16).padEnd(40, "0");
@@ -252,12 +254,12 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
         const root = repoOf(topic);
         if (cmd === "git_plan") return root ? { kind: "uses", root } : inside(topic, args.location) ? { kind: "creates", root: args.location } : { kind: "outside" };
         if (cmd === "git_set_up") {
-          if (!root) fake.repos[args.location] = { head: null, identity: null, log: [], busy: null };
+          if (!root) fake.repos[args.location] = { head: null, identity: null, log: [], busy: null, branch: "main", others: {}, conflicts: {}, merging: null };
           return root ?? args.location;
         }
         if (!root) throw "not a git repository (or any of the parent directories): .git";
         const repo = fake.repos[root]!;
-        if (cmd === "git_status") return { root, branch: "main", hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, changes: changes(topic, repo) };
+        if (cmd === "git_status") return { root, branch: repo.branch, hasCommits: repo.head !== null, busy: repo.busy, identity: repo.identity, changes: changes(topic, repo) };
         if (cmd === "git_versions") return { old: content(args.path, repo.head?.[`${topic}/${args.path}`]), new: content(args.path, files[`${topic}/${args.path}`]) };
         if (cmd === "git_set_identity") repo.identity = { name: args.name, email: args.email };
         if (cmd === "git_commit") {
@@ -276,13 +278,75 @@ export async function mockDesktop(page: Page, overrides: Record<string, string> 
           if (text === undefined) delete files[path];
           else files[path] = text;
         };
-        if (cmd === "git_branches") return ["main", "older"];
+        const ahead = (b: FakeBranch) => b.log.filter((c) => !repo.log.includes(c)).length;
+        const about = (log: FakeCommit[]) => ({ time: 1_790_000_000, subject: log.at(-1)?.message.split("\n")[0] ?? "" });
+        if (cmd === "git_branches") {
+          if (!repo.head) return [];
+          const others = Object.entries(repo.others).map(([name, b]) => ({ name, current: false, ahead: ahead(b), ...about(b.log) }));
+          return [{ name: repo.branch, current: true, ahead: 0, ...about(repo.log) }, ...others].sort((a, b) => a.name.localeCompare(b.name));
+        }
+        if (cmd === "git_create_branch") {
+          if (args.name in repo.others || args.name === repo.branch) throw `There's a branch ${args.name} already`;
+          repo.others[repo.branch] = { head: { ...repo.head }, base: { ...repo.head }, log: [...repo.log] };
+          repo.branch = args.name;
+        }
+        if (cmd === "git_switch") {
+          if (fake.refuse) throw fake.refuse;
+          const to = repo.others[args.branch]!;
+          for (const p of new Set([...Object.keys(repo.head!), ...Object.keys(to.head)])) if (repo.head![p] !== to.head[p]) put(p, to.head[p]);
+          repo.others[repo.branch] = { head: repo.head!, base: to.base, log: repo.log };
+          delete repo.others[args.branch];
+          Object.assign(repo, { branch: args.branch, head: to.head, log: to.log });
+        }
+        if (cmd === "git_delete_branch") {
+          if (!args.force && ahead(repo.others[args.branch]!) > 0) throw `${args.branch} has commits that aren't in the current branch`;
+          delete repo.others[args.branch];
+        }
+        const finish = () => {
+          const other = repo.others[repo.merging!]!;
+          const before = { ...repo.head };
+          const changed = Object.keys({ ...other.head, ...repo.head }).filter((p) => files[p] !== before[p]);
+          for (const p of changed) if (files[p] === undefined) delete repo.head![p]; else repo.head![p] = files[p]!;
+          repo.log.push(...other.log.filter((c) => !repo.log.includes(c)));
+          const id = committed(repo, changed.map((p) => p.slice(topic.length + 1)), `Merge branch '${repo.merging}'`, before);
+          Object.assign(repo, { busy: null, merging: null });
+          return id;
+        };
+        if (cmd === "git_merge") {
+          const other = repo.others[args.branch]!;
+          repo.merging = args.branch;
+          for (const p of new Set([...Object.keys(other.base), ...Object.keys(other.head)])) {
+            const [b, m, t] = [other.base[p], repo.head![p], other.head[p]];
+            if (t === b || t === m) continue;
+            if (m === b) put(p, t);
+            else {
+              repo.conflicts[p] = { mine: m, theirs: t };
+              put(p, `<<<<<<< HEAD\n${m ?? ""}\n=======\n${t ?? ""}\n>>>>>>> ${args.branch}\n`);
+            }
+          }
+          if (Object.keys(repo.conflicts).length === 0) return { kind: "done", id: finish() };
+          repo.busy = "merge";
+          return { kind: "conflicts", paths: Object.keys(repo.conflicts).map((p) => p.slice(topic.length + 1)) };
+        }
+        const file = `${topic}/${args.path}`;
+        if (cmd === "git_conflict") {
+          const c = repo.conflicts[file]!;
+          return { base: { kind: "missing" }, mine: content(args.path, c.mine), theirs: content(args.path, c.theirs), now: content(args.path, files[file]) };
+        }
+        if (cmd === "git_resolve") {
+          put(file, args.how.kind === "text" ? args.how.text : repo.conflicts[file]![args.how.kind as "mine" | "theirs"]);
+          delete repo.conflicts[file];
+        }
+        if (cmd === "git_finish_merge") return finish();
+        if (cmd === "git_cancel_merge") {
+          for (const p of new Set([...Object.keys(files), ...Object.keys(repo.head!)])) if (inside(p, topic)) put(p, repo.head![p]);
+          Object.assign(repo, { busy: null, merging: null, conflicts: {} });
+        }
         if (cmd === "git_log") {
-          const list = [...repo.log].reverse().filter((c) => args.path === null || c.paths.some((p) => p === args.path || p.startsWith(`${args.path}/`)));
-          const shown = args.branch === "older" ? list.slice(1) : list;
+          const list = [...(args.branch === null || args.branch === repo.branch ? repo.log : repo.others[args.branch]!.log)].reverse().filter((c) => args.path === null || c.paths.some((p) => p === args.path || p.startsWith(`${args.path}/`)));
           return {
-            commits: shown.slice(args.skip, args.skip + args.limit).map((c) => ({ id: c.id, short: c.id.slice(0, 7), author: repo.identity!.name, time: 1_790_000_000, merge: false, message: c.message })),
-            more: shown.length > args.skip + args.limit,
+            commits: list.slice(args.skip, args.skip + args.limit).map((c) => ({ id: c.id, short: c.id.slice(0, 7), author: repo.identity!.name, time: 1_790_000_000, merge: false, message: c.message })),
+            more: list.length > args.skip + args.limit,
           };
         }
         if (cmd === "git_commit_changes") return commit!.paths.map((p) => ({ path: p, kind: kindIn(commit!, `${topic}/${p}`) }));

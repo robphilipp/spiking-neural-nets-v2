@@ -70,8 +70,14 @@ export async function selftest(): Promise<void> {
       const { commits } = await git.log(versioned, { branch: null, path: null, skip: 0, limit: 10 });
       await git.restore(versioned, "a.txt", commits[0]!.id, false, true);
       const restored = commits[0]!.message === "First" && !(await git.status(versioned)).changes.some((c) => c.path === "a.txt");
+      await git.createBranch(versioned, "other");
+      await writeTextFile(await join(versioned, "a.txt"), "three");
+      await git.commit(versioned, ["a.txt"], "Third");
+      await git.switch(versioned, "main");
+      const merged = await git.merge(versioned, "other");
+      const branchesOk = merged.kind === "done" && (await git.branches(versioned)).map((b) => `${b.name}${b.current ? "*" : ""}${b.ahead}`).join() === "main*0,other0";
       const refused = await git.status(loose).then(() => false, () => true); // a folder that wasn't opened
-      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && restored && refused;
+      gitOk = root.endsWith("selftest-git") && status.changes.some((c) => c.path === "a.txt" && c.kind === "modified") && old.kind === "text" && old.text === "one" && now.kind === "text" && now.text === "two" && restored && branchesOk && refused;
     }
     // Each check by name, so a failure says which.
     const projectChecks: Record<string, boolean> = {

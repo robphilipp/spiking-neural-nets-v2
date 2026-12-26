@@ -1,6 +1,6 @@
 # 08 Topics, and version control
 
-Status: **G1–G3 done** (2026-12-26); G4 and G5 planned.
+Status: **G1–G4 done** (2026-12-26); G5 planned.
 
 A **topic** is a folder of related projects with notes of its own. Each topic can have its own git repository, so its
 projects have versions and history. Desktop only: a web page can't open folders.
@@ -43,6 +43,10 @@ same topic, so `../other-project` still works.
   and the project is read again after, while a running simulation goes on. A file, or a whole project, can be restored.
 - A revert that later commits get in the way of is refused, with everything left as it was, and so is one of a merge, or of a
   commit that also changed files outside the topic.
+- A branch is the whole repository's: switching and merging say so when it holds more than the topic. A branch that the
+  topic isn't in can't be switched to. Merging needs everything committed first, so canceling it loses nothing.
+- A file in conflict is settled with *mine*, *theirs*, or an edited text; then the merge is finished. If files outside the topic
+  conflict, the merge is undone at once.
 - An access token is kept in the system's keychain, and never shown again or written to a file.
 - A commit takes the ticked files as they are on disk, and nothing else: files staged by hand stay staged. Hooks run as
   usual, and a refused commit leaves everything as it was.
@@ -55,5 +59,5 @@ same topic, so `../other-project` still works.
 | G1 | Topics: `topic.toml`, the Topics page, new, open, convert, copy a project in; the sample projects grouped | done |
 | G2 | Check for git, the choice per topic, a local repository, changes, diffs, commit | done |
 | G3 | History, discard, restore, revert | done |
-| G4 | Branches, merging, conflicts | |
+| G4 | Branches, merging, conflicts | done |
 | G5 | A remote and its token, clone, fetch, pull, push | |

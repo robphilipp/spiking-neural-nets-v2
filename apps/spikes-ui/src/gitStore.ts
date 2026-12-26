@@ -3,6 +3,7 @@
 
 import { useEffect } from "react";
 import { create } from "zustand";
+import type { GitAction } from "./components/GitAction";
 import { errorText, git, type GitStatus } from "./git";
 import { recall, rememberIn, useProject } from "./store";
 import { inTauri } from "./tauriClient";
@@ -34,12 +35,25 @@ export function gitTopic(): string | null {
   return selected !== null && useVersionControl.getState().choices[selected] === "local" ? selected : null;
 }
 
+/** What the Git page shows, and what's being confirmed (from there, or the top bar's menu). */
+export interface GitView {
+  tab: "changes" | "history" | "branches";
+  /** The file or project whose history is shown. */
+  path: string | null;
+  action: GitAction | null;
+}
+export const useGitView = create<GitView>()(() => ({ tab: "changes", path: null, action: null }));
+export const gitViewChanged = (change: Partial<GitView>) => useGitView.setState(change);
+
 let turn = 0;
 /** Reads the repository's state again. */
 export async function refreshGit(): Promise<void> {
   const mine = ++turn; // (only the latest read counts)
   const topic = gitTopic();
-  if (topic !== useGit.getState().topic) useGit.setState({ topic, status: null, error: null });
+  if (topic !== useGit.getState().topic) {
+    useGit.setState({ topic, status: null, error: null });
+    gitViewChanged({ path: null, action: null }); // (they were about the topic before)
+  }
   if (topic === null) return;
   let next: Partial<GitState>;
   try {

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Notice } from "@/components/kit";
-import { type Content, errorText, git, sizeText, type Versions } from "../git";
-import { LANGUAGE_ID } from "../language/register";
+import { type Content, errorText, git, languageOf, sizeText, type Versions } from "../git";
 import { DiffText } from "./DiffText";
 
 function Side({ label, content }: { label: string; content: Content }) {
@@ -26,8 +25,8 @@ function Side({ label, content }: { label: string; content: Content }) {
 const textOf = (c: Content): string | null => (c.kind === "text" ? c.text : c.kind === "missing" ? "" : null);
 
 /** A changed file, old on the left and new on the right: the last commit's version and the one on disk, or before and after
- *  `commit`. `version` changes when the file may have. (Not to be given
- *  a `key` for each file: it goes from one to the next without a blank in between.) */
+ *  `commit`. `version` changes when the file may have. (Not to be given a `key` for each file: it goes from one to the next
+ *  without a blank in between.) */
 export function FileDiff({ topic, path, commit, version }: { topic: string; path: string; commit?: string; version: unknown }) {
   const [read, setRead] = useState<{ path: string; versions: Versions | null; error: string | null } | null>(null);
   useEffect(() => {
@@ -42,17 +41,17 @@ export function FileDiff({ topic, path, commit, version }: { topic: string; path
   }, [topic, path, commit, version]);
   if (read === null) return null; // (after that, the file before stays until the next one is read)
   if (read.error !== null || !read.versions) return <Notice tone="error">{read.error}</Notice>;
-  const { old, new: now } = read.versions;
-  const [before, after] = [textOf(old), textOf(now)];
-  if (before === null || after === null) {
-    return (
-      <div className="grid gap-4 md:grid-cols-2" data-testid="diff-sides">
-        <Side label={commit === undefined ? "Last commit" : "Before"} content={old} />
-        <Side label={commit === undefined ? "Now" : "After"} content={now} />
-      </div>
-    );
-  }
+  return <VersionsView path={read.path} versions={read.versions} labels={commit === undefined ? ["Last commit", "Now"] : ["Before", "After"]} />;
+}
+
+/** Two versions of a file, side by side. */
+export function VersionsView({ path, versions, labels }: { path: string; versions: Versions; labels: [string, string] }) {
+  const [before, after] = [textOf(versions.old), textOf(versions.new)];
+  if (before !== null && after !== null) return <DiffText path={path} before={before} after={after} language={languageOf(path)} />;
   return (
-    <DiffText path={read.path} before={before} after={after} language={read.path.endsWith(".boo") ? LANGUAGE_ID : "plaintext"} />
+    <div className="grid gap-4 md:grid-cols-2" data-testid="diff-sides">
+      <Side label={labels[0]} content={versions.old} />
+      <Side label={labels[1]} content={versions.new} />
+    </div>
   );
 }

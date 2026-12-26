@@ -40,19 +40,10 @@ pub struct Filter<'a> {
 }
 
 impl Git {
-    fn resolves(&self, topic: &Path, revision: &str) -> Result<bool> {
+    pub(crate) fn resolves(&self, topic: &Path, revision: &str) -> Result<bool> {
         let commit = format!("{revision}^{{commit}}");
         let args = ["rev-parse", "--quiet", "--verify", &commit];
         Ok(self.run(topic, &args, b"")?.status.success())
-    }
-
-    /// The local branches, by name.
-    ///
-    /// # Errors
-    /// When the topic isn't in a repository.
-    pub fn branches(&self, topic: &Path) -> Result<Vec<String>> {
-        let out = self.line(topic, &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"])?;
-        Ok(out.lines().map(str::to_string).collect())
     }
 
     /// The commits that changed the topic's files, newest first: `limit` of them, after the first `skip`.
@@ -163,7 +154,7 @@ impl Git {
 
     // ----- undoing -----
 
-    fn not_busy(&self, topic: &Path) -> Result<()> {
+    pub(crate) fn not_busy(&self, topic: &Path) -> Result<()> {
         match self.busy(topic)? {
             Some(what) => Err(format!(
                 "A {what} is under way in the repository: finish or cancel it first"

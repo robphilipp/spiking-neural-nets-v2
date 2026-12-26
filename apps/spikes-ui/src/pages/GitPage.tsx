@@ -9,36 +9,30 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { FileDiff } from "../components/FileDiff";
-import { type GitAction, GitActionDialog } from "../components/GitAction";
+import type { GitAction } from "../components/GitAction";
+import { GitBranches } from "../components/GitBranches";
+import { GitConflict } from "../components/GitConflict";
 import { GitHistory } from "../components/GitHistory";
 import { KindMark } from "../components/KindMark";
 import { ListButton, listKeys } from "../components/ListButton";
+import { RepositoryPlace } from "../components/RepositoryPlace";
 import { VersionControlDialog } from "../components/VersionControl";
 import { type Change, committable, errorText, git, type GitStatus, groupChanges } from "../git";
-import { refreshGit, useGit, useVersionControl } from "../gitStore";
+import { gitViewChanged, refreshGit, useGit, useGitView, useVersionControl } from "../gitStore";
 import { saveProject, useUnsaved } from "../saveProject";
 import { useProject } from "../store";
 import { baseName, topicOf } from "../topic";
 import { type ReadTopic, readTopic, useTopics } from "../topicFiles";
 
-/** The chosen topic's version control: its changes since the last commit, and its history. */
+/** The chosen topic's version control: its changes since the last commit, its history, and its branches. */
 export function GitPage() {
   const selected = useTopics((s) => s.selected);
   const choice = useVersionControl((s) => (selected === null ? undefined : s.choices[selected]));
   const { topic, status, error } = useGit();
   const [read, setRead] = useState<{ folder: string; topic: ReadTopic } | null>(null);
   const [settingUp, setSettingUp] = useState(false);
-  const [tab, setTab] = useState<"changes" | "history">("changes");
-  /** The file or project whose history is shown. */
-  const [path, setPath] = useState<string | null>(null);
-  const [action, setAction] = useState<GitAction | null>(null);
-  // (Another topic: nothing of this one's carries over.)
-  const [of, setOf] = useState(selected);
-  if (of !== selected) {
-    setOf(selected);
-    setPath(null);
-    setAction(null);
-  }
+  const { tab, path } = useGitView();
+  const setAction = (action: GitAction) => gitViewChanged({ action });
   useEffect(() => void refreshGit(), []);
   useEffect(() => {
     if (selected === null) return;
@@ -84,12 +78,15 @@ export function GitPage() {
           )}
           {topic === selected && status && (
             <>
-              <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && setTab(v as typeof tab)} aria-label="What to show">
+              <ToggleGroup type="single" variant="outline" value={tab} onValueChange={(v) => v && gitViewChanged({ tab: v as typeof tab })} aria-label="What to show">
                 <ToggleGroupItem value="changes" data-testid="git-tab-changes">
                   Changes{status.changes.length > 0 && ` (${status.changes.length})`}
                 </ToggleGroupItem>
                 <ToggleGroupItem value="history" data-testid="git-tab-history">
                   History
+                </ToggleGroupItem>
+                <ToggleGroupItem value="branches" data-testid="git-tab-branches">
+                  Branches
                 </ToggleGroupItem>
               </ToggleGroup>
               {/* (Hidden rather than gone, to keep the message being written.) */}
@@ -100,15 +97,12 @@ export function GitPage() {
                   name={name}
                   projects={projects}
                   status={status}
-                  onHistory={(p) => {
-                    setPath(p);
-                    setTab("history");
-                  }}
+                  onHistory={(p) => gitViewChanged({ path: p, tab: "history" })}
                   onAction={setAction}
                 />
               </div>
-              {tab === "history" && <GitHistory key={topic} topic={topic} projects={projects} status={status} path={path} onPath={setPath} onAction={setAction} />}
-              {action && <GitActionDialog topic={topic} action={action} onClose={() => setAction(null)} />}
+              {tab === "history" && <GitHistory key={topic} topic={topic} projects={projects} status={status} path={path} onPath={(p) => gitViewChanged({ path: p })} onAction={setAction} />}
+              {tab === "branches" && <GitBranches key={topic} topic={topic} status={status} onAction={setAction} />}
             </>
           )}
         </>
@@ -139,7 +133,7 @@ function Changes({
   const [chosen, setChosen] = useState<string | null>(null);
   const groups = groupChanges(status.changes, projects);
   const ordered = groups.flatMap((g) => g.changes);
-  const shown = ordered.find((c) => c.path === chosen) ?? ordered.find((c) => c.kind !== "repository") ?? null;
+  const shown = ordered.find((c) => c.path === chosen) ?? ordered.find((c) => c.kind === "conflicted") ?? ordered.find((c) => c.kind !== "repository") ?? null;
   const taken = status.changes.filter((c) => committable(c) && !left.has(c.path)).map((c) => c.path);
   const take = (changes: Change[], on: boolean) =>
     setLeft((before) => {
@@ -168,16 +162,15 @@ function Changes({
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <Heading>Changes in {name}</Heading>
-            <p className="truncate text-xs text-muted-foreground" title={status.root} data-testid="git-where">
-              {status.branch ? `On ${status.branch}` : "Not on a branch"} · {status.root}
-            </p>
+            <RepositoryPlace status={status} />
           </div>
           <Button variant="ghost" size="icon-sm" title="Look again" aria-label="Refresh" onClick={() => void refreshGit()}>
             <RefreshCw />
           </Button>
         </div>
         <UnsavedNotice topic={topic} />
-        {status.busy && (
+        {status.busy === "merge" && <MergeNotice topic={topic} status={status} onAction={onAction} />}
+        {status.busy && status.busy !== "merge" && (
           <Notice tone="warning" data-testid="git-busy">
             A {status.busy} is under way in the repository. Finish or cancel it before committing.
           </Notice>
@@ -195,7 +188,7 @@ function Changes({
               return (
                 <section key={g.project ?? ""} data-testid="git-group">
                   <label className="flex items-center gap-2 py-1 text-sm font-medium">
-                    <Checkbox checked={on === 0 ? false : on === can.length ? true : "indeterminate"} disabled={can.length === 0} onCheckedChange={(v) => take(can, v === true)} aria-label={`Every file of ${title}`} />
+                    {status.busy !== "merge" && <Checkbox checked={on === 0 ? false : on === can.length ? true : "indeterminate"} disabled={can.length === 0} onCheckedChange={(v) => take(can, v === true)} aria-label={`Every file of ${title}`} />}
                     {title}
                   </label>
                   <ul>
@@ -203,7 +196,7 @@ function Changes({
                       const file = g.project === null || c.path === g.project ? c.path : c.path.slice(g.project.length + 1);
                       return (
                         <li key={c.path} className={cn("flex items-center gap-2 rounded-md pl-4 hover:bg-muted", c === shown && "bg-muted")}>
-                          <Checkbox checked={committable(c) && !left.has(c.path)} disabled={!committable(c)} onCheckedChange={(v) => take([c], v === true)} aria-label={`Commit ${c.path}`} />
+                          {status.busy !== "merge" && <Checkbox checked={committable(c) && !left.has(c.path)} disabled={!committable(c)} onCheckedChange={(v) => take([c], v === true)} aria-label={`Commit ${c.path}`} />}
                           <ListButton chosen={c === shown} className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm" title={c.path} disabled={c.kind === "repository"} onClick={() => setChosen(c.path)} data-testid="git-file">
                             <span className="min-w-0 flex-1 truncate">{file}</span>
                             <KindMark kind={c.kind} />
@@ -217,9 +210,9 @@ function Changes({
             })}
           </div>
         )}
-        {status.identity === null ? <WhoForm topic={topic} /> : <CommitForm topic={topic} paths={taken} status={status} />}
-        {status.changes.length > 0 && (
-          <Button variant="ghost" size="sm" className="justify-self-start text-destructive" disabled={taken.length === 0 || status.busy !== null} onClick={() => discard(taken)} data-testid="git-discard-ticked">
+        {status.busy === "merge" ? null : status.identity === null ? <WhoForm topic={topic} /> : <CommitForm topic={topic} paths={taken} status={status} />}
+        {status.changes.length > 0 && status.busy === null && (
+          <Button variant="ghost" size="sm" className="justify-self-start text-destructive" disabled={taken.length === 0} onClick={() => discard(taken)} data-testid="git-discard-ticked">
             <Undo2 data-icon="inline-start" />
             Discard the ticked changes…
           </Button>
@@ -230,7 +223,7 @@ function Changes({
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-1">
               <Heading className="break-all">{shown.path}</Heading>
-              <p className="text-xs text-muted-foreground">Last commit on the left, the file as it is now on the right.</p>
+              <p className="text-xs text-muted-foreground">{shown.kind === "conflicted" ? "Both branches changed the same places in this file." : "Last commit on the left, the file as it is now on the right."}</p>
             </div>
             <Button variant="outline" size="sm" disabled={shown.kind === "added"} onClick={() => onHistory(shown.path)} data-testid="git-file-history">
               <History data-icon="inline-start" />
@@ -241,9 +234,52 @@ function Changes({
               Discard…
             </Button>
           </div>
-          <FileDiff topic={topic} path={shown.path} version={status} />
+          {shown.kind === "conflicted" ? <GitConflict key={shown.path} topic={topic} path={shown.path} branch={status.branch} /> : <FileDiff topic={topic} path={shown.path} version={status} />}
         </Panel>
       )}
+    </div>
+  );
+}
+
+/** A merge that waits for its conflicts to be settled. */
+function MergeNotice({ topic, status, onAction }: { topic: string; status: GitStatus; onAction: (action: GitAction) => void }) {
+  const left = status.changes.filter((c) => c.kind === "conflicted").length;
+  const [error, setError] = useState<string | null>(null);
+  const finish = async () => {
+    try {
+      toast.success(`Merged, in commit ${await git.finishMerge(topic)}`);
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    await refreshGit();
+  };
+  const cancel = () =>
+    onAction({
+      title: "Cancel the merge?",
+      about: `${status.branch ?? "Everything"} goes back to how it was before it. The other branch stays as it is.`,
+      loses: "What you chose for the files in conflict is lost.",
+      button: "Cancel the merge",
+      paths: null,
+      run: async () => {
+        await git.cancelMerge(topic);
+        return "Canceled the merge";
+      },
+    });
+  return (
+    <div className="grid gap-2" data-testid="git-merge">
+      <Notice tone={left > 0 ? "warning" : "success"}>
+        {left > 0 ? `A merge is under way: ${left} ${left === 1 ? "file is" : "files are"} in conflict (marked !). Choose what to keep in each.` : "Every conflict is settled: finish the merge to commit it."}
+      </Notice>
+      {error && <Notice tone="error">{error}</Notice>}
+      <div className="flex gap-2">
+        <Button size="sm" disabled={left > 0} onClick={() => void finish()} data-testid="merge-finish">
+          Finish the merge
+        </Button>
+        <Button size="sm" variant="outline" onClick={cancel} data-testid="merge-cancel">
+          Cancel the merge…
+        </Button>
+      </div>
     </div>
   );
 }

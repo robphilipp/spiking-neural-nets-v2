@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use spikes_git::{Change, Check, Filter, Git, Identity, Log, Plan, Status, Versions};
+use spikes_git::{
+    Branch, Change, Check, Conflict, Filter, Git, Identity, Log, Merged, Plan, Resolution, Status, Versions,
+};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_fs::FsExt;
 
@@ -60,7 +62,7 @@ pub fn git_set_identity<R: Runtime>(app: AppHandle<R>, topic: &str, name: String
 }
 
 #[tauri::command(async)]
-pub fn git_branches<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<Vec<String>, String> {
+pub fn git_branches<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<Vec<Branch>, String> {
     Git::find()?.branches(&opened(&app, topic)?)
 }
 
@@ -111,4 +113,44 @@ pub fn git_restore<R: Runtime>(
 #[tauri::command(async)]
 pub fn git_revert<R: Runtime>(app: AppHandle<R>, topic: &str, id: &str) -> Result<String, String> {
     Git::find()?.revert(&opened(&app, topic)?, id)
+}
+
+#[tauri::command(async)]
+pub fn git_create_branch<R: Runtime>(app: AppHandle<R>, topic: &str, name: &str) -> Result<(), String> {
+    Git::find()?.create_branch(&opened(&app, topic)?, name)
+}
+
+#[tauri::command(async)]
+pub fn git_switch<R: Runtime>(app: AppHandle<R>, topic: &str, branch: &str) -> Result<(), String> {
+    Git::find()?.switch(&opened(&app, topic)?, branch)
+}
+
+#[tauri::command(async)]
+pub fn git_delete_branch<R: Runtime>(app: AppHandle<R>, topic: &str, branch: &str, force: bool) -> Result<(), String> {
+    Git::find()?.delete_branch(&opened(&app, topic)?, branch, force)
+}
+
+#[tauri::command(async)]
+pub fn git_merge<R: Runtime>(app: AppHandle<R>, topic: &str, branch: &str) -> Result<Merged, String> {
+    Git::find()?.merge(&opened(&app, topic)?, branch)
+}
+
+#[tauri::command(async)]
+pub fn git_conflict<R: Runtime>(app: AppHandle<R>, topic: &str, path: &str) -> Result<Conflict, String> {
+    Git::find()?.conflict(&opened(&app, topic)?, path)
+}
+
+#[tauri::command(async)]
+pub fn git_resolve<R: Runtime>(app: AppHandle<R>, topic: &str, path: &str, how: Resolution) -> Result<(), String> {
+    Git::find()?.resolve(&opened(&app, topic)?, path, &how)
+}
+
+#[tauri::command(async)]
+pub fn git_finish_merge<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<String, String> {
+    Git::find()?.finish_merge(&opened(&app, topic)?)
+}
+
+#[tauri::command(async)]
+pub fn git_cancel_merge<R: Runtime>(app: AppHandle<R>, topic: &str) -> Result<(), String> {
+    Git::find()?.cancel_merge(&opened(&app, topic)?)
 }

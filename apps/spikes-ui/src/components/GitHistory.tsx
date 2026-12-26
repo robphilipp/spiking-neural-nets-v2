@@ -8,6 +8,7 @@ import { FileDiff } from "./FileDiff";
 import type { GitAction } from "./GitAction";
 import { KindMark } from "./KindMark";
 import { ListButton, listKeys } from "./ListButton";
+import { RepositoryPlace } from "./RepositoryPlace";
 
 const PAGE = 50;
 /** The menus' "no filter": not a path or a branch name (they have no spaces at the start), nor empty, which would show as unset. */
@@ -31,7 +32,7 @@ export function GitHistory({ topic, projects, status, path, onPath, onAction }: 
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    git.branches(topic).then((b) => live && setBranches(b), () => live && setBranches([]));
+    git.branches(topic).then((b) => live && setBranches(b.map((x) => x.name)), () => live && setBranches([]));
     git.log(topic, { branch, path, skip: 0, limit: count }).then(
       (log) => live && setRead({ log, error: null }),
       (e: unknown) => live && setRead({ log: null, error: errorText(e) }),
@@ -45,7 +46,11 @@ export function GitHistory({ topic, projects, status, path, onPath, onAction }: 
   const file = path !== null && !projects.includes(path) ? path : null;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
-      <Panel>
+      <Panel data-testid="history-panel">
+        <div>
+          <Heading>History</Heading>
+          <RepositoryPlace status={status} />
+        </div>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <Choice
             label="Commits that changed"
@@ -172,7 +177,7 @@ function CommitDetail({
             {commit.short} · {when(commit.time)} · {commit.author}
           </p>
         </div>
-        <Button variant="outline" size="sm" disabled={commit.merge || read.changes.length === 0} title={commit.merge ? "A merge can't be reverted: revert the commits it brought in" : "Make a new commit that undoes this one"} onClick={revert} data-testid="commit-revert">
+        <Button variant="outline" size="sm" disabled={commit.merge || read.changes.length === 0 || status.busy !== null} title={commit.merge ? "A merge can't be reverted: revert the commits it brought in" : "Make a new commit that undoes this one"} onClick={revert} data-testid="commit-revert">
           <RotateCcw data-icon="inline-start" />
           Revert commit…
         </Button>

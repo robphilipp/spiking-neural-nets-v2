@@ -52,6 +52,28 @@ export interface Log {
   more: boolean;
 }
 
+export interface Branch {
+  name: string;
+  current: boolean;
+  /** Its last commit: when (seconds since 1970), and its first line. */
+  time: number;
+  subject: string;
+  /** Its commits that the current branch doesn't have. */
+  ahead: number;
+}
+
+export type Merged = { kind: "upToDate" } | { kind: "done"; id: string } | { kind: "conflicts"; paths: string[] };
+
+/** A file in conflict: before the branches parted, in the current branch, in the one being merged, and on disk (git's
+ *  attempt, with marks). */
+export interface Conflict {
+  base: Content;
+  mine: Content;
+  theirs: Content;
+  now: Content;
+}
+export type Resolution = { kind: "mine" | "theirs" } | { kind: "text"; text: string };
+
 export const git = {
   check: () => invoke<GitCheck>("git_check"),
   plan: (topic: string, location: string) => invoke<GitPlan>("git_plan", { topic, location }),
@@ -61,7 +83,17 @@ export const git = {
   versions: (topic: string, path: string) => invoke<Versions>("git_versions", { topic, path }),
   /** Commits these files as they are on disk; the commit's short id. */
   commit: (topic: string, paths: string[], message: string) => invoke<string>("git_commit", { topic, paths, message }),
-  branches: (topic: string) => invoke<string[]>("git_branches", { topic }),
+  branches: (topic: string) => invoke<Branch[]>("git_branches", { topic }),
+  /** Makes a branch from what's checked out, and switches to it. */
+  createBranch: (topic: string, name: string) => invoke<void>("git_create_branch", { topic, name }),
+  switch: (topic: string, branch: string) => invoke<void>("git_switch", { topic, branch }),
+  /** `force`: also when it has commits that the current branch doesn't. */
+  deleteBranch: (topic: string, branch: string, force: boolean) => invoke<void>("git_delete_branch", { topic, branch, force }),
+  merge: (topic: string, branch: string) => invoke<Merged>("git_merge", { topic, branch }),
+  conflict: (topic: string, path: string) => invoke<Conflict>("git_conflict", { topic, path }),
+  resolve: (topic: string, path: string, how: Resolution) => invoke<void>("git_resolve", { topic, path, how }),
+  finishMerge: (topic: string) => invoke<string>("git_finish_merge", { topic }),
+  cancelMerge: (topic: string) => invoke<void>("git_cancel_merge", { topic }),
   /** The commits that changed the topic (or just `path`, a file or folder of it), on a branch (null: what's checked out). */
   log: (topic: string, filter: { branch: string | null; path: string | null; skip: number; limit: number }) => invoke<Log>("git_log", { topic, ...filter }),
   commitChanges: (topic: string, id: string) => invoke<Change[]>("git_commit_changes", { topic, id }),
@@ -75,6 +107,13 @@ export const git = {
   revert: (topic: string, id: string) => invoke<string>("git_revert", { topic, id }),
   setIdentity: (topic: string, name: string, email: string) => invoke<void>("git_set_identity", { topic, name, email }),
 };
+
+/** Whether a text still has git's marks around places in conflict. (Not by the ======= between them: it underlines a heading
+ *  in Markdown.) */
+export const hasMarks = (text: string): boolean => /^(<{7}|>{7})([ \r]|$)/m.test(text);
+
+/** The editor's language for a file. */
+export const languageOf = (path: string): string => (path.endsWith(".boo") ? "spikes" : "plaintext");
 
 /** Whether a change can be committed from the Git page. */
 export const committable = (c: Change): boolean => c.kind !== "conflicted" && c.kind !== "repository";

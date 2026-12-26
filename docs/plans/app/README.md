@@ -44,7 +44,7 @@ Arrow/Parquet files are the durable one.
 | [05-inputs.md](05-inputs.md) | Input files in projects, simulated and realtime sources, the Inputs view (proposed) |
 | [06-layout-editor.md](06-layout-editor.md) | The chart layout editor: a drawer with guidance, starting points and a text tab (E1–E3 done) |
 | [07-several-networks.md](07-several-networks.md) | Several networks in a project, run on the same input files: the project file, choosing one on opening, switching (done) |
-| [08-topics-and-git.md](08-topics-and-git.md) | Topics (folders of projects), and version control for them (G1–G3 done) |
+| [08-topics-and-git.md](08-topics-and-git.md) | Topics (folders of projects), and version control for them (G1–G4 done) |
 
 ## Key decisions (proposed)
 

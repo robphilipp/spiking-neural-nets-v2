@@ -170,7 +170,15 @@ pub fn run() {
             git::git_commit_versions,
             git::git_discard,
             git::git_restore,
-            git::git_revert
+            git::git_revert,
+            git::git_create_branch,
+            git::git_switch,
+            git::git_delete_branch,
+            git::git_merge,
+            git::git_conflict,
+            git::git_resolve,
+            git::git_finish_merge,
+            git::git_cancel_merge
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Spikes app");

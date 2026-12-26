@@ -29,6 +29,12 @@ const edit = (page: Page, path: string, text: string | null) =>
   );
 const row = (page: Page, path: string) => page.getByRole("checkbox", { name: `Commit ${path}`, exact: true });
 
+/** The Git page's changes, from the top bar's menu. */
+async function openGit(page: Page) {
+  await page.getByTestId("git-button").click();
+  await page.getByTestId("git-menu-changes").click();
+}
+
 let problems: string[] = [];
 test.beforeEach(async ({ page }) => {
   problems = [];
@@ -111,7 +117,7 @@ test("shows each change old against new, and commits only the ticked files", asy
   expect(last).toMatchObject({ paths: ["ring-a/network.boo", "ring-a/project.toml", "ring-b/notes.md"], message: "Higher threshold" });
 });
 
-test("a refused commit says why and keeps the message; a merge under way blocks committing", async ({ page }) => {
+test("a refused commit says why and keeps the message; a rebase under way blocks committing", async ({ page }) => {
   await setUp(page);
   await fake(page, (g) => void (g.refuse = "the hook says no"));
   await page.getByTestId("git-message").fill("First");
@@ -119,9 +125,9 @@ test("a refused commit says why and keeps the message; a merge under way blocks 
   await expect(page.getByTestId("git-commit-error")).toContainText("the hook says no");
   await expect(page.getByTestId("git-message")).toHaveValue("First");
   await expect(page.getByTestId("git-button")).toHaveText("main · 7 changed");
-  await fake(page, (g) => void (g.repos["/t/rings"].busy = "merge"));
+  await fake(page, (g) => void (g.repos["/t/rings"].busy = "rebase"));
   await page.getByRole("button", { name: "Refresh" }).click();
-  await expect(page.getByTestId("git-busy")).toContainText("A merge is under way");
+  await expect(page.getByTestId("git-busy")).toContainText("A rebase is under way");
   await expect(page.getByTestId("git-commit")).toBeDisabled();
 });
 
@@ -133,7 +139,7 @@ test("unsaved edits in the open project are pointed out, and saved from there", 
   await page.getByTestId("open-project-edit").click();
   await page.getByTestId("nav-projects").click();
   await page.getByLabel("Project name").fill("ring-b, renamed");
-  await page.getByTestId("git-button").click();
+  await openGit(page);
   await expect(page.getByTestId("git-unsaved")).toContainText("ring-b has unsaved edits");
   await page.getByTestId("git-unsaved").getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("git-unsaved")).toHaveCount(0);
@@ -216,6 +222,7 @@ test("the history lists commits by project, file and branch, each with its files
   await expect(commits.first()).toContainText("Higher threshold");
   await expect(page.getByTestId("history-path")).toHaveText("Anything in the topic");
   await expect(page.getByTestId("history-branch")).toHaveText("main (current)");
+  await expect(page.getByTestId("history-panel").getByTestId("git-where")).toHaveText("On main · /t/rings");
   await expect(page.getByTestId("commit")).toContainText("It fired too often.");
   await expect(page.getByTestId("diff-text").locator(".original-in-monaco-diff-editor")).toContainText("threshold=10");
   await expect(page.getByTestId("diff-text").locator(".modified-in-monaco-diff-editor")).toContainText("threshold=11");
@@ -233,6 +240,11 @@ test("the history lists commits by project, file and branch, each with its files
   await page.getByTestId("commit-file-history").click();
   await expect(commits).toHaveCount(2);
   await expect(page.getByTestId("history-path")).toContainText("ring-a/network.boo");
+  await fake(page, (g) => {
+    const r = g.repos["/t/rings"];
+    r.others.older = { head: r.log[0].after, base: r.log[0].after, log: r.log.slice(0, 1) };
+  });
+  await edit(page, "/elsewhere/x.txt", "y"); // (looks again)
   await page.getByTestId("history-branch").click();
   await page.getByRole("option", { name: "older" }).click();
   await expect(commits).toHaveCount(1);
@@ -270,7 +282,7 @@ test("restoring saves the open project's edits first, reads it again, and leaves
   await expect(page.getByTestId("state")).toHaveText("ready", { timeout: 20_000 });
   await page.getByTestId("nav-projects").click();
   await page.getByLabel("Project name").fill("ring-a, renamed");
-  await page.getByTestId("git-button").click();
+  await openGit(page);
   await page.getByTestId("git-tab-history").click();
   await page.getByTestId("history-commit").nth(1).click();
   await page.getByTestId("commit-file").filter({ hasText: "network.boo" }).last().click();
@@ -393,4 +405,126 @@ test("going from one commit or file to the next never blanks the page", async ({
   const { blanks, looks } = await page.evaluate(() => ({ blanks: (window as any).__blanks, looks: (window as any).__looks }));
   expect(looks).toBeGreaterThan(10);
   expect(blanks).toEqual([]);
+});
+
+// ----- branches -----
+
+/** The branch "faster", with ring-a's threshold at 11 (and a new file), and `main` checked out, with it at `main`. */
+async function parted(page: Page, main: string) {
+  await setUp(page);
+  await commitAll(page);
+  await page.getByTestId("git-tab-branches").click();
+  await page.getByTestId("branch-name").fill("faster");
+  await page.getByTestId("branch-create").click();
+  await expect(page.getByTestId("git-button")).toHaveText("faster · no changes");
+  const save = async (path: string, text: string, message: string) => {
+    await edit(page, path, text);
+    await page.getByTestId("git-tab-changes").click();
+    await page.getByTestId("git-message").fill(message);
+    await page.getByTestId("git-commit").click();
+    await expect(page.getByTestId("git-clean")).toBeVisible();
+  };
+  await save(A, SECOND, "Threshold 11");
+  await save("/t/rings/ring-a/new.txt", "new", "A file");
+  await page.getByTestId("git-tab-branches").click();
+  await page.getByTestId("branch-switch").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-button")).toHaveText("main · no changes");
+  if (main !== NETWORK) await save(A, main, "Another threshold");
+  await page.getByTestId("git-tab-branches").click();
+}
+const row2 = (page: Page, name: string) => page.getByTestId("branch").filter({ hasText: name });
+
+test("branches are made, switched between, merged and deleted", async ({ page }) => {
+  await parted(page, NETWORK);
+  expect(await onDisk(page, A)).toBe(NETWORK); // main's
+  await expect(row2(page, "main")).toContainText("current");
+  await expect(page.getByTestId("branches").getByTestId("git-where")).toHaveText("On main · /t/rings");
+  await expect(row2(page, "faster")).toContainText("2 commits ahead");
+  await page.screenshot({ path: "test-results/git-branches.png" });
+  await page.getByTestId("branch-name").fill("faster");
+  await page.getByTestId("branch-create").click();
+  await expect(page.getByTestId("branches")).toContainText("There's a branch faster already");
+
+  // Deleting one that isn't merged says what goes.
+  await row2(page, "faster").getByTestId("branch-delete").click();
+  await expect(page.getByTestId("git-action-loses")).toContainText("2 commits");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await row2(page, "faster").getByTestId("branch-merge").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-action")).toHaveCount(0);
+  expect(await onDisk(page, A)).toBe(SECOND);
+  await expect(row2(page, "faster").getByTestId("branch-merge")).toBeDisabled();
+  await row2(page, "faster").getByTestId("branch-delete").click();
+  await expect(page.getByTestId("git-action-loses")).toHaveCount(0);
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("branch")).toHaveCount(1);
+});
+
+test("the top bar's menu switches branches, wherever one is, and the open project follows", async ({ page }) => {
+  await parted(page, NETWORK);
+  await page.getByTestId("nav-projects").click();
+  await page.getByTestId("topic-project").nth(1).click(); // ring-a
+  await page.getByTestId("open-project-edit").click();
+  await expect(page.locator(".monaco-editor").first()).toContainText("threshold=10");
+  await page.getByTestId("git-button").click();
+  await page.getByRole("menuitemradio", { name: "faster" }).click();
+  await expect(page.getByTestId("git-action")).toContainText("Switch to faster?");
+  await fake(page, (g) => void (g.refuse = "Your local changes would be overwritten"));
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-action-error")).toContainText("would be overwritten");
+  await fake(page, (g) => void (g.refuse = null));
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-button")).toHaveText("faster · no changes");
+  await expect(page.locator(".monaco-editor").first()).toContainText("threshold=11");
+});
+
+test("a merge's conflict is settled by a side or by editing, or the merge is canceled", async ({ page }) => {
+  const mine = NETWORK.replace("threshold=10 mV", "threshold=12 mV");
+  await parted(page, mine);
+  const merge = async () => {
+    await page.getByTestId("git-tab-branches").click();
+    await page.getByTestId("branch-merge").click();
+    await page.getByTestId("git-action-ok").click();
+    await expect(page.getByTestId("git-merge")).toContainText("1 file is in conflict"); // on the Changes tab
+  };
+  await merge();
+  await expect(page.getByTestId("merge-finish")).toBeDisabled();
+  await expect(page.getByTestId("git-commit")).toHaveCount(0);
+  await expect(page.getByTestId("git-changes").getByRole("checkbox")).toHaveCount(0); // (a merge is committed whole)
+  const conflict = page.getByTestId("conflict");
+  await expect(conflict.locator(".original-in-monaco-diff-editor")).toContainText("threshold=12");
+  await expect(conflict.locator(".modified-in-monaco-diff-editor")).toContainText("threshold=11");
+  await page.screenshot({ path: "test-results/git-conflict.png" });
+
+  // Canceled: as before.
+  await page.getByTestId("merge-cancel").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-clean")).toBeVisible();
+  expect(await onDisk(page, A)).toBe(mine);
+  expect(await onDisk(page, "/t/rings/ring-a/new.txt")).toBeUndefined();
+
+  // Edited: not while the marks are in it.
+  await merge();
+  await page.getByTestId("conflict-edit").click();
+  await expect(page.getByTestId("conflict-use")).toBeDisabled();
+  await page.getByTestId("conflict-text").locator(".view-lines").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("both");
+  await page.getByTestId("conflict-use").click();
+  await expect(page.getByTestId("git-merge")).toContainText("Every conflict is settled");
+  expect(await onDisk(page, A)).toBe("both");
+  await page.getByTestId("merge-cancel").click();
+  await page.getByTestId("git-action-ok").click();
+  await expect(page.getByTestId("git-clean")).toBeVisible();
+
+  // Theirs, and finished.
+  await merge();
+  await page.getByTestId("conflict-theirs").click();
+  await page.getByTestId("merge-finish").click();
+  await expect(page.getByTestId("git-clean")).toBeVisible();
+  expect(await onDisk(page, A)).toBe(SECOND);
+  expect(await onDisk(page, "/t/rings/ring-a/new.txt")).toBe("new");
+  await page.getByTestId("git-tab-history").click();
+  await expect(page.getByTestId("history-commit").first()).toContainText("Merge branch 'faster'");
 });

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use spikes_git::{Content, Filter, Git, Identity, Kind, Plan};
+use spikes_git::{Content, Filter, Git, Identity, Kind, Merged, Plan, Resolution};
 use tempfile::TempDir;
 
 fn git() -> Git {
@@ -377,7 +377,7 @@ fn lists_the_history_by_file_project_and_branch() {
     assert_eq!(subjects(under("a"), 0, 9).0, ["Third", "First"]);
     assert_eq!(subjects(under("b/y.txt"), 0, 9).0, ["Second"]);
     cli(&t, &["branch", "old", &second]);
-    assert_eq!(git().branches(&t).unwrap(), ["main", "old"]);
+    assert_eq!(names(&t), ["main", "old"]);
     assert_eq!(
         subjects(
             Filter {
@@ -565,4 +565,204 @@ fn reverts_a_commit_with_a_new_one_or_leaves_everything_as_it_was() {
     save(&t, "main.txt", "m", "Main");
     cli(&t, &["merge", "-q", "--no-edit", "side"]);
     unchanged(&cli(&t, &["rev-parse", "HEAD"]), "merged two branches");
+}
+
+// ----- branches -----
+
+fn names(topic: &Path) -> Vec<String> {
+    git().branches(topic).unwrap().into_iter().map(|b| b.name).collect()
+}
+
+fn current(topic: &Path) -> String {
+    git().status(topic).unwrap().branch.unwrap()
+}
+
+#[test]
+fn makes_switches_and_deletes_branches() {
+    let (_dir, t) = topic();
+    write(&t, "loose.txt", "uncommitted");
+    git().create_branch(&t, "try/faster").unwrap();
+    assert_eq!(
+        (current(&t).as_str(), read(&t, "loose.txt").as_str()),
+        ("try/faster", "uncommitted")
+    );
+    save(&t, "ring/network.boo", "faster", "Faster");
+    git().switch(&t, "main").unwrap();
+    assert_eq!(read(&t, "ring/network.boo"), "one\ntwo\n");
+    let list: Vec<_> = git()
+        .branches(&t)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.name, b.current, b.ahead, b.subject))
+        .collect();
+    assert_eq!(
+        list,
+        [
+            ("main".into(), true, 0, "All".into()),
+            ("try/faster".into(), false, 1, "Faster".to_string())
+        ]
+    );
+
+    for bad in ["", "-x", "a b", "a..b", "HEAD", "main", "@{-1}", "-"] {
+        assert!(git().create_branch(&t, bad).is_err(), "{bad}");
+    }
+    assert!(git().switch(&t, "nowhere").unwrap_err().contains("no branch"));
+    assert!(git().switch(&t, "-").is_err());
+    // Uncommitted changes to a file that differs there: they stay, and so does the branch.
+    write(&t, "ring/network.boo", "being edited");
+    assert!(git().switch(&t, "try/faster").is_err());
+    assert_eq!(
+        (current(&t).as_str(), read(&t, "ring/network.boo").as_str()),
+        ("main", "being edited")
+    );
+
+    assert!(git().delete_branch(&t, "main", true).is_err());
+    assert!(
+        git()
+            .delete_branch(&t, "try/faster", false)
+            .unwrap_err()
+            .contains("commits that aren't in")
+    );
+    git().delete_branch(&t, "try/faster", true).unwrap();
+    assert_eq!(names(&t), ["main"]);
+}
+
+#[test]
+fn a_branch_without_the_topic_isnt_switched_to() {
+    let (_dir, base) = temp();
+    write(&base, "a.txt", "a");
+    git().set_up(&base, &base).unwrap();
+    identify(&base);
+    commit_all(&base);
+    git().create_branch(&base, "with-topic").unwrap();
+    let t = base.join("rings");
+    write(&t, "topic.toml", "x");
+    commit_all(&t);
+    assert!(
+        git()
+            .switch(&t, "main")
+            .unwrap_err()
+            .contains("isn't in the branch main")
+    );
+    assert!(t.join("topic.toml").exists());
+}
+
+/// `main` and `other`, with these versions of ring/network.boo (none: deleted there); `main` is checked out.
+fn parted(mine: Option<&str>, theirs: Option<&str>) -> (TempDir, PathBuf) {
+    let (dir, t) = topic();
+    git().create_branch(&t, "other").unwrap();
+    let change = |text: Option<&str>, message: &str| {
+        match text {
+            Some(text) => write(&t, "ring/network.boo", text),
+            None => fs::remove_file(t.join("ring/network.boo")).unwrap(),
+        }
+        git().commit(&t, &strings(&["ring/network.boo"]), message).unwrap();
+    };
+    change(theirs, "Theirs");
+    save(&t, "theirs.txt", "t", "Theirs too");
+    git().switch(&t, "main").unwrap();
+    change(mine, "Mine");
+    (dir, t)
+}
+
+#[test]
+fn merges_a_branch() {
+    let (_dir, t) = topic();
+    git().create_branch(&t, "other").unwrap();
+    save(&t, "theirs.txt", "t", "Theirs");
+    git().switch(&t, "main").unwrap();
+    save(&t, "mine.txt", "m", "Mine");
+    write(&t, "ring/network.boo", "uncommitted");
+    assert!(git().merge(&t, "other").unwrap_err().contains("aren't committed"));
+    git().discard(&t, &strings(&["ring/network.boo"])).unwrap();
+    let Merged::Done { id } = git().merge(&t, "other").unwrap() else {
+        panic!("merges")
+    };
+    assert_eq!(cli(&t, &["rev-parse", "--short", "HEAD"]), id);
+    assert_eq!(
+        (read(&t, "mine.txt").as_str(), read(&t, "theirs.txt").as_str()),
+        ("m", "t")
+    );
+    assert_eq!(git().merge(&t, "other").unwrap(), Merged::UpToDate);
+    git().delete_branch(&t, "other", false).unwrap();
+}
+
+#[test]
+fn settles_a_conflict_by_side_or_text_or_cancels() {
+    let settle = |mine: Option<&str>, theirs: Option<&str>, how: &Resolution| {
+        let (dir, t) = parted(mine, theirs);
+        assert_eq!(
+            git().merge(&t, "other").unwrap(),
+            Merged::Conflicts {
+                paths: strings(&["ring/network.boo"])
+            }
+        );
+        assert!(git().finish_merge(&t).unwrap_err().contains("ring/network.boo"));
+        assert!(git().switch(&t, "other").unwrap_err().contains("under way"));
+        git().resolve(&t, "ring/network.boo", how).unwrap();
+        assert!(git().conflict(&t, "ring/network.boo").is_err());
+        git().finish_merge(&t).unwrap();
+        assert_eq!(cli(&t, &["rev-list", "--parents", "-1", "HEAD"]).split(' ').count(), 3);
+        let status = git().status(&t).unwrap();
+        assert_eq!((status.busy, status.changes.len()), (None, 0));
+        let text = fs::read_to_string(t.join("ring/network.boo")).ok();
+        drop(dir);
+        text
+    };
+    let edited = Resolution::Text { text: "both\n".into() };
+    assert_eq!(
+        settle(Some("mine\n"), Some("theirs\n"), &Resolution::Mine).as_deref(),
+        Some("mine\n")
+    );
+    assert_eq!(
+        settle(Some("mine\n"), Some("theirs\n"), &Resolution::Theirs).as_deref(),
+        Some("theirs\n")
+    );
+    assert_eq!(
+        settle(Some("mine\n"), Some("theirs\n"), &edited).as_deref(),
+        Some("both\n")
+    );
+    assert_eq!(settle(Some("mine\n"), None, &Resolution::Theirs), None);
+    assert_eq!(
+        settle(Some("mine\n"), None, &Resolution::Mine).as_deref(),
+        Some("mine\n")
+    );
+    assert_eq!(settle(None, Some("theirs\n"), &Resolution::Mine), None);
+    assert_eq!(settle(None, Some("theirs\n"), &edited).as_deref(), Some("both\n"));
+
+    let (_dir, t) = parted(Some("mine\n"), Some("theirs\n"));
+    let head = cli(&t, &["rev-parse", "HEAD"]);
+    assert!(git().cancel_merge(&t).is_err());
+    git().merge(&t, "other").unwrap();
+    let text = |s: &str| Content::Text { text: s.into() };
+    let c = git().conflict(&t, "ring/network.boo").unwrap();
+    assert_eq!(
+        (c.base, c.mine, c.theirs),
+        (text("one\ntwo\n"), text("mine\n"), text("theirs\n"))
+    );
+    assert!(matches!(c.now, Content::Text { text } if text.contains("<<<<<<<")));
+    git().cancel_merge(&t).unwrap();
+    assert_eq!(
+        (cli(&t, &["rev-parse", "HEAD"]), read(&t, "ring/network.boo")),
+        (head, "mine\n".into())
+    );
+    assert!(changes(&t).is_empty() && !t.join("theirs.txt").exists());
+}
+
+#[test]
+fn a_conflict_outside_the_topic_undoes_the_merge() {
+    let (_dir, base) = temp();
+    let t = base.join("rings");
+    write(&t, "topic.toml", "x");
+    write(&base, "outside.txt", "o");
+    git().set_up(&t, &base).unwrap();
+    identify(&t);
+    commit_all(&base);
+    git().create_branch(&t, "other").unwrap();
+    save(&base, "outside.txt", "theirs", "Theirs");
+    git().switch(&t, "main").unwrap();
+    save(&base, "outside.txt", "mine", "Mine");
+    assert!(git().merge(&t, "other").unwrap_err().contains("outside.txt"));
+    assert_eq!(git().status(&t).unwrap().busy, None);
+    assert_eq!(read(&base, "outside.txt"), "mine");
 }

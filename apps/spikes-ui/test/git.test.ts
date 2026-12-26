@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type Change, committable, groupChanges, sizeText, statusLabel, touches } from "../src/git";
+import { type Change, committable, groupChanges, hasMarks, sizeText, statusLabel, touches } from "../src/git";
 
 const change = (path: string, kind: Change["kind"] = "modified"): Change => ({ path, kind });
 
@@ -31,4 +31,11 @@ it("knows which paths are in, or around, another", () => {
   expect(touches(["ring-a"], "ring-a/network.boo")).toBe(true);
   expect(touches(["ring-a"], "ring-a")).toBe(true);
   expect(touches(["ring-ab/network.boo", "topic.toml"], "ring-a")).toBe(false);
+});
+
+it("sees git's marks around conflicts, and not lines that look a little like them", () => {
+  expect(hasMarks("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> other\n")).toBe(true);
+  expect(hasMarks("a\r\n>>>>>>>\r\nb")).toBe(true);
+  expect(hasMarks("Heading\n=======\nText")).toBe(false);
+  expect(hasMarks("# ======= title\n========\n<<<<<<<<\nx >>>>>>> y")).toBe(false);
 });
