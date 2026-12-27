@@ -1183,6 +1183,10 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             if self.wait_until(&mut clock, start, shared, plan) || shared.link.is_some() {
                 if leader {
                     shared.clock.publish_progress(start);
+                    // With auto slowdown, a run too far behind has its clock moved back to it.
+                    if shared.clock.give_way(start) {
+                        clock.refresh();
+                    }
                     if let Some(due) = clock.state.wall_for(start) {
                         let lag = Instant::now().saturating_duration_since(due);
                         self.pacing.windows += 1;

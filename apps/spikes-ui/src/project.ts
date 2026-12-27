@@ -20,6 +20,7 @@
 //   seed = 1
 //   shards = 2
 //   speed = 1.0          # simulated s per wall s; "max" for as fast as possible
+//   auto_slowdown = true    # slow down when the run can't keep up (omit for off)
 //   duration_s = 10      # omit to run until stopped
 //
 // A project from before input files, with a `[background]` table (rate_hz, mv, neurons, match), is read as one with
@@ -34,6 +35,8 @@ export interface RunSettings {
   shards: number;
   /** Simulated seconds per wall second; null: as fast as possible. */
   speed: number | null;
+  /** Slow down to what the machine can manage when the run can't keep up with its speed. */
+  autoSlowdown: boolean;
   /** Seconds; null: until stopped. */
   durationS: number | null;
 }
@@ -81,7 +84,7 @@ export function viewFor(project: Pick<Project, "views">, network: string, inputs
 /** A network's name as shown: its file, without `.boo`. */
 export const networkLabel = (file: string): string => file.replace(/\.boo$/i, "");
 
-export const DEFAULT_RUN: RunSettings = { seed: 1, shards: 2, speed: 1, durationS: null };
+export const DEFAULT_RUN: RunSettings = { seed: 1, shards: 2, speed: 1, autoSlowdown: false, durationS: null };
 
 /** A new project's input file. */
 export const DEFAULT_INPUTS = "inputs.inputs.toml";
@@ -209,6 +212,7 @@ export function parseProject(text: string): ParsedProject {
         seed: run.seed === undefined ? DEFAULT_RUN.seed : number(run.seed, "run.seed", Number.isInteger),
         shards: run.shards === undefined ? DEFAULT_RUN.shards : number(run.shards, "run.shards", (n) => Number.isInteger(n) && n >= 1),
         speed,
+        autoSlowdown: run.auto_slowdown === true,
         durationS: run.duration_s === undefined ? null : number(run.duration_s, "run.duration_s", (n) => n > 0),
       },
       inputs,
@@ -222,6 +226,7 @@ export function parseProject(text: string): ParsedProject {
 /** Writes `project.toml`. */
 export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, shards: p.run.shards, speed: p.run.speed ?? "max" };
+  if (p.run.autoSlowdown) run.auto_slowdown = true;
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
   const toml: Record<string, unknown> = { name: p.name };
   if (p.networks && p.networks.length > 1) {

@@ -74,11 +74,12 @@ export const ZOOM_HELP = "Drag a chart to pan; hold shift and scroll to zoom.";
 /**
  * Whether the charts' time axes move on every display frame (cadence). Cadence projects the stream's time from the wall
  * clock, which is the simulated time only at speed ×1: at any other speed (or as fast as possible) the axis would run
- * ahead of or behind the data, so it's off there, whatever the setting says, and the setting can't be changed.
+ * ahead of or behind the data, so it's off there, whatever the setting says, and the setting can't be changed. The same
+ * goes for auto slowdown, where the run may slow down at any time.
  */
 export function useCadence(): { cadence: boolean; available: boolean } {
   const wanted = useChartSettings((s) => s.cadence);
-  const available = useProject((s) => s.project.run.speed === 1);
+  const available = useProject((s) => s.project.run.speed === 1 && !s.project.run.autoSlowdown);
   return { cadence: wanted && available, available };
 }
 

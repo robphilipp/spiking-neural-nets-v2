@@ -72,6 +72,8 @@ export interface StartOptions {
   /** On nodes, at a set speed: keep every node in lockstep (exact; the server's default) or let each follow its
    *  copy of the clock (best effort). */
   lockstep?: boolean;
+  /** Slow down when the run can't keep up with its speed (see `setAutoSlowdown`). */
+  autoSlowdown?: boolean;
 }
 
 type Pending = { resolve: (r: Response) => void; reject: (e: Error) => void };
@@ -237,6 +239,7 @@ export abstract class ProtocolClient {
       durationMs: options.durationMs ?? null,
       record: options.record ?? false,
       ...(options.lockstep === undefined ? {} : { lockstep: options.lockstep }),
+      ...(options.autoSlowdown === undefined ? {} : { autoSlowdown: options.autoSlowdown }),
     });
   }
 
@@ -255,6 +258,11 @@ export abstract class ProtocolClient {
   /** `null` for as fast as possible. */
   async setSpeed(session: number, speed: number | null): Promise<void> {
     await this.request({ type: "setSpeed", session, speed });
+  }
+
+  /** Whether a run that can't keep up slows down to what it can manage, instead of falling behind. */
+  async setAutoSlowdown(session: number, on: boolean): Promise<void> {
+    await this.request({ type: "setAutoSlowdown", session, on });
   }
 
   async stop(session: number): Promise<void> {

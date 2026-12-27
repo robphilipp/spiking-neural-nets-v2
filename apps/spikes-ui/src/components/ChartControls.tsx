@@ -68,7 +68,7 @@ export function ChartControls() {
         title={
           available
             ? "Move the time axes on every animation frame, so the charts scroll smoothly between updates"
-            : "Cadence moves the axes by the wall clock, which is the simulated time only at speed ×1: it is off at any other speed"
+            : "Cadence moves the axes by the wall clock, which is the simulated time only at speed ×1: it is off at any other speed, and with Auto slowdown"
         }
       />
       <Toggle

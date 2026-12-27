@@ -28,6 +28,8 @@ export interface LiveStats {
   simMs: number;
   /** Simulated seconds per wall second; Infinity as fast as possible; 0 paused. */
   speed: number;
+  /** The speed averaged over the last {@link SPEED_MEAN_MS}: with Auto slowdown it can jump about from frame to frame. */
+  meanSpeed: number;
   lagMs: number;
   framesPerS: number;
   spikesPerS: number;
@@ -39,9 +41,13 @@ export interface LiveStats {
   droppedEvents: number;
 }
 
+/** How long the shown speed is averaged over while Auto slowdown may be changing it. */
+const SPEED_MEAN_MS = 2000;
+
 const EMPTY_STATS: LiveStats = {
   simMs: 0,
   speed: 0,
+  meanSpeed: 0,
   lagMs: 0,
   framesPerS: 0,
   spikesPerS: 0,
@@ -189,6 +195,7 @@ export class LiveView {
   private readonly history = new SpikeHistory();
   private readonly frameTimes: number[] = [];
   private readonly spikeTimes: Array<[number, number]> = [];
+  private speeds: [number, number][] = [];
   private lastRateMs = -1;
   /** The spikes and simulated time gathered for the rate's next point. */
   private rateBin = { spikes: 0, spanMs: 0 };
@@ -381,6 +388,10 @@ export class LiveView {
     while (this.frameTimes.length && this.frameTimes[0]! < now - 1000) this.frameTimes.shift();
     while (this.spikeTimes.length && this.spikeTimes[0]![0] < now - 1000) this.spikeTimes.shift();
     const h = frame.header;
+    // Only while it runs at a speed: not paused (0), nor as fast as possible.
+    if (h.speed > 0 && Number.isFinite(h.speed)) this.speeds.push([now, h.speed]);
+    else this.speeds = [];
+    while (this.speeds.length > 1 && this.speeds[0]![0] < now - SPEED_MEAN_MS) this.speeds.shift();
     // Time went back (a new run): start the silence again.
     if (this.lastSpikeMs === null || h.t1Ms < this.lastSpikeMs) this.lastSpikeMs = h.t0Ms;
     if (spikeCount(frame) > 0) this.lastSpikeMs = h.t1Ms;
@@ -389,6 +400,7 @@ export class LiveView {
     this.stats.next({
       simMs: h.t1Ms,
       speed: h.speed,
+      meanSpeed: this.speeds.length ? this.speeds.reduce((sum, [, v]) => sum + v, 0) / this.speeds.length : h.speed,
       lagMs: h.lagMs,
       framesPerS: this.frameTimes.length,
       spikesPerS: spikes,

@@ -7,13 +7,22 @@ describe("project.toml", () => {
   it("round-trips, with its input files and the selected one", () => {
     const p = {
       ...newProject("ring"),
-      run: { seed: 7, shards: 4, speed: null, durationS: 30 },
+      run: { seed: 7, shards: 4, speed: null, autoSlowdown: false, durationS: 30 },
       inputs: ["baseline.inputs.toml", "touch.inputs.toml"],
       selectedInputs: "touch.inputs.toml",
     };
     const text = serializeProject(p);
     expect(text).toContain('selected_inputs = "touch.inputs.toml"');
     expect(parseProject(text)).toEqual({ project: p, migrated: null });
+  });
+
+  it("has auto slowdown off unless it says so, and writes it only when on", () => {
+    expect(parseProject('network = "a.boo"').project.run.autoSlowdown).toBe(false);
+    const p = newProject("ring");
+    expect(serializeProject(p)).not.toContain("auto_slowdown");
+    const on = { ...p, run: { ...p.run, autoSlowdown: true } };
+    expect(serializeProject(on)).toContain("auto_slowdown = true");
+    expect(parseProject(serializeProject(on)).project).toEqual(on);
   });
 
   it("round-trips several networks, whichever is in use", () => {

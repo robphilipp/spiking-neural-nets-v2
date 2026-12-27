@@ -335,8 +335,12 @@ impl Connection {
                 duration_ms,
                 record,
                 lockstep,
+                auto_slowdown,
             } => {
                 let s = self.session(session)?;
+                if let Some(on) = auto_slowdown {
+                    s.set_auto_slowdown(on);
+                }
                 if let Some(lockstep) = lockstep {
                     s.set_lockstep(lockstep);
                 }
@@ -357,6 +361,10 @@ impl Connection {
                 .set_speed(speed_of(speed)?)
                 .map(done)
                 .map_err(api_error),
+            Request::SetAutoSlowdown { session, on } => {
+                self.session(session)?.set_auto_slowdown(on);
+                Ok(Response::Done)
+            }
             Request::Stop { session } => self.session(session)?.stop().map(done).map_err(api_error),
             Request::Stimulate { session, neurons, mv } => self
                 .session(session)?

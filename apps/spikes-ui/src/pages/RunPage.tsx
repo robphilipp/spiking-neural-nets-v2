@@ -157,6 +157,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     runSettingsChanged({ speed: speedOf(v) });
   };
   const setAsFastAsPossible = (on: boolean) => runSettingsChanged({ speed: on ? null : speedOf(speedLog) });
+  const setAutoSlowdown = (on: boolean) => runSettingsChanged({ autoSlowdown: on });
   const [durationText, setDurationText] = useState(run.durationS === null ? "" : String(run.durationS));
   useEffect(() => setDurationText(run.durationS === null ? "" : String(run.durationS)), [run.durationS]);
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
@@ -523,7 +524,10 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
 
   // The run's numbers, for the stats panel and the full-window view's strip.
   const simMs = shown?.simMs ?? session.simMs;
-  const speedText = !shown || shown.speed === 0 ? "—" : Number.isFinite(shown.speed) ? `×${shown.speed.toPrecision(3)}` : "max";
+  const speedNow = (run.autoSlowdown ? shown?.meanSpeed : shown?.speed) ?? 0;
+  const speedText = speedNow === 0 ? "—" : Number.isFinite(speedNow) ? `×${speedNow.toPrecision(3)}` : "max";
+  // Auto slowdown has slowed the run below its setting (some slack for rounding).
+  const slowed = run.autoSlowdown && running && speed !== null && speedNow > 0 && speedNow < speed * 0.98;
   const lagMs = shown?.lagMs ?? 0;
   const detailText = shown ? (["exact", "counts", "cells"][shown.lod] ?? "?") : "—";
   /** The input file the run uses: the one the network was built with, else (a session opened as it was) the one selected. */
@@ -540,7 +544,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     // The figures as the timing panel has them: fixed widths (statFormat.ts), so the strip doesn't move.
     { label: "Simulated", value: simTimeText(simMs), testId: "strip-sim-time" },
     ...(trials.length > 0 ? [{ label: "Trial", value: trialAt(trials, simMs) }] : []),
-    { label: "Speed", value: fixedText(speedText, 8) },
+    { label: "Speed", value: fixedText(speedText, 8), warn: slowed },
     { label: "Behind", value: lagText(lagMs), warn: lagMs > 20 },
     { label: "Frames", value: framesText(shown?.framesPerS ?? 0) },
     { label: "Spikes", value: spikesText(shown?.spikesPerS ?? 0) },
@@ -1111,6 +1115,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 client!.start(id, {
                   speed,
                   durationMs: run.durationS === null ? null : run.durationS * 1000,
+                  autoSlowdown: run.autoSlowdown,
                   record: record && !replay,
                   ...(builtNodes.length > 0 ? { lockstep } : {}),
                 }),
@@ -1242,6 +1247,17 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               setAsFastAsPossible(on);
               if (running) void act(() => client!.setSpeed(id, on ? null : speedOf(speedLog)))();
             }}
+          />
+          <Toggle
+            label="Auto slowdown"
+            checked={run.autoSlowdown}
+            disabled={asFastAsPossible || (builtNodes.length > 0 && !lockstep)}
+            onChange={(on) => {
+              setAutoSlowdown(on);
+              if (running) void act(() => client!.setAutoSlowdown(id, on))();
+            }}
+            testId="auto-slowdown"
+            title="The speed set is the most the run goes at. When this machine can't keep up with it, slow down to what it can manage, and go back to the set speed as soon as it can, instead of falling behind and catching up later. The results are the same. (Not for best-effort cluster runs.)"
           />
           {!replay && (
             <Toggle
@@ -1460,7 +1476,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           {/* Fixed-width figures, right-aligned (statFormat.ts): as they change, nothing on the panel moves. */}
           <Stat label="Simulated time" value={simTimeText(simMs)} />
           {trials.length > 0 && <Stat label="Trial" value={trialAt(trials, simMs)} testId="trial" />}
-          <Stat label="Speed" value={fixedText(speedText, 8)} />
+          <Stat label="Speed" value={fixedText(speedText, 8)} warn={slowed} testId="stat-speed" />
           <Stat label="Behind the clock" value={lagText(lagMs)} warn={lagMs > 20} />
           <Stat label="Frames" value={framesText(shown?.framesPerS ?? 0)} />
           <Stat label="Spikes" value={spikesText(shown?.spikesPerS ?? 0)} />

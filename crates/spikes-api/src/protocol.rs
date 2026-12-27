@@ -181,6 +181,10 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         lockstep: Option<bool>,
+        /// Slow down when the run can't keep up with its speed (see `setAutoSlowdown`); omit to leave it as it is.
+        #[serde(default)]
+        #[ts(optional)]
+        auto_slowdown: Option<bool>,
     },
     /// Pauses a run.
     Pause {
@@ -205,6 +209,15 @@ pub enum Request {
         session: u32,
         /// Simulated seconds per wall second; `null` for as fast as possible.
         speed: Option<f64>,
+    },
+    /// Whether a run that can't keep up with its speed slows down to what it can manage, and speeds up again as soon
+    /// as it can (off at first), instead of falling behind and catching up later. Frames then give the speed achieved.
+    /// Applies at once, and to later runs.
+    SetAutoSlowdown {
+        /// The session.
+        session: u32,
+        /// On or off.
+        on: bool,
     },
     /// Stops a run.
     Stop {

@@ -34,3 +34,28 @@ test("collapsed, a modified layout is noted on the run controls' line; the note 
   await page.getByTestId("run-panel-layout-note").click();
   await expect(page.getByTestId("view-layout")).toBeVisible();
 });
+
+test("Auto slowdown is off at first, goes with a set speed, and turns cadence off", async ({ page }) => {
+  await openAndBuild(page, "assemblies");
+  await page.getByTestId("run-panel-toggle").click();
+  const auto = page.getByTestId("auto-slowdown");
+  await expect(auto).not.toBeChecked();
+  await expect(page.getByTestId("cadence")).toBeEnabled();
+  await auto.check();
+  await expect(page.getByTestId("cadence")).toBeDisabled();
+
+  // As fast as possible, there's no speed to keep up with.
+  const fast = page.getByLabel("As fast as possible");
+  await fast.check();
+  await expect(auto).toBeDisabled();
+  await fast.uncheck();
+  await expect(auto).toBeEnabled();
+
+  // It can be changed while the network runs.
+  await page.getByTestId("start").click();
+  await expect(page.getByTestId("state")).toHaveText("running");
+  await auto.uncheck();
+  await auto.check();
+  await expect(page.getByTestId("state")).toHaveText("running");
+  await page.getByTestId("stop").click();
+});

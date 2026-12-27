@@ -523,7 +523,8 @@ fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, kno
     let speed = match clock.time_factor() {
         _ if clock.is_paused() => 0.0,
         None => f32::INFINITY,
-        Some(f) => (1.0 / f) as f32,
+        // What it achieves, if the clock gives way (auto slowdown).
+        Some(f) => (clock.pace() / f) as f32,
     };
     let header = FrameHeader {
         session,

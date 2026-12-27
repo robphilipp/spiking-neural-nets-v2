@@ -84,7 +84,11 @@ record: boolean,
  * For a session built on nodes, at a set speed: keep every node in lockstep (exact; the default), or let
  * each follow its copy of the clock (best effort: spikes may arrive late; see `getCluster`).
  */
-lockstep?: boolean, } | { "type": "pause", 
+lockstep?: boolean, 
+/**
+ * Slow down when the run can't keep up with its speed (see `setAutoSlowdown`); omit to leave it as it is.
+ */
+autoSlowdown?: boolean, } | { "type": "pause", 
 /**
  * The session.
  */
@@ -108,7 +112,15 @@ session: number,
 /**
  * Simulated seconds per wall second; `null` for as fast as possible.
  */
-speed: number | null, } | { "type": "stop", 
+speed: number | null, } | { "type": "setAutoSlowdown", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * On or off.
+ */
+on: boolean, } | { "type": "stop", 
 /**
  * The session.
  */

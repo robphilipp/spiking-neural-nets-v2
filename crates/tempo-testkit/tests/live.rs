@@ -362,6 +362,74 @@ fn falling_behind_the_clock_raises_a_warning_but_keeps_the_speed() {
     assert_eq!(rt.clock().time_factor(), Some(1e-3), "the clock is not slowed down");
 }
 
+/// Ticks every millisecond; the first ticks each take 4 ms to compute, the others next to nothing.
+struct Laborious {
+    slow_ticks: u32,
+}
+
+impl Actor<Msg, SimTime> for Laborious {
+    fn on_start(&mut self, ctx: &mut Ctx<'_, Msg, SimTime>) {
+        ctx.schedule_self(SimDuration::from_millis(1), Msg::Tick);
+    }
+    fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, SimTime>, _: ActorId, _: Msg) {
+        if self.slow_ticks > 0 {
+            self.slow_ticks -= 1;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        ctx.emit(ctx.now());
+        ctx.schedule_self(SimDuration::from_millis(1), Msg::Tick);
+    }
+}
+
+#[test]
+fn with_auto_slowdown_a_run_slows_down_while_it_must_and_then_goes_at_the_set_speed_again() {
+    let run = |auto_slowdown: bool| {
+        let mut rt: Runtime<Msg, SimTime> = Runtime::new(RuntimeConfig {
+            trace: true,
+            ..paced(2)
+        });
+        let actor = rt.spawn(Laborious { slow_ticks: 200 });
+        rt.observe(actor, true);
+        let clock = rt.clock();
+        clock.set_auto_slowdown(auto_slowdown);
+        let notices = rt.system_events();
+        // Watched from outside: the most the run was behind its clock, and the slowest pace.
+        let watcher = std::thread::spawn(move || {
+            let (mut behind, mut pace) = (SimDuration::ZERO, 1f64);
+            while clock.sim_time() < ms(195) {
+                let sim = clock.sim_time();
+                behind = behind.max(clock.horizon().unwrap().saturating_duration_since(sim));
+                pace = pace.min(clock.pace());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            (behind, pace)
+        });
+        let t0 = Instant::now();
+        rt.run_until(ms(900));
+        let took = t0.elapsed();
+        let (behind, pace) = watcher.join().unwrap();
+        let warnings = notices
+            .drain()
+            .into_iter()
+            .filter(|n| matches!(n.event, SystemEvent::CannotKeepUp { .. }))
+            .count();
+        (took, behind, pace, warnings, trace_hash(&rt.take_trace()))
+    };
+
+    // Without: 200 ms of simulation take 800 ms, the run falls 600 ms behind, and catches up.
+    let (took, behind, pace, warnings, usual) = run(false);
+    assert!(behind > SimDuration::from_millis(400), "{behind}");
+    assert_eq!((pace, warnings), (1.0, 1));
+    assert!(took < Duration::from_millis(1_300), "{took:?}");
+
+    // With: it's never far behind, says how fast it goes, and has nothing to catch up on: 800 ms, then 700 ms.
+    let (took, behind, pace, _, same) = run(true);
+    assert!(behind < SimDuration::from_millis(200), "{behind}");
+    assert!((0.05..0.5).contains(&pace), "{pace}");
+    assert!(took > Duration::from_millis(1_400), "{took:?}");
+    assert_eq!(same, usual, "the results are the same");
+}
+
 #[test]
 fn panicking_actors_are_isolated_and_reported() {
     struct Fragile;

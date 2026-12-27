@@ -4,6 +4,10 @@
 //! wall seconds per simulated second. Changing the factor re-anchors the mapping at the current instant, so
 //! simulation time never jumps. Pausing freezes it; stepping (while paused) moves it forward by a set amount.
 //!
+//! A run that can't keep up normally falls behind its clock and catches up later. With auto slowdown on
+//! ([`ClockHandle::set_auto_slowdown`]) the clock gives way instead: it moves back to where the run is, so the run goes
+//! at the speed it can manage, and at the set speed again as soon as it can.
+//!
 //! The clock only limits *how far* shards may run. The simulation time each actor sees always comes from its
 //! message, never from the wall clock.
 
@@ -110,9 +114,45 @@ struct ClockShared {
     state: Mutex<ClockState>,
     /// The schedule was set from outside ([`ClockHandle::follow`]): a run's start keeps its anchor.
     following: AtomicBool,
+    /// The clock gives way to a run that can't keep up.
+    auto_slowdown: AtomicBool,
+    /// How much it gave way lately. Locked after `state`, when both are.
+    given: Mutex<Given>,
     version: AtomicU64,
     stop_epoch: AtomicU64,
     progress: AtomicU64,
+}
+
+/// How far behind the clock a run gets before the clock gives way: enough to ride out short bursts at the set speed.
+const GIVE_WAY_AT: Duration = Duration::from_millis(10);
+
+/// How long the achieved speed is measured over.
+const PACE_PERIOD: Duration = Duration::from_millis(250);
+
+/// A measurement older than this says nothing about now (nothing has happened in the simulation since).
+const PACE_STALE: Duration = Duration::from_secs(2);
+
+/// The wall time the clock gave up, over one measuring period after another.
+#[derive(Copy, Clone, Debug, Default)]
+struct Given {
+    /// The current period: its start, and the time given up since.
+    period: Option<(Instant, Duration)>,
+    /// The last whole period: its end, and the share of its time the clock did run.
+    share: Option<(Instant, f64)>,
+}
+
+impl Given {
+    fn add(&mut self, now: Instant, given: Duration) {
+        let (start, so_far) = self.period.get_or_insert((now, Duration::ZERO));
+        *so_far += given;
+        let length = now.saturating_duration_since(*start);
+        if length >= PACE_PERIOD {
+            let share = 1.0 - so_far.as_secs_f64() / length.as_secs_f64();
+            // Time given up at the period's start can have passed before it.
+            self.share = Some((now, share.clamp(0.001, 1.0)));
+            self.period = Some((now, Duration::ZERO));
+        }
+    }
 }
 
 /// Marks a moment in a clock's stop history (see [`ClockHandle::stop_token`]).
@@ -143,6 +183,8 @@ impl ClockHandle {
             shared: Arc::new(ClockShared {
                 state: Mutex::new(state),
                 following: AtomicBool::new(false),
+                auto_slowdown: AtomicBool::new(false),
+                given: Mutex::new(Given::default()),
                 version: AtomicU64::new(0),
                 stop_epoch: AtomicU64::new(0),
                 progress: AtomicU64::new(0),
@@ -222,6 +264,55 @@ impl ClockHandle {
                 };
             }
         });
+    }
+
+    /// Whether the clock gives way to a run that can't keep up (off at first), instead of getting ahead of it: the run
+    /// then goes at the speed it can manage, with nothing to catch up on, and at the set speed again as soon as it
+    /// can. Has no effect as fast as possible, or while following another node's schedule ([`Self::follow`]).
+    pub fn set_auto_slowdown(&self, on: bool) {
+        self.shared.auto_slowdown.store(on, Ordering::Release);
+        *self.given() = Given::default();
+    }
+
+    /// Whether the clock gives way to a run that can't keep up.
+    pub fn auto_slowdown(&self) -> bool {
+        self.shared.auto_slowdown.load(Ordering::Acquire)
+    }
+
+    /// The share of the set speed the clock has lately run at: 1 unless it had to give way (see
+    /// [`Self::set_auto_slowdown`]). Measured over a quarter of a second at a time.
+    pub fn pace(&self) -> f64 {
+        match self.given().share {
+            Some((at, share)) if at.elapsed() < PACE_STALE => share,
+            _ => 1.0,
+        }
+    }
+
+    /// With auto slowdown on, called at each window's start: if simulation time `t` was due too long ago, moves the clock
+    /// back to it. Returns whether it did.
+    pub(crate) fn give_way(&self, t: SimTime) -> bool {
+        if !self.auto_slowdown() || self.shared.following.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut state = self.lock();
+        let ClockState::Running { time_factor, .. } = *state else {
+            return false;
+        };
+        let now = Instant::now();
+        let behind = state
+            .wall_for(t)
+            .map_or(Duration::ZERO, |due| now.saturating_duration_since(due));
+        let gives = behind > GIVE_WAY_AT;
+        self.given().add(now, if gives { behind } else { Duration::ZERO });
+        if gives {
+            *state = ClockState::Running {
+                anchor_wall: now,
+                anchor_sim: t,
+                time_factor,
+            };
+            self.shared.version.fetch_add(1, Ordering::AcqRel);
+        }
+        gives
     }
 
     /// Ends the current run at the next window boundary. The runtime's `run…` call then returns, and a later call
@@ -362,7 +453,16 @@ impl ClockHandle {
     fn update(&self, f: impl FnOnce(&mut ClockState, Instant)) {
         let mut state = self.lock();
         f(&mut state, Instant::now());
+        // The speed changed, or time stood still: measure anew.
+        *self.given() = Given::default();
         self.shared.version.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn given(&self) -> MutexGuard<'_, Given> {
+        self.shared
+            .given
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn lock(&self) -> MutexGuard<'_, ClockState> {
@@ -465,6 +565,41 @@ mod tests {
         assert!(after >= before);
         assert!(after - before < SimDuration::from_millis(2), "{before} -> {after}");
         assert_eq!(clock.time_factor(), Some(100.0));
+    }
+
+    #[test]
+    fn with_auto_slowdown_the_clock_gives_way_to_a_run_that_is_behind() {
+        let clock = ClockHandle::new(Pacing::RealTime { time_factor: 1.0 });
+        clock.start_run(ms(0));
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!clock.give_way(ms(1)), "off unless asked for");
+        assert!(clock.horizon().unwrap() >= ms(30));
+
+        clock.set_auto_slowdown(true);
+        assert!(clock.give_way(ms(1)));
+        let after = clock.horizon().unwrap();
+        assert!(after >= ms(1) && after < ms(25), "{after}");
+        assert!(!clock.give_way(after), "a run that keeps up is left alone");
+
+        // Paused, it stays where it is.
+        clock.pause();
+        let frozen = clock.horizon();
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(!clock.give_way(ms(1)));
+        assert_eq!(clock.horizon(), frozen);
+    }
+
+    #[test]
+    fn the_pace_is_the_share_of_time_not_given_up() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let mut given = Given::default();
+        given.add(t, ms(0));
+        given.add(t + ms(100), ms(75));
+        assert!(given.share.is_none(), "not a whole period yet");
+        given.add(t + ms(250), ms(125));
+        assert!((given.share.unwrap().1 - 0.2).abs() < 1e-9);
+        given.add(t + ms(500), ms(0));
+        assert_eq!(given.share.unwrap().1, 1.0);
     }
 
     #[test]

@@ -360,6 +360,8 @@ struct Inner {
     /// A cluster's paced runs wait for every node at every window (exact), rather than each node following its copy
     /// of the clock (best effort).
     lockstep: bool,
+    /// Paced runs that can't keep up slow their clock down (see [`Session::set_auto_slowdown`]).
+    auto_slowdown: bool,
     /// Inputs added since the build, and when: a saved run adds them again before restoring.
     inputs: Vec<(InputSpec, SimTime)>,
     /// The input set given since the build ([`Session::set_inputs`]), and its trials, which a reset applies again.
@@ -433,6 +435,7 @@ impl Session {
                     cluster: None,
                     member: None,
                     lockstep: true,
+                    auto_slowdown: false,
                     inputs: Vec::new(),
                     input_set: None,
                     built_on: (Vec::new(), Vec::new()),
@@ -871,6 +874,18 @@ impl Session {
         self.inner().lockstep = lockstep;
     }
 
+    /// Whether a paced run that can't keep up slows down to the speed it can manage (off at first), and goes back to
+    /// the set speed as soon as it can, instead of falling behind its clock and catching up later. What the network
+    /// does is the same either way. Applies at once, also during a run. A best-effort cluster run (see
+    /// [`Self::set_lockstep`]) keeps its speed: its nodes each follow the clock on their own.
+    pub fn set_auto_slowdown(&self, on: bool) {
+        let mut inner = self.inner();
+        inner.auto_slowdown = on;
+        if let Stage::Running { clock, .. } = &inner.phase {
+            clock.set_auto_slowdown(on);
+        }
+    }
+
     /// The node agents this session builds on.
     pub fn nodes(&self) -> Vec<String> {
         self.inner().nodes.clone()
@@ -1042,6 +1057,7 @@ impl Session {
         // Taken before the run thread exists, so a stop() right after start() returns can't be missed.
         let stop_token = clock.stop_token();
         speed.apply(&clock);
+        clock.set_auto_slowdown(inner.auto_slowdown);
         inner.speed = speed;
         let end = run.duration.map_or(SimTime::MAX, |d| rt.now().saturating_add(d));
         // Best effort: every node paces from the same instant, a little in the future.
@@ -2224,7 +2240,9 @@ impl Session {
             Stage::Running { clock, .. } => Ok(Moment {
                 now: clock.horizon().unwrap_or_else(|| clock.sim_time()),
                 paused: clock.is_paused(),
-                speed,
+                // Slowed down (auto slowdown), a sensor's time slows with the clock's. The pace is a quarter of a
+                // second old, so samples land up to that much early or late, but it doesn't add up.
+                speed: speed * clock.pace(),
             }),
             other => Err(SessionError::State {
                 state: state_of_phase(other),

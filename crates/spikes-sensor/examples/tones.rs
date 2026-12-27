@@ -56,6 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         duration_ms: None,
         record: false,
         lockstep: None,
+        auto_slowdown: None,
     })?;
 
     let start = Instant::now();

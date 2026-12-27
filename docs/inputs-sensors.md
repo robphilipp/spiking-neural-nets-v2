@@ -28,6 +28,7 @@ speed = "resample"                 # or "refuse": only at run speed x1
    values sample-major (`values[s × channels + c]`). The engine anchors your clock to the simulation on the first
    batch (`sim = now + ingress delay + (t - t0) × speed`), keeps your spacing, and counts late batches (it
    re-anchors) and samples dropped while paused. With `encoding = spikes`, send events (channel, offset) instead.
+   With Auto slowdown on, `speed` is what the run achieves, so your samples slow down with it.
 4. The sensor stays connected while any connection holds it. When the run stops, the UI disconnects its handle; stop
    sending (or disconnect yours) too. The next run declares a new sensor of the same name; claim again.
 
