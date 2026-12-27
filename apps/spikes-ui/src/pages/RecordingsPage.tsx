@@ -44,6 +44,7 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
     .split(",")
     .map((n) => n.trim())
     .filter(Boolean);
+  const nodeDelayMs = useSettings((s) => s.nodeDelayMs);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refresh = useCallback(() => {
@@ -89,7 +90,7 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
                 data-testid="continue-run"
                 title={`Open it as a new session on ${shards} shard${shards === 1 ? "" : "s"}${nodes.length ? ` of each of ${nodes.length} nodes` : ""} (the Run page's and Settings' choices), ready to continue`}
                 onClick={attempt(async () => {
-                  const opened_ = await client!.openSave(s.id, shards, nodes);
+                  const opened_ = await client!.openSave(s.id, shards, nodes, nodeDelayMs);
                   const [description, network] = await Promise.all([client!.getDescription(opened_.id), client!.getNetwork(opened_.id)]);
                   opened({ id: opened_.id, name: opened_.name, description, state: opened_.state, simMs: opened_.simMs, network });
                   onOpen();

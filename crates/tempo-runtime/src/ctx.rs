@@ -82,10 +82,14 @@ impl<M, E> Ctx<'_, M, E> {
     /// If `at` is earlier than [`Self::now`].
     pub fn send_at(&mut self, to: ActorId, at: SimTime, msg: M) {
         assert!(at >= self.now, "cannot send into the past: {at} < {}", self.now);
-        let key = self.next_key(at);
-        // (The copy on the target's node sends it, with the same key.)
-        if self.meta.replicated && self.world.dir.home(to).is_some_and(|(node, _)| node != self.core.node) {
-            return;
+        let mut key = self.next_key(at);
+        if (self.meta.replicated || !self.world.node_delay.is_zero())
+            && self.world.dir.home(to).is_some_and(|(node, _)| node != self.core.node)
+        {
+            if self.meta.replicated {
+                return; // (The copy on the target's node sends it, with the same key.)
+            }
+            key.at = key.at.max(self.now + self.world.node_delay);
         }
         self.core.send(self.world, key, Item::Message { dst: to, msg });
     }
@@ -160,7 +164,8 @@ impl<M, E> Ctx<'_, M, E> {
         if self.meta.replicated {
             self.core.send_to_all_shards(self.world, key, make);
         } else {
-            self.core.send_everywhere(self.world, key, make);
+            let earliest_away = self.now + self.world.node_delay;
+            self.core.send_everywhere(self.world, key, earliest_away, make);
         }
     }
 
@@ -242,24 +247,26 @@ impl<M: Clone, E> Ctx<'_, M, E> {
             }
             self.core.stats.routed_sends += edges.len() as u64;
         }
-        // Every other shard and node with a slice: once each, timed by the route's shortest edge away from here
-        // (the slices' events are all at or after it; arriving no earlier than needed leaves other nodes slack).
+        // Every other shard and node with a slice: once each, timed by the route's shortest edge to one of them (the
+        // slices' events are all at or after it; arriving no earlier than needed leaves other nodes slack).
         let others = world.reach.slices(route) & !(1 << shard);
         let nodes = world.reach.nodes(route);
         if others | nodes == 0 {
             return;
         }
-        let soonest = world.reach.elsewhere(route).saturating_sub(home.jitter.max_reduction());
-        let key = OrderKey {
-            at: (base + soonest).max(self.core.window_end),
-            src: self.me,
+        let me = self.me;
+        let key = |shortest: SimDuration, earliest: SimTime| OrderKey {
+            at: (base + shortest.saturating_sub(home.jitter.max_reduction())).max(earliest),
+            src: me,
             seq,
             sub: 0,
         };
+        let here = key(world.reach.elsewhere(route), self.core.window_end);
+        let away = key(world.reach.away(route), self.core.epoch_end);
         for to in bits(others) {
             self.core.send_to_shard(
                 to as u16,
-                key,
+                here,
                 Item::Fanout {
                     route,
                     base,
@@ -271,7 +278,7 @@ impl<M: Clone, E> Ctx<'_, M, E> {
             self.core.send_to_node(
                 node,
                 ALL_SHARDS,
-                key,
+                away,
                 Item::Fanout {
                     route,
                     base,

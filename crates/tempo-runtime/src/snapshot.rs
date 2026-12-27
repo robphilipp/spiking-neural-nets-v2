@@ -605,6 +605,7 @@ where
         self.now = SimTime::from_nanos(snapshot.now);
         for shard in &mut self.shards {
             shard.core.window_end = self.now;
+            shard.core.epoch_end = self.now;
             shard.last_event = self.now;
         }
         self.control

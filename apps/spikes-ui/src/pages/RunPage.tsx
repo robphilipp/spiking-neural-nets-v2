@@ -198,6 +198,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Building (and giving the run its inputs): nothing else may start meanwhile. */
   const [building, setBuilding] = useState(false);
   const nodesSetting = useSettings((s) => s.nodes);
+  const nodeDelayMs = useSettings((s) => s.nodeDelayMs);
   /** The node agents the network was last built on (empty: the engine alone). */
   const builtNodes = useSession((s) => s.builtNodes);
   const setLockstep = viewSetter("run", "lockstep");
@@ -1083,7 +1084,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               setBuilding(true);
               try {
                 const nodes = replay ? [] : nodesSetting.split(",").map((n) => n.trim()).filter(Boolean);
-                await buildNetwork(client!, id, { shards, seed, nodes, inputs: replay ? null : inputs, inputsKey: inputsKey(inputsName, inputs), dataFiles: useProject.getState().dataFiles });
+                await buildNetwork(client!, id, { shards, seed, nodes, nodeDelayMs, inputs: replay ? null : inputs, inputsKey: inputsKey(inputsName, inputs), dataFiles: useProject.getState().dataFiles });
               } finally {
                 setBuilding(false);
               }

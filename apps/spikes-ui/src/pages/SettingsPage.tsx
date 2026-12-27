@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Field, Heading, Notice, Panel } from "@/components/kit";
+import { Field, Heading, Notice, NumberField, Panel } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -48,6 +48,15 @@ export function SettingsPage() {
           onBlur={() => updateSettings({ nodes: nodes.trim() })}
           data-testid="cluster-nodes"
           help="Spread networks over other machines: their node agents (spikes-server --node --listen host:port), comma-separated. Name one (camera=host:port) to run there the neurons a network pins to that node (node=camera). Each runs the Run page's shards. Applies at the next build."
+        />
+        <NumberField
+          label="Shortest delay between nodes (ms)"
+          min={0}
+          max={1000}
+          value={settings.nodeDelayMs}
+          onChange={(nodeDelayMs) => updateSettings({ nodeDelayMs })}
+          data-testid="node-delay"
+          help="Makes connections between neurons on different nodes take at least this long, so the nodes check in with each other less often: about once per this much simulated time, down to once per 10 ms. Faster over a slow network. 0: every delay as the network describes, and exactly the results of one machine; otherwise results depend on which neurons share a node. Applies at the next build."
         />
       </Panel>
       <Panel>

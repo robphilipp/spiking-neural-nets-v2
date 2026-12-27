@@ -3,12 +3,13 @@ import { WebSocketClient } from "@spikes/client";
 import { addBackground } from "./helpers";
 
 /** Builds the line-sensor network with background input; returns the spike count after a 1 s run. */
-async function runLineSensor(page: Page, baseURL: string, nodes: string): Promise<number> {
+async function runLineSensor(page: Page, baseURL: string, nodes: string, nodeDelayMs = 0): Promise<number> {
   await page.goto("/");
   await expect(page.getByTestId("connection")).toHaveText("connected");
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("cluster-nodes").fill(nodes);
   await page.getByTestId("cluster-nodes").blur();
+  await page.getByTestId("node-delay").fill(String(nodeDelayMs));
   await page.getByTestId("nav-network").click();
   await page.getByLabel("Open an example").click();
   await page.getByRole("option", { name: "line-sensor-layers-wta", exact: true }).click();
@@ -33,6 +34,28 @@ async function runLineSensor(page: Page, baseURL: string, nodes: string): Promis
   client.close();
   return spikes;
 }
+
+/** How often the nodes checked in with each other. */
+async function checkIns(page: Page): Promise<number> {
+  const text = await page.getByTestId("cluster").innerText();
+  return Number(/([\d,]+) check-ins/.exec(text)![1]!.replaceAll(",", ""));
+}
+
+test("a longer delay between nodes needs fewer check-ins, and keeps its results", async ({ page, baseURL }) => {
+  test.setTimeout(120_000);
+  const nodes = "127.0.0.1:17091, 127.0.0.1:17092";
+  await runLineSensor(page, baseURL!, nodes);
+  await expect(page.getByTestId("cluster-node-delay")).toHaveCount(0);
+  await expect(page.getByTestId("cluster")).toContainText("check-ins");
+  const before = await checkIns(page);
+  const spikes = await runLineSensor(page, baseURL!, nodes, 5);
+  await expect(page.getByTestId("cluster-node-delay")).toHaveText("≥ 5 ms between nodes");
+  expect(spikes).toBeGreaterThan(100);
+  // At most one per 5 ms of the 1 s run (and one more at each end).
+  expect(await checkIns(page)).toBeLessThanOrEqual(202);
+  expect(before).toBeGreaterThan(400);
+  expect(await runLineSensor(page, baseURL!, nodes, 5)).toBe(spikes);
+});
 
 test("a network spread over two node agents runs exactly as on the server alone, with the same screens", async ({ page, baseURL }) => {
   test.setTimeout(120_000);

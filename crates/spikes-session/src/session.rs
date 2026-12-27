@@ -353,6 +353,8 @@ struct Inner {
     release_site: Option<ModulatorRef>,
     /// Node agents to build on (see [`crate::cluster`]); empty for this process alone.
     nodes: Vec<String>,
+    /// The shortest delay between those nodes (see [`Session::set_node_delay`]).
+    node_delay: SimDuration,
     /// The cluster this session coordinates, once built on nodes.
     cluster: Option<Arc<Coordinator>>,
     /// This session is a node of another session's cluster.
@@ -432,6 +434,7 @@ impl Session {
                     replay: None,
                     release_site: None,
                     nodes: Vec::new(),
+                    node_delay: SimDuration::ZERO,
                     cluster: None,
                     member: None,
                     lockstep: true,
@@ -570,6 +573,7 @@ impl Session {
         } else {
             Some(Coordinator::start(
                 &inner.nodes,
+                inner.node_delay,
                 &inner.text,
                 &inner.description,
                 &settings,
@@ -783,6 +787,8 @@ impl Session {
             // Windows are as long as the shortest delay between shards: of connections (known when built), and of
             // direct messages (inputs, modulator releases), declared here.
             min_remote_delay: Some(spikes_network::direct_delay(&inner.description)),
+            min_node_delay: Some(spikes_network::direct_delay_between_nodes(&inner.description)),
+            node_delay: node.map_or(SimDuration::ZERO, |n| n.node_delay),
             cluster: node.map(|n| n.placement.clone()),
             ..RuntimeConfig::default()
         });
@@ -867,6 +873,18 @@ impl Session {
         Ok(())
     }
 
+    /// From the next build on, makes everything between two nodes of the cluster (see [`Self::set_nodes`]) take at
+    /// least this long: connections between their neurons (also ones made during a run) and modulator releases. The
+    /// nodes check in with each other once per shortest delay between them, so a longer one means fewer check-ins over
+    /// the network (up to 10 ms: they check in at least that often). Zero, the default, changes no delay, and gives
+    /// exactly the results of this process alone; otherwise results depend on which neurons share a node.
+    pub fn set_node_delay(&self, delay: SimDuration) -> Result<(), SessionError> {
+        let mut inner = self.inner();
+        expect_not_running(&inner)?;
+        inner.node_delay = delay;
+        Ok(())
+    }
+
     /// For a session built on nodes: whether paced runs keep every node in lockstep (exact; the default) or let each
     /// follow its copy of the clock (best effort: faster across a network, but spikes may arrive late, and are
     /// counted). Runs as fast as possible are always in lockstep. Applies from the next start.
@@ -900,6 +918,7 @@ impl Session {
             links: cluster.links(),
             activity: cluster.activity(),
             lockstep: cluster.lockstep(),
+            node_delay: cluster.node_delay(),
         })
     }
 

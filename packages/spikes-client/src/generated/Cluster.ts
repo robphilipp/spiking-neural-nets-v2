@@ -11,7 +11,7 @@ export type Cluster = {
  */
 nodes: Array<ClusterNode>, 
 /**
- * Windows agreed with every node so far.
+ * How often the nodes have checked in with each other so far.
  */
 rounds: number, 
 /**
@@ -30,6 +30,10 @@ late: number,
  * The current (or last) run kept every node in lockstep.
  */
 lockstep: boolean, 
+/**
+ * The shortest delay between nodes it was built with, in ms (0: as described).
+ */
+nodeDelayMs: number, 
 /**
  * How timely events are on each link between nodes.
  */

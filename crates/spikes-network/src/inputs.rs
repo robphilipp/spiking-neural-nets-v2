@@ -23,6 +23,17 @@ pub fn direct_delay(description: &spikes_dna::NetworkDescription) -> SimDuration
         .fold(INPUT_DELAY, SimDuration::min)
 }
 
+/// Likewise the shortest delay of any direct message between neurons on different nodes of a cluster: what the runtime's
+/// `min_node_delay` must be at most. Only modulator releases go between nodes (every node has its own copy of each
+/// input, for its own neurons); `SimDuration::MAX` without modulators.
+pub fn direct_delay_between_nodes(description: &spikes_dna::NetworkDescription) -> SimDuration {
+    description
+        .modulators
+        .iter()
+        .map(|m| SimDuration::from_millis_f64(m.latency_ms))
+        .fold(SimDuration::MAX, SimDuration::min)
+}
+
 /// Sends `mv` to one random target at Poisson-distributed times, from `start` until `until`.
 #[derive(Clone, Debug)]
 pub struct PoissonInput {

@@ -383,15 +383,23 @@ export abstract class ProtocolClient {
     return (await this.expect({ type: "listSaves" }, "saves")).saves;
   }
 
-  /** Opens a saved run as a new session (on `nodes`, if any), ready at the saved time (start it to continue). */
+  /** Opens a saved run as a new session (on `nodes`, if any, at least `nodeDelayMs` apart), ready at the saved time
+   *  (start it to continue). */
   async openSave(
     id: string,
     shards?: number,
     nodes?: string[],
+    nodeDelayMs?: number,
   ): Promise<SessionSummary> {
     return (
       await this.expect(
-        { type: "openSave", id, shards: shards ?? null, nodes: nodes ?? null },
+        {
+          type: "openSave",
+          id,
+          shards: shards ?? null,
+          nodes: nodes ?? null,
+          nodeDelayMs: nodeDelayMs ?? null,
+        },
         "session",
       )
     ).session;

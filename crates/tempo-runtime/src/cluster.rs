@@ -6,9 +6,11 @@
 //! per-node outbox and leaves at the end of the window, through a [`Link`]: the transport and the cross-node window
 //! protocol, implemented outside this crate (`tempo-cluster`).
 //!
-//! With a link, the window barrier spans the cluster: each node's last shard to arrive reports to the link, which
-//! returns the next window for everyone (in strict mode, the coordinator decides it from every node's report, and
-//! a node only goes on once every message sent to it has arrived). Since event order never depends on where an
+//! With a link, the nodes agree on **epochs**: as long as the shortest delay between nodes, so nothing sent in one can
+//! reach another node before it ends. Each node goes through an epoch by itself, in its own shards' windows. At the end
+//! its last shard to arrive at the barrier reports to the link, which returns the next epoch for everyone (in strict
+//! mode, the coordinator decides it from every node's report, and a node only goes on once every message sent to it has
+//! arrived). Since event order never depends on where an
 //! actor runs, a strict cluster run gives exactly the results of a single-process run.
 
 use std::any::Any;
@@ -140,26 +142,26 @@ pub struct Remote<M> {
     pub item: RemoteItem<M>,
 }
 
-/// One node's report at the end of a window: its earliest pending event, the lookahead it proposes, and whether it
+/// One node's report at the end of an epoch: its earliest pending event, the lookahead it proposes, and whether it
 /// wants the run to stop.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WindowReport {
     /// The earliest event this node knows of (pending, or just sent elsewhere); `SimTime::MAX` for none.
     pub next: SimTime,
-    /// The shortest delay of any edge leaving a shard on this node.
+    /// The shortest delay of anything from another node to this one.
     pub lookahead: SimDuration,
     /// This node's clock asks to stop.
     pub stop: bool,
 }
 
-/// The next window, as agreed by every node.
+/// The next epoch, as agreed by every node.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WindowDecision {
-    /// Start of the window.
+    /// Its start.
     pub start: SimTime,
-    /// End of the window (exclusive).
+    /// Its end (exclusive).
     pub end: SimTime,
-    /// The agreed lookahead.
+    /// The agreed lookahead between nodes.
     pub lookahead: SimDuration,
     /// End the run.
     pub stop: bool,
@@ -178,17 +180,23 @@ impl WindowDecision {
 /// A runtime's connection to the other nodes of its cluster. See the module documentation.
 ///
 /// Calls come from shard threads: `send` from any shard at the end of each window, `receive` from each shard after
-/// each barrier, `decide` from one shard per window (the node's last to arrive) while the others wait.
+/// each barrier, `decide` from one shard per epoch (the node's last to arrive) while the others wait.
 pub trait Link<M>: Send + Sync {
     /// Sends events produced in the window just finished to `node`. They must reach it before `decide` lets the next
-    /// window start there.
+    /// epoch start there.
     fn send(&self, node: u32, events: Vec<Remote<M>>);
 
     /// Hands `shard` (a shard of this node) every event that has arrived for it, in any order. The sink returns how
     /// late each one was (zero if on time), for the link's statistics.
     fn receive(&self, shard: u16, sink: &mut dyn FnMut(OrderKey, RemoteItem<M>) -> SimDuration);
 
-    /// The window barrier across the cluster: given this node's report, returns the next window. On the node that
+    /// Whether the nodes keep in step (the default): each epoch starts only once every node is done with the last.
+    /// Otherwise each node goes by its own clock, and an epoch is one window. It doesn't change during a run.
+    fn is_lockstep(&self) -> bool {
+        true
+    }
+
+    /// The barrier across the cluster: given this node's report, returns the next epoch. On the node that
     /// decides (the coordinator), `decide` turns the cluster's reduced report into the decision, using that node's
     /// clock. While waiting, call `idle` regularly: it applies control commands, so a paused cluster can still be
     /// inspected. Return [`WindowDecision::STOP`] if the cluster has failed.
