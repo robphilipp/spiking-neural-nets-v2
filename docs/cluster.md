@@ -38,9 +38,11 @@ the Run page. Every node runs the Run page's shard count. Over the API, pass `no
 The cluster panel on the Run page has a **Lockstep (exact)** switch.
 
 - **Lockstep** (the default): the nodes check in with each other as often as they could affect each other, and a node
-  goes on only once every spike sent to it has arrived. Results are exactly those of a single machine, to the
-  nanosecond. Each check-in costs a network round trip, so this is slower across a network: see
-  [How often the nodes check in](#how-often-the-nodes-check-in). Runs as fast as possible always use lockstep.
+  goes on only once every spike sent to it has arrived. Results are exactly those of a single machine, to the nanosecond
+  (unless the network pins neurons to nodes: a pinned neuron gets other random numbers than on one machine, which
+  ignores pins, so the run is another sample of the same network; it repeats exactly on the same nodes). Each check-in
+  costs a network round trip, so this is slower across a network: see [How often the nodes check
+  in](#how-often-the-nodes-check-in). Runs as fast as possible always use lockstep.
 - **Best effort**: each node follows its own copy of the coordinator's clock (speed, pause, step and resume are
   sent to every node). A spike that arrives after its time is delivered at once and counted. The panel shows each
   link's share of late spikes, and how late they were (99th percentile and worst). Slower runs give spikes more time
@@ -77,12 +79,12 @@ neurons on different nodes, also ones made during a run, and modulator releases 
 nodes check in 200 times per simulated second. Connections within a node don't change.
 
 - **0, the default:** every delay is as the network describes, and results are exactly those of one machine.
-- **Otherwise** a run (in lockstep) still repeats exactly on the same nodes, but it's a slightly different network: which connections
-  are longer depends on which neurons share a node. Learning that depends on spike timing (STDP) sees those spikes
-  later, so over a long run connections between nodes can end up weaker than ones within a node. In a sheet of 5,000
-  cortical neurons with 0.8 ms synapses, they were 0.7% weaker after 8 s of background activity with 5 ms, and 0.1%
-  with 2 ms; what it learned from a short strong input was the same. Keep it well below the times that matter to the
-  network, and smaller for long runs that learn.
+- **Otherwise** a run (in lockstep) still repeats exactly on the same nodes, but it's a slightly different network:
+  which connections are longer depends on which neurons share a node. Learning that depends on spike timing (STDP) sees
+  those spikes later, so over a long run connections between nodes can end up weaker than ones within a node. In a sheet
+  of 5,000 cortical neurons with 0.8 ms synapses, they were 0.7% weaker after 8 s of background activity with 5 ms, and
+  0.1% with 2 ms; what it learned from a short strong input was the same. Keep it well below the times that matter to
+  the network, and smaller for long runs that learn.
 - More than 10 ms saves nothing further: the nodes check in at least that often.
 - In best effort there are no check-ins, but the floor gives spikes more time to arrive, so fewer are late.
 - Live input and Stop take effect at a check-in, so they can come up to two of them later.

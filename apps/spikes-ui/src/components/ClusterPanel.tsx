@@ -168,7 +168,7 @@ export function ClusterPanel({
                 ))}
             </TableBody>
           </Table>
-          <p className="text-xs text-muted-foreground">Slower runs give spikes more time to cross: lateness falls as the speed drops. So does a shortest delay between nodes (Settings › Cluster).</p>
+          <p className="text-xs text-muted-foreground">Slower runs give spikes more time to cross: lateness falls as the speed drops. A shortest delay between nodes (Settings › Cluster) helps too.</p>
         </div>
       )}
     </Panel>
