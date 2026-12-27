@@ -14,14 +14,14 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use spikes_network::{Event, SimMsg};
 use tempo_cluster::Arrivals;
 use tempo_cluster::{StrictLink, TcpTransport, field_codec};
-use tempo_runtime::{ClockHandle, ClockSchedule, EventPublisher, EventStream, Jitter, SimDuration, SimTime};
+use tempo_runtime::{Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Jitter, SimDuration, SimTime};
 
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
 use crate::{SessionError, SessionId};
@@ -78,7 +78,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 2;
+const PROTOCOL: u32 = 3;
 
 /// Whether a node reports its neurons' weight changes. Numbered: the coordinator says it both when a run starts and,
 /// over the mesh, whenever it changes, and the two can overtake each other.
@@ -212,6 +212,8 @@ enum AppMsg {
     },
     /// How timely the events from each node have been: (events, late, max ns, p99 ns), per sending node.
     Arrivals(Vec<(u64, u64, u64, u64)>),
+    /// How the node's shards spend their run: its wall time so far and how much of it each has waited, in ns.
+    Activity { run_ns: u64, waited_ns: Vec<u64> },
 }
 
 /// What the coordinator sends a node over the mesh (the clock and the stop only during a best-effort run).
@@ -236,6 +238,9 @@ pub struct ClusterStatus {
     pub link: tempo_cluster::LinkStats,
     /// How timely events are on each link: (from node, to node, arrivals).
     pub links: Vec<(u32, u32, Arrivals)>,
+    /// How busy each node's shards are in the current (or last) run, the coordinator first; the others' as they last
+    /// reported (every half second, and at the run's end; none yet: no shards).
+    pub activity: Vec<ActivityReading>,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
 }
@@ -317,6 +322,9 @@ pub(crate) struct Coordinator {
     ended: Mutex<Vec<Option<SimTime>>>,
     /// Each node's latest report of how timely the events it receives are, per sending node.
     arrivals: Mutex<Vec<Vec<Arrivals>>>,
+    /// The coordinator's own shards' activity (once the runtime exists), and each node's latest report of its own.
+    here: OnceLock<Activity>,
+    activity: Mutex<Vec<ActivityReading>>,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
     /// Whether the nodes report weight changes: only while a viewer shows weights or the run is recorded.
@@ -425,6 +433,8 @@ impl Coordinator {
             owners: Mutex::new(Vec::new()),
             ended: Mutex::new(vec![None; n as usize]),
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
+            here: OnceLock::new(),
+            activity: Mutex::new(vec![ActivityReading::default(); n as usize]),
             lockstep: AtomicBool::new(true),
             weights: Mutex::default(),
             ended_changed: Condvar::new(),
@@ -490,7 +500,9 @@ impl Coordinator {
     }
 
     /// Takes in the other nodes' events and run ends. Call once the runtime exists.
-    pub(crate) fn listen(self: &Arc<Self>, publisher: EventPublisher<Event>, system: tempo_runtime::SystemPublisher) {
+    pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime) {
+        let (publisher, system) = (rt.event_publisher(), rt.system_publisher());
+        let _ = self.here.set(rt.activity());
         let weak = Arc::downgrade(self);
         self.link.on_app(Arc::new(move |from, bytes| {
             let Some(me) = weak.upgrade() else { return };
@@ -512,6 +524,14 @@ impl Coordinator {
                                 p99_late: Duration::from_nanos(p99),
                             })
                             .collect();
+                    }
+                }
+                Ok(AppMsg::Activity { run_ns, waited_ns }) => {
+                    if let Some(slot) = lock(&me.activity).get_mut(from as usize) {
+                        *slot = ActivityReading {
+                            run: Duration::from_nanos(run_ns),
+                            waited: waited_ns.into_iter().map(Duration::from_nanos).collect(),
+                        };
                     }
                 }
                 Ok(AppMsg::RunEnded { now_ns }) => {
@@ -552,6 +572,7 @@ impl Coordinator {
         schedule: Option<ClockSchedule>,
     ) -> Result<(), SessionError> {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
+        lock(&self.activity).fill(ActivityReading::default());
         self.lockstep.store(lockstep, Ordering::Release);
         self.link.set_lockstep(lockstep);
         self.each(&Request::Run {
@@ -609,6 +630,15 @@ impl Coordinator {
             }
         }
         links
+    }
+
+    /// How busy every node's shards are, the coordinator first.
+    pub(crate) fn activity(&self) -> Vec<ActivityReading> {
+        let mut all = lock(&self.activity).clone();
+        if let (Some(own), Some(here)) = (all.first_mut(), self.here.get()) {
+            *own = here.read();
+        }
+        all
     }
 
     /// Whether the current (or last) run is in lockstep.
@@ -819,6 +849,7 @@ impl Forwarder {
         system: tempo_runtime::SystemEvents,
         link: StrictLink<SimMsg>,
         weights: Arc<WeightReports>,
+        activity: Activity,
     ) -> Arc<Self> {
         let (ends_tx, ends) = std::sync::mpsc::channel::<SimTime>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -836,6 +867,7 @@ impl Forwarder {
                     send_system(&l, &system);
                     if reported.elapsed() >= Duration::from_millis(500) {
                         send_arrivals(&l);
+                        send_activity(&l, &activity);
                         reported = Instant::now();
                     }
                     while let Ok(now) = ends.try_recv() {
@@ -843,6 +875,7 @@ impl Forwarder {
                         send_events(&l, &stream.drain());
                         send_system(&l, &system);
                         send_arrivals(&l);
+                        send_activity(&l, &activity);
                         let msg = AppMsg::RunEnded { now_ns: now.as_nanos() };
                         l.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
                     }
@@ -884,6 +917,16 @@ fn send_arrivals(link: &StrictLink<SimMsg>) {
         .map(|a| (a.events, a.late, ns(a.max_late), ns(a.p99_late)))
         .collect();
     link.send_app(0, postcard::to_stdvec(&AppMsg::Arrivals(list)).expect("encodes"));
+}
+
+fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
+    let now = activity.read();
+    let ns = |d: Duration| d.as_nanos() as u64;
+    let msg = AppMsg::Activity {
+        run_ns: ns(now.run),
+        waited_ns: now.waited.into_iter().map(ns).collect(),
+    };
+    link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
 }
 
 /// Has a node's clock follow the coordinator's during best-effort runs, and its weight reports what is wanted.

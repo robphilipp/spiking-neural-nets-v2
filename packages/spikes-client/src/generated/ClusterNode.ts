@@ -15,4 +15,13 @@ eventsSent: number,
 /**
  * Bytes the coordinator sent it.
  */
-bytesSent: number, };
+bytesSent: number, 
+/**
+ * Wall time since the current run started, or the last run's, in ms, when the node measured `shardsWaitedMs`.
+ */
+runMs: number, 
+/**
+ * How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
+ * it was busy. Empty until the node first reports it (every half second, and at the run's end).
+ */
+shardsWaitedMs: Array<number>, };

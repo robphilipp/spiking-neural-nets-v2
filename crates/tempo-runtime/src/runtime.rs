@@ -13,6 +13,7 @@ use rand_core::SeedableRng;
 use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
+use crate::activity::Activity;
 use crate::barrier::WindowBarrier;
 use crate::broadcast::GroupId;
 use crate::clock::{ClockHandle, Pacing};
@@ -137,6 +138,7 @@ pub struct Runtime<M, E> {
     pub(crate) needs_shrink: bool,
     placement: NodePlacement,
     link: Option<Arc<dyn Link<M>>>,
+    activity: Activity,
 }
 
 impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
@@ -231,6 +233,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             needs_shrink: false,
             placement,
             link: None,
+            activity: Activity::new(config.shards),
             config,
         }
     }
@@ -752,13 +755,18 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         total
     }
 
-    /// How well paced runs kept to the clock.
+    /// How busy the shards are, readable from anywhere while a run goes.
+    pub fn activity(&self) -> Activity {
+        self.activity.clone()
+    }
+
     /// Wall time the shards have spent waiting for each other (and for other nodes) at window ends, summed over
     /// shards: with the run's wall time × shards, how much of the shards' time synchronization takes.
     pub fn sync_wait(&self) -> std::time::Duration {
         self.shards.iter().map(|s| s.sync_wait).sum()
     }
 
+    /// How well paced runs kept to the clock.
     pub fn pacing_stats(&self) -> &PacingStats {
         &self.shards[0].pacing
     }
@@ -951,7 +959,9 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             control: &self.control,
             stop_epoch: token.0,
             link: self.link.as_deref(),
+            activity: &self.activity,
         };
+        let measured = self.activity.run();
         assert!(
             shared.link.is_some() || self.placement.nodes() == 1,
             "a node of a cluster needs a link (Runtime::set_link) to run"
@@ -991,6 +1001,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             }
             outcomes
         };
+
+        drop(measured);
 
         // Messages still in mailboxes (a stopped run can leave some) go back into their destination queues.
         for (index, mailbox) in shared.mailboxes.into_iter().enumerate() {

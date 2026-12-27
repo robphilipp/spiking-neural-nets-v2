@@ -588,7 +588,7 @@ impl Session {
         let cluster = match cluster {
             Some((coordinator, setup)) => {
                 // Events from the other nodes may arrive as soon as the mesh is up.
-                coordinator.listen(rt.event_publisher(), rt.system_publisher());
+                coordinator.listen(&rt);
                 if let Err(e) = (setup.connect)(&setup.link) {
                     coordinator.close();
                     inner.phase = Stage::Loaded;
@@ -898,6 +898,7 @@ impl Session {
             nodes: cluster.addresses(),
             link: cluster.link.stats(),
             links: cluster.links(),
+            activity: cluster.activity(),
             lockstep: cluster.lockstep(),
         })
     }
@@ -908,7 +909,13 @@ impl Session {
         let (rt, net, _) = self.build_network(&mut inner, settings, Some(&setup))?;
         let weights = Arc::new(WeightReports::new(Arc::clone(&net.params.weight_events)));
         crate::cluster::follow_coordinator(&setup.link, rt.clock(), Arc::clone(&weights));
-        let forwarder = Forwarder::start(rt.subscribe_lossless(), rt.system_events(), setup.link.clone(), weights);
+        let forwarder = Forwarder::start(
+            rt.subscribe_lossless(),
+            rt.system_events(),
+            setup.link.clone(),
+            weights,
+            rt.activity(),
+        );
         (setup.connect)(&setup.link)?;
         inner.member = Some(forwarder);
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));

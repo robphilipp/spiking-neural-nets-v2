@@ -1,5 +1,6 @@
 import type { Cluster, ProtocolClient } from "@spikes/client";
 import { useEffect, useState } from "react";
+import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -10,7 +11,9 @@ function bytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
-/** A session built on node agents: its nodes, their traffic and how timely spikes are between them, refreshed every
+const percent = (share: number | undefined) => (share === undefined ? "—" : `${Math.round(100 * share)}%`);
+
+/** A session built on node agents: its nodes, how busy they are, their traffic and how timely spikes are between them, refreshed every
  *  second; and whether runs keep the nodes in lockstep. */
 export function ClusterPanel({
   client,
@@ -26,13 +29,24 @@ export function ClusterPanel({
   onLockstep: (lockstep: boolean) => void;
 }) {
   const [cluster, setCluster] = useState<Cluster | null>(null);
+  /** How busy each node is: over the last second or so while running, over the whole run once it has ended. */
+  const [busy, setBusy] = useState<(Busy | null)[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    let last: Cluster["nodes"] = [];
+    let shown: (Busy | null)[] = [];
     const poll = () =>
       client
         .getCluster(session)
-        .then((c) => live && (setCluster(c), setError(null)))
+        .then((c) => {
+          if (!live) return;
+          shown = c.nodes.map((n, i) => busyOf(n, running ? last[i] : undefined) ?? (running ? (shown[i] ?? null) : null));
+          last = c.nodes;
+          setCluster(c);
+          setBusy(shown);
+          setError(null);
+        })
         .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)));
     void poll();
     const timer = running ? setInterval(poll, 1000) : undefined;
@@ -75,6 +89,12 @@ export function ClusterPanel({
           <TableRow>
             <TableHead>Node</TableHead>
             <TableHead>Address</TableHead>
+            <TableHead className="text-right" title="How much of the time the node's shards worked, on average, rather than waiting for other shards or nodes, or for the clock">
+              Busy
+            </TableHead>
+            <TableHead className="text-right" title="The shard that worked the most: everyone waits for it">
+              Busiest shard
+            </TableHead>
             <TableHead className="text-right">Events sent to it</TableHead>
             <TableHead className="text-right">Data sent to it</TableHead>
           </TableRow>
@@ -84,12 +104,22 @@ export function ClusterPanel({
             <TableRow key={i} data-testid="cluster-node">
               <TableCell>{i}</TableCell>
               <TableCell>{n.address}</TableCell>
+              <TableCell className="text-right tabular-nums" data-testid="cluster-busy">
+                {percent(busy[i]?.average)}
+              </TableCell>
+              <TableCell className="text-right tabular-nums" data-testid="cluster-busiest">
+                {percent(busy[i]?.busiest)}
+              </TableCell>
               <TableCell className="text-right">{i === 0 ? "—" : n.eventsSent.toLocaleString()}</TableCell>
               <TableCell className="text-right">{i === 0 ? "—" : bytes(n.bytesSent)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
+      <p className="text-xs text-muted-foreground">
+        {running ? "Busy: over the last second." : "Busy: over the whole run."} The node with the busiest shard holds the others back. If none is close to 100%, the
+        nodes are mostly waiting for the network or the clock.
+      </p>
       {!cluster.lockstep && cluster.links.length > 0 && (
         <div>
           <Heading className="mb-1">Timeliness (best effort)</Heading>

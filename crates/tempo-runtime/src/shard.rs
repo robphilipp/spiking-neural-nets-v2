@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
+use crate::activity::Activity;
 use crate::barrier::{Decision, WindowBarrier};
 use crate::broadcast::{GroupId, SpatialIndex, Target};
 use crate::clock::{ClockHandle, ClockState, ClockView, wait_for};
@@ -590,6 +591,7 @@ pub(crate) struct RunShared<'a, M, E> {
     pub(crate) stop_epoch: u64,
     /// The cluster, if this runtime is one node of several.
     pub(crate) link: Option<&'a dyn Link<M>>,
+    pub(crate) activity: &'a Activity,
 }
 
 impl<M, E> RunShared<'_, M, E> {
@@ -1057,6 +1059,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let me = self.core.shard;
         // In a cluster, waiting at the barrier can take a while (a paused cluster waits here): keep applying control
         // commands, at the end of the window just processed. (A single node applies them at the next window start.)
+        let _measured = shared.activity.wait(self.core.shard);
         let mut idle = || {
             if shared.link.is_some() && shared.control.has_pending(me) {
                 self.apply_commands(shared.control, shared.world, last_end);
@@ -1113,6 +1116,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         plan: &RunPlan,
     ) -> bool {
         let me = self.core.shard;
+        let _waiting = shared.activity.wait(me);
         loop {
             if wait_for(clock, t, plan.spin_threshold, || {
                 shared.should_abort() || shared.control.has_pending(me)

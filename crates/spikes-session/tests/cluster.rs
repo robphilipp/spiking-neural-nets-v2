@@ -609,6 +609,53 @@ fn input_doesnt_cross_between_nodes() {
     );
 }
 
+/// Every node says how busy each of its shards is, while it runs and after.
+#[test]
+fn every_node_reports_how_busy_it_is() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "every_node_reports_how_busy_it_is",
+        || {
+            let engine = Engine::new();
+            let session = engine.create("busy", SAVED_NET).unwrap();
+            session.set_nodes(agents(2)).unwrap();
+            session
+                .build(BuildSettings {
+                    shards: 2,
+                    ..BuildSettings::default()
+                })
+                .unwrap();
+            let activity = || session.cluster_status().unwrap().activity;
+            // Hardly anything to do, at real time: every shard waits nearly all the time (the wait it's in counts).
+            session
+                .start(RunSettings {
+                    speed: Speed::Factor(1.0),
+                    duration: None,
+                    record: None,
+                })
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(1_300));
+            let during = activity();
+            session.stop().unwrap();
+            assert!(session.wait_for_run(Duration::from_secs(10)));
+            let after = activity();
+            for reading in [&during, &after] {
+                assert_eq!(reading.len(), 3);
+                for node in reading {
+                    assert!(node.run > Duration::from_millis(400), "{reading:?}");
+                    assert_eq!(node.waited.len(), 2, "{reading:?}");
+                    assert!(
+                        node.waited.iter().all(|&w| w <= node.run && w > node.run / 2),
+                        "{reading:?}"
+                    );
+                }
+            }
+            assert!(after[1].run > during[1].run, "the whole run is reported at its end");
+            engine.close(session.id()).unwrap();
+        },
+    );
+}
+
 /// Nodes report weight changes only while something uses them, and then all of them.
 #[test]
 fn nodes_report_weight_changes_only_when_used() {

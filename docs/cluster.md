@@ -27,6 +27,10 @@ the Run page. Every node runs the Run page's shard count. Over the API, pass `no
 - Weight changes are sent to the coordinator only while a viewer shows weights or the run is recorded.
 - Every node's spikes, membrane traces, weight changes and system notices are forwarded to the coordinator, so the
   usual views and recordings show the whole network.
+- The cluster panel shows how busy each node is: how much of the time its shards worked rather than waited (for other
+  shards or nodes, or for the clock), on average and for its busiest shard; over the last second while running, over the
+  whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
+  mostly waiting for the network or the clock.
 - Requests about one neuron (inspecting it, observing it, connecting or pruning) go to the node that has it.
 
 ## Lockstep or best effort

@@ -34,6 +34,7 @@
 //! assert_eq!(times, [0, 10_000, 20_000, 30_000]);
 //! ```
 
+mod activity;
 mod actor;
 mod barrier;
 mod broadcast;
@@ -54,6 +55,7 @@ mod snapshot;
 mod subscribe;
 mod system;
 
+pub use activity::{Activity, ActivityReading};
 pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
 pub use broadcast::{GroupId, SpatialBroadcast};
 pub use clock::{ClockHandle, ClockSchedule, Pacing, StopToken};

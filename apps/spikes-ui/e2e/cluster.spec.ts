@@ -48,6 +48,11 @@ test("a network spread over two node agents runs exactly as on the server alone,
   await expect(panel).toContainText("127.0.0.1:17092");
   // Spikes crossed to the nodes (this network sends none back to the coordinator's neurons).
   await expect(panel.getByTestId("cluster-node").nth(2)).toContainText(/[1-9][\d,]+\s*\d/);
+  // Every node says how busy it was.
+  for (let i = 0; i < 3; i++) {
+    await expect(panel.getByTestId("cluster-busy").nth(i)).toHaveText(/^\d+%$/);
+    await expect(panel.getByTestId("cluster-busiest").nth(i)).toHaveText(/^\d+%$/);
+  }
   // The usual views show the whole network: spikes from every node reach the raster.
   await expect(page.getByText("No spikes in the last second")).toHaveCount(0);
 

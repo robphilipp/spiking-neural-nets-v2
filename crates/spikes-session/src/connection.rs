@@ -255,6 +255,12 @@ impl Connection {
                         address,
                         events_sent: stats.sent.get(i).copied().unwrap_or(0),
                         bytes_sent: stats.bytes_sent.get(i).copied().unwrap_or(0),
+                        run_ms: status.activity.get(i).map_or(0.0, |a| ms(a.run)),
+                        shards_waited_ms: status
+                            .activity
+                            .get(i)
+                            .map(|a| a.waited.iter().map(|&w| ms(w)).collect())
+                            .unwrap_or_default(),
                     })
                     .collect();
                 Ok(Response::Cluster {
