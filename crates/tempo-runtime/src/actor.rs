@@ -25,6 +25,13 @@ pub trait Actor<M, E>: Send + 'static {
     fn on_route_message(&mut self, ctx: &mut Ctx<'_, M, E>, from: ActorId, edge: EdgeIdx, msg: M) {
         let _ = (ctx, from, edge, msg);
     }
+
+    /// Reads the memory a message on `edge` will need, because one is about to arrive. Only for speed (the processor
+    /// fetches several actors' data at once, instead of waiting for each in turn): it may not be called, and the message
+    /// may never come. Override it when edges index a large table.
+    fn prefetch(&self, edge: EdgeIdx) {
+        let _ = edge;
+    }
 }
 
 /// Index of a connection on the receiving actor, e.g. into a neuron's incoming-synapse table.

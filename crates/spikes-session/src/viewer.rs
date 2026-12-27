@@ -38,6 +38,14 @@ pub enum Selection {
 }
 
 impl Selection {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::All => false,
+            Self::Neurons(list) => list.is_empty(),
+            Self::Nothing => true,
+        }
+    }
+
     fn mask(&self, n: usize) -> Option<Vec<bool>> {
         match self {
             Self::All => Some(vec![true; n]),
@@ -158,6 +166,10 @@ pub(crate) struct Hub {
     running: AtomicBool,
     /// The lag of the latest frame made while running (f32 bits, ms): what frames show once the run has ended.
     lag_bits: AtomicU32,
+    /// The built network's switch for weight-change events: on only while a viewer shows weights or the run is recorded.
+    /// (Taken after `slots`.)
+    weight_events: Mutex<Option<Arc<AtomicBool>>>,
+    recording: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -177,6 +189,8 @@ impl Hub {
             running: AtomicBool::new(false),
             lag_bits: AtomicU32::new(0f32.to_bits()),
             stats: FrameStatsCell::default(),
+            weight_events: Mutex::new(None),
+            recording: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&hub);
         // If the thread can't start, viewers just get no frames.
@@ -186,8 +200,23 @@ impl Hub {
         hub
     }
 
-    /// Switches to a newly built runtime's events.
-    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>) {
+    /// Has the network report weight changes only if someone uses them. Call with the slots locked, after changing them.
+    fn switch_weight_events(&self, slots: &[Slot]) {
+        if let Some(switch) = &*lock(&self.weight_events) {
+            let wanted = self.recording.load(Ordering::Relaxed) || slots.iter().any(|s| !s.settings.weights.is_empty());
+            switch.store(wanted, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the run is being recorded: a recording gets every weight change.
+    pub(crate) fn set_recording(&self, on: bool) {
+        let slots = lock(&self.slots);
+        self.recording.store(on, Ordering::Relaxed);
+        self.switch_weight_events(&slots);
+    }
+
+    /// Switches to a newly built runtime's events. `weight_events` is its network's switch for them (none for a replay).
+    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>, weight_events: Option<Arc<AtomicBool>>) {
         let n = network.neurons.len();
         // Swap the source and reset the viewers together, holding both locks in the aggregator's order (source,
         // then slots), so it never makes a frame from the old run's clock with the new run's bookkeeping.
@@ -203,6 +232,8 @@ impl Hub {
             // time (a rebuilt network starts at 0; a replay can start anywhere).
             slot.last_t1 = u64::MAX;
         }
+        *lock(&self.weight_events) = weight_events;
+        self.switch_weight_events(&slots);
         self.known_ns.store(0, Ordering::Relaxed);
         self.lag_bits.store(0f32.to_bits(), Ordering::Relaxed);
         *source = Some(Source {
@@ -278,7 +309,10 @@ impl Hub {
             missed: false,
         };
         slot.configure(settings, n);
-        lock(&self.slots).push(slot);
+        let mut slots = lock(&self.slots);
+        slots.push(slot);
+        self.switch_weight_events(&slots);
+        drop(slots);
         Viewer {
             id,
             frames: rx,
@@ -287,13 +321,17 @@ impl Hub {
     }
 
     pub(crate) fn update(&self, id: u64, settings: ViewSettings, n: usize) {
-        if let Some(slot) = lock(&self.slots).iter_mut().find(|s| s.id == id) {
+        let mut slots = lock(&self.slots);
+        if let Some(slot) = slots.iter_mut().find(|s| s.id == id) {
             slot.configure(settings, n);
         }
+        self.switch_weight_events(&slots);
     }
 
     fn detach(&self, id: u64) {
-        lock(&self.slots).retain(|s| s.id != id);
+        let mut slots = lock(&self.slots);
+        slots.retain(|s| s.id != id);
+        self.switch_weight_events(&slots);
     }
 }
 

@@ -700,7 +700,10 @@ impl Model<'_> {
         if let Some(a) = &self.neuron.threshold_adaptation {
             st.theta += a.amount_mv;
         }
-        for (i, syn) in syns.iter_mut().enumerate() {
+        // Without a learning rule there is nothing to potentiate: don't read through every synapse at every spike.
+        let learns = self.synapses.iter().any(|p| !matches!(p.learning, LearningRule::None));
+        let learning = if learns { &mut *syns } else { &mut [] };
+        for (i, syn) in learning.iter_mut().enumerate() {
             let params = &self.synapses[usize::from(syn.params)];
             if let LearningRule::Triplet(t) = &params.learning {
                 // All pairs count: every earlier signal, not only those since the previous spike, and the trace
@@ -901,8 +904,9 @@ impl Model<'_> {
         let (lower, upper) = params.limit.bounds();
         let weight = f64::from(syn.weight);
         if let LearningRule::Triplet(t) = &params.learning {
-            let traces = self.post_traces(st, event.now);
-            let now = traces.get(usize::from(params.rule)).copied().unwrap_or_default();
+            // (As [`Self::post_traces`], for this rule alone: this runs at every signal.)
+            let stored = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
+            let now = t.decayed(stored, st.last_fire.map_or(0.0, |f| since_ms(event.now, f)));
             let dw = t.depression(now, weight, lower, upper);
             self.learn(syn, index, dw, &event.fx, changes);
             return;

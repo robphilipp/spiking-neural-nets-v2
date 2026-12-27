@@ -9,7 +9,6 @@ use tempo_runtime::{Actor, ActorId, Ctx, SimDuration, SimTime};
 
 use crate::messages::{Event, InputMsg, NeuronMsg, NeuronRef, SimMsg, Tell};
 
-/// Sends `mv` to one random target at Poisson-distributed times, from `start` until `until`.
 /// The delay of the messages synthetic inputs send to their neurons.
 pub const INPUT_DELAY: SimDuration = SimDuration::from_millis(1);
 
@@ -24,6 +23,7 @@ pub fn direct_delay(description: &spikes_dna::NetworkDescription) -> SimDuration
         .fold(INPUT_DELAY, SimDuration::min)
 }
 
+/// Sends `mv` to one random target at Poisson-distributed times, from `start` until `until`.
 #[derive(Clone, Debug)]
 pub struct PoissonInput {
     /// Mean rate in Hz.
@@ -41,29 +41,43 @@ pub struct PoissonInput {
 }
 
 impl PoissonInput {
-    fn schedule_next(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, from: SimTime) {
+    /// Each tick sends the events of this much time, rather than one tick per event: a fast source (a thousand events a
+    /// second for each of thousands of neurons) would otherwise go through the event queue twice per event. Short, so few
+    /// events wait in the queue.
+    const BATCH: SimDuration = SimDuration::from_micros(500);
+
+    /// The event after one at `from`, or `None` past the end.
+    fn next_after(&self, ctx: &mut Ctx<'_, SimMsg, Event>, from: SimTime) -> Option<SimTime> {
         let u: f64 = 1.0 - ctx.rng().random::<f64>();
         let wait = SimDuration::from_secs_f64(-u.ln() / self.rate_hz).max(SimDuration::NANOSECOND);
-        let at = from + wait;
-        if at <= self.until {
-            ctx.send_at(ctx.me(), at, SimMsg::Input(InputMsg::Tick));
-        }
+        Some(from + wait).filter(|&at| at <= self.until)
     }
 }
 
 impl Actor<SimMsg, Event> for PoissonInput {
     fn on_start(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
         let from = self.start.max(ctx.now());
-        self.schedule_next(ctx, from);
+        if let Some(first) = self.next_after(ctx, from) {
+            ctx.send_at(ctx.me(), first, SimMsg::Input(InputMsg::Tick));
+        }
     }
 
     fn on_message(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, _from: ActorId, msg: SimMsg) {
-        if msg == SimMsg::Input(InputMsg::Tick) && !self.targets.is_empty() {
-            let target = self.targets[ctx.rng().random_range(0..self.targets.len())];
-            ctx.tell(target, self.delay, NeuronMsg::External { mv: self.mv });
-            let now = ctx.now();
-            self.schedule_next(ctx, now);
+        if msg != SimMsg::Input(InputMsg::Tick) || self.targets.is_empty() {
+            return;
         }
+        // The tick is at an event; the first event past the batch is the next tick.
+        let batch_end = ctx.now() + Self::BATCH;
+        let mut at = ctx.now();
+        while at <= batch_end {
+            let target = self.targets[ctx.rng().random_range(0..self.targets.len())];
+            ctx.send_at(target.id(), at + self.delay, NeuronMsg::External { mv: self.mv }.into());
+            match self.next_after(ctx, at) {
+                Some(next) => at = next,
+                None => return,
+            }
+        }
+        ctx.send_at(ctx.me(), at, SimMsg::Input(InputMsg::Tick));
     }
 }
 

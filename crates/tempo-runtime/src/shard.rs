@@ -417,6 +417,7 @@ pub(crate) trait KindStore<M, E>: Send {
         item: Item<M>,
     );
     fn start(&mut self, index: u32, core: &mut Core<M, E>, routes: &Routes, world: &World, now: SimTime, me: ActorId);
+    fn prefetch(&self, index: u32, edge: EdgeIdx);
     fn meta_mut(&mut self, index: u32) -> Option<&mut ActorMeta>;
     fn shrink_to_fit(&mut self);
     fn memory_bytes(&self) -> usize;
@@ -504,6 +505,12 @@ impl<M: 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A> {
             };
             actor.on_start(&mut ctx);
         });
+    }
+
+    fn prefetch(&self, index: u32, edge: EdgeIdx) {
+        if let Some(actor) = self.actors.get(index as usize) {
+            actor.prefetch(edge);
+        }
     }
 
     fn meta_mut(&mut self, index: u32) -> Option<&mut ActorMeta> {
@@ -885,6 +892,22 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
+    /// When the queue moves on to its next few events, has their receivers fetch what they need for them.
+    #[inline(always)]
+    fn prefetch(&mut self, world: &World) {
+        let Queue::Wheel(queue) = &mut self.core.queue else {
+            return;
+        };
+        let Some(items) = queue.next_batch() else { return };
+        for item in items {
+            if let Item::Routed { dst, edge, .. } = item
+                && let Some(slot) = world.locate(*dst)
+            {
+                self.stores[slot.store as usize].prefetch(slot.index, *edge);
+            }
+        }
+    }
+
     fn deliver_to_actor(&mut self, world: &World, key: OrderKey, item: Item<M>) {
         let (dst, kind) = match &item {
             Item::Message { dst, .. } => (*dst, DeliveryKind::Message),
@@ -1186,7 +1209,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     self.drain_link(shared, start);
                 }
                 self.core.window_end = end;
-                while let Some((key, item)) = self.core.queue.pop_before(end) {
+                loop {
+                    self.prefetch(world);
+                    let Some((key, item)) = self.core.queue.pop_before(end) else {
+                        break;
+                    };
                     self.deliver(world, key, item);
                 }
                 self.core.stats.windows += 1;

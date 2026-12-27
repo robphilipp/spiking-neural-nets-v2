@@ -164,6 +164,15 @@ impl<T> WheelQueue<T> {
     }
 }
 
+impl<T> WheelQueue<T> {
+    /// When nothing is ready to pop, advances to the next events and returns their items (in no particular order);
+    /// `None` when some were ready already, or the queue is empty. Popping works the same with or without it: it lets a
+    /// caller fetch what the next few events need from memory all at once, rather than waiting for it event by event.
+    pub fn next_batch(&mut self) -> Option<impl Iterator<Item = &T>> {
+        (self.ready.is_empty() && self.refill()).then(|| self.ready.iter().map(|e| &e.item))
+    }
+}
+
 impl<T> Default for WheelQueue<T> {
     fn default() -> Self {
         Self::new()
@@ -247,6 +256,25 @@ mod tests {
         // ...but an earlier event pushed afterwards still comes out first.
         q.push(key(2_000, 1), 0);
         assert_eq!(drain(&mut q), vec![2_000, 5_000_000]);
+    }
+
+    #[test]
+    fn next_batch_shows_the_coming_items_and_removes_nothing() {
+        let mut q = WheelQueue::new();
+        assert!(q.next_batch().is_none());
+        q.push(key(10_300, 0), 2);
+        q.push(key(10_100, 1), 1);
+        q.push(key(90_000, 2), 3);
+        let mut batch: Vec<u64> = q
+            .next_batch()
+            .expect("two events in the first bucket")
+            .copied()
+            .collect();
+        batch.sort_unstable();
+        assert_eq!(batch, [1, 2]);
+        assert!(q.next_batch().is_none(), "events are ready already");
+        assert_eq!(q.len(), 3);
+        assert_eq!(drain(&mut q), vec![10_100, 10_300, 90_000]);
     }
 
     #[test]

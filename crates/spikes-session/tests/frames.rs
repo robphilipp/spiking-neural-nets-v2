@@ -141,6 +141,54 @@ fn membrane_and_weight_selections() {
 }
 
 #[test]
+fn weight_changes_are_reported_only_while_something_uses_them() {
+    let engine = Engine::new();
+    let session = engine.create("stdp", v1("stdp-test.boo")).unwrap();
+    let no_weights = ViewSettings {
+        weights: Selection::Nothing,
+        ..ViewSettings::default()
+    };
+    let viewer = session.attach(no_weights.clone());
+    session.build(BuildSettings::default()).unwrap();
+    let run = |record: Option<std::path::PathBuf>| {
+        let notices = session.notices();
+        let before = session.frame_stats().events;
+        session.stimulate(&[0, 1], 10.0).unwrap();
+        session
+            .start(RunSettings {
+                speed: Speed::AsFastAsPossible,
+                duration: Some(SimDuration::from_millis(100)),
+                record,
+            })
+            .unwrap();
+        assert!(session.wait_for_run(Duration::from_secs(10)));
+        let frames = collect(&viewer);
+        let recorded = notices.try_iter().find_map(|n| match n {
+            spikes_session::SessionNotice::RunEnded { recording, .. } => recording.map(|r| r.rows.weights),
+            _ => None,
+        });
+        let spikes: usize = frames.iter().map(|f| f.spikes.len()).sum();
+        let weights: usize = frames.iter().map(|f| f.weights.len()).sum();
+        let events = session.frame_stats().events - before;
+        assert!(spikes > 0);
+        (events > spikes as u64, weights > 0, recorded)
+    };
+    // (reported at all, shown, recorded)
+    assert_eq!(run(None), (false, false, None), "nothing uses them");
+    session.update_view(&viewer, ViewSettings::default());
+    assert_eq!(run(None), (true, true, None), "a viewer shows them");
+    session.update_view(&viewer, no_weights);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("weights-on-demand");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (reported, shown, recorded) = run(Some(dir));
+    assert!(
+        reported && !shown && recorded.unwrap() > 0,
+        "a recording gets them without a viewer"
+    );
+    assert_eq!(run(None), (false, false, None), "the recording ended");
+}
+
+#[test]
 fn a_slow_viewer_loses_frames_not_time() {
     let engine = Engine::new();
     let session = ring(&engine);

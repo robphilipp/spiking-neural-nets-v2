@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
@@ -531,6 +532,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         modulators,
         synapses: synapse_table.items,
         record_weights: options.record_weights,
+        weight_events: Arc::new(AtomicBool::new(true)),
         plasticity_schedule: Vec::new(),
     });
 

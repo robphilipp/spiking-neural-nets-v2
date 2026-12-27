@@ -1,6 +1,7 @@
 //! The neuron actor: turns messages into model updates, and model outcomes into sends, timers and events.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use spikes_model::{
     Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Synapse, SynapseParams,
@@ -26,6 +27,9 @@ pub struct NetworkParams {
     pub synapses: Vec<SynapseParams>,
     /// Emit an [`Event::Weight`] for every weight change from learning.
     pub record_weights: bool,
+    /// Whether anyone wants those events now (with `record_weights`; on at first). It can be switched at any time: a
+    /// learning network changes a million weights a second or more, and reporting them takes a good part of a run.
+    pub weight_events: Arc<AtomicBool>,
     /// The run's plasticity schedule (see [`spikes_model::Model::schedule`]), sorted by time.
     pub plasticity_schedule: Vec<(tempo_runtime::SimTime, f64)>,
 }
@@ -132,7 +136,7 @@ impl NeuronActor {
                 ctx.schedule_self(delay, SimMsg::Neuron(NeuronMsg::Wake(token)));
             }
         }
-        if self.params.record_weights {
+        if self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed) {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
                     synapse: change.synapse,
@@ -181,6 +185,13 @@ impl Actor<SimMsg, Event> for NeuronActor {
                     mv: f64::from(mv),
                 }),
             );
+        }
+    }
+
+    /// A large network's synapses don't fit in the processor's cache, and spikes arrive at them in no order.
+    fn prefetch(&self, edge: EdgeIdx) {
+        if let Some(synapse) = self.synapses.get(edge.0 as usize) {
+            std::hint::black_box(synapse.last);
         }
     }
 }

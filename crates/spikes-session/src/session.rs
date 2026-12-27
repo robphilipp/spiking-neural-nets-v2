@@ -86,7 +86,7 @@ pub struct BuildSettings {
     pub min_delay: SimDuration,
     /// Timing noise on every connection.
     pub jitter: Jitter,
-    /// Report every learning weight change.
+    /// Report every learning weight change, while something uses them: a recording, or a viewer that shows weights.
     pub record_weights: bool,
     /// Build with plasticity off (see [`BuildOptions::freeze_plasticity`]), to test a trained network.
     pub freeze_plasticity: bool,
@@ -498,6 +498,7 @@ impl Session {
     }
 
     /// Every event the built network emits from now on, losing none (for [`crate::test_run`]); `None` unless ready.
+    /// Weight changes come only while a recording or a viewer uses them.
     pub(crate) fn subscribe_events(&self) -> Option<tempo_runtime::EventStream<Event>> {
         match &self.inner().phase {
             Stage::Ready(built) => Some(built.rt.subscribe_lossless()),
@@ -637,7 +638,8 @@ impl Session {
             coordinator.set_owners(owners);
         }
         inner.cluster = cluster.map(|(c, _)| c);
-        self.shared.hub.connect(&rt, Arc::clone(&network));
+        let weight_events = Arc::clone(&net.params.weight_events);
+        self.shared.hub.connect(&rt, Arc::clone(&network), Some(weight_events));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
         let _ = self.observe(&self.shared.hub.membrane_neurons(), true);
@@ -1035,6 +1037,7 @@ impl Session {
             }
             (None, _) => None,
         };
+        self.shared.hub.set_recording(recorder.is_some());
         let clock = rt.clock();
         // Taken before the run thread exists, so a stop() right after start() returns can't be missed.
         let stop_token = clock.stop_token();
@@ -1114,6 +1117,7 @@ impl Session {
             }
         }
         let recording = recorder.map(Recorder::finish);
+        self.shared.hub.set_recording(false);
         let sensor_log = lock(&self.shared.sensor_log).take().map(SensorLog::finish);
         let mut inner = self.inner();
         let notices = match outcome {
@@ -1741,7 +1745,10 @@ impl Session {
         info.synapse_count = count;
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
-        self.shared.hub.connect(&built.rt, Arc::clone(&network));
+        let weight_events = Arc::clone(&net.params.weight_events);
+        self.shared
+            .hub
+            .connect(&built.rt, Arc::clone(&network), Some(weight_events));
         let now = built.rt.now();
         drop(guard);
         self.shared.hub.advance(now);
@@ -1780,7 +1787,7 @@ impl Session {
     ) -> Arc<NetworkInfo> {
         let (mut rt, info) = data.runtime(settings.seed, from);
         let network = Arc::new(info);
-        self.shared.hub.connect(&rt, Arc::clone(&network));
+        self.shared.hub.connect(&rt, Arc::clone(&network), None);
         self.shared.hub.advance(rt.now());
         for i in self.shared.hub.membrane_neurons() {
             if let Some(id) = network.id(i) {
