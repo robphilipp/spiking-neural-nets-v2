@@ -9,6 +9,7 @@ import {
   type SeriesLineStyle,
   type TimeSeriesDataSource,
 } from "stream-charts";
+import { simClock } from "../simClock";
 import { ZOOM } from "../chartSettings";
 import type { LegendLayout, LegendPosition } from "../chartView";
 import type { ChartColors } from "../theme";
@@ -57,6 +58,7 @@ export function MembraneChart(p: MembraneChartProps) {
       color={p.colors.color}
       backgroundColor={p.colors.backgroundColor}
       seriesStyles={membraneSeriesStyles(p.names, p.styles, p.colors)}
+      clock={simClock}
       windowingTime={p.bufferMs}
       dataUpdatePeriod={16}
       margin={{ left: 48, right: 20, bottom: 48 }}

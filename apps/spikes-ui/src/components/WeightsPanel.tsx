@@ -11,6 +11,7 @@ import {
 } from "stream-charts";
 import { Heading, Panel, Stat } from "@/components/kit";
 import type { ChartColors } from "../theme";
+import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { useSession } from "../store";
 import { useBehavior } from "../useBehavior";
@@ -299,6 +300,7 @@ export function WeightsPanel(props: {
               color={colors.color}
               backgroundColor={colors.backgroundColor}
               seriesStyles={styles}
+              clock={simClock}
               windowingTime={bufferMs}
               dataUpdatePeriod={updateMs}
               margin={{ left: labelWidth, right: 20, bottom: 48 }}

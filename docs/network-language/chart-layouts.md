@@ -186,7 +186,7 @@ applies. Each key is optional; one left out keeps the page's setting.
 | `buffer_ms` | $\ge 0$ | How long a chart gathers incoming data before drawing it, in wall-clock ms |
 | `update_ms` | $\ge 16$ | How often the engine sends the charts' data, in wall-clock ms |
 | `keep_s` | $> 0$ | How much simulated time the charts keep, in s |
-| `cadence` | `true`, `false` | Move the time axes on every display frame, so charts scroll smoothly between updates (only at speed ×1) |
+| `cadence` | `true`, `false` | Move the time axes on every display frame, so charts scroll smoothly between updates (at any set speed, not as fast as possible) |
 
 ## Neuron selectors
 

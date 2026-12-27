@@ -39,6 +39,7 @@ import { useWidth } from "../hooks/useWidth";
 import { useRealtime } from "../realtime";
 import { liveDetail } from "../components/inputs/SourceList";
 import { ChartControls } from "../components/ChartControls";
+import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
@@ -633,6 +634,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             seriesStyles={lineStyles}
             {...(names.length < rows.length ? { seriesFilter: exactly(names) } : {})}
             windowingTime={bufferMs}
+            clock={simClock}
             dataUpdatePeriod={updateMs}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
           >
@@ -677,6 +679,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             backgroundColor={colors.backgroundColor}
             seriesStyles={stylesIn(chart)}
             windowingTime={bufferMs}
+            clock={simClock}
             dataUpdatePeriod={16}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
           >
@@ -725,6 +728,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             backgroundColor={colors.backgroundColor}
             seriesStyles={stylesIn(view.charts[index]!)}
             windowingTime={bufferMs}
+            clock={simClock}
             dataUpdatePeriod={16}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
           >
@@ -768,6 +772,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             backgroundColor={colors.backgroundColor}
             seriesStyles={lineStyles}
             windowingTime={bufferMs}
+            clock={simClock}
             dataUpdatePeriod={16}
             margin={{ left: labelWidth, right: 20, bottom: 48 }}
           >

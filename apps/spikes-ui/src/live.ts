@@ -15,6 +15,7 @@ import {
   type TimeSeriesChartData,
   TimeSeriesDataSource,
 } from "stream-charts";
+import { simClock, SpeedMeter } from "./simClock";
 import { create } from "zustand";
 import { type Aggregate, binComplete, GroupBinner, type RateGroups } from "./chartView";
 import { SpikeRates } from "./spikeRates";
@@ -196,6 +197,7 @@ export class LiveView {
   private readonly frameTimes: number[] = [];
   private readonly spikeTimes: Array<[number, number]> = [];
   private speeds: [number, number][] = [];
+  private readonly speedMeter = new SpeedMeter();
   private lastRateMs = -1;
   /** The spikes and simulated time gathered for the rate's next point. */
   private rateBin = { spikes: 0, spanMs: 0 };
@@ -392,6 +394,9 @@ export class LiveView {
     if (h.speed > 0 && Number.isFinite(h.speed)) this.speeds.push([now, h.speed]);
     else this.speeds = [];
     while (this.speeds.length > 1 && this.speeds[0]![0] < now - SPEED_MEAN_MS) this.speeds.shift();
+    // The charts' axes move at the speed the simulation goes.
+    const pace = this.speedMeter.add(now, h.t1Ms, h.speed);
+    if (pace !== null) simClock.setRate(pace);
     // Time went back (a new run): start the silence again.
     if (this.lastSpikeMs === null || h.t1Ms < this.lastSpikeMs) this.lastSpikeMs = h.t0Ms;
     if (spikeCount(frame) > 0) this.lastSpikeMs = h.t1Ms;

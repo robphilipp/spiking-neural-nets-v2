@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { lastSpikeText } from "../neuronText";
+import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectInspect, useInspect, type WeightSeries } from "../live";
 import { useSession } from "../store";
@@ -175,9 +176,9 @@ export function Inspector(props: {
           <div>
             <Heading className="mb-1">Membrane potential (mV)</Heading>
             <Legend names={membraneNames} />
-            {/* A continuous signal: its time axis moves smoothly (cadence) at speed ×1, whatever the setting. */}
+            {/* A continuous signal: its time axis moves smoothly (cadence) at any set speed, whatever the setting. */}
             {membrane && (
-              <Chart key={chartKey} chartId={3} width={width} height={200} dataSource={membrane} color={colors.color} backgroundColor={colors.backgroundColor} seriesStyles={styles(membrane.seriesList().map((s) => s.name))} windowingTime={bufferMs} dataUpdatePeriod={16} margin={{ left: labelWidth, right: 20, bottom: 48 }}>
+              <Chart key={chartKey} chartId={3} width={width} height={200} dataSource={membrane} color={colors.color} backgroundColor={colors.backgroundColor} seriesStyles={styles(membrane.seriesList().map((s) => s.name))} clock={simClock} windowingTime={bufferMs} dataUpdatePeriod={16} margin={{ left: labelWidth, right: 20, bottom: 48 }}>
                 <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
                 <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={[-1, 15]} label="mV" autoScale />
                 <ScatterPlot withCadence={available} {...ZOOM} />
@@ -189,7 +190,7 @@ export function Inspector(props: {
             <Heading className="mb-1">Incoming weights</Heading>
             {weightNames.length ? <Legend names={weightNames} /> : <p className="text-sm text-muted-foreground">No incoming connections.</p>}
             {weightSource && weightSource.seriesList().length > 0 && (
-              <Chart key={chartKey} chartId={4} width={width} height={180} dataSource={weightSource} color={colors.color} backgroundColor={colors.backgroundColor} seriesStyles={styles(weightSource.seriesList().map((s) => s.name))} windowingTime={bufferMs} dataUpdatePeriod={updateMs} margin={{ left: labelWidth, right: 20, bottom: 48 }}>
+              <Chart key={chartKey} chartId={4} width={width} height={180} dataSource={weightSource} color={colors.color} backgroundColor={colors.backgroundColor} seriesStyles={styles(weightSource.seriesList().map((s) => s.name))} clock={simClock} windowingTime={bufferMs} dataUpdatePeriod={updateMs} margin={{ left: labelWidth, right: 20, bottom: 48 }}>
                 <ContinuousAxis axisId="x-axis-1" location={AxisLocation.Bottom} domain={timeDomain} label="t (ms)" />
                 <ContinuousAxis axisId="y-axis-1" location={AxisLocation.Left} domain={[0, 2]} label="weight" autoScale />
                 <ScatterPlot withCadence={cadence} {...ZOOM} />

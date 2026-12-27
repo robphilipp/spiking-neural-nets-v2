@@ -13,6 +13,7 @@ import {
   Tooltip,
   type TimeSeriesDataSource,
 } from "stream-charts";
+import { simClock } from "../simClock";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ZOOM } from "../chartSettings";
 import type { Colormap } from "../chartView";
@@ -110,6 +111,7 @@ export function HeatmapChart(p: HeatmapChartProps) {
           dataSource={p.dataSource}
           color={p.colors.color}
           backgroundColor={p.colors.backgroundColor}
+          clock={simClock}
           windowingTime={p.bufferMs}
           dataUpdatePeriod={16}
           margin={{ left: p.labelWidth, right: 20, top: TOP, bottom: 48 }}
