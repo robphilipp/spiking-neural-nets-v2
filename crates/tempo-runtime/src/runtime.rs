@@ -123,7 +123,8 @@ pub struct Runtime<M, E> {
     pub(crate) shards: Vec<Shard<M, E>>,
     kind_ids: HashMap<TypeId, u16>,
     /// The block currently being filled for each (partition, kind), and the next index in it.
-    open_blocks: HashMap<(u32, u16), (BlockId, u32)>,
+    /// (By partition, actor kind, and whether the actors are replicated.)
+    open_blocks: HashMap<(u32, u16, bool), (BlockId, u32)>,
     next_partition: u32,
     next_group: u32,
     /// Everything before this time has been processed.
@@ -390,13 +391,36 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// # Panics
     /// If the partition doesn't exist.
     pub fn spawn_in<A: Actor<M, E>>(&mut self, partition: Partition, actor: A) -> ActorId {
+        self.place(partition, actor, false)
+    }
+
+    /// Adds an actor like [`Self::spawn`], but on a cluster every node runs its own copy of it, which reaches only
+    /// the actors on its own node. For a source that sends to actors everywhere (background input): nothing it sends
+    /// crosses between nodes. In a single process it's an ordinary actor.
+    ///
+    /// The copies have the same ID, random stream and sequence numbers, so they do the same thing, and each actor gets
+    /// exactly the messages (with the same keys) that a single source would send it. That holds only if what the actor
+    /// does depends on nothing but its own state, its random stream and the messages it sends itself: a message to it
+    /// from another actor, or injected, reaches only the copy on the sender's node. It can't own routes, and only the
+    /// first node's copy emits events.
+    pub fn spawn_replicated<A: Actor<M, E>>(&mut self, actor: A) -> ActorId {
+        let partition = Partition(self.next_partition);
+        self.next_partition = (self.next_partition + 1) % self.config.partitions;
+        self.place(partition, actor, true)
+    }
+
+    fn place<A: Actor<M, E>>(&mut self, partition: Partition, actor: A, replicated: bool) -> ActorId {
         assert!(partition.0 < self.config.partitions, "no {partition:?}");
         let kind = self.kind_of::<A>();
-        let (node, shard) = self.placement.home_of(partition.0, self.config.partitions);
+        let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
+        if replicated && node != self.placement.node {
+            node = self.placement.node;
+            shard %= self.config.shards as u16;
+        }
         let local = node == self.placement.node;
         let dir = Arc::make_mut(&mut self.world.dir);
 
-        let (block, index) = match self.open_blocks.get(&(partition.0, kind)) {
+        let (block, index) = match self.open_blocks.get(&(partition.0, kind, replicated)) {
             Some(&(block, next)) if u64::from(next) < ActorId::BLOCK_SIZE => (block, next),
             _ => {
                 let block = BlockId::new(dir.blocks.len() as u64);
@@ -417,11 +441,13 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     kind,
                     store,
                     count: 0,
+                    replicated,
                 }));
                 (block, 0)
             }
         };
-        self.open_blocks.insert((partition.0, kind), (block, index + 1));
+        self.open_blocks
+            .insert((partition.0, kind, replicated), (block, index + 1));
         let entry = dir.blocks[block.raw() as usize]
             .as_mut()
             .expect("open block is in the directory");
@@ -439,7 +465,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .downcast_mut::<Arena<A>>()
             .expect("block store matches its kind");
         arena.actors.push(actor);
-        arena.meta.push(ActorMeta::new(rng));
+        arena.meta.push(ActorMeta::new(rng, replicated));
         shard.pending_starts.push(id);
         self.needs_shrink = true;
         id
@@ -502,9 +528,13 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// [`Self::reached_from_elsewhere`] and [`Self::add_route_nodes`].
     ///
     /// # Panics
-    /// If `owner` doesn't exist.
+    /// If `owner` doesn't exist, or is replicated ([`Self::spawn_replicated`]).
     pub fn add_route(&mut self, owner: ActorId, edges: Vec<RouteEdge>, jitter: Jitter) -> RouteId {
         let (node, shard) = self.world.dir.home(owner).expect("route owner exists");
+        assert!(
+            !self.world.dir.is_replicated(owner),
+            "a replicated actor can't own a route"
+        );
         let dir = Arc::make_mut(&mut self.world.dir);
         let id = RouteId(u32::try_from(dir.routes.len()).expect("too many routes"));
         dir.routes.push(RouteHome {

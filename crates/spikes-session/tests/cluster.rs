@@ -571,3 +571,127 @@ fn an_input_set_runs_the_same_on_a_cluster() {
         },
     )
 }
+
+/// Background input to every neuron: each node drives its own, so no input crosses between nodes.
+#[test]
+fn input_doesnt_cross_between_nodes() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "input_doesnt_cross_between_nodes",
+        || {
+            let engine = Engine::new();
+            // The saved-run network without its connections: only input could cross.
+            let unconnected = format!("{})", SAVED_NET.split("connections=[").next().unwrap());
+            let run_on = |nodes: Vec<String>| {
+                let session = engine.create("input", unconnected.as_str()).unwrap();
+                session.set_nodes(nodes).unwrap();
+                session.build(BuildSettings::default()).unwrap();
+                session
+                    .add_input(InputSpec::Poisson {
+                        targets: (0..150).collect(),
+                        rate_hz: 30_000.0,
+                        mv: 12.0,
+                        duration: None,
+                    })
+                    .unwrap();
+                run(&session, 200, None);
+                let sent = session.cluster_status().map(|c| c.link.sent.iter().sum::<u64>());
+                let states = neuron_states(&session);
+                engine.close(session.id()).unwrap();
+                (states, sent)
+            };
+            let (alone, _) = run_on(Vec::new());
+            assert!(alone.iter().map(|n| n.spikes).sum::<u64>() > 100, "input makes spikes");
+            let (cluster, sent) = run_on(agents(2));
+            assert_eq!(cluster, alone);
+            assert_eq!(sent, Some(0));
+        },
+    );
+}
+
+/// Nodes report weight changes only while something uses them, and then all of them.
+#[test]
+fn nodes_report_weight_changes_only_when_used() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "nodes_report_weight_changes_only_when_used",
+        || {
+            let engine = Engine::new();
+            let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+            let run_on = |nodes: Vec<String>, show: bool, name: &str| {
+                let session = engine.create("weights", SAVED_NET).unwrap();
+                session.set_nodes(nodes).unwrap();
+                session.build(BuildSettings::default()).unwrap();
+                session
+                    .add_input(InputSpec::Poisson {
+                        targets: (0..120).collect(),
+                        rate_hz: 3_000.0,
+                        mv: 12.0,
+                        duration: None,
+                    })
+                    .unwrap();
+                // A viewer without weights: the events that reach it are spikes only.
+                let viewer = session.attach(ViewSettings {
+                    weights: Selection::Nothing,
+                    ..ViewSettings::default()
+                });
+                let events = |ms: u64| {
+                    let before = session.frame_stats().events;
+                    run(&session, ms, None);
+                    std::thread::sleep(Duration::from_millis(200)); // (counted by the frames' thread)
+                    session.frame_stats().events - before
+                };
+                let unused = events(100);
+                // Recorded: every change, from the first event on.
+                let summary = run(&session, 100, Some(tmp.join(name))).expect("recorded");
+                let after_recording = events(100);
+                // Shown (or not): again.
+                if show {
+                    session.update_view(
+                        &viewer,
+                        ViewSettings {
+                            weights: Selection::All,
+                            ..ViewSettings::default()
+                        },
+                    );
+                }
+                let shown = events(100);
+                let states = neuron_states(&session);
+                engine.close(session.id()).unwrap();
+                (
+                    [unused, after_recording, shown],
+                    format!("{:?} {}", summary.rows, summary.synapses),
+                    states,
+                )
+            };
+            let hidden = run_on(Vec::new(), false, "weights-hidden");
+            let shown = run_on(Vec::new(), true, "weights-shown");
+            assert_eq!(shown.0[..2], hidden.0[..2]);
+            assert!(shown.0[2] > hidden.0[2] + 100, "{:?} {:?}", shown.0, hidden.0);
+            assert_eq!(run_on(agents(2), false, "weights-cluster-hidden"), hidden);
+            assert_eq!(run_on(agents(2), true, "weights-cluster-shown"), shown);
+        },
+    );
+}
+
+#[test]
+fn a_node_of_another_version_is_refused() {
+    use std::io::{Read, Write};
+    // The first version's reply to the first request: an address, without a version.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 5];
+        stream.read_exact(&mut request).unwrap();
+        // Response::Prepared (variant 1), an IPv4 address (variant 0): 127.0.0.1, port 80.
+        let reply = [1u8, 0, 127, 0, 0, 1, 80];
+        stream.write_all(&(reply.len() as u32).to_le_bytes()).unwrap();
+        stream.write_all(&reply).unwrap();
+        let _ = stream.read(&mut request);
+    });
+    let session = Engine::new().create("old", SAVED_NET).unwrap();
+    session.set_nodes(vec![address]).unwrap();
+    let error = session.build(BuildSettings::default()).unwrap_err().to_string();
+    assert!(error.contains("another version of spikes"), "{error}");
+}

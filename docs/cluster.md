@@ -22,6 +22,9 @@ the Run page. Every node runs the Run page's shard count. Over the API, pass `no
   on where it runs, so results don't either.
 - Spikes between nodes go directly from node to node over TCP, batched per synchronization window. Dopamine (and
   any modulator) reaches every node.
+- Synthetic inputs (background input, pulses, signals) don't cross between nodes: every node runs its own copy of each
+  input, with the same random stream, and drives its own neurons, which get exactly what one source would send them.
+- Weight changes are sent to the coordinator only while a viewer shows weights or the run is recorded.
 - Every node's spikes, membrane traces, weight changes and system notices are forwarded to the coordinator, so the
   usual views and recordings show the whole network.
 - Requests about one neuron (inspecting it, observing it, connecting or pruning) go to the node that has it.
@@ -58,4 +61,5 @@ networking. `docker-compose.cluster.yml` starts a coordinator and two agents on 
 - Every node holds the network's description and wiring (not just its share), and the coordinator lists every
   synapse: fine for a few machines, not yet for networks of hundreds of millions of neurons.
 - All nodes run the same number of shards.
+- Every machine must run the same version of spikes; a coordinator refuses a node of another version.
 - Clock offsets between machines aren't estimated or corrected; best effort relies on NTP or PTP.

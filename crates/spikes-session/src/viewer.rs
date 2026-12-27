@@ -17,6 +17,7 @@ use spikes_model::Transition;
 use spikes_network::{Event, Runtime};
 use tempo_runtime::{ClockHandle, Emitted, EventStream, SimTime};
 
+use crate::cluster::Coordinator;
 use crate::network::NetworkInfo;
 
 /// Frames a viewer may have waiting before newer ones are dropped.
@@ -168,12 +169,34 @@ pub(crate) struct Hub {
     lag_bits: AtomicU32,
     /// The built network's switch for weight-change events: on only while a viewer shows weights or the run is recorded.
     /// (Taken after `slots`.)
-    weight_events: Mutex<Option<Arc<AtomicBool>>>,
+    weight_events: Mutex<Option<WeightSwitch>>,
     recording: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The switch for a network's weight-change events: its neurons' here, and on a cluster those on every other node.
+pub(crate) struct WeightSwitch {
+    here: Arc<AtomicBool>,
+    cluster: Weak<Coordinator>,
+}
+
+impl WeightSwitch {
+    pub(crate) fn new(here: Arc<AtomicBool>, cluster: Option<&Arc<Coordinator>>) -> Self {
+        Self {
+            here,
+            cluster: cluster.map_or_else(Weak::new, Arc::downgrade),
+        }
+    }
+
+    fn set(&self, on: bool) {
+        self.here.store(on, Ordering::Relaxed);
+        if let Some(cluster) = self.cluster.upgrade() {
+            cluster.want_weights(on);
+        }
+    }
 }
 
 impl Hub {
@@ -204,7 +227,7 @@ impl Hub {
     fn switch_weight_events(&self, slots: &[Slot]) {
         if let Some(switch) = &*lock(&self.weight_events) {
             let wanted = self.recording.load(Ordering::Relaxed) || slots.iter().any(|s| !s.settings.weights.is_empty());
-            switch.store(wanted, Ordering::Relaxed);
+            switch.set(wanted);
         }
     }
 
@@ -216,7 +239,7 @@ impl Hub {
     }
 
     /// Switches to a newly built runtime's events. `weight_events` is its network's switch for them (none for a replay).
-    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>, weight_events: Option<Arc<AtomicBool>>) {
+    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>, weight_events: Option<WeightSwitch>) {
         let n = network.neurons.len();
         // Swap the source and reset the viewers together, holding both locks in the aggregator's order (source,
         // then slots), so it never makes a frame from the old run's clock with the new run's bookkeeping.

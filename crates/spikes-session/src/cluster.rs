@@ -75,10 +75,25 @@ pub(crate) enum RouteChange {
     Prune { post: u32, edge: u32 },
 }
 
+/// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
+/// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
+/// either. Nodes of different versions refuse to work together.
+const PROTOCOL: u32 = 2;
+
+/// Whether a node reports its neurons' weight changes. Numbered: the coordinator says it both when a run starts and,
+/// over the mesh, whenever it changes, and the two can overtake each other.
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
+pub(crate) struct WeightsWanted {
+    seq: u64,
+    on: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 enum Request {
-    /// Open a listener for the node mesh; reply with its address.
-    Prepare,
+    /// Open a listener for the node mesh; reply with its address. The coordinator's [`PROTOCOL`].
+    Prepare {
+        protocol: u32,
+    },
     /// Build the network as node `node` and connect to the other nodes.
     Build {
         cluster: u64,
@@ -96,7 +111,7 @@ enum Request {
         /// The description's node names, and which node each is (`main` is 0).
         node_names: Vec<(String, u32)>,
     },
-    /// Add a synthetic input starting at `start_ns` (every node spawns it, so the directories stay identical).
+    /// Add a synthetic input starting at `start_ns` (every node spawns it, and drives its own neurons with it).
     AddInput {
         input: InputSpec,
         start_ns: u64,
@@ -107,6 +122,7 @@ enum Request {
         /// Every window waits for every node (exact); otherwise follow `schedule` (best effort).
         lockstep: bool,
         schedule: Option<ClockSchedule>,
+        weights: WeightsWanted,
     },
     Observe {
         neurons: Vec<u32>,
@@ -155,7 +171,8 @@ enum Request {
 #[derive(Serialize, Deserialize, Debug)]
 enum Response {
     Ok,
-    Prepared(SocketAddr),
+    /// The mesh listener's address, and the node's [`PROTOCOL`].
+    Prepared(SocketAddr, u32),
     Snapshot(NeuronSnapshot),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
@@ -197,13 +214,15 @@ enum AppMsg {
     Arrivals(Vec<(u64, u64, u64, u64)>),
 }
 
-/// What the coordinator sends a node over the mesh during a best-effort run.
+/// What the coordinator sends a node over the mesh (the clock and the stop only during a best-effort run).
 #[derive(Serialize, Deserialize, Debug)]
 enum ToNode {
     /// The coordinator's clock changed (speed, pause, resume, step): follow it.
     Clock(ClockSchedule),
     /// The run is stopped.
     Stop,
+    /// Weight changes are wanted, or no longer (in any mode).
+    Weights(WeightsWanted),
 }
 
 // ----- the coordinator's side -----
@@ -262,6 +281,27 @@ impl NodeClient {
         }
     }
 
+    /// Asks the node to get ready. (A version that didn't check answers with something unreadable, or hangs up.)
+    fn prepare(&self) -> Result<Response, SessionError> {
+        let request = postcard::to_stdvec(&Request::Prepare { protocol: PROTOCOL }).expect("encodes");
+        let mut stream = lock(&self.stream);
+        let reply = write_frame(&mut stream, &request)
+            .and_then(|()| read_frame(&mut stream))
+            .map_err(|e| SessionError::Invalid(format!("node {}: {e}", self.address)))?;
+        match postcard::from_bytes(&reply) {
+            Ok(Response::Err(message)) => Err(SessionError::Invalid(format!("node {}: {message}", self.address))),
+            Ok(response) => Ok(response),
+            Err(_) => Err(self.other_version()),
+        }
+    }
+
+    fn other_version(&self) -> SessionError {
+        SessionError::Invalid(format!(
+            "node {} runs another version of spikes: install the same version on every machine",
+            self.address
+        ))
+    }
+
     fn ok(&self, request: &Request) -> Result<(), SessionError> {
         self.call(request).map(|_| ())
     }
@@ -279,6 +319,8 @@ pub(crate) struct Coordinator {
     arrivals: Mutex<Vec<Vec<Arrivals>>>,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
+    /// Whether the nodes report weight changes: only while a viewer shows weights or the run is recorded.
+    weights: Mutex<WeightsWanted>,
     ended_changed: Condvar,
     closed: AtomicBool,
 }
@@ -367,8 +409,9 @@ impl Coordinator {
                 .map_err(|e| SessionError::Invalid(e.to_string()))?,
         ];
         for client in &clients {
-            match client.call(&Request::Prepare)? {
-                Response::Prepared(addr) => mesh.push(addr),
+            match client.prepare()? {
+                Response::Prepared(addr, PROTOCOL) => mesh.push(addr),
+                Response::Prepared(..) => return Err(client.other_version()),
                 other => return Err(SessionError::Invalid(format!("node {}: {other:?}", client.address))),
             }
         }
@@ -383,6 +426,7 @@ impl Coordinator {
             ended: Mutex::new(vec![None; n as usize]),
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
             lockstep: AtomicBool::new(true),
+            weights: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
@@ -514,7 +558,20 @@ impl Coordinator {
             end_ns: end.as_nanos(),
             lockstep,
             schedule,
+            weights: *lock(&self.weights),
         })
+    }
+
+    /// Has every node report its weight changes, or stop reporting them.
+    pub(crate) fn want_weights(&self, on: bool) {
+        let mut weights = lock(&self.weights);
+        if weights.on != on {
+            *weights = WeightsWanted {
+                seq: weights.seq + 1,
+                on,
+            };
+            self.to_nodes(&ToNode::Weights(*weights));
+        }
     }
 
     /// The coordinator's clock changed during a best-effort run: the nodes follow.
@@ -721,12 +778,39 @@ impl Drop for Coordinator {
 
 // ----- a node's side -----
 
+/// A node's switch for its neurons' weight-change events, as the coordinator last set it.
+#[derive(Debug)]
+pub(crate) struct WeightReports {
+    switch: Arc<AtomicBool>,
+    latest: Mutex<WeightsWanted>,
+}
+
+impl WeightReports {
+    /// Off until the coordinator wants them.
+    pub(crate) fn new(switch: Arc<AtomicBool>) -> Self {
+        switch.store(false, Ordering::Relaxed);
+        Self {
+            switch,
+            latest: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn set(&self, wanted: WeightsWanted) {
+        let mut latest = lock(&self.latest);
+        if wanted.seq > latest.seq {
+            *latest = wanted;
+            self.switch.store(wanted.on, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Forwards a node's emitted events to the coordinator, in order with its run-end reports. Its thread owns the
 /// event stream and is the only sender of either, so a run's end always follows the run's events.
 pub(crate) struct Forwarder {
     ends: Mutex<std::sync::mpsc::Sender<SimTime>>,
     link: StrictLink<SimMsg>,
     stop: Arc<AtomicBool>,
+    weights: Arc<WeightReports>,
 }
 
 impl Forwarder {
@@ -734,6 +818,7 @@ impl Forwarder {
         stream: EventStream<Event>,
         system: tempo_runtime::SystemEvents,
         link: StrictLink<SimMsg>,
+        weights: Arc<WeightReports>,
     ) -> Arc<Self> {
         let (ends_tx, ends) = std::sync::mpsc::channel::<SimTime>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -768,6 +853,7 @@ impl Forwarder {
             ends: Mutex::new(ends_tx),
             link,
             stop,
+            weights,
         })
     }
 
@@ -783,6 +869,10 @@ impl Forwarder {
     pub(crate) fn link(&self) -> &StrictLink<SimMsg> {
         &self.link
     }
+
+    pub(crate) fn weights(&self) -> &WeightReports {
+        &self.weights
+    }
 }
 
 fn send_arrivals(link: &StrictLink<SimMsg>) {
@@ -796,11 +886,12 @@ fn send_arrivals(link: &StrictLink<SimMsg>) {
     link.send_app(0, postcard::to_stdvec(&AppMsg::Arrivals(list)).expect("encodes"));
 }
 
-/// Has a node's clock follow the coordinator's during best-effort runs.
-pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: ClockHandle) {
+/// Has a node's clock follow the coordinator's during best-effort runs, and its weight reports what is wanted.
+pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: ClockHandle, weights: Arc<WeightReports>) {
     link.on_app(Arc::new(move |_, bytes| match postcard::from_bytes::<ToNode>(bytes) {
         Ok(ToNode::Clock(schedule)) => clock.follow(schedule),
         Ok(ToNode::Stop) => clock.stop(),
+        Ok(ToNode::Weights(wanted)) => weights.set(wanted),
         Err(_) => {}
     }));
 }
@@ -882,7 +973,14 @@ fn handle(
             .ok_or_else(|| SessionError::Invalid("this node has no network yet".into()))
     };
     Ok(match request {
-        Request::Prepare => {
+        Request::Prepare { protocol } => {
+            if protocol != PROTOCOL {
+                return Err(SessionError::Invalid(
+                    "this node runs another version of spikes than the coordinator: install the same version on every \
+                     machine"
+                        .into(),
+                ));
+            }
             let ip = control
                 .local_addr()
                 .map_err(|e| SessionError::Invalid(e.to_string()))?
@@ -892,7 +990,7 @@ fn handle(
                 .local_addr()
                 .map_err(|e| SessionError::Invalid(e.to_string()))?;
             *mesh = Some(listener);
-            Response::Prepared(addr)
+            Response::Prepared(addr, PROTOCOL)
         }
         Request::Build {
             cluster,
@@ -957,8 +1055,9 @@ fn handle(
             end_ns,
             lockstep,
             schedule,
+            weights,
         } => {
-            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, schedule)?;
+            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, schedule, weights)?;
             Response::Ok
         }
         Request::Observe { neurons, on } => {

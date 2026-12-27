@@ -127,6 +127,9 @@ pub(crate) struct BlockEntry {
     pub(crate) kind: u16,
     pub(crate) store: u32,
     pub(crate) count: u32,
+    /// Every node has a copy of these actors (see [`crate::Runtime::spawn_replicated`]), so on each node `node` is
+    /// that node itself.
+    pub(crate) replicated: bool,
 }
 
 /// An actor's physical position.
@@ -139,7 +142,7 @@ pub(crate) struct Slot {
 }
 
 /// Where actors and routes live. Shared (read-only) by shards during a run and by the control plane. Every node of
-/// a cluster has the same directory.
+/// a cluster has the same directory (except that replicated actors live on each of them).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Directory {
     /// This node.
@@ -270,6 +273,11 @@ impl Directory {
         (u32::from(id.index_in_block()) < entry.count).then_some((entry.node, entry.shard))
     }
 
+    /// Whether every node has its own copy of an actor.
+    pub(crate) fn is_replicated(&self, id: ActorId) -> bool {
+        matches!(self.blocks.get(id.block().raw() as usize), Some(Some(entry)) if entry.replicated)
+    }
+
     /// The shard owning a route, if it's on this node.
     pub(crate) fn route_shard(&self, route: RouteId) -> Option<u16> {
         self.routes
@@ -346,12 +354,17 @@ impl<M, E> Core<M, E> {
 
     /// Queues a broadcast or field update for every shard of every node; `make` builds each copy.
     pub(crate) fn send_everywhere(&mut self, world: &World, key: OrderKey, mut make: impl FnMut() -> Item<M>) {
-        for shard in 0..world.shards {
-            self.send_to_shard(shard as u16, key, make());
-        }
+        self.send_to_all_shards(world, key, &mut make);
         let me = self.node;
         for node in (0..world.nodes).filter(|&n| n != me) {
             self.send_to_node(node, ALL_SHARDS, key, make());
+        }
+    }
+
+    /// Queues a broadcast or field update for every shard of this node.
+    pub(crate) fn send_to_all_shards(&mut self, world: &World, key: OrderKey, mut make: impl FnMut() -> Item<M>) {
+        for shard in 0..world.shards {
+            self.send_to_shard(shard as u16, key, make());
         }
     }
 

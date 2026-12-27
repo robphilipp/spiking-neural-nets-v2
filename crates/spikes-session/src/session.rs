@@ -15,10 +15,10 @@ use spikes_network::{
 use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
 
-use crate::cluster::{Coordinator, Forwarder, NewSynapse, NodeSetup, RouteChange};
+use crate::cluster::{Coordinator, Forwarder, NewSynapse, NodeSetup, RouteChange, WeightReports, WeightsWanted};
 use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
-use crate::viewer::{Hub, ViewSettings, Viewer};
+use crate::viewer::{Hub, ViewSettings, Viewer, WeightSwitch};
 use crate::{SessionError, SessionId};
 
 /// How long a query waits for a running simulation to answer.
@@ -641,7 +641,7 @@ impl Session {
             coordinator.set_owners(owners);
         }
         inner.cluster = cluster.map(|(c, _)| c);
-        let weight_events = Arc::clone(&net.params.weight_events);
+        let weight_events = WeightSwitch::new(Arc::clone(&net.params.weight_events), inner.cluster.as_ref());
         self.shared.hub.connect(&rt, Arc::clone(&network), Some(weight_events));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
@@ -906,8 +906,9 @@ impl Session {
     pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let (rt, net, _) = self.build_network(&mut inner, settings, Some(&setup))?;
-        let forwarder = Forwarder::start(rt.subscribe_lossless(), rt.system_events(), setup.link.clone());
-        crate::cluster::follow_coordinator(&setup.link, rt.clock());
+        let weights = Arc::new(WeightReports::new(Arc::clone(&net.params.weight_events)));
+        crate::cluster::follow_coordinator(&setup.link, rt.clock(), Arc::clone(&weights));
+        let forwarder = Forwarder::start(rt.subscribe_lossless(), rt.system_events(), setup.link.clone(), weights);
         (setup.connect)(&setup.link)?;
         inner.member = Some(forwarder);
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
@@ -920,6 +921,7 @@ impl Session {
         end: SimTime,
         lockstep: bool,
         schedule: Option<tempo_runtime::ClockSchedule>,
+        weights: WeightsWanted,
     ) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let built = match std::mem::replace(&mut inner.phase, Stage::Loaded) {
@@ -935,6 +937,7 @@ impl Session {
         let stop_token = clock.stop_token();
         if let Some(forwarder) = &inner.member {
             forwarder.link().set_lockstep(lockstep);
+            forwarder.weights().set(weights);
         }
         match schedule {
             // Best effort: follow the coordinator's clock (its changes arrive over the mesh).
@@ -1361,7 +1364,7 @@ impl Session {
         let start = start.unwrap_or_else(|| built.rt.now());
         spawn_input(&mut built.rt, &network, input, start)?;
         inner.inputs.push((input_copy.clone(), start));
-        // Every node spawns it too, so the directories stay identical (it lives on one of them).
+        // Every node spawns it too, and drives its own neurons.
         if let Some(cluster) = inner.cluster.clone() {
             drop(inner);
             cluster.add_input(&input_copy, start)?;
@@ -1761,7 +1764,7 @@ impl Session {
         info.synapse_count = count;
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
-        let weight_events = Arc::clone(&net.params.weight_events);
+        let weight_events = WeightSwitch::new(Arc::clone(&net.params.weight_events), None);
         self.shared
             .hub
             .connect(&built.rt, Arc::clone(&network), Some(weight_events));
@@ -2664,7 +2667,9 @@ fn load_weights_by_id(
 /// A saved run's first bytes (with the format's version).
 const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE1";
 
-/// Spawns a synthetic input that starts at `start`.
+/// Spawns a synthetic input that starts at `start`. Every node of a cluster has a copy, driving its own neurons with
+/// what a single source would send them: background input to a whole network would otherwise be most of the traffic
+/// between nodes.
 fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start: SimTime) -> Result<(), SessionError> {
     input.validate(network)?;
     let resolve =
@@ -2678,7 +2683,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
             if !(rate_hz.is_finite() && rate_hz > 0.0) {
                 return Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")));
             }
-            rt.spawn(PoissonInput {
+            rt.spawn_replicated(PoissonInput {
                 rate_hz,
                 targets,
                 mv,
@@ -2693,7 +2698,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
             if period.is_zero() {
                 return Err(SessionError::Invalid("the period must be positive".into()));
             }
-            rt.spawn(PeriodicInput {
+            rt.spawn_replicated(PeriodicInput {
                 period,
                 targets,
                 mv,
@@ -2705,7 +2710,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
         InputSpec::Pulses { times, mv, .. } => {
             let mut times: Vec<SimTime> = times.iter().map(|&t| start.saturating_add(t)).collect();
             times.sort_unstable();
-            rt.spawn(PulseInput {
+            rt.spawn_replicated(PulseInput {
                 targets,
                 times,
                 mv,
@@ -2724,7 +2729,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
             let formula = spikes_signal::Formula::compile(&formula)
                 .map_err(|e| SessionError::Invalid(format!("formula: {e}")))?;
             let data = spikes_signal::DataSets::load(&data).map_err(|e| SessionError::Invalid(e.to_string()))?;
-            rt.spawn(SignalInput {
+            rt.spawn_replicated(SignalInput {
                 channels: channels.iter().map(|c| resolve(c)).collect(),
                 formula,
                 encoding,

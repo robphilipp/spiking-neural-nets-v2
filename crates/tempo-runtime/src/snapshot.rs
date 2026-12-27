@@ -311,7 +311,8 @@ where
         // Actors, block by block.
         for (block, entry) in world.dir.blocks.iter().enumerate() {
             let Some(entry) = entry else { continue };
-            if entry.node != node || entry.shard != me {
+            // (Replicated actors are the same on every node: the first saves them.)
+            if entry.node != node || entry.shard != me || (entry.replicated && node != 0) {
                 continue;
             }
             let type_id = world.kind_types[usize::from(entry.kind)];
@@ -362,6 +363,7 @@ where
         let mut failure = None;
         while let Some((key, item)) = self.core.queue.pop() {
             let saved = match &item {
+                Item::Message { dst, .. } if node != 0 && world.dir.is_replicated(*dst) => None,
                 Item::Message { dst, msg } => Some(EventItem::Message {
                     dst: dst.raw(),
                     msg: encode(msg),

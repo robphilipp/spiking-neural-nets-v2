@@ -19,15 +19,18 @@ pub(crate) struct ActorMeta {
     pub(crate) observed: bool,
     /// A handler panicked (with panic isolation on): further messages are dropped.
     pub(crate) failed: bool,
+    /// Every node has a copy of this actor: it reaches only its own node (see [`crate::Runtime::spawn_replicated`]).
+    pub(crate) replicated: bool,
 }
 
 impl ActorMeta {
-    pub(crate) fn new(rng: ActorRng) -> Self {
+    pub(crate) fn new(rng: ActorRng, replicated: bool) -> Self {
         Self {
             seq: SeqCounter::new(),
             rng,
             observed: false,
             failed: false,
+            replicated,
         }
     }
 }
@@ -80,6 +83,10 @@ impl<M, E> Ctx<'_, M, E> {
     pub fn send_at(&mut self, to: ActorId, at: SimTime, msg: M) {
         assert!(at >= self.now, "cannot send into the past: {at} < {}", self.now);
         let key = self.next_key(at);
+        // (The copy on the target's node sends it, with the same key.)
+        if self.meta.replicated && self.world.dir.home(to).is_some_and(|(node, _)| node != self.core.node) {
+            return;
+        }
         self.core.send(self.world, key, Item::Message { dst: to, msg });
     }
 
@@ -125,7 +132,7 @@ impl<M, E> Ctx<'_, M, E> {
             .position(|t| *t == TypeId::of::<F>())
             .unwrap_or_else(|| panic!("no field of type {}", std::any::type_name::<F>()));
         let key = self.next_key(self.now + delay);
-        self.core.send_everywhere(self.world, key, || Item::Field {
+        self.send_everywhere(key, || Item::Field {
             field: field as u16,
             update: Box::new(update.clone()),
         });
@@ -135,6 +142,9 @@ impl<M, E> Ctx<'_, M, E> {
     /// the route owner's shard, at the next window boundary.
     pub fn change_route(&mut self, route: RouteId, op: TopologyOp) {
         let key = self.next_key(self.now);
+        if self.meta.replicated && self.world.dir.route_shard(route).is_none() {
+            return; // the copy on the route's node changes it
+        }
         self.core.send(
             self.world,
             key,
@@ -143,6 +153,15 @@ impl<M, E> Ctx<'_, M, E> {
                 op: Box::new(op),
             },
         );
+    }
+
+    /// Queues an event on every shard of every node (or of this one, for an actor with a copy on each).
+    fn send_everywhere(&mut self, key: OrderKey, make: impl FnMut() -> Item<M>) {
+        if self.meta.replicated {
+            self.core.send_to_all_shards(self.world, key, make);
+        } else {
+            self.core.send_everywhere(self.world, key, make);
+        }
     }
 
     fn next_key(&mut self, at: SimTime) -> OrderKey {
@@ -158,6 +177,9 @@ impl<M, E> Ctx<'_, M, E> {
 impl<M, E: Clone> Ctx<'_, M, E> {
     /// Emits a domain event (a spike, a weight change, …) to the runtime's event outputs. Never blocks.
     pub fn emit(&mut self, event: E) {
+        if self.meta.replicated && self.core.node != 0 {
+            return; // the first node's copy emits it
+        }
         self.core.events.emit(Emitted {
             at: self.now,
             src: self.me,
@@ -273,7 +295,7 @@ impl<M: Clone, E> Ctx<'_, M, E> {
 
     fn broadcast(&mut self, target: Target, at: SimTime, msg: M) {
         let key = self.next_key(at);
-        self.core.send_everywhere(self.world, key, || Item::Broadcast {
+        self.send_everywhere(key, || Item::Broadcast {
             target: Box::new(target),
             msg: msg.clone(),
         });
