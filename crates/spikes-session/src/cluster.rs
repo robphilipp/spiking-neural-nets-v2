@@ -13,15 +13,17 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use spikes_network::{Event, SimMsg};
 use tempo_cluster::Arrivals;
-use tempo_cluster::{StrictLink, TcpTransport, field_codec};
-use tempo_runtime::{Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Jitter, SimDuration, SimTime};
+use tempo_cluster::{PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
+use tempo_runtime::{
+    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
+};
 
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
 use crate::{SessionError, SessionId};
@@ -78,7 +80,52 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 4;
+const PROTOCOL: u32 = 5;
+
+/// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+pub(crate) struct ClockOrder {
+    /// Goes up whenever the clock jumps, or whoever is at the controls changes it: what a node reported before says
+    /// nothing about how far behind this clock it is. (And the coordinator says it both when a run starts and, over the
+    /// mesh, whenever it changes, and the two can overtake each other: an order from an earlier run doesn't count.)
+    moves: u64,
+    schedule: ClockSchedule,
+    /// The clock is slowed down when a node can't keep up.
+    auto_slowdown: bool,
+}
+
+/// A node's clock, and the last [`ClockOrder`] it follows.
+pub(crate) struct Follower {
+    clock: ClockHandle,
+    moves: Mutex<u64>,
+}
+
+impl Follower {
+    pub(crate) fn new(clock: ClockHandle) -> Arc<Self> {
+        Arc::new(Self {
+            clock,
+            moves: Mutex::new(0),
+        })
+    }
+
+    pub(crate) fn follow(&self, order: &ClockOrder) {
+        let mut moves = lock(&self.moves);
+        if order.moves < *moves {
+            return; // overtaken by a later one
+        }
+        *moves = order.moves;
+        if self.clock.auto_slowdown() != order.auto_slowdown {
+            self.clock.set_auto_slowdown(order.auto_slowdown);
+        }
+        self.clock.follow(order.schedule);
+    }
+
+    /// How the node's run is doing, and by which order.
+    fn headway(&self) -> (u64, Option<Headway>) {
+        let moves = lock(&self.moves);
+        (*moves, self.clock.headway())
+    }
+}
 
 /// Whether a node reports its neurons' weight changes. Numbered: the coordinator says it both when a run starts and,
 /// over the mesh, whenever it changes, and the two can overtake each other.
@@ -121,9 +168,9 @@ enum Request {
     /// Run until `end_ns`, following the coordinator's windows.
     Run {
         end_ns: u64,
-        /// Every window waits for every node (exact); otherwise follow `schedule` (best effort).
+        /// Every window waits for every node (exact); otherwise follow `clock` (best effort).
         lockstep: bool,
-        schedule: Option<ClockSchedule>,
+        clock: ClockOrder,
         weights: WeightsWanted,
     },
     Observe {
@@ -216,13 +263,16 @@ enum AppMsg {
     Arrivals(Vec<(u64, u64, u64, u64)>),
     /// How the node's shards spend their run: its wall time so far and how much of it each has waited, in ns.
     Activity { run_ns: u64, waited_ns: Vec<u64> },
+    /// How the node's best-effort run is doing against the clock ([`ClockOrder::moves`] says which); nothing when it has
+    /// ended.
+    Headway { moves: u64, headway: Option<Headway> },
 }
 
 /// What the coordinator sends a node over the mesh (the clock and the stop only during a best-effort run).
 #[derive(Serialize, Deserialize, Debug)]
 enum ToNode {
-    /// The coordinator's clock changed (speed, pause, resume, step): follow it.
-    Clock(ClockSchedule),
+    /// The coordinator's clock changed (speed, pause, resume, step, or slowed down because a node was behind): follow it.
+    Clock(ClockOrder),
     /// The run is stopped.
     Stop,
     /// Weight changes are wanted, or no longer (in any mode).
@@ -243,6 +293,9 @@ pub struct ClusterStatus {
     /// How busy each node's shards are in the current (or last) run, the coordinator first; the others' as they last
     /// reported (every half second, and at the run's end; none yet: no shards).
     pub activity: Vec<ActivityReading>,
+    /// How far each node is behind the clock, in wall time, the coordinator first; the others' as they last reported.
+    /// `None` when they don't follow it on their own: in lockstep, or not running.
+    pub behind: Vec<Option<Duration>>,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
     /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
@@ -329,6 +382,14 @@ pub(crate) struct Coordinator {
     /// The coordinator's own shards' activity (once the runtime exists), and each node's latest report of its own.
     here: OnceLock<Activity>,
     activity: Mutex<Vec<ActivityReading>>,
+    /// Best effort: each node's latest report of how it is doing against the clock, and by which order.
+    headways: Mutex<Vec<(u64, Option<Headway>)>>,
+    /// The number of the latest order to follow the clock ([`ClockOrder::moves`]). Held while sending one, so that the
+    /// last one the nodes get is the latest.
+    moves: Mutex<u64>,
+    /// Changes when a best-effort run starts (its clock is adjusted from then on, see [`Self::keep_together`]) and
+    /// whenever a run ends.
+    paced: AtomicU64,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
     /// The shortest delay between nodes.
@@ -443,6 +504,9 @@ impl Coordinator {
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
             here: OnceLock::new(),
             activity: Mutex::new(vec![ActivityReading::default(); n as usize]),
+            headways: Mutex::new(vec![(0, None); n as usize]),
+            moves: Mutex::default(),
+            paced: AtomicU64::new(0),
             lockstep: AtomicBool::new(true),
             node_delay,
             weights: Mutex::default(),
@@ -545,7 +609,15 @@ impl Coordinator {
                         };
                     }
                 }
+                Ok(AppMsg::Headway { moves, headway }) => {
+                    if let Some(slot) = lock(&me.headways).get_mut(from as usize) {
+                        *slot = (moves, headway);
+                    }
+                }
                 Ok(AppMsg::RunEnded { now_ns }) => {
+                    if let Some(slot) = lock(&me.headways).get_mut(from as usize) {
+                        slot.1 = None;
+                    }
                     if let Some(slot) = lock(&me.ended).get_mut(from as usize) {
                         *slot = Some(SimTime::from_nanos(now_ns));
                     }
@@ -573,25 +645,100 @@ impl Coordinator {
         self.clients.iter().try_for_each(|c| c.ok(request))
     }
 
-    /// Every node runs until `end` (they wait for the coordinator's windows).
     /// Every node runs until `end`: in lockstep with the coordinator's windows, or (best effort) following
-    /// `schedule`, the coordinator's clock.
+    /// `clock`, the coordinator's.
     pub(crate) fn run(
-        &self,
+        self: &Arc<Self>,
         end: SimTime,
         lockstep: bool,
-        schedule: Option<ClockSchedule>,
+        clock: Option<&ClockHandle>,
     ) -> Result<(), SessionError> {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
         lock(&self.activity).fill(ActivityReading::default());
+        lock(&self.headways).fill((0, None));
         self.lockstep.store(lockstep, Ordering::Release);
         self.link.set_lockstep(lockstep);
+        let order = {
+            let mut moves = lock(&self.moves);
+            *moves += 1;
+            ClockOrder {
+                moves: *moves,
+                schedule: clock.map_or(ClockSchedule::Unpaced, ClockHandle::schedule),
+                auto_slowdown: clock.is_some_and(ClockHandle::auto_slowdown),
+            }
+        };
         self.each(&Request::Run {
             end_ns: end.as_nanos(),
             lockstep,
-            schedule,
+            clock: order,
             weights: *lock(&self.weights),
-        })
+        })?;
+        match clock {
+            Some(clock) => self.keep_together(clock.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// During a best-effort run: slows the clock down when a node can't keep up with it, if it has auto slowdown on, and
+    /// speeds it up again when they all can.
+    fn keep_together(self: &Arc<Self>, clock: ClockHandle) -> Result<(), SessionError> {
+        let run = self.paced.fetch_add(1, Ordering::AcqRel) + 1;
+        let weak = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("spikes-pace".into())
+            .spawn(move || {
+                while let Some(me) = weak.upgrade().filter(|me| me.paced.load(Ordering::Acquire) == run) {
+                    me.adjust(&clock);
+                    drop(me);
+                    std::thread::sleep(PACE_EVERY);
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| SessionError::Invalid(format!("couldn't start the pace thread: {e}")))
+    }
+
+    fn adjust(&self, clock: &ClockHandle) {
+        clock.measure_pace();
+        let mut moves = lock(&self.moves);
+        let Some((set, now)) = clock.speeds() else { return };
+        let change = if clock.auto_slowdown() {
+            let own = clock.headway().map(|h| (Some(h.behind), h.speed));
+            let nodes: Vec<(Option<Duration>, f64)> = own
+                .into_iter()
+                .chain(
+                    lock(&self.headways)
+                        .iter()
+                        .filter_map(|(by, h)| h.map(|h| ((*by == *moves).then_some(h.behind), h.speed))),
+                )
+                .collect();
+            steer(set, now, nodes.into_iter())
+        } else {
+            // Switched off while it was slowed down.
+            (now < set).then_some(Steer {
+                back: SimDuration::ZERO,
+                speed: set,
+            })
+        };
+        if let Some(change) = change
+            && clock.govern(change.back, change.speed)
+        {
+            *moves += u64::from(change.back > SimDuration::ZERO);
+            self.order(*moves, clock);
+        }
+    }
+
+    /// The run has ended everywhere.
+    pub(crate) fn run_ended(&self) {
+        self.paced.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// How far each node is behind the clock (see [`ClusterStatus::behind`]).
+    pub(crate) fn behind(&self, own: Option<Headway>) -> Vec<Option<Duration>> {
+        let mut all: Vec<Option<Headway>> = lock(&self.headways).iter().map(|(_, h)| *h).collect();
+        if let Some(first) = all.first_mut() {
+            *first = own;
+        }
+        all.into_iter().map(|h| h.map(|h| h.behind)).collect()
     }
 
     /// Has every node report its weight changes, or stop reporting them.
@@ -609,8 +756,18 @@ impl Coordinator {
     /// The coordinator's clock changed during a best-effort run: the nodes follow.
     pub(crate) fn clock_changed(&self, clock: &ClockHandle) {
         if !self.lockstep.load(Ordering::Acquire) {
-            self.to_nodes(&ToNode::Clock(clock.schedule()));
+            let mut moves = lock(&self.moves);
+            *moves += 1;
+            self.order(*moves, clock);
         }
+    }
+
+    fn order(&self, moves: u64, clock: &ClockHandle) {
+        self.to_nodes(&ToNode::Clock(ClockOrder {
+            moves,
+            schedule: clock.schedule(),
+            auto_slowdown: clock.auto_slowdown(),
+        }));
     }
 
     /// A best-effort run is stopped: the nodes stop too (in lockstep they stop with the coordinator's windows).
@@ -857,6 +1014,7 @@ pub(crate) struct Forwarder {
     link: StrictLink<SimMsg>,
     stop: Arc<AtomicBool>,
     weights: Arc<WeightReports>,
+    clock: Arc<Follower>,
 }
 
 impl Forwarder {
@@ -866,14 +1024,17 @@ impl Forwarder {
         link: StrictLink<SimMsg>,
         weights: Arc<WeightReports>,
         activity: Activity,
+        clock: Arc<Follower>,
     ) -> Arc<Self> {
         let (ends_tx, ends) = std::sync::mpsc::channel::<SimTime>();
         let stop = Arc::new(AtomicBool::new(false));
         let (l, s) = (link.clone(), Arc::clone(&stop));
+        let follower = Arc::clone(&clock);
         std::thread::Builder::new()
             .name("spikes-forward".into())
             .spawn(move || {
                 let mut reported = Instant::now();
+                let (mut told, mut running) = (Instant::now(), false);
                 while !s.load(Ordering::Acquire) {
                     match stream.recv_timeout(Duration::from_millis(2)) {
                         Ok(Some(batch)) => send_events(&l, &batch),
@@ -881,6 +1042,16 @@ impl Forwarder {
                         Err(_) => break,
                     }
                     send_system(&l, &system);
+                    if told.elapsed() >= PACE_EVERY {
+                        told = Instant::now();
+                        let (moves, headway) = clock.headway();
+                        // (And once more when it has none any longer.)
+                        if headway.is_some() || running {
+                            let msg = AppMsg::Headway { moves, headway };
+                            l.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+                        }
+                        running = headway.is_some();
+                    }
                     if reported.elapsed() >= Duration::from_millis(500) {
                         send_arrivals(&l);
                         send_activity(&l, &activity);
@@ -903,6 +1074,7 @@ impl Forwarder {
             link,
             stop,
             weights,
+            clock: follower,
         })
     }
 
@@ -921,6 +1093,10 @@ impl Forwarder {
 
     pub(crate) fn weights(&self) -> &WeightReports {
         &self.weights
+    }
+
+    pub(crate) fn clock(&self) -> &Follower {
+        &self.clock
     }
 }
 
@@ -946,10 +1122,10 @@ fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
 }
 
 /// Has a node's clock follow the coordinator's during best-effort runs, and its weight reports what is wanted.
-pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: ClockHandle, weights: Arc<WeightReports>) {
+pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: Arc<Follower>, weights: Arc<WeightReports>) {
     link.on_app(Arc::new(move |_, bytes| match postcard::from_bytes::<ToNode>(bytes) {
-        Ok(ToNode::Clock(schedule)) => clock.follow(schedule),
-        Ok(ToNode::Stop) => clock.stop(),
+        Ok(ToNode::Clock(order)) => clock.follow(&order),
+        Ok(ToNode::Stop) => clock.clock.stop(),
         Ok(ToNode::Weights(wanted)) => weights.set(wanted),
         Err(_) => {}
     }));
@@ -1115,10 +1291,10 @@ fn handle(
         Request::Run {
             end_ns,
             lockstep,
-            schedule,
+            clock,
             weights,
         } => {
-            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, schedule, weights)?;
+            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, weights)?;
             Response::Ok
         }
         Request::Observe { neurons, on } => {

@@ -47,6 +47,22 @@ The cluster panel on the Run page has a **Lockstep (exact)** switch.
   to cross, so lateness falls as the speed drops. Machines need synchronized clocks (NTP; better, PTP): an offset
   between two clocks shows up as lateness on their links.
 
+In best effort nobody waits for a node that can't keep up: it falls further and further behind the others, its spikes
+reach them later and later, and views show two different moments at once. **Auto slowdown** (next to the speed) prevents
+that. Each node reports every 10 ms how far behind the clock it is and how fast it could go, and the coordinator slows
+the clock for all of them to what the slowest can manage; when a node is over 10 ms behind, it also moves the clock back
+to it, and the others wait there. It's back at the set speed as soon as every node can keep up. The panel's **Behind**
+column shows how far each node is behind, in real time.
+
+- It limits how late spikes are, not whether any are: a node's spikes can still be late by what the others got ahead
+  before the clock slowed down, usually a few ms of simulated time at most. A shortest delay between nodes (below) of a
+  few ms covers that.
+- Results still don't repeat exactly.
+- It's for slow networks. Auto slowdown works in lockstep too, which is exact, and with a shortest delay of 5 ms between
+  nodes just as fast until round trips get long. A sheet of 5,000 cortical neurons on two machines, one with half the
+  cores of the other, with that delay and auto slowdown: at a round trip of 1 ms it ran at 0.10× in lockstep and 0.09×
+  in best effort, at 20 ms at 0.08× in both, and at 50 ms at 0.05× and 0.08×.
+
 ## How often the nodes check in
 
 In lockstep, the nodes check in with each other once per **shortest delay between them**: a spike can't reach another
@@ -61,7 +77,7 @@ neurons on different nodes, also ones made during a run, and modulator releases 
 nodes check in 200 times per simulated second. Connections within a node don't change.
 
 - **0, the default:** every delay is as the network describes, and results are exactly those of one machine.
-- **Otherwise** a run still repeats exactly on the same nodes, but it's a slightly different network: which connections
+- **Otherwise** a run (in lockstep) still repeats exactly on the same nodes, but it's a slightly different network: which connections
   are longer depends on which neurons share a node. Learning that depends on spike timing (STDP) sees those spikes
   later, so over a long run connections between nodes can end up weaker than ones within a node. In a sheet of 5,000
   cortical neurons with 0.8 ms synapses, they were 0.7% weaker after 8 s of background activity with 5 ms, and 0.1%

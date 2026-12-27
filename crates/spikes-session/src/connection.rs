@@ -263,6 +263,7 @@ impl Connection {
                             .get(i)
                             .map(|a| a.waited.iter().map(|&w| ms(w)).collect())
                             .unwrap_or_default(),
+                        behind_ms: status.behind.get(i).copied().flatten().map(ms),
                     })
                     .collect();
                 Ok(Response::Cluster {

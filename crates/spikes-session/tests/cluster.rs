@@ -347,6 +347,109 @@ fn best_effort_runs_follow_the_coordinators_clock_and_count_late_spikes() {
     )
 }
 
+/// Runs the line-sensor network on two nodes in best effort at a speed far beyond any machine for half a second of wall
+/// time, with or without auto slowdown; returns how far behind the clock the nodes got at most in the second half, and
+/// how far the run got.
+fn at_an_impossible_speed(session: &Session, slowdown: bool) -> (Duration, SimDuration) {
+    session.set_auto_slowdown(slowdown);
+    let from = session.sim_time();
+    session
+        .start(RunSettings {
+            speed: Speed::Factor(5_000.0),
+            duration: None,
+            record: None,
+        })
+        .unwrap();
+    let mut most = Duration::ZERO;
+    for k in 0..50 {
+        std::thread::sleep(Duration::from_millis(12));
+        let behind = session.cluster_status().unwrap().behind;
+        assert_eq!(behind.len(), 2);
+        if k >= 25 {
+            let behind: Vec<Duration> = behind.into_iter().map(|b| b.expect("running")).collect();
+            most = most.max(behind.into_iter().max().unwrap());
+        }
+    }
+    if slowdown {
+        // Pausing, and changing the speed, work as ever.
+        session.pause().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let paused = session.sim_time();
+        session.set_speed(Speed::Factor(1.0)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(session.sim_time(), paused);
+        session.resume().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let since = session.sim_time() - paused;
+        assert!(
+            since > SimDuration::from_millis(100) && since < SimDuration::from_millis(400),
+            "at real time for 200 ms: {since:?}"
+        );
+    }
+    session.stop().unwrap();
+    assert_eq!(session.failure(), None);
+    let status = session.cluster_status().unwrap();
+    assert_eq!(status.behind, [None, None], "not running");
+    (most, session.sim_time() - from)
+}
+
+#[test]
+fn with_auto_slowdown_best_effort_nodes_stay_together_at_a_speed_they_cant_keep() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "with_auto_slowdown_best_effort_nodes_stay_together_at_a_speed_they_cant_keep",
+        || {
+            let engine = Engine::new();
+            let session = engine
+                .create("line", data("networks", "line-sensor-layers-wta.boo"))
+                .unwrap();
+            session.set_nodes(agents(1)).unwrap();
+            let network = session.build(BuildSettings::default()).unwrap();
+            let inputs: Vec<u32> = (0..network.neurons.len() as u32)
+                .filter(|&i| network.neurons.get(i).unwrap().name.starts_with("input-"))
+                .collect();
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: inputs,
+                    rate_hz: 2_000.0,
+                    mv: 6.0,
+                    duration: None,
+                })
+                .unwrap();
+            session.set_lockstep(false);
+            let (without, _) = at_an_impossible_speed(&session, false);
+            assert!(without > Duration::from_millis(300), "they fall behind: {without:?}");
+            let (with, got) = at_an_impossible_speed(&session, true);
+            assert!(
+                with < without / 3,
+                "they stay close to the clock: {with:?}, not {without:?}"
+            );
+            assert!(got > SimDuration::from_millis(500), "and get on: {got:?}");
+
+            // In lockstep, the nodes don't follow the clock on their own.
+            session.set_lockstep(true);
+            session
+                .start(RunSettings {
+                    speed: Speed::Factor(1.0),
+                    duration: None,
+                    record: None,
+                })
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(session.cluster_status().unwrap().behind, [None, None]);
+            let from = session.sim_time();
+            std::thread::sleep(Duration::from_millis(200));
+            let since = session.sim_time() - from;
+            assert!(
+                since > SimDuration::from_millis(100),
+                "at the set speed again: {since:?}"
+            );
+            session.stop().unwrap();
+            engine.close(session.id()).unwrap();
+        },
+    )
+}
+
 #[test]
 fn a_network_generated_in_code_builds_on_nodes() {
     tempo_testkit::with_timeout(

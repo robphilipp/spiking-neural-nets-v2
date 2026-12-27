@@ -15,7 +15,9 @@ use spikes_network::{
 use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
 
-use crate::cluster::{Coordinator, Forwarder, NewSynapse, NodeSetup, RouteChange, WeightReports, WeightsWanted};
+use crate::cluster::{
+    ClockOrder, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, RouteChange, WeightReports, WeightsWanted,
+};
 use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, ViewSettings, Viewer, WeightSwitch};
@@ -894,13 +896,16 @@ impl Session {
 
     /// Whether a paced run that can't keep up slows down to the speed it can manage (off at first), and goes back to
     /// the set speed as soon as it can, instead of falling behind its clock and catching up later. What the network
-    /// does is the same either way. Applies at once, also during a run. A best-effort cluster run (see
-    /// [`Self::set_lockstep`]) keeps its speed: its nodes each follow the clock on their own.
+    /// does is the same either way (but for how many spikes are late in a best-effort cluster run, see
+    /// [`Self::set_lockstep`]: there the slowest node sets the speed for all). Applies at once, also during a run.
     pub fn set_auto_slowdown(&self, on: bool) {
         let mut inner = self.inner();
         inner.auto_slowdown = on;
         if let Stage::Running { clock, .. } = &inner.phase {
             clock.set_auto_slowdown(on);
+            if let Some(cluster) = &inner.cluster {
+                cluster.clock_changed(clock);
+            }
         }
     }
 
@@ -917,6 +922,7 @@ impl Session {
             link: cluster.link.stats(),
             links: cluster.links(),
             activity: cluster.activity(),
+            behind: cluster.behind(self.clock().ok().and_then(|clock| clock.headway())),
             lockstep: cluster.lockstep(),
             node_delay: cluster.node_delay(),
         })
@@ -927,13 +933,15 @@ impl Session {
         let mut inner = self.inner();
         let (rt, net, _) = self.build_network(&mut inner, settings, Some(&setup))?;
         let weights = Arc::new(WeightReports::new(Arc::clone(&net.params.weight_events)));
-        crate::cluster::follow_coordinator(&setup.link, rt.clock(), Arc::clone(&weights));
+        let clock = Follower::new(rt.clock());
+        crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&weights));
         let forwarder = Forwarder::start(
             rt.subscribe_lossless(),
             rt.system_events(),
             setup.link.clone(),
             weights,
             rt.activity(),
+            clock,
         );
         (setup.connect)(&setup.link)?;
         inner.member = Some(forwarder);
@@ -946,7 +954,7 @@ impl Session {
         &self,
         end: SimTime,
         lockstep: bool,
-        schedule: Option<tempo_runtime::ClockSchedule>,
+        order: &ClockOrder,
         weights: WeightsWanted,
     ) -> Result<(), SessionError> {
         let mut inner = self.inner();
@@ -964,15 +972,9 @@ impl Session {
         if let Some(forwarder) = &inner.member {
             forwarder.link().set_lockstep(lockstep);
             forwarder.weights().set(weights);
-        }
-        match schedule {
-            // Best effort: follow the coordinator's clock (its changes arrive over the mesh).
-            Some(schedule) if !lockstep => clock.follow(schedule),
-            // Lockstep: the coordinator's clock paces the cluster; this node just follows its windows.
-            _ => {
-                clock.unfollow();
-                clock.set_as_fast_as_possible();
-            }
+            // Best effort: the coordinator's clock (its changes arrive over the mesh). Lockstep: none, that clock paces
+            // the cluster, and this node just follows its windows.
+            forwarder.clock().follow(order);
         }
         inner.phase = Stage::Running {
             control: rt.control(),
@@ -1091,7 +1093,7 @@ impl Session {
         let end = run.duration.map_or(SimTime::MAX, |d| rt.now().saturating_add(d));
         // Best effort: every node paces from the same instant, a little in the future.
         let lockstep = inner.lockstep || matches!(speed, Speed::AsFastAsPossible);
-        let schedule = match speed {
+        let paced = match speed {
             Speed::Factor(f) if !lockstep && inner.cluster.is_some() => {
                 let schedule = tempo_runtime::ClockSchedule::Running {
                     anchor_wall: std::time::SystemTime::now() + Duration::from_millis(100),
@@ -1099,7 +1101,7 @@ impl Session {
                     time_factor: 1.0 / f,
                 };
                 clock.follow(schedule);
-                Some(schedule)
+                Some(&clock)
             }
             _ => {
                 clock.unfollow();
@@ -1107,7 +1109,7 @@ impl Session {
             }
         };
         if let Some(cluster) = &inner.cluster
-            && let Err(e) = cluster.run(end, lockstep, schedule)
+            && let Err(e) = cluster.run(end, lockstep, paced)
         {
             cluster.close();
             inner.cluster = None;
@@ -1155,11 +1157,14 @@ impl Session {
             if let Some(forwarder) = member {
                 forwarder.run_ended(rt.now());
             }
-            if let Some(cluster) = cluster
+            if let Some(cluster) = &cluster
                 && let Err(e) = cluster.wait_for_run_end(rt.now())
             {
                 outcome = Err(Box::new(e.to_string()));
             }
+        }
+        if let Some(cluster) = cluster {
+            cluster.run_ended();
         }
         let recording = recorder.map(Recorder::finish);
         self.shared.hub.set_recording(false);

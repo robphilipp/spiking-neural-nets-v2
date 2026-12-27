@@ -79,14 +79,20 @@ test("a network spread over two node agents runs exactly as on the server alone,
   // The usual views show the whole network: spikes from every node reach the raster.
   await expect(page.getByText("No spikes in the last second")).toHaveCount(0);
 
-  // Best effort, at real time: each node follows its copy of the clock; the panel shows each link's timeliness.
+  // Best effort, at real time: each node follows its copy of the clock; the panel shows each link's timeliness, and how
+  // far behind each node is.
+  await expect(page.getByTestId("cluster-behind")).toHaveCount(0);
   await page.getByTestId("lockstep").uncheck();
   await page.getByLabel("As fast as possible").uncheck();
+  await page.getByTestId("auto-slowdown").check();
   await page.getByLabel("Run for (s)").fill("1.5");
   await page.getByLabel("Run for (s)").blur();
   await page.getByTestId("start").click();
   await expect(page.getByTestId("state")).toHaveText("running");
+  await expect(page.getByTestId("cluster-behind")).toHaveCount(3);
+  await expect(page.getByTestId("cluster-behind").nth(2)).toHaveText(/^\d+ ms$/);
   await expect(page.getByTestId("state")).toHaveText("ready", { timeout: 15_000 });
+  await expect(page.getByTestId("cluster-behind").nth(2)).toHaveText("—");
   await expect(page.getByTestId("cluster-links")).toBeVisible({ timeout: 5000 });
   await expect(page.getByTestId("cluster-link").first()).toContainText("→");
   await expect(page.getByTestId("cluster-link").first()).toContainText("%");

@@ -8,9 +8,14 @@
 //! ([`ClockHandle::set_auto_slowdown`]) the clock gives way instead: it moves back to where the run is, so the run goes
 //! at the speed it can manage, and at the set speed again as soon as it can.
 //!
+//! The nodes of a best-effort cluster run each follow a copy of one clock. There one node being behind isn't for that
+//! node's clock to give way to, but for the clock they all follow: each node tells how it is doing
+//! ([`ClockHandle::headway`]), and whoever leads them slows that clock ([`ClockHandle::govern`]).
+//!
 //! The clock only limits *how far* shards may run. The simulation time each actor sees always comes from its
 //! message, never from the wall clock.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -36,11 +41,15 @@ pub(crate) enum ClockState {
     Running {
         anchor_wall: Instant,
         anchor_sim: SimTime,
+        /// Wall seconds per simulated second at the set speed.
         time_factor: f64,
+        /// The share of the set speed it runs at: 1 unless governed ([`ClockHandle::govern`]).
+        share: f64,
     },
     Paused {
         at: SimTime,
         time_factor: f64,
+        share: f64,
     },
 }
 
@@ -53,9 +62,10 @@ impl ClockState {
                 anchor_wall,
                 anchor_sim,
                 time_factor,
+                share,
             } => {
                 let wall_ns = now.saturating_duration_since(anchor_wall).as_nanos() as f64;
-                Some(anchor_sim.saturating_add(SimDuration::from_nanos((wall_ns / time_factor) as u64)))
+                Some(anchor_sim.saturating_add(SimDuration::from_nanos((wall_ns / (time_factor / share)) as u64)))
             }
             Self::Paused { at, .. } => Some(at),
         }
@@ -68,11 +78,33 @@ impl ClockState {
                 anchor_wall,
                 anchor_sim,
                 time_factor,
+                share,
             } => {
                 let sim_ns = t.saturating_duration_since(anchor_sim).as_nanos() as f64;
-                anchor_wall.checked_add(Duration::from_nanos((sim_ns * time_factor) as u64))
+                anchor_wall.checked_add(Duration::from_nanos((sim_ns * (time_factor / share)) as u64))
             }
             _ => None,
+        }
+    }
+
+    /// How long before the wall time `when` simulation time `t` was due, by the clock as it runs now (also for a `t`
+    /// before its anchor). Zero if it wasn't due yet, or the clock isn't running.
+    fn overdue(&self, t: SimTime, when: Instant) -> Duration {
+        match *self {
+            Self::Running {
+                anchor_wall,
+                anchor_sim,
+                time_factor,
+                share,
+            } => {
+                let wall = match when.checked_duration_since(anchor_wall) {
+                    Some(after) => after.as_secs_f64(),
+                    None => -(anchor_wall - when).as_secs_f64(),
+                };
+                let sim = (t.as_nanos() as f64 - anchor_sim.as_nanos() as f64) / 1e9;
+                Duration::try_from_secs_f64((wall - sim * (time_factor / share)).max(0.0)).unwrap_or(Duration::MAX)
+            }
+            _ => Duration::ZERO,
         }
     }
 
@@ -118,6 +150,8 @@ struct ClockShared {
     auto_slowdown: AtomicBool,
     /// How much it gave way lately. Locked after `state`, when both are.
     given: Mutex<Given>,
+    /// Where the run is (a node of a best-effort run). Locked after `state`, when both are.
+    course: Mutex<Course>,
     version: AtomicU64,
     stop_epoch: AtomicU64,
     progress: AtomicU64,
@@ -139,6 +173,8 @@ struct Given {
     period: Option<(Instant, Duration)>,
     /// The last whole period: its end, and the share of its time the clock did run.
     share: Option<(Instant, f64)>,
+    /// A governed clock: when it was last looked at, and where it was.
+    seen: Option<(Instant, SimTime)>,
 }
 
 impl Given {
@@ -151,6 +187,82 @@ impl Given {
             // Time given up at the period's start can have passed before it.
             self.share = Some((now, share.clamp(0.001, 1.0)));
             self.period = Some((now, Duration::ZERO));
+        }
+    }
+}
+
+/// How a node of a best-effort cluster run is doing against its clock (see [`ClockHandle::headway`]).
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Headway {
+    /// How far behind its clock it is, in wall time (zero: on time).
+    pub behind: Duration,
+    /// The speed it could go at, in simulated seconds per wall second, judging by the work it had lately. Infinite with
+    /// nothing to do.
+    pub speed: f64,
+}
+
+/// What a run is doing.
+#[derive(Copy, Clone, Debug)]
+enum Doing {
+    /// Waiting for the clock to reach the next window's start.
+    Waiting { start: SimTime },
+    /// Working on a window since some time (up to where it waits for the next one).
+    Working { end: SimTime, since: Instant },
+}
+
+/// Where a run is, and how fast it got there.
+#[derive(Debug, Default)]
+struct Course {
+    /// `None`: not running.
+    doing: Option<Doing>,
+    /// The time spent working, all told.
+    worked: Duration,
+    /// The latest windows, oldest first: when each started, at what simulation time, and `worked` then.
+    windows: VecDeque<(Instant, SimTime, Duration)>,
+}
+
+/// How far back a run's speed is measured. Short: a burst of activity can make a few simulated milliseconds take a
+/// hundred times longer than those around them, and be over as suddenly.
+const SPEED_OVER: Duration = Duration::from_millis(20);
+
+impl Course {
+    fn waits(&mut self, now: Instant, start: SimTime) {
+        if let Some(Doing::Working { since, .. }) = self.doing {
+            self.worked += now.saturating_duration_since(since);
+        }
+        self.doing = Some(Doing::Waiting { start });
+    }
+
+    fn works(&mut self, now: Instant, start: SimTime, end: SimTime) {
+        self.waits(now, start);
+        self.doing = Some(Doing::Working { end, since: now });
+        self.windows.push_back((now, start, self.worked));
+        // The oldest one kept is the last that is old enough (and two are kept, however old).
+        while self.windows.len() > 2 && now.saturating_duration_since(self.windows[1].0) >= SPEED_OVER {
+            self.windows.pop_front();
+        }
+    }
+
+    /// Simulated seconds per wall second worked, lately.
+    fn speed(&self, now: Instant) -> f64 {
+        let Some(&(_, from, before)) = self.windows.front() else {
+            return f64::INFINITY;
+        };
+        let speed = |to: SimTime, worked: Duration| {
+            to.saturating_duration_since(from).as_nanos() as f64 / (worked - before).as_nanos().max(1) as f64
+        };
+        match self.doing {
+            Some(Doing::Working { end, since }) => {
+                // Going by the windows done; less if this one is already taking longer than that.
+                let whole = speed(end, self.worked + now.saturating_duration_since(since));
+                match self.windows.back() {
+                    Some(&(_, start, worked)) if self.windows.len() > 1 => whole.min(speed(start, worked)),
+                    _ => whole,
+                }
+            }
+            Some(Doing::Waiting { start }) => speed(start, self.worked),
+            None => f64::INFINITY,
         }
     }
 }
@@ -176,6 +288,7 @@ impl ClockHandle {
                     anchor_wall: Instant::now(),
                     anchor_sim: SimTime::ZERO,
                     time_factor,
+                    share: 1.0,
                 }
             }
         };
@@ -185,6 +298,7 @@ impl ClockHandle {
                 following: AtomicBool::new(false),
                 auto_slowdown: AtomicBool::new(false),
                 given: Mutex::new(Given::default()),
+                course: Mutex::new(Course::default()),
                 version: AtomicU64::new(0),
                 stop_epoch: AtomicU64::new(0),
                 progress: AtomicU64::new(0),
@@ -202,17 +316,39 @@ impl ClockHandle {
         check_factor(time_factor);
         let progress = self.sim_time();
         self.update(|state, now| {
+            // A governed clock keeps going at the speed it goes, if that isn't above the new one.
+            let kept = |share: f64, before: f64| {
+                if share < 1.0 {
+                    (share / before * time_factor).min(1.0)
+                } else {
+                    1.0
+                }
+            };
             *state = match *state {
-                ClockState::Running { .. } => ClockState::Running {
+                ClockState::Running {
+                    time_factor: before,
+                    share,
+                    ..
+                } => ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: state.horizon(now).expect("running clock has a horizon"),
                     time_factor,
+                    share: kept(share, before),
                 },
-                ClockState::Paused { at, .. } => ClockState::Paused { at, time_factor },
+                ClockState::Paused {
+                    at,
+                    time_factor: before,
+                    share,
+                } => ClockState::Paused {
+                    at,
+                    time_factor,
+                    share: kept(share, before),
+                },
                 ClockState::Unpaced => ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: progress,
                     time_factor,
+                    share: 1.0,
                 },
             }
         });
@@ -228,13 +364,16 @@ impl ClockHandle {
         let progress = self.sim_time();
         self.update(|state, now| {
             *state = match *state {
-                ClockState::Running { time_factor, .. } => ClockState::Paused {
-                    at: state.horizon(now).expect("running clock has a horizon"),
+                ClockState::Running { time_factor, share, .. } => ClockState::Paused {
+                    // (A governed clock can have been moved back to before where this run is.)
+                    at: state.horizon(now).expect("running clock has a horizon").max(progress),
                     time_factor,
+                    share,
                 },
                 ClockState::Unpaced => ClockState::Paused {
                     at: progress,
                     time_factor: 1.0,
+                    share: 1.0,
                 },
                 paused @ ClockState::Paused { .. } => paused,
             }
@@ -244,11 +383,12 @@ impl ClockHandle {
     /// Resumes real-time pacing from where the clock was paused. Does nothing unless paused.
     pub fn resume(&self) {
         self.update(|state, now| {
-            if let ClockState::Paused { at, time_factor } = *state {
+            if let ClockState::Paused { at, time_factor, share } = *state {
                 *state = ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: at,
                     time_factor,
+                    share,
                 };
             }
         });
@@ -257,10 +397,11 @@ impl ClockHandle {
     /// While paused, lets the simulation advance by `by` and pause again. Does nothing unless paused.
     pub fn step(&self, by: SimDuration) {
         self.update(|state, _| {
-            if let ClockState::Paused { at, time_factor } = *state {
+            if let ClockState::Paused { at, time_factor, share } = *state {
                 *state = ClockState::Paused {
                     at: at.saturating_add(by),
                     time_factor,
+                    share,
                 };
             }
         });
@@ -268,7 +409,8 @@ impl ClockHandle {
 
     /// Whether the clock gives way to a run that can't keep up (off at first), instead of getting ahead of it: the run
     /// then goes at the speed it can manage, with nothing to catch up on, and at the set speed again as soon as it
-    /// can. Has no effect as fast as possible, or while following another node's schedule ([`Self::follow`]).
+    /// can. Has no effect as fast as possible, or while following a schedule ([`Self::follow`]): whoever leads the nodes
+    /// that follow it slows them down together ([`Self::govern`]).
     pub fn set_auto_slowdown(&self, on: bool) {
         self.shared.auto_slowdown.store(on, Ordering::Release);
         *self.given() = Given::default();
@@ -309,10 +451,108 @@ impl ClockHandle {
                 anchor_wall: now,
                 anchor_sim: t,
                 time_factor,
+                share: 1.0,
             };
             self.shared.version.fetch_add(1, Ordering::AcqRel);
         }
         gives
+    }
+
+    /// The set speed and the speed the clock runs at (less, if governed), in simulated seconds per wall second. `None`
+    /// while paused or running as fast as possible.
+    pub fn speeds(&self) -> Option<(f64, f64)> {
+        match *self.lock() {
+            ClockState::Running { time_factor, share, .. } => Some((1.0 / time_factor, share / time_factor)),
+            _ => None,
+        }
+    }
+
+    /// Slows a clock down for all who follow its schedule ([`Self::schedule`]), or speeds it up again: moves it back by
+    /// `back`, and runs it at `speed` (simulated seconds per wall second) from there, but never above the set speed.
+    /// Whoever is ahead of it then waits for it. Returns `false` if the clock isn't running (paused, or as fast as
+    /// possible).
+    pub fn govern(&self, back: SimDuration, speed: f64) -> bool {
+        let mut state = self.lock();
+        let now = Instant::now();
+        let ClockState::Running {
+            anchor_wall,
+            time_factor,
+            ..
+        } = *state
+        else {
+            return false;
+        };
+        let at = state.horizon(now).expect("running clock has a horizon");
+        let share = speed * time_factor;
+        *state = ClockState::Running {
+            // (A clock that starts later still does.)
+            anchor_wall: anchor_wall.max(now),
+            anchor_sim: SimTime::from_nanos(at.as_nanos().saturating_sub(back.as_nanos())),
+            time_factor,
+            // (The set speed is all of it, whatever rounding makes of it.)
+            share: if share > 1.0 - 1e-9 { 1.0 } else { share.max(1e-6) },
+        };
+        self.shared.version.fetch_add(1, Ordering::AcqRel);
+        true
+    }
+
+    /// Notes how far a governed clock got, for [`Self::pace`]. Call it regularly, several times a quarter of a second.
+    pub fn measure_pace(&self) {
+        let state = self.lock();
+        let ClockState::Running {
+            anchor_wall,
+            time_factor,
+            ..
+        } = *state
+        else {
+            return;
+        };
+        let now = Instant::now();
+        if anchor_wall > now {
+            return; // it hasn't started
+        }
+        let at = state.horizon(now).expect("running clock has a horizon");
+        let mut given = self.given();
+        let lost = given.seen.map_or(0.0, |(then, was)| {
+            let moved = (at.as_nanos() as f64 - was.as_nanos() as f64) / 1e9;
+            now.saturating_duration_since(then).as_secs_f64() - moved * time_factor
+        });
+        given.seen = Some((now, at));
+        given.add(now, Duration::from_secs_f64(lost.max(0.0)));
+    }
+
+    /// How a node's best-effort run is doing against its clock. `None` when there is no such run.
+    pub fn headway(&self) -> Option<Headway> {
+        let state = *self.lock();
+        let course = self.course();
+        let now = Instant::now();
+        let behind = match course.doing? {
+            Doing::Waiting { start } => state.overdue(start, now),
+            // It started late, or it won't be done by the time the next window is due.
+            Doing::Working { end, since } => {
+                let start = course.windows.back().map_or(end, |&(_, start, _)| start);
+                state.overdue(start, since).max(state.overdue(end, now))
+            }
+        };
+        Some(Headway {
+            behind,
+            speed: course.speed(now),
+        })
+    }
+
+    /// The run waits for the clock to reach `start` (see [`Self::headway`]).
+    pub(crate) fn waits_for(&self, start: SimTime) {
+        self.course().waits(Instant::now(), start);
+    }
+
+    /// The run works on the window from `start` to `end`.
+    pub(crate) fn works_on(&self, start: SimTime, end: SimTime) {
+        self.course().works(Instant::now(), start, end);
+    }
+
+    /// The run is over.
+    pub(crate) fn arrived(&self) {
+        *self.course() = Course::default();
     }
 
     /// Ends the current run at the next window boundary. The runtime's `run…` call then returns, and a later call
@@ -342,9 +582,11 @@ impl ClockHandle {
         SimTime::from_nanos(self.shared.progress.load(Ordering::Acquire))
     }
 
-    /// The latest simulation time the clock currently allows (`None` when running as fast as possible).
+    /// The latest simulation time the clock currently allows (`None` when running as fast as possible), or where the run
+    /// is if that is later (a governed clock can have been moved back, see [`Self::govern`]).
     pub fn horizon(&self) -> Option<SimTime> {
-        self.lock().horizon(Instant::now())
+        let horizon = self.lock().horizon(Instant::now());
+        horizon.map(|h| h.max(self.sim_time()))
     }
 
     /// The clock's schedule, for another node to follow.
@@ -355,6 +597,7 @@ impl ClockHandle {
                 anchor_wall,
                 anchor_sim,
                 time_factor,
+                share,
             } => {
                 // An Instant means nothing to another process: express the anchor as a system time.
                 let (now_i, now_s) = (Instant::now(), SystemTime::now());
@@ -366,10 +609,13 @@ impl ClockHandle {
                 ClockSchedule::Running {
                     anchor_wall,
                     anchor_sim,
-                    time_factor,
+                    time_factor: time_factor / share,
                 }
             }
-            ClockState::Paused { at, time_factor } => ClockSchedule::Paused { at, time_factor },
+            ClockState::Paused { at, time_factor, share } => ClockSchedule::Paused {
+                at,
+                time_factor: time_factor / share,
+            },
         }
     }
 
@@ -394,9 +640,14 @@ impl ClockHandle {
                         anchor_wall,
                         anchor_sim,
                         time_factor,
+                        share: 1.0,
                     }
                 }
-                ClockSchedule::Paused { at, time_factor } => ClockState::Paused { at, time_factor },
+                ClockSchedule::Paused { at, time_factor } => ClockState::Paused {
+                    at,
+                    time_factor,
+                    share: 1.0,
+                },
             };
         });
     }
@@ -435,15 +686,18 @@ impl ClockHandle {
                     anchor_wall: now,
                     anchor_sim: at,
                     time_factor,
+                    share: 1.0,
                 };
             }
             ClockState::Paused {
                 at: paused,
                 time_factor,
+                share,
             } => {
                 *state = ClockState::Paused {
                     at: paused.max(at),
                     time_factor,
+                    share: if following { share } else { 1.0 },
                 };
             }
             ClockState::Unpaced => {}
@@ -461,6 +715,13 @@ impl ClockHandle {
     fn given(&self) -> MutexGuard<'_, Given> {
         self.shared
             .given
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn course(&self) -> MutexGuard<'_, Course> {
+        self.shared
+            .course
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -547,10 +808,100 @@ mod tests {
             anchor_wall: t0,
             anchor_sim: ms(10),
             time_factor: 2.0,
+            share: 1.0,
         };
         assert_eq!(state.horizon(t0 + Duration::from_millis(100)), Some(ms(60)));
         assert_eq!(state.wall_for(ms(60)), Some(t0 + Duration::from_millis(100)));
         assert_eq!(ClockState::Unpaced.horizon(t0), None);
+        // Early, on time, late; and as late if the clock was anchored after it.
+        let wall = |ms| t0 + Duration::from_millis(ms);
+        assert_eq!(state.overdue(ms(60), wall(90)), Duration::ZERO);
+        assert_eq!(state.overdue(ms(60), wall(100)), Duration::ZERO);
+        assert_eq!(state.overdue(ms(60), wall(130)), Duration::from_millis(30));
+        assert_eq!(state.overdue(ms(5), wall(0)), Duration::from_millis(10));
+    }
+
+    #[test]
+    fn a_run_tells_how_far_behind_it_is_and_how_fast_it_could_go() {
+        let t0 = Instant::now();
+        let wall = |v| t0 + Duration::from_millis(v);
+        let mut course = Course::default();
+        assert_eq!(course.speed(t0), f64::INFINITY);
+        // 1 ms windows that take 4 ms of work each and are due every 10.
+        for k in 0..30 {
+            course.waits(wall(10 * k), ms(k));
+            course.works(wall(10 * k + 6), ms(k), ms(k + 1));
+        }
+        assert!(course.windows.len() <= 4, "only the latest are kept");
+        course.waits(wall(300), ms(30));
+        assert!((course.speed(wall(309)) - 0.25).abs() < 1e-3, "waiting isn't working");
+        // A window that takes far longer slows it down before it is done...
+        course.works(wall(310), ms(30), ms(31));
+        let before = course.speed(wall(311));
+        assert!((before - 0.25).abs() < 0.03, "{before}");
+        assert!(course.speed(wall(410)) < 0.1);
+        // ...and once there are only such windows, that is its speed.
+        for k in 1..4 {
+            course.works(wall(310 + 100 * k), ms(30 + k), ms(31 + k));
+        }
+        let after = course.speed(wall(611));
+        assert!((after - 0.01).abs() < 1e-3, "{after}");
+    }
+
+    #[test]
+    fn a_governed_clock_moves_back_and_runs_slower_up_to_the_set_speed() {
+        let clock = ClockHandle::new(Pacing::RealTime { time_factor: 0.5 });
+        clock.start_run(ms(1_000));
+        assert_eq!(clock.speeds(), Some((2.0, 2.0)));
+        assert!(clock.govern(SimDuration::from_millis(100), 0.5));
+        assert_eq!(clock.speeds(), Some((2.0, 0.5)));
+        assert_eq!(clock.time_factor(), Some(0.5), "the set speed is the same");
+        let raw = clock.lock().horizon(Instant::now()).unwrap();
+        assert!(raw >= ms(900) && raw < ms(950), "{raw}");
+        assert!(clock.horizon().unwrap() >= ms(1_000), "never before where the run is");
+        // Who follows it runs at its speed.
+        let follower = ClockHandle::new(Pacing::AsFastAsPossible);
+        follower.follow(clock.schedule());
+        assert_eq!(follower.speeds(), Some((0.5, 0.5)));
+
+        // Paused and resumed it is as slow; a higher speed doesn't make it faster, one below its own does count.
+        clock.pause();
+        assert_eq!(clock.speeds(), None);
+        assert!(!clock.govern(SimDuration::ZERO, 1.0));
+        clock.resume();
+        assert_eq!(clock.speeds(), Some((2.0, 0.5)));
+        clock.set_time_factor(0.25);
+        assert_eq!(clock.speeds(), Some((4.0, 0.5)));
+        clock.set_time_factor(10.0);
+        assert_eq!(clock.speeds(), Some((0.1, 0.1)));
+        assert!(clock.govern(SimDuration::ZERO, 1.0));
+        assert_eq!(clock.speeds(), Some((0.1, 0.1)), "never above the set speed");
+        for time_factor in 1..100 {
+            clock.set_time_factor(f64::from(time_factor));
+            clock.govern(SimDuration::ZERO, 1e-3);
+            let (set, now) = clock.speeds().unwrap();
+            assert!(now < set);
+            clock.govern(SimDuration::ZERO, set);
+            assert_eq!(clock.speeds(), Some((set, set)), "all of it");
+        }
+        // A new run starts at the set speed.
+        clock.set_time_factor(1.0);
+        clock.govern(SimDuration::ZERO, 0.1);
+        clock.start_run(ms(2_000));
+        assert_eq!(clock.speeds(), Some((1.0, 1.0)));
+    }
+
+    #[test]
+    fn a_governed_clocks_pace_is_what_it_achieves() {
+        let clock = ClockHandle::new(Pacing::RealTime { time_factor: 1.0 });
+        clock.start_run(ms(0));
+        clock.govern(SimDuration::ZERO, 0.2);
+        for _ in 0..30 {
+            clock.measure_pace();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pace = clock.pace();
+        assert!((pace - 0.2).abs() < 0.01, "{pace}");
     }
 
     #[test]

@@ -1053,6 +1053,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         };
 
         drop(measured);
+        self.clock.arrived();
 
         // Messages still in mailboxes (a stopped run can leave some) go back into their destination queues.
         for (index, mailbox) in shared.mailboxes.into_iter().enumerate() {

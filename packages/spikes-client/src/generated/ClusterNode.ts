@@ -24,4 +24,9 @@ runMs: number,
  * How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
  * it was busy. Empty until the node first reports it (every half second, and at the run's end).
  */
-shardsWaitedMs: Array<number>, };
+shardsWaitedMs: Array<number>, 
+/**
+ * How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
+ * don't follow the clock on their own), or when not running.
+ */
+behindMs: number | null, };

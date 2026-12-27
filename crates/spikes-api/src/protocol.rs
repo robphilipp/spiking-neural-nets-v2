@@ -1022,6 +1022,9 @@ pub struct ClusterNode {
     /// How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
     /// it was busy. Empty until the node first reports it (every half second, and at the run's end).
     pub shards_waited_ms: Vec<f64>,
+    /// How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
+    /// don't follow the clock on their own), or when not running.
+    pub behind_ms: Option<f64>,
 }
 
 /// A built network.

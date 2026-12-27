@@ -11,6 +11,10 @@ function bytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
+/** Auto slowdown keeps nodes closer than this, but for the first moments of a burst of activity. */
+const FAR_BEHIND_MS = 100;
+const behindText = (ms: number | null) => (ms === null ? "—" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+
 const percent = (share: number | undefined) => (share === undefined ? "—" : `${Math.round(100 * share)}%`);
 
 /** A session built on node agents: its nodes, how busy they are, their traffic and how timely spikes are between them, refreshed every
@@ -85,7 +89,7 @@ export function ClusterPanel({
           disabled={running}
           onChange={onLockstep}
           testId="lockstep"
-          title="On: the nodes wait for each other, so no spike is late and runs repeat exactly. Off: each node follows its copy of the clock (faster over a network); spikes that arrive late are delivered late and counted below. Runs as fast as possible always use lockstep."
+          title="On: the nodes wait for each other, so no spike is late and runs repeat exactly. Off: each node follows its copy of the clock (faster over a network); spikes that arrive late are delivered late and counted below. Use Auto slowdown with it, unless every node can keep up. Runs as fast as possible always use lockstep."
         />
       </div>
       {cluster.failure && <Notice tone="error">The cluster failed: {cluster.failure}</Notice>}
@@ -100,6 +104,11 @@ export function ClusterPanel({
             <TableHead className="text-right" title="The shard that worked the most: everyone waits for it">
               Busiest shard
             </TableHead>
+            {!cluster.lockstep && (
+              <TableHead className="text-right" title="How far the node is behind the clock, in real time. If it keeps growing, the node can't keep up, and spikes between it and the others are later and later: Auto slowdown slows them all down to it">
+                Behind
+              </TableHead>
+            )}
             <TableHead className="text-right">Events sent to it</TableHead>
             <TableHead className="text-right">Data sent to it</TableHead>
           </TableRow>
@@ -115,6 +124,11 @@ export function ClusterPanel({
               <TableCell className="text-right tabular-nums" data-testid="cluster-busiest">
                 {percent(busy[i]?.busiest)}
               </TableCell>
+              {!cluster.lockstep && (
+                <TableCell className={(n.behindMs ?? 0) > FAR_BEHIND_MS ? "text-right tabular-nums text-warning" : "text-right tabular-nums"} data-testid="cluster-behind">
+                  {behindText(n.behindMs)}
+                </TableCell>
+              )}
               <TableCell className="text-right">{i === 0 ? "—" : n.eventsSent.toLocaleString()}</TableCell>
               <TableCell className="text-right">{i === 0 ? "—" : bytes(n.bytesSent)}</TableCell>
             </TableRow>
@@ -154,7 +168,7 @@ export function ClusterPanel({
                 ))}
             </TableBody>
           </Table>
-          <p className="text-xs text-muted-foreground">Slower runs give spikes more time to cross: lateness falls as the speed drops.</p>
+          <p className="text-xs text-muted-foreground">Slower runs give spikes more time to cross: lateness falls as the speed drops. So does a shortest delay between nodes (Settings › Cluster).</p>
         </div>
       )}
     </Panel>

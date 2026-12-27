@@ -1244,6 +1244,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     pub(crate) fn work(&mut self, shared: &RunShared<'_, M, E>, plan: &RunPlan, n: usize) -> ShardOutcome {
         let world = shared.world;
         let leader = self.core.shard == 0;
+        // A node that follows the clock on its own can fall behind the others: it notes how it is doing.
+        let on_its_own = leader && shared.link.is_some_and(|link| !link.is_lockstep());
         let mut clock = ClockView::new(shared.clock);
         // (Between shards, or nodes: whichever is shorter.)
         let mut lookahead = plan.lookahead.min(plan.node_lookahead);
@@ -1299,6 +1301,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             self.drain(shared, n, start.min(plan.end));
             self.apply_commands(shared.control, world, start);
 
+            if on_its_own {
+                shared.clock.waits_for(start.min(plan.end));
+            }
             if start >= plan.end {
                 // Nothing left before the end. A paced run still waits for the clock to reach the end.
                 // (A cluster node treats the end as reached either way: the others may not have waited.)
@@ -1320,6 +1325,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             // safe, since no shard goes beyond it before the next barrier. A cluster node processes it anyway, so
             // every node stops at the same time (the stop takes effect at the next barrier).
             if self.wait_until(&mut clock, start, shared, plan) || shared.link.is_some() {
+                if on_its_own {
+                    shared.clock.works_on(start, SimTime::from_nanos(decision.end));
+                }
                 if leader {
                     shared.clock.publish_progress(start);
                     // With auto slowdown, a run too far behind has its clock moved back to it.
@@ -1330,7 +1338,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                         let lag = Instant::now().saturating_duration_since(due);
                         self.pacing.windows += 1;
                         self.pacing.lateness.record(lag);
-                        if !behind && lag > plan.keep_up_warning {
+                        // (With auto slowdown the clock gives way: no news.)
+                        if !behind && lag > plan.keep_up_warning && !shared.clock.auto_slowdown() {
                             behind = true;
                             let time_factor = match clock.state {
                                 ClockState::Running { time_factor, .. } => time_factor,

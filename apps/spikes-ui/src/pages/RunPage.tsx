@@ -1257,13 +1257,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           <Toggle
             label="Auto slowdown"
             checked={run.autoSlowdown}
-            disabled={asFastAsPossible || (builtNodes.length > 0 && !lockstep)}
+            disabled={asFastAsPossible}
             onChange={(on) => {
               setAutoSlowdown(on);
               if (running) void act(() => client!.setAutoSlowdown(id, on))();
             }}
             testId="auto-slowdown"
-            title="The speed set is the most the run goes at. When this machine can't keep up with it, slow down to what it can manage, and go back to the set speed as soon as it can, instead of falling behind and catching up later. The results are the same. (Not for best-effort cluster runs.)"
+            title="The speed set is the most the run goes at. When this machine can't keep up with it, slow down to what it can manage, and go back to the set speed as soon as it can, instead of falling behind and catching up later. The results are the same. On a cluster, the slowest node sets the speed for all, with or without lockstep."
           />
           {!replay && (
             <Toggle
