@@ -78,7 +78,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 3;
+const PROTOCOL: u32 = 4;
 
 /// Whether a node reports its neurons' weight changes. Numbered: the coordinator says it both when a run starts and,
 /// over the mesh, whenever it changes, and the two can overtake each other.
@@ -106,6 +106,8 @@ enum Request {
         description: Box<spikes_dna::NetworkDescription>,
         seed: u64,
         min_delay_ns: u64,
+        /// The shortest delay between nodes ([`crate::Session::set_node_delay`]).
+        node_delay_ns: u64,
         jitter: WireJitter,
         record_weights: bool,
         /// The description's node names, and which node each is (`main` is 0).
@@ -243,6 +245,8 @@ pub struct ClusterStatus {
     pub activity: Vec<ActivityReading>,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
+    /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
+    pub node_delay: SimDuration,
 }
 
 /// A connection to one node agent.
@@ -327,6 +331,8 @@ pub(crate) struct Coordinator {
     activity: Mutex<Vec<ActivityReading>>,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
+    /// The shortest delay between nodes.
+    node_delay: SimDuration,
     /// Whether the nodes report weight changes: only while a viewer shows weights or the run is recorded.
     weights: Mutex<WeightsWanted>,
     ended_changed: Condvar,
@@ -363,6 +369,7 @@ pub(crate) struct NodeSetup {
     pub(crate) placement: tempo_runtime::NodePlacement,
     /// The description's node names, and which node each is (`main`, the coordinator, is 0).
     pub(crate) node_names: std::collections::HashMap<String, u32>,
+    pub(crate) node_delay: SimDuration,
     pub(crate) link: StrictLink<SimMsg>,
     /// Connects the mesh once the runtime is built (blocks until every node has connected).
     pub(crate) connect: MeshConnect,
@@ -373,6 +380,7 @@ impl Coordinator {
     /// them). The coordinator is node 0.
     pub(crate) fn start(
         nodes: &[String],
+        node_delay: SimDuration,
         text: &str,
         description: &spikes_dna::NetworkDescription,
         settings: &BuildSettings,
@@ -436,6 +444,7 @@ impl Coordinator {
             here: OnceLock::new(),
             activity: Mutex::new(vec![ActivityReading::default(); n as usize]),
             lockstep: AtomicBool::new(true),
+            node_delay,
             weights: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
@@ -454,6 +463,7 @@ impl Coordinator {
                 description: Box::new(description.clone()),
                 seed: settings.seed,
                 min_delay_ns: settings.min_delay.as_nanos(),
+                node_delay_ns: node_delay.as_nanos(),
                 jitter: settings.jitter.into(),
                 record_weights: settings.record_weights,
                 node_names: node_names.iter().map(|(k, v)| (k.clone(), *v)).collect(),
@@ -471,6 +481,7 @@ impl Coordinator {
                 shards_per_node: vec![shards; n as usize],
             },
             node_names,
+            node_delay,
             link,
             connect: Box::new(move |link| {
                 let transport =
@@ -644,6 +655,11 @@ impl Coordinator {
     /// Whether the current (or last) run is in lockstep.
     pub(crate) fn lockstep(&self) -> bool {
         self.lockstep.load(Ordering::Acquire)
+    }
+
+    /// The shortest delay between nodes it was built with.
+    pub(crate) fn node_delay(&self) -> SimDuration {
+        self.node_delay
     }
 
     /// Waits until every other node has reported its run's end (and so sent all its events). Returns the first
@@ -1044,6 +1060,7 @@ fn handle(
             description,
             seed,
             min_delay_ns,
+            node_delay_ns,
             jitter,
             record_weights,
             node_names,
@@ -1068,6 +1085,7 @@ fn handle(
                     shards_per_node: vec![shards; addresses.len()],
                 },
                 node_names: node_names.into_iter().collect(),
+                node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
                 connect: Box::new(move |link| {
                     let transport =

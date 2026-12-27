@@ -341,6 +341,10 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
         }
     }
 
+    fn is_lockstep(&self) -> bool {
+        !self.inner.best_effort.load(Ordering::Acquire)
+    }
+
     fn decide(
         &self,
         report: WindowReport,

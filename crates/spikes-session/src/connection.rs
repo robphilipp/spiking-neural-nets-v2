@@ -210,8 +210,10 @@ impl Connection {
                     Some(ms) => SimDuration::from_millis_f64(ms),
                     None => defaults.min_delay,
                 };
+                let node_delay = node_delay(settings.node_delay_ms)?;
                 s.set_nodes(settings.nodes.clone().unwrap_or_default())
                     .map_err(api_error)?;
+                s.set_node_delay(node_delay).map_err(api_error)?;
                 s.build(BuildSettings {
                     seed: settings.seed.map_or(defaults.seed, u64::from),
                     shards: settings.shards.map_or(defaults.shards, |n| n as usize),
@@ -271,6 +273,7 @@ impl Connection {
                         received: stats.received,
                         late: links.iter().map(|l| l.late).sum(),
                         lockstep: status.lockstep,
+                        node_delay_ms: status.node_delay.as_millis_f64(),
                         links,
                         failure: stats.failure.clone(),
                     },
@@ -640,7 +643,13 @@ impl Connection {
             Request::ListSaves => Ok(Response::Saves {
                 saves: list_saves(&self.recordings.join(SAVES_DIR)),
             }),
-            Request::OpenSave { id, shards, nodes } => {
+            Request::OpenSave {
+                id,
+                shards,
+                nodes,
+                node_delay_ms,
+            } => {
+                let node_delay = node_delay(node_delay_ms)?;
                 let save = list_saves(&self.recordings.join(SAVES_DIR))
                     .into_iter()
                     .find(|s| s.id == id)
@@ -650,7 +659,7 @@ impl Connection {
                 let shards = shards.map_or(BuildSettings::default().shards, |n| n as usize);
                 let session = self
                     .engine
-                    .open_saved(save.name, &bytes, shards, nodes.unwrap_or_default())
+                    .open_saved(save.name, &bytes, shards, nodes.unwrap_or_default(), node_delay)
                     .map_err(api_error)?;
                 self.watch(&session);
                 Ok(Response::Session {
@@ -911,6 +920,18 @@ fn used_data(formula: &str, files: &[spikes_signal::DataFile]) -> Vec<spikes_sig
         .filter(|file| f.data_uses().iter().any(|u| u.name == file.name))
         .cloned()
         .collect()
+}
+
+/// The shortest delay between nodes: at most a second.
+fn node_delay(ms: Option<f64>) -> Result<SimDuration, ApiError> {
+    match ms {
+        None => Ok(SimDuration::ZERO),
+        Some(ms) if (0.0..=1000.0).contains(&ms) => Ok(SimDuration::from_millis_f64(ms)),
+        Some(ms) => Err(error(
+            ErrorCode::Invalid,
+            format!("nodeDelayMs must be from 0 to 1000, not {ms}"),
+        )),
+    }
 }
 
 fn duration(ms: f64) -> Result<SimDuration, ApiError> {

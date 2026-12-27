@@ -63,9 +63,14 @@ export function ClusterPanel({
     <Panel data-testid="cluster">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
         <Heading>Cluster · {cluster.nodes.length} nodes</Heading>
-        <span className={muted} title="Windows agreed with every node">
-          {cluster.rounds.toLocaleString()} windows
+        <span className={muted} title="How often the nodes have checked in with each other: once per shortest delay between them (Settings › Cluster can make it longer)">
+          {cluster.rounds.toLocaleString()} check-ins
         </span>
+        {cluster.nodeDelayMs > 0 && (
+          <span className={muted} title="Connections between neurons on different nodes take at least this long (Settings › Cluster, when it was built)" data-testid="cluster-node-delay">
+            ≥ {cluster.nodeDelayMs} ms between nodes
+          </span>
+        )}
         <span className={muted} title="Wall time the coordinator waited for the other nodes">
           waited {(cluster.waitedMs / 1000).toFixed(2)} s
         </span>
@@ -80,7 +85,7 @@ export function ClusterPanel({
           disabled={running}
           onChange={onLockstep}
           testId="lockstep"
-          title="On: every window waits for every node, so results are exactly those of one machine. Off: each node follows its copy of the clock (faster over a network); spikes that arrive late are delivered late and counted below. Runs as fast as possible always use lockstep."
+          title="On: the nodes wait for each other, so no spike is late and runs repeat exactly. Off: each node follows its copy of the clock (faster over a network); spikes that arrive late are delivered late and counted below. Runs as fast as possible always use lockstep."
         />
       </div>
       {cluster.failure && <Notice tone="error">The cluster failed: {cluster.failure}</Notice>}

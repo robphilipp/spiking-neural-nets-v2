@@ -369,4 +369,8 @@ shards: number | null,
 /**
  * Node agents to build it on (as for `build`); none: the engine alone. It may have been saved on others.
  */
-nodes: Array<string> | null, };
+nodes: Array<string> | null, 
+/**
+ * The shortest delay between those nodes in ms (as for `build`).
+ */
+nodeDelayMs: number | null, };

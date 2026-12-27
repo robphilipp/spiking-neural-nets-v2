@@ -32,11 +32,13 @@ export async function applyAndBuild(client: ProtocolClient): Promise<void> {
   const { project, inputFiles, dataFiles } = useProject.getState();
   const name0 = project.selectedInputs;
   const inputs = name0 === null ? null : (inputFiles[name0] ?? emptyInputFile());
-  const nodes = useSettings.getState().nodes.split(",").map((n) => n.trim()).filter(Boolean);
+  const { nodes: nodesSetting, nodeDelayMs } = useSettings.getState();
+  const nodes = nodesSetting.split(",").map((n) => n.trim()).filter(Boolean);
   await buildNetwork(client, session, {
     shards: project.run.shards,
     seed: project.run.seed,
     nodes,
+    nodeDelayMs,
     inputs,
     inputsKey: inputsKey(name0, inputs),
     dataFiles,

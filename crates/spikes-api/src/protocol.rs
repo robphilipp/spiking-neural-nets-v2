@@ -436,6 +436,9 @@ pub enum Request {
         /// Node agents to build it on (as for `build`); none: the engine alone. It may have been saved on others.
         #[serde(default)]
         nodes: Option<Vec<String>>,
+        /// The shortest delay between those nodes in ms (as for `build`).
+        #[serde(default)]
+        node_delay_ms: Option<f64>,
     },
 }
 
@@ -460,6 +463,12 @@ pub struct BuildSettings {
     /// server coordinates; omitted or empty for this server alone. Each node runs `shards` threads.
     #[ts(optional)]
     pub nodes: Option<Vec<String>>,
+    /// The shortest delay in ms between neurons on different nodes: connections between them (and modulator releases)
+    /// take at least this long. The nodes check in with each other once per shortest delay between them, so a longer
+    /// one means fewer check-ins over the network, down to one per 10 ms. Default 0: every delay as described, and
+    /// results exactly those of one machine. Otherwise results depend on which neurons share a node.
+    #[ts(optional)]
+    pub node_delay_ms: Option<f64>,
 }
 
 /// A synthetic input running inside the simulation.
@@ -953,7 +962,7 @@ pub struct DeployedGroup {
 pub struct Cluster {
     /// Every node, the coordinator first.
     pub nodes: Vec<ClusterNode>,
-    /// Windows agreed with every node so far.
+    /// How often the nodes have checked in with each other so far.
     #[ts(type = "number")]
     pub rounds: u64,
     /// Wall time the coordinator spent waiting for the other nodes (their reports and spikes in flight), in ms.
@@ -966,6 +975,8 @@ pub struct Cluster {
     pub late: u64,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
+    /// The shortest delay between nodes it was built with, in ms (0: as described).
+    pub node_delay_ms: f64,
     /// How timely events are on each link between nodes.
     pub links: Vec<ClusterLink>,
     /// Why the cluster failed, if it did.

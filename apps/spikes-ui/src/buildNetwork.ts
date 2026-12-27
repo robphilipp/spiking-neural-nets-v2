@@ -3,15 +3,15 @@ import { loadData, requestData } from "./inputData";
 import { dataNamesOf, engineSources, expandTrials, type InputFile, InputFileError } from "./inputFile";
 import { built } from "./store";
 
-/** Builds the session's network (on `nodes`, or the engine alone when empty), gives the run the input file's
+/** Builds the session's network (on `nodes`, at least `nodeDelayMs` apart, or the engine alone when empty), gives the run the input file's
  *  sources (trials expanded with the seed, targets resolved in the built network; nothing for none) and trials,
  *  and makes it the session's network. `inputsKey` says which input file that was (see `inputsKey`). */
 export async function buildNetwork(
   client: ProtocolClient,
   id: number,
-  { shards, seed, nodes, inputs, inputsKey, dataFiles = {} }: { shards: number; seed: number; nodes: string[]; inputs: InputFile | null; inputsKey: string; dataFiles?: Record<string, Uint8Array> },
+  { shards, seed, nodes, nodeDelayMs, inputs, inputsKey, dataFiles = {} }: { shards: number; seed: number; nodes: string[]; nodeDelayMs: number; inputs: InputFile | null; inputsKey: string; dataFiles?: Record<string, Uint8Array> },
 ): Promise<Network> {
-  await client.build(id, { shards, seed, nodes });
+  await client.build(id, { shards, seed, nodes, nodeDelayMs });
   const net = await client.getNetwork(id);
   if (inputs) {
     // Trials are expanded here, with the run's seed (the same file and seed give the same trials).

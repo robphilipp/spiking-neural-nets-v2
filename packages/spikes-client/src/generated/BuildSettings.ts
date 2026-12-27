@@ -24,4 +24,11 @@ recordWeights?: boolean,
  * Node agents (`host:port`, each a `spikes-server --node`) to spread the network over, as one cluster this
  * server coordinates; omitted or empty for this server alone. Each node runs `shards` threads.
  */
-nodes?: Array<string>, };
+nodes?: Array<string>, 
+/**
+ * The shortest delay in ms between neurons on different nodes: connections between them (and modulator releases)
+ * take at least this long. The nodes check in with each other once per shortest delay between them, so a longer
+ * one means fewer check-ins over the network, down to one per 10 ms. Default 0: every delay as described, and
+ * results exactly those of one machine. Otherwise results depend on which neurons share a node.
+ */
+nodeDelayMs?: number, };

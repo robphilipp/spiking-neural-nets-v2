@@ -177,9 +177,10 @@ fn a_cluster_session_sees_exactly_what_one_process_sees() {
 }
 
 /// The reward network: dopamine released from the coordinator reaches synapses on every node.
-fn reward(engine: &Engine, nodes: Vec<String>) -> Vec<String> {
+fn reward(engine: &Engine, nodes: Vec<String>, node_delay: SimDuration) -> Vec<String> {
     let session = engine.create("reward", data("examples", "reward.boo")).unwrap();
     session.set_nodes(nodes).unwrap();
+    session.set_node_delay(node_delay).unwrap();
     let network = session.build(BuildSettings::default()).unwrap();
     session
         .add_input(InputSpec::Poisson {
@@ -206,9 +207,76 @@ fn dopamine_reaches_every_node() {
         "dopamine_reaches_every_node",
         || {
             let engine = Engine::new();
-            let alone = reward(&engine, Vec::new());
-            let cluster = reward(&engine, agents(2));
+            let alone = reward(&engine, Vec::new(), SimDuration::ZERO);
+            let cluster = reward(&engine, agents(2), SimDuration::ZERO);
             assert_eq!(cluster, alone);
+            // Later on other nodes, but it gets there (every synapse of this network is on one).
+            let later = reward(&engine, agents(2), SimDuration::from_millis(5));
+            assert_ne!(later, alone);
+            assert_eq!(later, reward(&engine, agents(2), SimDuration::from_millis(5)));
+        },
+    )
+}
+
+/// A 300 ms run of the line-sensor network on two nodes at least `node_delay` apart, saved and continued for another
+/// 100 ms: what every neuron did, and how often the nodes checked in during the first run.
+fn with_node_delay(engine: &Engine, node_delay: SimDuration) -> (Vec<String>, u64) {
+    let session = engine
+        .create("line", data("networks", "line-sensor-layers-wta.boo"))
+        .unwrap();
+    session.set_nodes(agents(1)).unwrap();
+    session.set_node_delay(node_delay).unwrap();
+    let network = session
+        .build(BuildSettings {
+            shards: 2,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    let inputs = (0..network.neurons.len() as u32)
+        .filter(|&i| network.neurons.get(i).unwrap().name.starts_with("input-"))
+        .collect();
+    session
+        .add_input(InputSpec::Poisson {
+            targets: inputs,
+            rate_hz: 2_000.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    run(&session, 300, None);
+    let status = session.cluster_status().unwrap();
+    assert_eq!(status.node_delay, node_delay);
+    assert_eq!(status.links.iter().map(|(_, _, a)| a.late).sum::<u64>(), 0);
+    let saved = session.save().unwrap();
+    let states = |s: &Session| -> Vec<String> {
+        (0..network.neurons.len() as u32)
+            .map(|i| format!("{:?}", s.query_neuron(i).unwrap()))
+            .collect()
+    };
+    run(&session, 100, None);
+    let after = states(&session);
+    engine.close(session.id()).unwrap();
+    let continued = engine.open_saved("saved", &saved, 2, agents(1), node_delay).unwrap();
+    run(&continued, 100, None);
+    assert_eq!(states(&continued), after, "a saved run continues with the same delays");
+    engine.close(continued.id()).unwrap();
+    (after, status.link.rounds)
+}
+
+#[test]
+fn a_longer_delay_between_nodes_needs_fewer_check_ins_and_repeats_exactly() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_longer_delay_between_nodes_needs_fewer_check_ins_and_repeats_exactly",
+        || {
+            let engine = Engine::new();
+            let (exact, often) = with_node_delay(&engine, SimDuration::ZERO);
+            let (longer, seldom) = with_node_delay(&engine, SimDuration::from_millis(5));
+            assert!(often > 200, "{often} check-ins");
+            assert!(seldom <= 62, "{seldom} check-ins in 300 ms, 5 ms between nodes");
+            assert_ne!(longer, exact, "spikes between the nodes take longer");
+            let again = with_node_delay(&engine, SimDuration::from_millis(5));
+            assert_eq!(again, (longer, seldom));
         },
     )
 }

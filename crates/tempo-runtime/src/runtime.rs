@@ -65,6 +65,16 @@ pub struct RuntimeConfig {
     /// between actors on different shards, if any are sent. Route delays are known in advance; direct sends are
     /// not, so declare their minimum here. It bounds the lookahead, and therefore the window length.
     pub min_remote_delay: Option<SimDuration>,
+    /// Likewise the shortest delay of a direct message between actors on different nodes of a cluster, which bounds
+    /// how long nodes go without checking in with each other ([`Runtime::node_lookahead`]); `None` for the same as
+    /// `min_remote_delay`, `SimDuration::MAX` if none are sent.
+    pub min_node_delay: Option<SimDuration>,
+    /// The shortest delay of anything between two nodes of a cluster (route edges, direct messages, broadcasts, field
+    /// updates): shorter ones are made this long. The nodes check in with each other once per shortest delay between
+    /// them, so a longer one means fewer check-ins over the network; but results then depend on which actors share a
+    /// node. Zero (the default) leaves every delay as it is, and results exactly those of a single process. Once it's
+    /// longer than [`Self::max_window`] it saves no more check-ins.
+    pub node_delay: SimDuration,
     /// While paced, windows are at most this long, so no shard gets further than this ahead of the clock.
     pub max_paced_window: SimDuration,
     /// Windows are at most this long even when not paced. Emitted events reach subscribers (and progress reaches
@@ -101,6 +111,8 @@ impl Default for RuntimeConfig {
             partitions: 64,
             pacing: Pacing::AsFastAsPossible,
             min_remote_delay: None,
+            min_node_delay: None,
+            node_delay: SimDuration::ZERO,
             max_paced_window: SimDuration::from_millis(1),
             max_window: SimDuration::from_millis(10),
             spin_threshold: Duration::from_micros(200),
@@ -206,6 +218,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             field_types: Vec::new(),
             shards: config.shards,
             nodes: placement.nodes(),
+            node_delay: config.node_delay,
             seed: config.seed,
             reach: Reach::default(),
         };
@@ -558,14 +571,22 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let owner = self.world.dir.routes[route.0 as usize];
         let owned_here = owner.node == me;
         let mut placed: Vec<(u16, crate::route::Edge)> = Vec::with_capacity(edges.len());
-        for e in edges {
+        for mut e in edges {
             let home = self.world.dir.home(e.target);
-            if owned_here && home.is_some_and(|h| h != (owner.node, owner.shard)) {
-                self.world.reach.add_elsewhere(route, e.delay);
+            if home.is_some_and(|(node, _)| node != owner.node) {
+                e.delay = e.delay.max(self.world.node_delay);
             }
             match home {
-                Some((node, shard)) if node == me => placed.push((shard, crate::route::Edge::new(e))),
-                Some((node, _)) if owned_here => self.world.reach.add_node(route, node),
+                Some((node, shard)) if node == me => {
+                    if owned_here && shard != owner.shard {
+                        self.world.reach.add_elsewhere(route, e.delay);
+                    }
+                    placed.push((shard, crate::route::Edge::new(e)));
+                }
+                Some((node, _)) if owned_here => {
+                    self.world.reach.add_node(route, node);
+                    self.world.reach.add_away(route, e.delay);
+                }
                 _ => {}
             }
         }
@@ -615,7 +636,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn add_route_nodes(&mut self, node: u32, routes: &[(RouteId, SimDuration)]) {
         for &(route, delay) in routes {
             self.world.reach.add_node(route, node);
-            self.world.reach.add_elsewhere(route, delay);
+            self.world.reach.add_away(route, delay);
         }
     }
 
@@ -720,27 +741,53 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
 
     /// The lookahead: how far all shards can run in parallel without exchanging messages. It's the shortest delay
     /// of any route edge between shards (less the jitter allowance), or [`RuntimeConfig::min_remote_delay`] if that
-    /// is shorter. `SimDuration::MAX` means nothing crosses shards.
+    /// is shorter; on a cluster, the shorter of that and [`Self::node_lookahead`]. `SimDuration::MAX` means nothing
+    /// crosses shards.
     pub fn lookahead(&self) -> SimDuration {
-        if self.shards.len() == 1 && self.placement.nodes() == 1 {
+        self.shard_lookahead().min(self.node_lookahead())
+    }
+
+    /// The lookahead between this node's own shards.
+    fn shard_lookahead(&self) -> SimDuration {
+        if self.shards.len() == 1 {
             return SimDuration::MAX;
         }
-        let mut lookahead = self.config.min_remote_delay.unwrap_or(SimDuration::MAX);
+        self.shortest_edge(true)
+            .min(self.config.min_remote_delay.unwrap_or(SimDuration::MAX))
+            .max(SimDuration::NANOSECOND)
+    }
+
+    /// The lookahead between nodes: how far the nodes of a cluster can go without exchanging messages. It's the
+    /// shortest delay of any route edge from another node to this one (the cluster goes by the shortest of every
+    /// node's), or [`RuntimeConfig::min_node_delay`] if that is shorter. `SimDuration::MAX` without a cluster.
+    pub fn node_lookahead(&self) -> SimDuration {
+        if self.placement.nodes() == 1 {
+            return SimDuration::MAX;
+        }
+        let direct = self.config.min_node_delay.or(self.config.min_remote_delay);
+        self.shortest_edge(false)
+            .min(direct.unwrap_or(SimDuration::MAX).max(self.config.node_delay))
+            .max(SimDuration::NANOSECOND)
+    }
+
+    /// The shortest delay (less the jitter allowance) of the route edges onto actors here from another shard of this
+    /// node (`here`), or from another node.
+    fn shortest_edge(&self, here: bool) -> SimDuration {
         let node = self.placement.node;
-        // A slice on a shard other than its route owner's holds edges that cross shards (or nodes).
+        let mut shortest = SimDuration::MAX;
         for (index, shard) in self.shards.iter().enumerate() {
             for (route, edges) in &shard.routes {
                 let home = &self.world.dir.routes[route.0 as usize];
-                if (home.node, home.shard) == (node, index as u16) {
+                if (home.node == node) != here || (here && home.shard == index as u16) {
                     continue;
                 }
                 let reduction = home.jitter.max_reduction();
                 for edge in edges {
-                    lookahead = lookahead.min(edge.delay().saturating_sub(reduction));
+                    shortest = shortest.min(edge.delay().saturating_sub(reduction));
                 }
             }
         }
-        lookahead.max(SimDuration::NANOSECOND)
+        shortest
     }
 
     /// Counters, summed over shards.
@@ -855,6 +902,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let shard = &mut self.shards[i];
         let (key, item) = shard.core.queue.pop().filter(|(k, _)| *k == key).expect("peeked event");
         shard.core.window_end = key.at;
+        shard.core.epoch_end = key.at;
         shard.deliver(&self.world, key, item);
         shard.publish_outputs(key.at, false);
         self.route_outbox(i);
@@ -919,6 +967,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let now = self.now;
         for i in 0..self.shards.len() {
             self.shards[i].core.window_end = now;
+            self.shards[i].core.epoch_end = now;
             self.shards[i].apply_commands(&self.control, &self.world, now);
             self.shards[i].run_starts(&self.world, now);
             self.route_outbox(i);
@@ -944,7 +993,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let plan = RunPlan {
             start: self.now,
             end,
-            lookahead: self.lookahead(),
+            lookahead: self.shard_lookahead(),
+            node_lookahead: self.node_lookahead(),
             max_paced_window: self.config.max_paced_window,
             max_window: self.config.max_window,
             spin_threshold: self.config.spin_threshold,
