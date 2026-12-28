@@ -18,25 +18,26 @@ is handled like a spike. For `h6-a` left alone, per simulated second:
 **Built: each cell draws these events itself**, on the branch `claude/background-input`. They are the same kind of
 events, just as random and at exact times, but no message is sent and sorted for each. A cell looks ahead to when they
 take it over its threshold, and is woken then. An input file asks for it with `in_neurons = true` on a `poisson`
-source, or with a switch in the app's source editor. Without it, all spikes stay exactly the same (and runs take
-about 1.5% longer, because each cell stores a little more).
+source, or with a switch in the app's source editor. Without it, all spikes and weights stay exactly the same, and runs
+take as long as before.
 
 | | As now | Drawn inside the cells |
 | --- | --- | --- |
-| Computing for 2 s alone, mean of three wirings | 11.8 s | **4.3 s** |
-| Computing for the lessons and cues, 48 s, mean of two wirings | 451 s | **197 s** |
+| Computing for 2 s alone | 11.8 s | **4.6 s** |
+| Computing for the lessons and cues, 48 s, mean of two wirings | 451 s | **180 s** |
 | Excitatory cells alone (twelve wirings) | 1.52 Hz | 1.51 Hz |
-| Inhibitory cells alone | 2.88 Hz | 2.86 Hz |
+| Inhibitory cells alone | 2.88 Hz | 2.87 Hz |
 | Irregularity (LV) | 0.67 | 0.67 |
-| How much cells fire together (Fano factor, 5 ms) | 2.01 | 1.94 |
-
-It learns and replays its shapes as well: see the table below.
+| How much cells fire together (Fano factor, 5 ms) | 2.01 | 1.99 |
+| Spikes in the lessons (six wirings) | | 0.6% fewer |
+| Replay after the lessons: extra spikes per cell, first step (six wirings, both shapes) | 21.5 | 19.8 |
 
 - **The results are alike, not the same.** Single spikes differ, as with another random seed, because each cell has its
   own random numbers.
-- **The small gap for inhibitory cells comes from today's version.** It holds the magnesium gate of a slow current
-  still from one event to the next, which makes cells fire slightly too much. The new one follows the gate. Compared
-  with a cell followed in steps of 10 µs, it is the closer one.
+- **The replay is a little weaker**, by 9% over all steps (give or take 4%). That comes from today's version. It holds
+  the magnesium gate of a slow current still from one event to the next, always at its widest, which makes cells fire
+  slightly too much. The new one follows the gate. With events sent as today but the gate followed in steps of 0.02 ms,
+  the replay is weaker by the same amount: 8%, give or take 4%.
 - **In a seizure it gains nothing.** There nearly all events come from the sheet itself.
 - **Not every cell can do it.** Cells with membrane noise (the default is 0.1 mV; the cortex sheets use none), bistable
   cells, resonators, and cells whose threshold a modulator moves get the events as messages, as before. So do all
@@ -51,12 +52,15 @@ inhibitory cells 5% less, and cells together slightly more. So it wasn't built.
 in the 300 ms after a cue at the start of a shape, one to four places on. A cue at the end of a shape got hardly any
 answer in all of these runs (at most 0.9).
 
+**Two wirings are few.** Over six, the first step for shape P goes from 8.9 to 14.8 with nothing removed. So only large
+or repeated differences mean something here.
+
 | | Wiring | Shape P | Shape Q |
 | --- | --- | --- | --- |
 | As it is | 1 | 11.8, 3.9, 2.5, 3.0 | 8.2, 2.3, 1.2, 1.5 |
 | | 12 | 14.8, 4.9, 2.7, 3.2 | 9.0, 2.6, 1.4, 1.3 |
-| Outside input drawn inside the cells | 1 | 12.9, 4.1, 2.6, 3.2 | 8.8, 2.5, 1.3, 1.3 |
-| | 12 | 14.4, 4.9, 2.9, 3.8 | 7.6, 2.1, 0.9, 1.2 |
+| | mean of six | 12.5, 3.9, 2.2, 2.5 | 9.0, 2.8, 1.4, 1.6 |
+| Outside input drawn inside the cells | mean of six | 11.7, 3.6, 1.9, 2.2 | 8.1, 2.4, 1.2, 1.4 |
 | Without `scaling` | 1 | 14.3, 4.9, 2.8, 3.1 | 9.9, 2.6, 1.3, 1.4 |
 | | 12 | 15.3, 5.3, 2.9, 3.2 | 9.2, 2.7, 1.2, 1.2 |
 | Without `homeostasis` | 1 | 10.9, 3.5, 2.1, 2.2 | 7.2, 1.6, 1.0, 1.3 |
