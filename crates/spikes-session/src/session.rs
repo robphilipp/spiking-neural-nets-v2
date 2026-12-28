@@ -16,8 +16,8 @@ use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
 
 use crate::cluster::{
-    ClockOrder, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange, WeightReports,
-    WeightsWanted,
+    ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
+    WeightReports, WeightsWanted, node_entries,
 };
 use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
@@ -79,7 +79,7 @@ impl Speed {
 pub const DEFAULT_MIN_DELAY: SimDuration = SimDuration::from_micros(100);
 
 /// The most shards a session, or a node of its cluster, can run on: one per partition of the network.
-const MAX_SHARDS: usize = 64;
+pub(crate) const MAX_SHARDS: usize = 64;
 
 /// How to build the network.
 #[derive(Copy, Clone, Debug)]
@@ -376,12 +376,21 @@ struct Inner {
     inputs: Vec<(InputSpec, SimTime)>,
     /// The input set given since the build ([`Session::set_inputs`]), and its trials, which a reset applies again.
     input_set: Option<(Vec<InputSource>, Vec<Trial>)>,
-    /// The node agents the network was last built on, their shards, and the synapses each node made (this one first),
-    /// for [`Session::deployment`].
-    built_on: (Vec<String>, Vec<usize>, Vec<u64>),
+    /// What the network was last built on; none after a build that failed.
+    built_on: Option<BuiltOn>,
     /// Each neuron's node and shard, once asked for or a run starts (a run takes the runtime, but not the neurons'
     /// homes with it).
     homes: Option<Arc<Vec<(u32, u16)>>>,
+}
+
+/// What a network was built on: node agents (none for this process alone), how it's divided between them, and the
+/// synapses each node made (this one first; none for this process alone).
+#[derive(Clone, Default)]
+struct BuiltOn {
+    nodes: Vec<String>,
+    split: NodeSplit,
+    node_delay: SimDuration,
+    synapses: Vec<u64>,
 }
 
 struct Shared {
@@ -450,7 +459,7 @@ impl Session {
                     auto_slowdown: false,
                     inputs: Vec::new(),
                     input_set: None,
-                    built_on: Default::default(),
+                    built_on: None,
                     homes: None,
                 }),
                 changed: Condvar::new(),
@@ -559,8 +568,18 @@ impl Session {
         Ok(())
     }
 
-    /// Builds (or rebuilds) the network. Allowed unless running.
+    /// Builds (or rebuilds) the network. Allowed unless running. If it can't be built with these settings, or on these
+    /// nodes as they are divided, the network built before stays; if building it fails later, there is none.
     pub fn build(&self, settings: BuildSettings) -> Result<Arc<NetworkInfo>, SessionError> {
+        let before = self.state();
+        let built = self.try_build(settings);
+        if built.is_err() && self.state() != before {
+            self.notify(SessionNotice::StateChanged(self.state()));
+        }
+        built
+    }
+
+    fn try_build(&self, settings: BuildSettings) -> Result<Arc<NetworkInfo>, SessionError> {
         if settings.shards == 0 {
             return Err(SessionError::Invalid("at least one shard is needed".into()));
         }
@@ -579,20 +598,30 @@ impl Session {
                 "plasticity can be frozen only for a run in one process".into(),
             ));
         }
-        if let Some(old) = inner.cluster.take() {
-            old.close();
-        }
-        let cluster = if inner.nodes.is_empty() {
+        let plan = if inner.nodes.is_empty() {
             None
         } else {
-            Some(Coordinator::start(
+            Some(ClusterPlan::new(
                 &inner.nodes,
                 &inner.split,
+                &inner.description,
+                settings.shards,
+            )?)
+        };
+        // A network built on nodes is gone from here on: a node agent serves one cluster at a time.
+        if let Some(old) = inner.cluster.take() {
+            old.close();
+            inner.phase = Stage::Loaded;
+        }
+        let cluster = match plan {
+            Some(plan) => Some(Coordinator::start(
+                plan,
                 inner.node_delay,
                 &inner.text,
                 &inner.description,
                 &settings,
-            )?)
+            )?),
+            None => None,
         };
         let (rt, net, network) = match self.build_network(&mut inner, settings, cluster.as_ref().map(|(_, s)| s)) {
             Ok(built) => built,
@@ -627,7 +656,12 @@ impl Session {
                     let mut per_node = vec![net.synapse_count];
                     per_node.extend(&others);
                     net.synapse_count += others.iter().sum::<u64>();
-                    inner.built_on = (inner.nodes.clone(), inner.split.shards.clone(), per_node);
+                    inner.built_on = Some(BuiltOn {
+                        nodes: inner.nodes.clone(),
+                        split: inner.split.clone(),
+                        node_delay: inner.node_delay,
+                        synapses: per_node,
+                    });
                 }
                 Err(e) => {
                     coordinator.close();
@@ -660,6 +694,7 @@ impl Session {
             coordinator.set_owners(owners);
         }
         inner.cluster = cluster.map(|(c, _)| c);
+        inner.built_on.get_or_insert_default();
         let weight_events = WeightSwitch::new(Arc::clone(&net.params.weight_events), inner.cluster.as_ref());
         self.shared.hub.connect(&rt, Arc::clone(&network), Some(weight_events));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
@@ -675,7 +710,7 @@ impl Session {
     /// replay goes back to its start. Allowed unless running.
     pub fn reset(&self) -> Result<Arc<NetworkInfo>, SessionError> {
         let (settings, set, inputs) = {
-            let inner = self.inner();
+            let mut inner = self.inner();
             expect_not_running(&inner)?;
             if matches!(inner.phase, Stage::Loaded) && inner.network.neurons.is_empty() {
                 return Err(SessionError::Invalid("build the network first".into()));
@@ -689,6 +724,9 @@ impl Session {
                 .filter(|(input, at)| *at == SimTime::ZERO && !in_set(input))
                 .map(|(input, _)| input.clone())
                 .collect();
+            if let Some(on) = inner.built_on.clone() {
+                (inner.nodes, inner.split, inner.node_delay) = (on.nodes, on.split, on.node_delay);
+            }
             (inner.settings, set, at_start)
         };
         let network = self.build(settings)?;
@@ -835,7 +873,7 @@ impl Session {
         inner.settings = settings;
         inner.inputs.clear();
         inner.input_set = None;
-        inner.built_on = Default::default();
+        inner.built_on = None;
         inner.homes = None;
         Ok((rt, net, network))
     }
@@ -859,17 +897,17 @@ impl Session {
         let mut inner = self.inner();
         let homes = homes(&mut inner)?;
         let network = &inner.network;
-        let (nodes, agent_shards, synapses) = &inner.built_on;
-        let synapses = if synapses.is_empty() {
+        let on = inner.built_on.clone().unwrap_or_default();
+        let synapses = if on.synapses.is_empty() {
             vec![network.synapse_count]
         } else {
-            synapses.clone()
+            on.synapses
         };
         Some(crate::deployment::Deployment::new(
             &inner.description,
-            nodes,
+            &on.nodes,
             inner.settings.shards,
-            agent_shards,
+            &on.split.shards,
             &homes,
             &synapses,
             inner.replay.is_some(),
@@ -892,9 +930,10 @@ impl Session {
     }
 
     /// From the next build on, how the network is divided between the nodes last given to [`Self::set_nodes`], and how
-    /// many shards each runs: for machines that aren't equally fast. Results don't depend on it (but for a node delay:
-    /// see [`Self::set_node_delay`]). The build fails if it doesn't fit the nodes, or gives one fewer partitions of the
-    /// network (of 64) than shards.
+    /// many shards each runs: for machines that aren't equally fast. Results don't depend on it, unless there's a node
+    /// delay (see [`Self::set_node_delay`]) or the network pins neurons to nodes: then neurons' random numbers do, and a
+    /// saved run can continue only with the division it was saved with. The build fails if it doesn't fit the nodes, or
+    /// gives one fewer partitions of the network (of 64) than shards.
     pub fn set_split(&self, split: NodeSplit) -> Result<(), SessionError> {
         let mut inner = self.inner();
         expect_not_running(&inner)?;
@@ -951,6 +990,8 @@ impl Session {
             activity: cluster.activity(),
             behind: cluster.behind(self.clock().ok().and_then(|clock| clock.headway())),
             lockstep: cluster.lockstep(),
+            flat_out: cluster.flat_out(),
+            network: cluster.network(),
             node_delay: cluster.node_delay(),
             partitions: cluster.partitions(),
             pinned: cluster.pinned(),
@@ -1137,6 +1178,9 @@ impl Session {
                 None
             }
         };
+        if let Some(cluster) = &inner.cluster {
+            cluster.set_flat_out(matches!(speed, Speed::AsFastAsPossible));
+        }
         if let Some(cluster) = &inner.cluster
             && let Err(e) = cluster.run(end, lockstep, paced)
         {
@@ -1269,6 +1313,7 @@ impl Session {
         let clock = self.clock()?;
         clock.pause();
         if let Some(cluster) = self.coordinator() {
+            cluster.set_flat_out(false);
             cluster.clock_changed(&clock);
         }
         self.notify(SessionNotice::StateChanged(State::Paused));
@@ -1312,6 +1357,7 @@ impl Session {
                     unreachable!()
                 };
                 if let Some(cluster) = &cluster {
+                    cluster.set_flat_out(true);
                     cluster.run(end, true, None)?;
                 }
                 built.rt.run_until(end);
@@ -1340,6 +1386,9 @@ impl Session {
                 Speed::AsFastAsPossible => {} // applied on resume
             }
             if let Some(cluster) = &inner.cluster {
+                if speed != Speed::AsFastAsPossible {
+                    cluster.set_flat_out(false);
+                }
                 cluster.clock_changed(clock);
             }
         }
@@ -1753,6 +1802,7 @@ impl Session {
     fn saved_run(&self, snapshot: tempo_runtime::Snapshot) -> Result<(Vec<u8>, SimTime), SessionError> {
         let at = SimTime::from_nanos(snapshot.now);
         let inner = self.inner();
+        let layout = SavedLayout::of(&inner);
         let saved = SavedRun {
             description: inner.text.clone(),
             seed: inner.settings.seed,
@@ -1765,22 +1815,29 @@ impl Session {
         drop(inner);
         let mut bytes = SAVED_MAGIC.to_vec();
         bytes.extend(postcard::to_stdvec(&saved).map_err(|e| SessionError::Invalid(e.to_string()))?);
+        bytes.extend(postcard::to_stdvec(&layout).map_err(|e| SessionError::Invalid(e.to_string()))?);
         Ok((bytes, at))
     }
 
     /// Continues a saved run (see [`Self::save`]): takes its description, builds it on `shards` shards (on the
     /// session's nodes, if it has any: see [`Self::set_nodes`]), and restores its state. The session is then ready,
-    /// at the saved time. Allowed unless running.
+    /// at the saved time. Allowed unless running. It can continue on any shards and nodes, however divided, unless the
+    /// network pins neurons to nodes: then only on the nodes, and with the division, it was saved with.
     ///
     /// # Errors
-    /// If the file isn't a saved run, or is damaged; for a replay.
+    /// If the file isn't a saved run, or is damaged, or can't continue on these nodes; for a replay.
     pub fn load_saved(&self, bytes: &[u8], shards: usize) -> Result<Arc<NetworkInfo>, SessionError> {
         self.not_replay("load a saved run into")?;
         let body = bytes
             .strip_prefix(SAVED_MAGIC.as_slice())
             .ok_or_else(|| SessionError::Invalid("not a saved run".into()))?;
-        let saved: SavedRun =
-            postcard::from_bytes(body).map_err(|e| SessionError::Invalid(format!("the saved run is damaged: {e}")))?;
+        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
+        let (saved, rest): (SavedRun, &[u8]) = postcard::take_from_bytes(body).map_err(damaged)?;
+        // (Saves of earlier versions end here.)
+        let layout: Option<SavedLayout> = match rest {
+            [] => None,
+            rest => Some(postcard::from_bytes(rest).map_err(damaged)?),
+        };
         self.update_description(saved.description.clone())?;
         self.build(BuildSettings {
             seed: saved.seed,
@@ -1791,6 +1848,21 @@ impl Session {
             // A saved run continues as it was described: plastic.
             freeze_plasticity: false,
         })?;
+        self.continue_saved(&saved, layout.as_ref()).inspect_err(|_| {
+            // Built, but without the state it was saved with: nothing to go on with.
+            let mut inner = self.inner();
+            if let Some(cluster) = inner.cluster.take() {
+                cluster.close();
+            }
+            inner.phase = Stage::Loaded;
+            drop(inner);
+            self.notify(SessionNotice::StateChanged(State::Loaded));
+        })
+    }
+
+    /// Gives the network just built the inputs and the state of `saved`.
+    fn continue_saved(&self, saved: &SavedRun, layout: Option<&SavedLayout>) -> Result<Arc<NetworkInfo>, SessionError> {
+        SavedLayout::check(layout, &self.inner())?;
         for (spec, start) in &saved.inputs {
             self.add_input_at(spec.clone(), Some(*start))?;
         }
@@ -1875,7 +1947,7 @@ impl Session {
         }
         inner.network = Arc::clone(&network);
         inner.settings = settings;
-        inner.built_on = Default::default();
+        inner.built_on = Some(BuiltOn::default());
         inner.homes = None;
         inner.wiring = None;
         inner.release_site = None;
@@ -2608,6 +2680,90 @@ struct SavedRun {
     record_weights: bool,
     inputs: Vec<(InputSpec, SimTime)>,
     snapshot: tempo_runtime::Snapshot,
+}
+
+/// Which neuron is which in a saved run's state, which goes by the neurons' ids: they depend on the network alone, but
+/// for neurons pinned to nodes, whose ids are among those of their node's share. It follows the [`SavedRun`] in the
+/// file (earlier versions didn't write it, and don't read it).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedLayout {
+    /// A hash of the neurons' ids, in the network's order.
+    ids: u64,
+    /// The nodes it was built on, the coordinator first: each one's name (or none), and how many partitions it ran.
+    nodes: Vec<(String, u32)>,
+}
+
+impl SavedLayout {
+    fn of(inner: &Inner) -> Self {
+        let network = &inner.network;
+        // (FNV-1a.)
+        let ids = (0..network.neurons.len() as u32)
+            .filter_map(|i| network.id(i))
+            .flat_map(|id| id.raw().to_le_bytes())
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+        let agents = inner.built_on.as_ref().map(|on| node_entries(&on.nodes));
+        let names = agents.into_iter().flatten().map(|(name, _)| name.unwrap_or_default());
+        let partitions = inner.cluster.as_ref().map(|c| c.partitions()).unwrap_or_default();
+        Self {
+            ids,
+            nodes: std::iter::once("main".to_string())
+                .chain(names)
+                .zip(partitions)
+                .collect(),
+        }
+    }
+
+    /// Whether a run saved like this can continue on the network as `inner` has it built now.
+    fn check(saved: Option<&Self>, inner: &Inner) -> Result<(), SessionError> {
+        let now = Self::of(inner);
+        let pins = inner.description.pinned_nodes().iter().any(Option::is_some);
+        let invalid = |message: String| Err(SessionError::Invalid(message));
+        match saved {
+            Some(saved) if saved.ids == now.ids => Ok(()),
+            Some(_) if !pins => {
+                invalid("couldn't restore the saved run: the network's neurons have other ids here".into())
+            }
+            Some(Self { nodes, .. }) if nodes.is_empty() => invalid(
+                "this run was saved on one machine. Its network pins neurons to nodes, so it can continue only on one"
+                    .into(),
+            ),
+            Some(Self { nodes, .. }) => {
+                let whole: u32 = nodes.iter().map(|(_, partitions)| partitions).sum();
+                let division: Vec<String> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(k, (name, partitions))| {
+                        let percent = (1000.0 * f64::from(*partitions) / f64::from(whole.max(1))).round() / 10.0;
+                        match name.as_str() {
+                            "" => format!("node {k} {percent}%"),
+                            name => format!("{name} {percent}%"),
+                        }
+                    })
+                    .collect();
+                invalid(format!(
+                    "this run was saved on {} nodes, with the network divided {}. The network pins neurons to nodes, so \
+                     it can continue only on nodes with these names and shares, in this order (Settings › Cluster)",
+                    nodes.len(),
+                    division.join(", ")
+                ))
+            }
+            // Earlier versions didn't say how a run was divided: nodes had equal shares.
+            None if pins && !inner.split.shares.is_empty() && !equal(&now.nodes) => invalid(
+                "this run was saved by an earlier version of spikes, on nodes with equal shares. The network pins \
+                 neurons to nodes, so it can continue only with equal shares (Settings › Cluster)"
+                    .into(),
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether these nodes have equal shares, as far as whole partitions allow.
+fn equal(nodes: &[(String, u32)]) -> bool {
+    let partitions = || nodes.iter().map(|(_, partitions)| *partitions);
+    partitions().max().unwrap_or(0) - partitions().min().unwrap_or(0) <= 1
 }
 
 /// Saved weights (see [`Session::save_weights`]): every neuron's name, by index, the connections' keys,

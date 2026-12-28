@@ -80,7 +80,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 6;
+const PROTOCOL: u32 = 7;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -300,6 +300,12 @@ pub struct ClusterStatus {
     pub behind: Vec<Option<Duration>>,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
+    /// The current (or last) run went as fast as possible from its start to its end, without a pause: its shards
+    /// waited only for each other and for other nodes, never for the clock.
+    pub flat_out: bool,
+    /// How much of the current (or last) run every node spent waiting, so that none worked: for the network between
+    /// them. (Known in lockstep.)
+    pub network: Duration,
     /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
     pub node_delay: SimDuration,
     /// How many of the network's partitions (64, of about equal work) each node runs, the coordinator first.
@@ -340,6 +346,9 @@ impl NodeSplit {
         if self.shares.iter().any(|s| !(s.is_finite() && *s > 0.0)) {
             return invalid("every node's share must be above 0: leave a node out instead".into());
         }
+        if !self.shares.iter().sum::<f64>().is_finite() {
+            return invalid("the nodes' shares are too large to add up".into());
+        }
         let partitions = tempo_runtime::RuntimeConfig::default().partitions;
         let mut shards_per_node = vec![shards];
         if self.shards.is_empty() {
@@ -374,6 +383,27 @@ impl NodeSplit {
             }
         }
         Ok(placement)
+    }
+}
+
+/// Whether `placement`, from a build request, is one for a cluster of `nodes` nodes that this node can build.
+fn check_placement(placement: &tempo_runtime::NodePlacement, nodes: usize) -> Result<(), SessionError> {
+    let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+    let counts = &placement.partitions_per_node;
+    let total = counts.iter().try_fold(0u32, |sum, &count| sum.checked_add(count));
+    let fits = placement.shards_per_node.len() == nodes
+        && (1..nodes).contains(&(placement.node as usize))
+        && (counts.is_empty() || counts.len() == nodes && total == Some(partitions))
+        && placement.shards_per_node.iter().enumerate().all(|(k, &shards)| {
+            let (first, end) = placement.partitions_of(k as u32, partitions);
+            (1..=crate::session::MAX_SHARDS.min((end - first) as usize)).contains(&shards)
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err(SessionError::Invalid(format!(
+            "a division that can't be built: {placement:?}"
+        )))
     }
 }
 
@@ -467,6 +497,10 @@ pub(crate) struct Coordinator {
     paced: AtomicU64,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
+    /// See [`ClusterStatus::flat_out`].
+    flat_out: AtomicBool,
+    /// The link's [`LinkStats::network`] when the current (or last) run started.
+    network_before: Mutex<Duration>,
     /// The shortest delay between nodes.
     node_delay: SimDuration,
     /// How many partitions each node runs, and how much of the expected work is pinned to it.
@@ -514,19 +548,24 @@ pub(crate) struct NodeSetup {
     pub(crate) connect: MeshConnect,
 }
 
-impl Coordinator {
-    /// Connects to the node agents and asks them to build (in the background; [`NodeSetup::connect`] waits for
-    /// them). The coordinator is node 0.
-    pub(crate) fn start(
+/// What runs where on a cluster to be built.
+pub(crate) struct ClusterPlan {
+    agents: Vec<NodeEntry>,
+    placement: tempo_runtime::NodePlacement,
+    node_names: std::collections::HashMap<String, u32>,
+}
+
+impl ClusterPlan {
+    /// The plan for `nodes`, divided by `split`, with `shards` shards here. Refuses what can't be built, before
+    /// anything is connected.
+    pub(crate) fn new(
         nodes: &[String],
         split: &NodeSplit,
-        node_delay: SimDuration,
-        text: &str,
         description: &spikes_dna::NetworkDescription,
-        settings: &BuildSettings,
-    ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
+        shards: usize,
+    ) -> Result<Self, SessionError> {
         let entries = node_entries(nodes);
-        let placement = split.placement(&entries, settings.shards)?;
+        let placement = split.placement(&entries, shards)?;
         // Node names: `main` is the coordinator, a named entry is its node (in the order given).
         let mut node_names: std::collections::HashMap<String, u32> =
             std::collections::HashMap::from([("main".into(), 0)]);
@@ -550,7 +589,30 @@ impl Coordinator {
                 )));
             }
         }
-        let clients = entries
+        Ok(Self {
+            agents: entries,
+            placement,
+            node_names,
+        })
+    }
+}
+
+impl Coordinator {
+    /// Connects to the node agents and asks them to build (in the background; [`NodeSetup::connect`] waits for
+    /// them). The coordinator is node 0.
+    pub(crate) fn start(
+        plan: ClusterPlan,
+        node_delay: SimDuration,
+        text: &str,
+        description: &spikes_dna::NetworkDescription,
+        settings: &BuildSettings,
+    ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
+        let ClusterPlan {
+            agents,
+            placement,
+            node_names,
+        } = plan;
+        let clients = agents
             .iter()
             .map(|(_, address)| NodeClient::connect(address))
             .collect::<Result<Vec<_>, _>>()?;
@@ -592,6 +654,8 @@ impl Coordinator {
             moves: Mutex::default(),
             paced: AtomicU64::new(0),
             lockstep: AtomicBool::new(true),
+            flat_out: AtomicBool::new(false),
+            network_before: Mutex::default(),
             node_delay,
             partitions: (0..n)
                 .map(|k| placement.partitions_of(k, tempo_runtime::RuntimeConfig::default().partitions))
@@ -743,6 +807,7 @@ impl Coordinator {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
         lock(&self.activity).fill(ActivityReading::default());
         lock(&self.headways).fill((0, None));
+        *lock(&self.network_before) = self.link.stats().network;
         self.lockstep.store(lockstep, Ordering::Release);
         self.link.set_lockstep(lockstep);
         let order = {
@@ -899,6 +964,21 @@ impl Coordinator {
     /// Whether the current (or last) run is in lockstep.
     pub(crate) fn lockstep(&self) -> bool {
         self.lockstep.load(Ordering::Acquire)
+    }
+
+    /// Whether the run goes as fast as possible: said at its start, and no longer once it's paused or paced.
+    pub(crate) fn set_flat_out(&self, flat_out: bool) {
+        self.flat_out.store(flat_out, Ordering::Release);
+    }
+
+    /// See [`ClusterStatus::flat_out`].
+    pub(crate) fn flat_out(&self) -> bool {
+        self.flat_out.load(Ordering::Acquire)
+    }
+
+    /// See [`ClusterStatus::network`].
+    pub(crate) fn network(&self) -> Duration {
+        self.link.stats().network.saturating_sub(*lock(&self.network_before))
     }
 
     /// The shortest delay between nodes it was built with.
@@ -1345,11 +1425,14 @@ fn handle(
             let listener = mesh
                 .take()
                 .ok_or_else(|| SessionError::Invalid("build before prepare".into()))?;
+            let placement = tempo_runtime::NodePlacement {
+                node,
+                shards_per_node: shards_per_node.iter().map(|&s| s as usize).collect(),
+                partitions_per_node,
+            };
+            check_placement(&placement, addresses.len())?;
+            let shards = placement.shards_per_node[node as usize];
             let s = crate::Session::described(id, format!("node {node}"), text, *description);
-            let shards_per_node: Vec<usize> = shards_per_node.iter().map(|&s| s as usize).collect();
-            let shards = *shards_per_node
-                .get(node as usize)
-                .ok_or_else(|| SessionError::Invalid(format!("no shards for node {node}")))?;
             let link = StrictLink::new(
                 node,
                 addresses.len() as u32,
@@ -1357,11 +1440,7 @@ fn handle(
                 vec![field_codec::<spikes_network::ModulatorField>()],
             );
             let setup = NodeSetup {
-                placement: tempo_runtime::NodePlacement {
-                    node,
-                    shards_per_node,
-                    partitions_per_node,
-                },
+                placement,
                 node_names: node_names.into_iter().collect(),
                 node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
@@ -1463,4 +1542,34 @@ pub(crate) fn node_entries(nodes: &[String]) -> Vec<NodeEntry> {
             None => (None, entry.trim().to_string()),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A node takes only a division it can build, whatever it's sent.
+    #[test]
+    fn a_node_refuses_a_division_that_cant_be_built() {
+        let check = |node: u32, shards: &[usize], partitions: &[u32], nodes: usize| {
+            let placement = tempo_runtime::NodePlacement {
+                node,
+                shards_per_node: shards.to_vec(),
+                partitions_per_node: partitions.to_vec(),
+            };
+            check_placement(&placement, nodes).is_ok()
+        };
+        assert!(check(1, &[8, 4], &[48, 16], 2));
+        assert!(check(1, &[8, 4], &[], 2));
+        assert!(!check(1, &[1, 4], &[], 1), "more nodes than addresses");
+        assert!(!check(0, &[8, 4], &[48, 16], 2), "the coordinator's own number");
+        assert!(!check(2, &[8, 4], &[48, 16], 2));
+        assert!(!check(1, &[8, 0], &[48, 16], 2));
+        assert!(!check(1, &[8, 65], &[], 2));
+        assert!(!check(1, &[8, 17], &[48, 16], 2), "a shard without a partition");
+        assert!(!check(1, &[8, 4], &[48, 15], 2));
+        assert!(!check(1, &[8, 4], &[u32::MAX, 65], 2));
+        assert!(!check(1, &[8, 4], &[64], 2));
+        assert!(!check(1, &[8], &[], 2));
+    }
 }

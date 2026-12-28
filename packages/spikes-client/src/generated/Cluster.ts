@@ -31,6 +31,16 @@ late: number,
  */
 lockstep: boolean, 
 /**
+ * The current (or last) run went as fast as possible from its start to its end, without a pause: the shards waited
+ * only for each other and for other nodes, never for the clock.
+ */
+flatOut: boolean, 
+/**
+ * How much of the current (or last) run every node spent waiting at once, in ms: for the network between them
+ * (0 without lockstep).
+ */
+networkMs: number, 
+/**
  * The shortest delay between nodes it was built with, in ms (0: as described).
  */
 nodeDelayMs: number, 

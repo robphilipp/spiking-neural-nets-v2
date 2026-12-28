@@ -33,8 +33,8 @@ nodeShards?: Array<number>,
 /**
  * How much of the network each node runs, this server first and then `nodes`: any numbers above 0, relative to
  * each other (75 and 25, or 3 and 1). Omitted: equal shares. Rounded to whole partitions, of which the network
- * has 64; each node needs at least as many as it has threads. Results don't depend on it (unless `nodeDelayMs`
- * is set).
+ * has 64; each node needs at least as many as it has threads. Results don't depend on it, unless `nodeDelayMs`
+ * is set or the network pins neurons to nodes (then neurons' random numbers do).
  */
 nodeShares?: Array<number>, 
 /**

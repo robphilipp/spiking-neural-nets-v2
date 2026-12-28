@@ -6,7 +6,7 @@ import type { Network, NetworkPreview, SourceError, State as SessionState } from
 import { create } from "zustand";
 import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./inputEdit";
 import { emptyInputFile, type InputFile } from "./inputFile";
-import { type Machines, parseMachines } from "./machines";
+import { type Machine, type Machines, nameProblem, PARTITIONS, parseMachines } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
 import type { ThemeChoice } from "./theme";
 
@@ -50,10 +50,29 @@ export interface Settings extends Machines {
 const SETTINGS_KEY = "spikes.settings";
 const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", mainShare: 100, machines: [], nodeDelayMs: 0, tooltips: true };
 
-/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`). */
-export function settingsFrom({ nodes, ...saved }: Partial<Settings> & { nodes?: string }): Settings {
-  return { ...DEFAULT_SETTINGS, ...(nodes ? { machines: parseMachines(nodes) } : {}), ...saved };
+/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`). What isn't as it should be (a
+ *  browser's storage can be edited) is left out. */
+export function settingsFrom(remembered: unknown): Settings {
+  const { nodes, machines, mainShare, nodeDelayMs, ...saved } = (isObject(remembered) ? remembered : {}) as Partial<Settings> & { nodes?: unknown };
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    mainShare: isShare(mainShare) ? mainShare : DEFAULT_SETTINGS.mainShare,
+    machines: Array.isArray(machines) ? (machines as unknown[]).filter(isObject).map(machineFrom) : parseMachines(typeof nodes === "string" ? nodes : ""),
+    nodeDelayMs: typeof nodeDelayMs === "number" && nodeDelayMs >= 0 && nodeDelayMs <= 1000 ? nodeDelayMs : DEFAULT_SETTINGS.nodeDelayMs,
+  };
 }
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+const isShare = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
+
+const machineFrom = ({ name, address, shards, share, on }: Record<string, unknown>): Machine => ({
+  name: typeof name === "string" && nameProblem(name) === null ? name : "",
+  address: typeof address === "string" ? address : "",
+  shards: Number.isInteger(shards) && (shards as number) >= 1 && (shards as number) <= PARTITIONS ? (shards as number) : null,
+  share: isShare(share) ? share : DEFAULT_SETTINGS.mainShare,
+  on: on !== false,
+});
 
 export const useSettings = create<Settings>()(() => settingsFrom(recall(SETTINGS_KEY, {})));
 useSettings.subscribe((s) => remember(SETTINGS_KEY, s));

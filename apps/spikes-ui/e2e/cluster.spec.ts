@@ -162,3 +162,39 @@ test("a faster machine gets a larger share, with the same results, and the panel
   await expect(page.getByTestId("cluster-share")).toHaveText([`${main}%`, `${slow}%`]);
   await expect(suggestion).toHaveCount(0);
 });
+
+test("a division that can't be built is refused, and the network there was still runs", async ({ page, baseURL }) => {
+  test.setTimeout(60_000);
+  await runLineSensor(page, baseURL!, "127.0.0.1:17091, slow=127.0.0.1:17092");
+  await page.getByTestId("nav-settings").click();
+  const shards = page.getByTestId("machine-shards").nth(1);
+  const name = page.getByTestId("machine-name").nth(0);
+  const share = page.getByTestId("machine-share").nth(1);
+  const invalid = page.locator("[aria-invalid=true]");
+  // What a field can't take is marked, and gone when it's left.
+  for (const [field, text, before] of [[shards, "100", ""], [name, "main", ""], [name, "a=b", ""]] as const) {
+    await field.fill(text);
+    await expect(invalid).toHaveCount(1);
+    await field.blur();
+    await expect(field).toHaveValue(before);
+    await expect(invalid).toHaveCount(0);
+  }
+  // A share can be typed with more decimals than are shown.
+  await share.fill("");
+  await share.pressSequentially("12.556");
+  await expect(share).toHaveValue("12.556");
+  await share.blur();
+  await expect(share).toHaveValue("12.6");
+  await expect(page.getByTestId("machine-partitions").nth(1)).toHaveText("8 · 4 per shard");
+
+  await share.fill("0.5");
+  await share.blur();
+  await expect(page.getByText("127.0.0.1:17091 gets 0 of the 64 partitions, too few for its 2 shards")).toBeVisible();
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByText("127.0.0.1:17091 gets 0 of the network's 64 partitions")).toBeVisible();
+  await expect(page.getByTestId("cluster-share")).toHaveText(["34.4%", "32.8%", "32.8%"]);
+  await page.getByTestId("start").click();
+  await expect(page.getByTestId("timing")).toContainText(/Simulated time\s*2\.0/, { timeout: 20_000 });
+  await expect(page.getByTestId("state")).toHaveText("ready");
+});

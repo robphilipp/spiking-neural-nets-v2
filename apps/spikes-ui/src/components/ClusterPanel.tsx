@@ -5,7 +5,7 @@ import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inUse, PARTITIONS, shareOut, suggestSplit, withShares } from "@/machines";
-import { updateSettings, useSession, useSettings } from "@/store";
+import { updateSettings, useProject, useSession, useSettings } from "@/store";
 
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -24,36 +24,46 @@ const shareText = (partitions: number) => `${Math.round((1000 * partitions) / PA
 
 /** After a run: how the network could be divided better between the nodes, by how busy each was, and a button to do that
  *  at the next build. */
-function Suggestion({ cluster, flatOut }: { cluster: Cluster; flatOut: boolean }) {
+function Suggestion({ cluster }: { cluster: Cluster }) {
   const mainShare = useSettings((s) => s.mainShare);
   const machines = useSettings((s) => s.machines);
-  const s = suggestSplit(cluster.nodes, flatOut);
+  const shards = useProject((s) => s.project.run.shards);
+  const s = suggestSplit(cluster);
   if (!s) return null;
   if (s.kind !== "split") {
     return (
       <p className="text-sm text-muted-foreground" data-testid="cluster-suggestion">
         {s.kind === "fits"
-          ? "The split fits how fast the nodes are."
+          ? "The split fits how busy the nodes were."
           : s.kind === "alone"
             ? `Node 0 alone would be about as fast, or faster: ${
                 s.waiting
                   ? `waiting for the network between the machines costs more than the other${cluster.nodes.length > 2 ? "s help" : " helps"}. A longer shortest delay between nodes (Settings › Cluster) needs less waiting.`
                   : `the other${cluster.nodes.length > 2 ? "s are" : " is"} too slow to help.`
               }`
-            : `Another split would suit how fast the nodes are, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
+            : `Another split would suit how busy the nodes were, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
       </p>
     );
   }
   const used = inUse(machines);
   const sameNodes = used.map((m) => m.address).join() === cluster.nodes.slice(1).map((n) => n.address).join();
+  // Their shards may have been changed since: each needs a partition.
+  const crowded = [shards, ...used.map((m) => m.shards ?? shards)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
   const set = sameNodes && shareOut([mainShare, ...used.map((m) => m.share)]).join() === s.partitions.join();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">
       <span>
         <span className="font-medium">Suggested split: {s.partitions.map(shareText).join(" / ")}.</span> By how busy the nodes were, it could run{" "}
-        {flatOut ? `about ${s.faster.toFixed(1)}× as fast.` : `up to ${s.faster.toFixed(1)}× as fast, less what waiting for the network costs. (A run as fast as possible counts that too.)`}
+        {cluster.flatOut
+          ? `about ${s.faster.toFixed(1)}× as fast.`
+          : `up to ${s.faster.toFixed(1)}× as fast, less what waiting for the network costs. (A run as fast as possible, without a pause, counts that too.)`}{" "}
+        This estimate takes activity to be spread evenly over the network. If some parts are much more active, it can be wrong: compare the speeds.
       </span>
-      {set ? (
+      {sameNodes && crowded >= 0 ? (
+        <span className="text-muted-foreground">
+          Node {crowded} is set to more shards now than the {s.partitions[crowded]} partitions this gives it: give it fewer in Settings › Cluster.
+        </span>
+      ) : set ? (
         <span className="text-muted-foreground">Set: the next build uses it.</span>
       ) : (
         sameNodes && (
@@ -72,15 +82,12 @@ export function ClusterPanel({
   client,
   session,
   running,
-  flatOut,
   lockstep,
   onLockstep,
 }: {
   client: ProtocolClient;
   session: number;
   running: boolean;
-  /** Runs go as fast as possible, rather than at a set speed. */
-  flatOut: boolean;
   lockstep: boolean;
   onLockstep: (lockstep: boolean) => void;
 }) {
@@ -89,9 +96,6 @@ export function ClusterPanel({
   const [busy, setBusy] = useState<(Busy | null)[]>([]);
   /** `cluster` is from after the run: the nodes have reported all of it. */
   const [ended, setEnded] = useState(false);
-  /** Whether the last run was as fast as possible (the setting may have changed since). */
-  const [ranFlatOut, setRanFlatOut] = useState(flatOut);
-  if (running && ranFlatOut !== flatOut) setRanFlatOut(flatOut);
   const [error, setError] = useState<string | null>(null);
   const build = useSession((s) => s.build);
   useEffect(() => {
@@ -204,7 +208,7 @@ export function ClusterPanel({
         {running ? "Busy: over the last second." : "Busy: over the whole run."} The node with the busiest shard holds the others back. If none is close to 100%, the
         nodes are mostly waiting for the network or the clock.
       </p>
-      {!running && ended && <Suggestion cluster={cluster} flatOut={ranFlatOut} />}
+      {!running && ended && <Suggestion cluster={cluster} />}
       {!cluster.lockstep && cluster.links.length > 0 && (
         <div>
           <Heading className="mb-1">Timeliness (best effort)</Heading>

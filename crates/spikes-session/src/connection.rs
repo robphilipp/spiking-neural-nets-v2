@@ -279,6 +279,8 @@ impl Connection {
                         received: stats.received,
                         late: links.iter().map(|l| l.late).sum(),
                         lockstep: status.lockstep,
+                        flat_out: status.flat_out,
+                        network_ms: ms(status.network),
                         node_delay_ms: status.node_delay.as_millis_f64(),
                         links,
                         failure: stats.failure.clone(),
@@ -937,7 +939,6 @@ fn used_data(formula: &str, files: &[spikes_signal::DataFile]) -> Vec<spikes_sig
         .collect()
 }
 
-/// The shortest delay between nodes: at most a second.
 /// How a network is divided between a cluster's nodes, as the API gives it.
 fn node_split(shards: Option<Vec<u32>>, shares: Option<Vec<f64>>) -> NodeSplit {
     NodeSplit {
@@ -946,7 +947,7 @@ fn node_split(shards: Option<Vec<u32>>, shares: Option<Vec<f64>>) -> NodeSplit {
     }
 }
 
-/// The shortest delay between nodes, as the API gives it.
+/// The shortest delay between nodes, as the API gives it: at most a second.
 fn node_delay(ms: Option<f64>) -> Result<SimDuration, ApiError> {
     match ms {
         None => Ok(SimDuration::ZERO),

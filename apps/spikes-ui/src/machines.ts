@@ -1,4 +1,4 @@
-import type { BuildSettings, ClusterNode } from "@spikes/client";
+import type { BuildSettings, Cluster, ClusterNode } from "@spikes/client";
 
 // The machines a network is spread over (Settings › Cluster), and how it's divided between them.
 
@@ -37,6 +37,10 @@ export const parseMachines = (text: string, share = 100): Machine[] =>
       return { name: at < 0 ? "" : entry.slice(0, at).trim(), address: entry.slice(at + 1).trim(), shards: null, share, on: true };
     });
 
+/** Why a machine can't have this name, if it can't. */
+export const nameProblem = (name: string): string | null =>
+  name === "main" ? "main is the engine's own name" : /[=,]/.test(name) ? "A name can't have = or , in it" : null;
+
 /** The machines the next build uses besides this one. */
 export const inUse = (machines: Machine[]): Machine[] => machines.filter((m) => m.on && m.address !== "");
 
@@ -46,10 +50,14 @@ export function clusterSettings(
   shards: number,
 ): Required<Pick<BuildSettings, "nodes" | "nodeShards" | "nodeShares" | "nodeDelayMs">> {
   const used = inUse(machines);
+  // As whole partitions, so that the engine builds just what the Settings page shows. (If one gets none, the engine is to
+  // say so.)
+  const shares = [mainShare, ...used.map((m) => m.share)];
+  const partitions = shareOut(shares);
   return {
     nodes: used.map((m) => (m.name ? `${m.name}=${m.address}` : m.address)),
     nodeShards: used.map((m) => m.shards ?? shards),
-    nodeShares: used.length ? [mainShare, ...used.map((m) => m.share)] : [],
+    nodeShares: used.length === 0 ? [] : partitions.includes(0) ? shares : partitions,
     nodeDelayMs,
   };
 }
@@ -96,7 +104,8 @@ export function withShares({ mainShare, machines }: Machines, shares: number[]):
   };
 }
 
-type Measured = Pick<ClusterNode, "runMs" | "shardsWaitedMs" | "partitions" | "pinned">;
+/** What a run on a cluster says about how well it's divided. */
+type Measured = Pick<Cluster, "flatOut" | "networkMs"> & { nodes: Pick<ClusterNode, "runMs" | "shardsWaitedMs" | "partitions" | "pinned">[] };
 
 export type Suggestion =
   /** Divided like this, it would run about `faster` times as fast (at most, if waiting wasn't counted). */
@@ -115,10 +124,11 @@ const ENOUGH_WORK_MS = 100;
 const WORTHWHILE = 1.05;
 
 /** How the network could be divided better, from how busy each node (the coordinator first) was in a run. Null if
- *  that isn't known yet. `flatOut`: the run was as fast as possible, so when even the busiest shard waited, it was for
- *  the network between the machines (or for shards that were the busiest at other times), and that is counted; in other
- *  runs it may have waited for the clock, and only the work is counted. */
-export function suggestSplit(nodes: Measured[], flatOut: boolean): Suggestion | null {
+ *  that isn't known yet. After a run as fast as possible, waiting is counted: when even the busiest shard waited, it was
+ *  for the network between the machines, or for shards that were busier for a moment. In other runs it may have waited
+ *  for the clock, and only the work is counted. It's an estimate: it takes every partition of a node to be as much work
+ *  as its others, though where the activity is can make some of them much more. */
+export function suggestSplit({ nodes, flatOut, networkMs }: Measured): Suggestion | null {
   const shards = nodes.map((n) => n.shardsWaitedMs.length);
   const work = nodes.map((n) => n.shardsWaitedMs.reduce((sum, w) => sum + Math.max(0, n.runMs - w), 0));
   if (nodes.length < 2 || shards.includes(0) || work.some((w) => w < ENOUGH_WORK_MS) || nodes.some((n) => n.partitions === 0)) return null;
@@ -128,6 +138,8 @@ export function suggestSplit(nodes: Measured[], flatOut: boolean): Suggestion | 
   const now = busiest(nodes.map((n) => n.partitions));
   const alone = Math.ceil(PARTITIONS / shards[0]!) * each[0]!;
   const waiting = flatOut ? Math.min(...nodes.flatMap((n) => n.shardsWaitedMs.map((w) => Math.max(0, w)))) : 0;
+  // One machine's shards would wait for each other too, but not for the network.
+  const waitingAlone = waiting - Math.min(networkMs, waiting);
 
   // The shortest time in which all shards together get through every partition, each shard having at least one.
   const least = Math.max(...each);
@@ -146,7 +158,7 @@ export function suggestSplit(nodes: Measured[], flatOut: boolean): Suggestion | 
   }
 
   const faster = (now + waiting) / (best + waiting);
-  if (alone <= (best + waiting) * WORTHWHILE && alone < now + waiting) return { kind: "alone", waiting: alone > best * WORTHWHILE };
+  if (alone + waitingAlone <= (best + waiting) * WORTHWHILE && alone + waitingAlone < now + waiting) return { kind: "alone", waiting: alone > best * WORTHWHILE };
   if (faster < WORTHWHILE) return { kind: "fits" };
   // Pinned neurons stay where they are, whatever the shares: a node can't have less than those.
   const pinned = nodes.findIndex((n, i) => n.pinned > Math.min(n.partitions, counts[i]!) / PARTITIONS + 0.01);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, type Machines, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
+import { clusterSettings, type Machine, type Machines, nameProblem, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
 const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, share: 100, on: true, ...change });
@@ -16,8 +16,15 @@ describe("machines", () => {
 
   it("become the engine's settings: those in use, with their shards and shares", () => {
     const machines = [machine({ name: "camera", share: 20, shards: 4 }), machine({ address: "h:2", on: false }), machine({ address: "" }), machine({ address: "h:3", share: 5 })];
-    expect(clusterSettings({ mainShare: 75, machines, nodeDelayMs: 5 }, 8)).toEqual({ nodes: ["camera=h:1", "h:3"], nodeShards: [4, 8], nodeShares: [75, 20, 5], nodeDelayMs: 5 });
+    expect(clusterSettings({ mainShare: 75, machines, nodeDelayMs: 5 }, 8)).toEqual({ nodes: ["camera=h:1", "h:3"], nodeShards: [4, 8], nodeShares: [48, 13, 3], nodeDelayMs: 5 });
     expect(clusterSettings({ mainShare: 75, machines: [], nodeDelayMs: 0 }, 8)).toEqual({ nodes: [], nodeShards: [], nodeShares: [], nodeDelayMs: 0 });
+    // One that gets nothing: the engine says so.
+    expect(clusterSettings({ mainShare: 99.5, machines: [machine({ share: 0.5 })], nodeDelayMs: 0 }, 8).nodeShares).toEqual([99.5, 0.5]);
+  });
+
+  it("can't have the engine's own name, or one that reads as part of an address", () => {
+    expect(["", "camera", "a b"].map(nameProblem)).toEqual([null, null, null]);
+    expect(["main", "a=b", "a,b"].map((n) => nameProblem(n) !== null)).toEqual([true, true, true]);
   });
 });
 
@@ -65,8 +72,8 @@ function run(nodes: { shards: number; partitions: number; each: number; pinned?:
   return nodes.map((n, i) => ({ runMs, shardsWaitedMs: load[i]!.map((l) => runMs - l), partitions: n.partitions, pinned: n.pinned ?? 0 }));
 }
 
-/** From a run as fast as possible. */
-const suggestSplit = (nodes: Parameters<typeof suggest>[0]) => suggest(nodes, true);
+/** From a run as fast as possible, in which nobody waited for the network. */
+const suggestSplit = (nodes: Parameters<typeof suggest>[0]["nodes"]) => suggest({ nodes, flatOut: true, networkMs: 0 });
 
 describe("suggestSplit", () => {
   it("gives each machine what it can do", () => {
@@ -99,22 +106,30 @@ describe("suggestSplit", () => {
   });
 
   it("counts waiting for the network, after a run as fast as possible", () => {
-    // Work as in the first example, and then everyone waits `wait` ms for the network.
-    const nodes = (wait: number, partitions: [number, number]) =>
-      run([{ shards: 3, partitions: partitions[0], each: 50 }, { shards: 1, partitions: partitions[1], each: 50 }]).map((n) => ({
-        ...n,
-        runMs: n.runMs + wait,
-        shardsWaitedMs: n.shardsWaitedMs.map((w) => w + wait),
-      }));
+    // Work as in the first example, and then everyone waits `wait` ms, `networkMs` of it for the network.
+    const waited = (wait: number, partitions: [number, number], networkMs = wait, flatOut = true) =>
+      suggest({
+        nodes: run([{ shards: 3, partitions: partitions[0], each: 50 }, { shards: 1, partitions: partitions[1], each: 50 }]).map((n) => ({
+          ...n,
+          runMs: n.runMs + wait,
+          shardsWaitedMs: n.shardsWaitedMs.map((w) => w + wait),
+        })),
+        flatOut,
+        networkMs,
+      });
     // Half and half took 1600 ms and the wait, 48 and 16 would take 800 ms and the wait, the first alone 1100 ms.
-    const s = suggest(nodes(200, [32, 32]), true)!;
+    const s = waited(200, [32, 32])!;
     expect(s).toMatchObject({ kind: "split", partitions: [48, 16] });
     expect((s as { faster: number }).faster).toBeCloseTo(1.8);
-    expect(suggest(nodes(500, [32, 32]), true)).toEqual({ kind: "alone", waiting: true });
-    expect(suggest(nodes(500, [48, 16]), true)).toEqual({ kind: "alone", waiting: true });
-    expect(suggest(nodes(200, [48, 16]), true)).toEqual({ kind: "fits" });
+    expect(waited(500, [32, 32])).toEqual({ kind: "alone", waiting: true });
+    expect(waited(500, [48, 16])).toEqual({ kind: "alone", waiting: true });
+    expect(waited(200, [48, 16])).toEqual({ kind: "fits" });
+    // Waiting for shards that were busier for a moment isn't the network's: one machine alone would wait too.
+    expect(waited(500, [32, 32], 0)).toMatchObject({ kind: "split", partitions: [48, 16] });
+    expect(waited(500, [48, 16], 0)).toEqual({ kind: "fits" });
+    expect(waited(500, [48, 16], 200)).toEqual({ kind: "fits" });
     // Otherwise they may have waited for the clock.
-    expect(suggest(nodes(500, [32, 32]), false)).toEqual({ kind: "split", partitions: [48, 16], faster: 2 });
+    expect(waited(500, [32, 32], 0, false)).toEqual({ kind: "split", partitions: [48, 16], faster: 2 });
   });
 
   it("can't move pinned neurons", () => {
@@ -138,5 +153,17 @@ describe("remembered settings", () => {
     expect(settings).not.toHaveProperty("nodes");
     expect(settingsFrom({ nodes: "", mainShare: 75, machines: [machine({ share: 25 })] })).toMatchObject({ mainShare: 75, machines: [{ share: 25 }] });
     expect(settingsFrom({})).toMatchObject({ mainShare: 100, machines: [], nodeDelayMs: 0 });
+  });
+
+  it("leave out what isn't as it should be", () => {
+    for (const nothing of [null, "x", 3, { machines: null }, { machines: "h:1" }, { nodes: 3, mainShare: 0, nodeDelayMs: -1 }, { mainShare: null }]) {
+      expect(settingsFrom(nothing)).toMatchObject({ mainShare: 100, machines: [], nodeDelayMs: 0 });
+    }
+    expect(settingsFrom({ machines: [null, { address: "h:1" }, machine({ name: "main", shards: 65, share: 0, on: false })] }).machines).toEqual([machine(), machine({ on: false })]);
+    expect(settingsFrom({ server: "ws://h", tooltips: false, machines: [machine({ name: "camera", shards: 4, share: 25 })] })).toMatchObject({
+      server: "ws://h",
+      tooltips: false,
+      machines: [machine({ name: "camera", shards: 4, share: 25 })],
+    });
   });
 });

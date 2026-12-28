@@ -26,8 +26,8 @@ pub struct NodePlacement {
     pub node: u32,
     /// How many shards each node runs.
     pub shards_per_node: Vec<usize>,
-    /// How many partitions each node runs (all of them together: every partition); empty for equal numbers. Results
-    /// don't depend on it: see [`share_out`] to give a faster node more.
+    /// How many partitions each node runs (all of them together: every partition); empty for equal numbers: see
+    /// [`share_out`] to give a faster node more. Results don't depend on it, if which partition an actor is in doesn't.
     pub partitions_per_node: Vec<u32>,
 }
 

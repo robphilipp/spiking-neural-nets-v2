@@ -1497,7 +1497,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         </div>
       </Panel>
 
-      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} flatOut={asFastAsPossible} lockstep={lockstep} onLockstep={setLockstep} />}
+      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
 
       <ChartStack items={stackItems.slice(0, toolbarAt)} onEdit={openLayoutEditor} />
 

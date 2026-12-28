@@ -475,8 +475,8 @@ pub struct BuildSettings {
     pub node_shards: Option<Vec<u32>>,
     /// How much of the network each node runs, this server first and then `nodes`: any numbers above 0, relative to
     /// each other (75 and 25, or 3 and 1). Omitted: equal shares. Rounded to whole partitions, of which the network
-    /// has 64; each node needs at least as many as it has threads. Results don't depend on it (unless `nodeDelayMs`
-    /// is set).
+    /// has 64; each node needs at least as many as it has threads. Results don't depend on it, unless `nodeDelayMs`
+    /// is set or the network pins neurons to nodes (then neurons' random numbers do).
     #[ts(optional)]
     pub node_shares: Option<Vec<f64>>,
     /// The shortest delay in ms between neurons on different nodes: connections between them (and modulator releases)
@@ -991,6 +991,12 @@ pub struct Cluster {
     pub late: u64,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
+    /// The current (or last) run went as fast as possible from its start to its end, without a pause: the shards waited
+    /// only for each other and for other nodes, never for the clock.
+    pub flat_out: bool,
+    /// How much of the current (or last) run every node spent waiting at once, in ms: for the network between them
+    /// (0 without lockstep).
+    pub network_ms: f64,
     /// The shortest delay between nodes it was built with, in ms (0: as described).
     pub node_delay_ms: f64,
     /// How timely events are on each link between nodes.

@@ -63,6 +63,7 @@ export function Field({
  * shows it's invalid; leaving it shows the last valid value again. Changes made elsewhere (e.g. a reset) show too.
  */
 export function NumberField({
+  decimals,
   label,
   value,
   onChange,
@@ -84,15 +85,19 @@ export function NumberField({
   max?: number;
   /** Whole numbers only. */
   integer?: boolean;
+  /** Shows the value rounded to this many decimals (but text with more, as it's typed). */
+  decimals?: number;
   width?: number;
   help?: ReactNode;
 } & Omit<ComponentProps<typeof Input>, "value" | "onChange" | "type" | "min" | "max">) {
-  const [text, setText] = useState(String(value));
+  const rounded = () => String(decimals === undefined ? value : Number(value.toFixed(decimals)));
+  const [text, setText] = useState(rounded);
   // Follow changes made elsewhere, while keeping what's being typed (adjusted during render, not in an effect).
   const [shown, setShown] = useState(value);
   if (value !== shown) {
     setShown(value);
-    if (parse(text) !== value) setText(String(value));
+    const typed = parse(text);
+    if (typed === null || (decimals === undefined ? typed !== value : Math.abs(typed - value) > 0.5 / 10 ** decimals)) setText(rounded());
   }
   function parse(t: string): number | null {
     if (t.trim() === "") return null;
@@ -118,7 +123,7 @@ export function NumberField({
         if (v !== null) onChange(v);
       }}
       onBlur={(e) => {
-        setText(String(value));
+        setText(rounded());
         onBlur?.(e);
       }}
       {...input}

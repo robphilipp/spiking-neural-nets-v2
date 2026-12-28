@@ -290,6 +290,89 @@ fn a_faster_node_gets_a_larger_share() {
     )
 }
 
+/// A split or nodes that are refused leave the network built before as it was: it can be saved, run and reset.
+#[test]
+fn a_refused_build_leaves_the_network_there_was() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_refused_build_leaves_the_network_there_was",
+        || {
+            let engine = Engine::new();
+            let session = engine.create("refused", SAVED_NET).unwrap();
+            let settings = BuildSettings {
+                shards: 2,
+                ..BuildSettings::default()
+            };
+            let nodes = agents(1);
+            session.set_nodes(nodes.clone()).unwrap();
+            let split = NodeSplit {
+                shards: vec![1],
+                shares: vec![3.0, 1.0],
+            };
+            session.set_split(split).unwrap();
+            session.build(settings).unwrap();
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: (0..120).collect(),
+                    rate_hz: 3_000.0,
+                    mv: 12.0,
+                    duration: None,
+                })
+                .unwrap();
+            run(&session, 100, None);
+            let (before, saved) = (neuron_states(&session), session.save().unwrap());
+            run(&session, 100, None);
+            let later = neuron_states(&session);
+            assert_ne!(before, later);
+            session.reset().unwrap();
+            run(&session, 100, None);
+
+            let refuse = |nodes: Vec<String>, shares: Vec<f64>| {
+                session.set_nodes(nodes).unwrap();
+                let shards = Vec::new();
+                session.set_split(NodeSplit { shards, shares }).unwrap();
+                session.build(settings).unwrap_err().to_string()
+            };
+            let err = refuse(nodes.clone(), vec![99.5, 0.5]);
+            assert!(err.contains("gets 0 of the network's 64 partitions"), "{err}");
+            let err = refuse(vec!["a=h:1".into(), "a=h:2".into()], Vec::new());
+            assert!(err.contains("named twice"), "{err}");
+            assert_eq!(session.state(), spikes_session::State::Ready);
+            assert_eq!(neuron_states(&session), before);
+            assert_eq!(session.save().unwrap(), saved);
+            run(&session, 100, None);
+            assert_eq!(neuron_states(&session), later);
+            // A reset goes by the last build, not by what was refused.
+            session.reset().unwrap();
+            assert_eq!(division(&session), (vec![48, 16], vec![2, 1]));
+            run(&session, 100, None);
+            assert_eq!(neuron_states(&session), before);
+
+            // An agent that can't be reached is found out only once the old cluster has made way: there's no network
+            // then, and the session says so.
+            let notices = session.notices();
+            let gone = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .to_string();
+            let err = refuse(vec![gone.clone()], Vec::new());
+            assert!(err.contains(&gone), "{err}");
+            assert_eq!(session.state(), spikes_session::State::Loaded);
+            assert!(
+                notices
+                    .try_iter()
+                    .any(|n| matches!(n, SessionNotice::StateChanged(spikes_session::State::Loaded)))
+            );
+            assert!(session.save().is_err() && session.query_neuron(0).is_err());
+            session.set_nodes(nodes).unwrap();
+            session.build(settings).unwrap();
+            assert_eq!(division(&session), (vec![32, 32], vec![2, 2]));
+            engine.close(session.id()).unwrap();
+        },
+    )
+}
+
 /// The reward network: dopamine released from the coordinator reaches synapses on every node.
 fn reward(engine: &Engine, nodes: Vec<String>, node_delay: SimDuration) -> Vec<String> {
     let session = engine.create("reward", data("examples", "reward.boo")).unwrap();
@@ -696,6 +779,94 @@ fn a_run_saved_on_a_cluster_continues_anywhere() {
     )
 }
 
+/// Pinned neurons get other ids with another division, and a saved state goes by ids: it mustn't end up in other neurons.
+#[test]
+fn a_saved_run_with_pinned_neurons_continues_only_as_it_was_divided() {
+    // 128 neurons of equal work, two in every partition: the same ids, however they are divided, but in other neurons.
+    const EVEN: &str = "(
+nodes=[(name=edge)],
+neuron_types=[(name=cell, threshold=5 mV, membrane_noise=0 mV, conduction_speed=1 m/s)],
+populations=[
+    (name=a, type=cell, count=32, line=(from=[0, 0, 0], to=[310, 0, 0]), node=edge),
+    (name=b, type=cell, count=96, line=(from=[320, 0, 0], to=[1270, 0, 0])),
+],
+connections=[],
+)";
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_saved_run_with_pinned_neurons_continues_only_as_it_was_divided",
+        || {
+            let engine = Engine::new();
+            let edge = vec![format!("edge={}", agents(1)[0])];
+            let split = |shares: [f64; 2]| NodeSplit {
+                shards: Vec::new(),
+                shares: shares.to_vec(),
+            };
+            let saved = |nodes: Vec<String>, split: NodeSplit| {
+                let session = engine.create("even", EVEN).unwrap();
+                session.set_nodes(nodes).unwrap();
+                session.set_split(split).unwrap();
+                session.build(BuildSettings::default()).unwrap();
+                let targets = (0..32).collect();
+                session
+                    .add_input(InputSpec::Poisson {
+                        targets,
+                        rate_hz: 50_000.0,
+                        mv: 6.0,
+                        duration: None,
+                    })
+                    .unwrap();
+                run(&session, 100, None);
+                let result = (session.save().unwrap(), neuron_states(&session));
+                engine.close(session.id()).unwrap();
+                result
+            };
+            let open = |bytes: &[u8], nodes: &[String], split: NodeSplit| {
+                let session = engine.open_saved("again", bytes, 1, nodes.to_vec(), split, SimDuration::ZERO)?;
+                let states = neuron_states(&session);
+                engine.close(session.id()).unwrap();
+                Ok::<_, spikes_session::SessionError>(states)
+            };
+            let (bytes, states) = saved(edge.clone(), split([3.0, 1.0]));
+            assert_eq!(open(&bytes, &edge, split([75.0, 25.0])).unwrap(), states);
+            for other in [split([1.0, 1.0]), NodeSplit::default()] {
+                let opened = open(&bytes, &edge, other).map(|states| states.len());
+                let err = opened.unwrap_err().to_string();
+                assert!(
+                    err.contains("on 2 nodes, with the network divided main 75%, edge 25%"),
+                    "{err}"
+                );
+            }
+            // The agent is free again: that build made way.
+            assert_eq!(open(&bytes, &edge, split([75.0, 25.0])).unwrap(), states);
+
+            // With that division, these neurons get the same ids as on one machine: then it can continue there.
+            assert_eq!(open(&bytes, &[], NodeSplit::default()).unwrap(), states);
+
+            // Saved on one machine, where pins don't count.
+            let (bytes, states) = saved(Vec::new(), NodeSplit::default());
+            assert_eq!(open(&bytes, &[], NodeSplit::default()).unwrap(), states);
+            let opened = open(&bytes, &edge, split([1.0, 1.0])).map(|states| states.len());
+            let err = opened.unwrap_err().to_string();
+            assert!(err.contains("saved on one machine"), "{err}");
+
+            // An earlier version's save doesn't say how it was divided: nodes had equal shares. (What the file ends
+            // with: a hash of up to 10 bytes, and two names with their partitions.)
+            let (bytes, states) = saved(edge.clone(), NodeSplit::default());
+            let names = [&b"\x02\x04main\x20"[..], &b"\x04edge\x20"[..]].concat();
+            assert!(bytes.ends_with(&names));
+            let hash = (1..=10)
+                .find(|n| bytes[bytes.len() - names.len() - n - 1] & 0x80 == 0 && *n >= 9)
+                .unwrap();
+            let earlier = &bytes[..bytes.len() - names.len() - hash];
+            assert_eq!(open(earlier, &edge, NodeSplit::default()).unwrap(), states);
+            let opened = open(earlier, &edge, split([3.0, 1.0])).map(|states| states.len());
+            let err = opened.unwrap_err().to_string();
+            assert!(err.contains("only with equal shares"), "{err}");
+        },
+    )
+}
+
 fn expected_synapses(network: &spikes_session::NetworkInfo) -> u64 {
     network.synapses.len() as u64
 }
@@ -947,6 +1118,68 @@ fn every_node_reports_how_busy_it_is() {
             engine.close(session.id()).unwrap();
         },
     );
+}
+
+/// How long the nodes waited for the network counts per run, and whether the run went as fast as possible throughout.
+#[test]
+fn a_run_says_how_it_went() {
+    tempo_testkit::with_timeout(std::time::Duration::from_secs(60), "a_run_says_how_it_went", || {
+        let engine = Engine::new();
+        let session = engine.create("how", SAVED_NET).unwrap();
+        session.set_nodes(agents(1)).unwrap();
+        session.build(BuildSettings::default()).unwrap();
+        let status = || session.cluster_status().unwrap();
+        assert!(!status().flat_out && status().network.is_zero());
+        session
+            .add_input(InputSpec::Poisson {
+                targets: (0..120).collect(),
+                rate_hz: 3_000.0,
+                mv: 12.0,
+                duration: None,
+            })
+            .unwrap();
+        run(&session, 200, None);
+        let first = status();
+        assert!(first.flat_out);
+        // Check-ins take time, but no node can have waited for all of the run.
+        assert!(!first.network.is_zero(), "{first:?}");
+        for node in &first.activity {
+            let least = node.waited.iter().min().unwrap();
+            assert!(first.network <= *least + Duration::from_millis(5), "{first:?}");
+        }
+        session.step(SimDuration::from_millis(1)).unwrap();
+        assert!(status().flat_out && status().network < first.network, "{:?}", status());
+
+        let start = |speed: Speed| {
+            session
+                .start(RunSettings {
+                    speed,
+                    duration: None,
+                    record: None,
+                })
+                .unwrap();
+        };
+        let stop = || {
+            session.stop().unwrap();
+            assert!(session.wait_for_run(Duration::from_secs(10)));
+        };
+        start(Speed::Factor(1.0));
+        assert!(!status().flat_out);
+        session.set_speed(Speed::AsFastAsPossible).unwrap();
+        stop();
+        assert!(!status().flat_out, "not from the start");
+        start(Speed::AsFastAsPossible);
+        assert!(status().flat_out);
+        session.set_speed(Speed::Factor(1.0)).unwrap();
+        stop();
+        assert!(!status().flat_out, "not to the end");
+        start(Speed::AsFastAsPossible);
+        session.pause().unwrap();
+        session.resume().unwrap();
+        stop();
+        assert!(!status().flat_out, "paused");
+        engine.close(session.id()).unwrap();
+    });
 }
 
 /// Nodes report weight changes only while something uses them, and then all of them.

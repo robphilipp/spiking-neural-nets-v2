@@ -50,18 +50,25 @@ Each machine needs at least as many partitions as it has shards.
 
 **After a run, the cluster panel suggests a split**, from how busy each node was, with a button that sets it for the next
 build. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
-machines, and says so if the engine's machine alone would be about as fast. After other runs it counts the work only,
-because the nodes may have waited for the clock. Another run after the build says whether the split fits.
+machines, and says so if the engine's machine alone would be about as fast. After other runs, and after one that was
+paused, it counts the work only, because the nodes may have waited for the clock.
+
+The suggestion is an estimate. It can't tell a slow machine from one whose part of the network is more active than the
+rest, so it takes activity to be spread evenly. Where a small part of the network does most of the work, the split it
+suggests can be slower than the one before: compare the speeds, and keep the faster one.
 
 An example: a sheet of 5,000 cortical neurons on two machines, with three cores of the same speed on one and one on the
 other. The first alone ran at 0.18×, both with equal shares at 0.12×, and with 75% / 25% at 0.24×.
 
-- Results are the same however the network is divided, to the nanosecond, unless there's a [shortest delay between
-  nodes](#how-often-the-nodes-check-in): then they depend on which neurons share a node.
+- Results are the same however the network is divided, to the nanosecond, with two exceptions. With a [shortest delay
+  between nodes](#how-often-the-nodes-check-in) they depend on which neurons share a node. And if the network pins
+  neurons to nodes (`node=`), another division gives neurons other random numbers: another sample of the same network.
 - Neurons pinned to a node (`node=`) stay there, and the others fill up the shares. If the network pins more to a node
   than its share, its share doesn't matter.
 - The split applies at the next build. It doesn't change during a run.
-- A saved run can continue with another split.
+- A saved run can continue with another split, or on one machine, unless the network pins neurons to nodes. Then it
+  continues only with the nodes and shares it was saved with; otherwise opening it says which those are.
+- A split that can't be built is refused, and the network that was built before stays as it was.
 
 Over the API: `nodeShards` and `nodeShares` in `build`'s settings.
 
@@ -71,7 +78,7 @@ The cluster panel on the Run page has a **Lockstep (exact)** switch.
 
 - **Lockstep** (the default): the nodes check in with each other as often as they could affect each other, and a node
   goes on only once every spike sent to it has arrived. Results are exactly those of a single machine, to the nanosecond
-  (unless the network pins neurons to nodes: a pinned neuron gets other random numbers than on one machine, which
+  (unless the network pins neurons to nodes: neurons then get other random numbers than on one machine, which
   ignores pins, so the run is another sample of the same network; it repeats exactly on the same nodes). Each check-in
   costs a network round trip, so this is slower across a network: see [How often the nodes check
   in](#how-often-the-nodes-check-in). Runs as fast as possible always use lockstep.
@@ -120,7 +127,8 @@ nodes check in 200 times per simulated second. Connections within a node don't c
 - More than 10 ms saves nothing further: the nodes check in at least that often.
 - In best effort there are no check-ins, but the floor gives spikes more time to arrive, so fewer are late.
 - Live input and Stop take effect at a check-in, so they can come up to two of them later.
-- A saved run keeps the delays it had, wherever it continues.
+- A saved run keeps the delays it had. If it continues with a shortest delay between nodes, connections that are between
+  nodes there take at least that long too.
 
 The setting applies at the next build. The cluster panel shows the floor in use and the number of check-ins.
 
@@ -142,6 +150,5 @@ networking. `docker-compose.cluster.yml` starts a coordinator and two agents on 
 - A node that fails or disconnects ends the run with an error; there is no recovery or checkpointing yet.
 - Every node holds the network's description and wiring (not just its share), and the coordinator lists every
   synapse: fine for a few machines, not yet for networks of hundreds of millions of neurons.
-- All nodes run the same number of shards.
 - Every machine must run the same version of spikes; a coordinator refuses a node of another version.
 - Clock offsets between machines aren't estimated or corrected; best effort relies on NTP or PTP.

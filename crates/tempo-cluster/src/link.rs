@@ -72,6 +72,9 @@ pub struct LinkStats {
     pub rounds: u64,
     /// Total wall time spent waiting at the cluster barrier (for the other nodes, and for events in flight).
     pub waited: Duration,
+    /// How much of the time every node was waiting, so none was working: for the network between them. Only the
+    /// coordinator knows (0 elsewhere).
+    pub network: Duration,
     /// Why the cluster failed, if it did.
     pub failure: Option<String>,
     /// How timely the events from each node were (this node's entry is empty).
@@ -90,8 +93,17 @@ struct Timeliness {
 
 /// Events waiting for one shard, with the node each came from.
 type Inbound<M> = Mutex<Vec<(u32, OrderKey, RemoteItem<M>)>>;
-/// A round's reports, per node: the report and that node's sent counts.
-type Reports = Vec<Option<(WindowReport, Vec<u64>)>>;
+/// A round's reports, per node.
+type Reports = Vec<Option<NodeReport>>;
+
+#[derive(Clone)]
+struct NodeReport {
+    window: WindowReport,
+    /// How many events it has sent to each node.
+    sent: Vec<u64>,
+    /// How long it waited in the round before, in ns.
+    waited: u64,
+}
 
 struct Inner<M> {
     node: u32,
@@ -108,6 +120,10 @@ struct Inner<M> {
     received: Vec<AtomicU64>,
     round: AtomicU64,
     waited_ns: AtomicU64,
+    /// Of that, in this round.
+    round_waited_ns: AtomicU64,
+    /// Coordinator: see [`LinkStats::network`].
+    network_ns: AtomicU64,
     closing: AtomicBool,
     /// Best effort: windows follow this node's clock and don't wait for the others.
     best_effort: AtomicBool,
@@ -159,6 +175,8 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
                 received: (0..nodes).map(|_| AtomicU64::new(0)).collect(),
                 round: AtomicU64::new(0),
                 waited_ns: AtomicU64::new(0),
+                round_waited_ns: AtomicU64::new(0),
+                network_ns: AtomicU64::new(0),
                 closing: AtomicBool::new(false),
                 best_effort: AtomicBool::new(false),
                 timeliness: Mutex::new((0..nodes).map(|_| Timeliness::default()).collect()),
@@ -212,6 +230,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
             bytes_sent: i.bytes_sent.iter().map(|c| c.load(Ordering::Relaxed)).collect(),
             rounds: i.round.load(Ordering::Relaxed),
             waited: Duration::from_nanos(i.waited_ns.load(Ordering::Relaxed)),
+            network: Duration::from_nanos(i.network_ns.load(Ordering::Relaxed)),
             failure: i.lock().failure.clone(),
             arrivals: i
                 .timeliness
@@ -286,9 +305,9 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
             state = self.inner.lock();
         };
         drop(state);
-        self.inner
-            .waited_ns
-            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let waited = started.elapsed().as_nanos() as u64;
+        self.inner.waited_ns.fetch_add(waited, Ordering::Relaxed);
+        self.inner.round_waited_ns.fetch_add(waited, Ordering::Relaxed);
         ok
     }
 
@@ -363,9 +382,10 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
         let round = inner.round.fetch_add(1, Ordering::AcqRel);
         let sent: Vec<u64> = inner.sent.iter().map(|c| c.load(Ordering::Acquire)).collect();
         let nodes = inner.nodes as usize;
+        let waited = inner.round_waited_ns.swap(0, Ordering::Relaxed);
 
         if inner.node != 0 {
-            self.send_frame(0, &Frame::report(round, report, sent));
+            self.send_frame(0, &Frame::report(round, report, sent, waited));
             let mut go = None;
             if !self.wait(idle, |state| {
                 go = state.gos.remove(&round);
@@ -381,7 +401,11 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
         }
 
         // The coordinator: gather every node's report for this round.
-        inner.lock().reports.entry(round).or_insert_with(|| vec![None; nodes])[0] = Some((report, sent));
+        inner.lock().reports.entry(round).or_insert_with(|| vec![None; nodes])[0] = Some(NodeReport {
+            window: report,
+            sent,
+            waited,
+        });
         let mut all = Vec::new();
         if !self.wait(idle, |state| {
             let ready = state.reports.get(&round).is_some_and(|r| r.iter().all(Option::is_some));
@@ -402,21 +426,24 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
             }
             return WindowDecision::STOP;
         }
+        // The node that was busy for longest waited only for the network.
+        let network = all.iter().map(|r| r.waited).min().unwrap_or(0);
+        inner.network_ns.fetch_add(network, Ordering::Relaxed);
         let reduced = all.iter().fold(
             WindowReport {
                 next: SimTime::MAX,
                 lookahead: SimDuration::MAX,
                 stop: false,
             },
-            |acc, (r, _)| WindowReport {
-                next: acc.next.min(r.next),
-                lookahead: acc.lookahead.min(r.lookahead),
-                stop: acc.stop || r.stop,
+            |acc, r| WindowReport {
+                next: acc.next.min(r.window.next),
+                lookahead: acc.lookahead.min(r.window.lookahead),
+                stop: acc.stop || r.window.stop,
             },
         );
         let decision = decide(reduced);
         // (`all` is in node order.)
-        let expected = |to: usize| all.iter().map(|(_, sent)| sent[to]).collect::<Vec<u64>>();
+        let expected = |to: usize| all.iter().map(|r| r.sent[to]).collect::<Vec<u64>>();
         for node in 1..nodes {
             self.send_frame(node as u32, &Frame::go(round, decision, expected(node)));
         }
@@ -480,18 +507,19 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
                 lookahead,
                 stop,
                 sent,
+                waited,
             } => {
                 let nodes = inner.nodes as usize;
                 if sent.len() != nodes || from as usize >= nodes {
                     return inner.fail(format!("bad report from node {from}"));
                 }
-                let report = WindowReport {
+                let window = WindowReport {
                     next: SimTime::from_nanos(next),
                     lookahead: SimDuration::from_nanos(lookahead),
                     stop,
                 };
                 inner.lock().reports.entry(round).or_insert_with(|| vec![None; nodes])[from as usize] =
-                    Some((report, sent));
+                    Some(NodeReport { window, sent, waited });
                 inner.changed.notify_all();
             }
             Frame::Go {

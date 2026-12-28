@@ -5,31 +5,56 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { inUse, type Machine, PARTITIONS, parseMachines, percentOf, shareOut, withPercent, withShares } from "../machines";
+import { inUse, type Machine, nameProblem, PARTITIONS, parseMachines, percentOf, shareOut, withPercent, withShares } from "../machines";
 import { runSettingsChanged, updateSettings, useProject, useSettings } from "../store";
 import { inTauri } from "../tauriClient";
 
-const oneDecimal = (x: number) => Math.round(10 * x) / 10;
-
-/** Text that applies when it's done: on leaving the field, or with Enter. */
-function TextField({ value, onDone, ...field }: { label: string; value: string; onDone: (value: string) => void; placeholder?: string; "data-testid"?: string }) {
+/** Text that applies when it's done: on leaving the field, or with Enter. While `problem` finds something wrong with it, the
+ *  field shows that; left like that, it goes back to what it was. */
+function TextField({
+  value,
+  onDone,
+  problem = () => null,
+  ...field
+}: {
+  label: string;
+  value: string;
+  onDone: (value: string) => void;
+  problem?: (value: string) => string | null;
+  placeholder?: string;
+  "data-testid"?: string;
+}) {
   const [text, setText] = useState(value);
   const [shown, setShown] = useState(value);
   if (value !== shown) {
     setShown(value);
     setText(value);
   }
+  const wrong = problem(text.trim());
   return (
     <Field
       hideLabel
       value={text}
+      error={wrong !== null}
+      title={wrong ?? undefined}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => text !== value && onDone(text.trim())}
+      onBlur={() => {
+        // (What it's changed to comes back as `value`.)
+        setText(value);
+        if (wrong === null && text.trim() !== value) onDone(text.trim());
+      }}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       {...field}
     />
   );
 }
+
+const addressProblem = (text: string) => parseMachines(text).map((m) => nameProblem(m.name)).find((p) => p !== null) ?? null;
+
+const shardsProblem = (text: string) => {
+  const n = Number(text);
+  return text === "" || (Number.isInteger(n) && n >= 1 && n <= PARTITIONS) ? null : `A whole number from 1 to ${PARTITIONS}, or empty for as many as on this machine`;
+};
 
 /** How many partitions each of a machine's shards runs. */
 function perShard(partitions: number, shards: number): string {
@@ -64,7 +89,7 @@ export function MachinesTable() {
   const share = (i: number, name: string, on: boolean) => {
     const field = { label: `Share of ${name} (%)`, hideLabel: true, "data-testid": "machine-share" };
     if (!on || used.length === 0) return <Field {...field} key="fixed" disabled value={on ? "100" : ""} />;
-    return <NumberField {...field} key="share" min={0.1} max={99.9} value={oneDecimal(percentOf(all, i))} onChange={(percent) => updateSettings(withPercent(all, i, percent))} />;
+    return <NumberField {...field} key="share" min={0.1} max={99.9} decimals={1} value={percentOf(all, i)} onChange={(percent) => updateSettings(withPercent(all, i, percent))} />;
   };
   const division = (row: (typeof rows)[number] | undefined) => (
     <TableCell className={cn("text-sm whitespace-nowrap tabular-nums", row && row.partitions < row.shards ? "text-destructive" : "text-muted-foreground")} data-testid="machine-partitions">
@@ -125,20 +150,17 @@ export function MachinesTable() {
                   <Checkbox checked={m.on} onCheckedChange={(on) => change(i, { on: on === true })} aria-label={`Use ${name}`} data-testid="machine-use" />
                 </TableCell>
                 <TableCell className="min-w-28">
-                  <TextField label={`Name of ${name}`} value={m.name} onDone={(text) => change(i, { name: text })} placeholder="none" data-testid="machine-name" />
+                  <TextField label={`Name of ${name}`} value={m.name} problem={nameProblem} onDone={(text) => change(i, { name: text })} placeholder="none" data-testid="machine-name" />
                 </TableCell>
                 <TableCell>
-                  <TextField label={`Address of ${name}`} value={m.address} onDone={(text) => addressed(i, text)} placeholder="host:port" data-testid="machine-address" />
+                  <TextField label={`Address of ${name}`} value={m.address} problem={addressProblem} onDone={(text) => addressed(i, text)} placeholder="host:port" data-testid="machine-address" />
                 </TableCell>
                 <TableCell>
                   <TextField
                     label={`Shards of ${name}`}
                     value={m.shards === null ? "" : String(m.shards)}
-                    onDone={(text) => {
-                      const n = Number(text);
-                      if (text === "") change(i, { shards: null });
-                      else if (Number.isInteger(n) && n >= 1 && n <= PARTITIONS) change(i, { shards: n });
-                    }}
+                    problem={shardsProblem}
+                    onDone={(text) => change(i, { shards: text === "" ? null : Number(text) })}
                     placeholder={String(shards)}
                     data-testid="machine-shards"
                   />
@@ -178,7 +200,7 @@ export function MachinesTable() {
       </div>
       <p className="text-xs text-muted-foreground">
         Spreads networks over other machines: give the address of each one's node agent (spikes-server --node --listen host:port). Name one to run there the neurons a network pins to that node
-        (node=camera). Give a faster machine a larger share: after a run, the cluster panel on the Run page suggests one. Results don't depend on the shares, unless there's a shortest delay between nodes. Applies at the next build.
+        (node=camera). Give a faster machine a larger share: after a run, the cluster panel on the Run page suggests one. Results don't depend on the shares, unless there's a shortest delay between nodes or the network pins neurons. Applies at the next build.
       </p>
     </div>
   );
