@@ -126,13 +126,15 @@ impl Engine {
     }
 
     /// Opens a saved run (see [`Session::save`]) as a new session on `shards` shards (of each of `nodes`, if any,
-    /// with at least `node_delay` between them: see [`Session::set_node_delay`]), ready at the saved time.
+    /// divided as `split` says, with at least `node_delay` between them: see [`Session::set_split`] and
+    /// [`Session::set_node_delay`]), ready at the saved time.
     pub fn open_saved(
         &self,
         name: impl Into<String>,
         bytes: &[u8],
         shards: usize,
         nodes: Vec<String>,
+        split: cluster::NodeSplit,
         node_delay: tempo_runtime::SimDuration,
     ) -> Result<Session, SessionError> {
         let id = SessionId(self.next.fetch_add(1, Ordering::Relaxed));
@@ -143,6 +145,7 @@ impl Engine {
             spikes_dna::NetworkDescription::default(),
         );
         session.set_nodes(nodes)?;
+        session.set_split(split)?;
         session.set_node_delay(node_delay)?;
         session.load_saved(bytes, shards)?;
         self.lock().insert(id, session.clone());

@@ -1,17 +1,25 @@
 import type { Network, ProtocolClient } from "@spikes/client";
 import { loadData, requestData } from "./inputData";
 import { dataNamesOf, engineSources, expandTrials, type InputFile, InputFileError } from "./inputFile";
+import type { clusterSettings } from "./machines";
 import { built } from "./store";
 
-/** Builds the session's network (on `nodes`, at least `nodeDelayMs` apart, or the engine alone when empty), gives the run the input file's
- *  sources (trials expanded with the seed, targets resolved in the built network; nothing for none) and trials,
+/** Builds the session's network (spread over other machines as `cluster` says, or on the engine alone with no nodes),
+ *  gives the run the input file's sources (trials expanded with the seed, targets resolved in the built network; nothing for none) and trials,
  *  and makes it the session's network. `inputsKey` says which input file that was (see `inputsKey`). */
 export async function buildNetwork(
   client: ProtocolClient,
   id: number,
-  { shards, seed, nodes, nodeDelayMs, inputs, inputsKey, dataFiles = {} }: { shards: number; seed: number; nodes: string[]; nodeDelayMs: number; inputs: InputFile | null; inputsKey: string; dataFiles?: Record<string, Uint8Array> },
+  { shards, seed, cluster, inputs, inputsKey, dataFiles = {} }: {
+    shards: number;
+    seed: number;
+    cluster: ReturnType<typeof clusterSettings> | null;
+    inputs: InputFile | null;
+    inputsKey: string;
+    dataFiles?: Record<string, Uint8Array>;
+  },
 ): Promise<Network> {
-  await client.build(id, { shards, seed, nodes, nodeDelayMs });
+  await client.build(id, { shards, seed, ...cluster });
   const net = await client.getNetwork(id);
   if (inputs) {
     // Trials are expanded here, with the run's seed (the same file and seed give the same trials).
@@ -24,7 +32,7 @@ export async function buildNetwork(
     const sources = engineSources(file, net, loaded.sets);
     if (sources.length || trials.length) await client.setInputs(id, sources, trials, requestData(file, dataFiles));
   }
-  built(net, inputsKey, nodes);
+  built(net, inputsKey, cluster?.nodes ?? []);
   return net;
 }
 

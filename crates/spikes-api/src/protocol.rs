@@ -436,6 +436,12 @@ pub enum Request {
         /// Node agents to build it on (as for `build`); none: the engine alone. It may have been saved on others.
         #[serde(default)]
         nodes: Option<Vec<String>>,
+        /// Worker threads of each of those nodes (as for `build`).
+        #[serde(default)]
+        node_shards: Option<Vec<u32>>,
+        /// How much of the network each node runs (as for `build`).
+        #[serde(default)]
+        node_shares: Option<Vec<f64>>,
         /// The shortest delay between those nodes in ms (as for `build`).
         #[serde(default)]
         node_delay_ms: Option<f64>,
@@ -460,9 +466,19 @@ pub struct BuildSettings {
     #[ts(optional)]
     pub record_weights: Option<bool>,
     /// Node agents (`host:port`, each a `spikes-server --node`) to spread the network over, as one cluster this
-    /// server coordinates; omitted or empty for this server alone. Each node runs `shards` threads.
+    /// server coordinates; omitted or empty for this server alone. `name=host:port` for the node the description
+    /// calls `name`.
     #[ts(optional)]
     pub nodes: Option<Vec<String>>,
+    /// Worker threads of each of `nodes` (in the same order), if not `shards` each as this server.
+    #[ts(optional)]
+    pub node_shards: Option<Vec<u32>>,
+    /// How much of the network each node runs, this server first and then `nodes`: any numbers above 0, relative to
+    /// each other (75 and 25, or 3 and 1). Omitted: equal shares. Rounded to whole partitions, of which the network
+    /// has 64; each node needs at least as many as it has threads. Results don't depend on it (unless `nodeDelayMs`
+    /// is set).
+    #[ts(optional)]
+    pub node_shares: Option<Vec<f64>>,
     /// The shortest delay in ms between neurons on different nodes: connections between them (and modulator releases)
     /// take at least this long. The nodes check in with each other once per shortest delay between them, so a longer
     /// one means fewer check-ins over the network, down to one per 10 ms. Default 0: every delay as described, and
@@ -1025,6 +1041,11 @@ pub struct ClusterNode {
     /// How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
     /// don't follow the clock on their own), or when not running.
     pub behind_ms: Option<f64>,
+    /// How many of the network's 64 partitions it runs (each about the same work): its share.
+    pub partitions: u32,
+    /// How much of the network's expected work is pinned to it (0 to 1; `node=` in the description), whatever its
+    /// share.
+    pub pinned: f64,
 }
 
 /// A built network.

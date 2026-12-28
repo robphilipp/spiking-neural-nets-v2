@@ -180,6 +180,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             placement.shards_per_node,
             config.shards
         );
+        assert!(
+            placement.partitions_per_node.is_empty()
+                || placement.partitions_per_node.len() == placement.nodes() as usize
+                    && placement.partitions_per_node.iter().sum::<u32>() == config.partitions,
+            "{:?} doesn't divide {} partitions over {} nodes",
+            placement.partitions_per_node,
+            config.partitions,
+            placement.nodes()
+        );
         for node in 0..placement.nodes() {
             let (first, end) = placement.partitions_of(node, config.partitions);
             assert!(

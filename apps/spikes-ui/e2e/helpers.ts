@@ -52,3 +52,15 @@ export async function audioRuns(page: Page): Promise<boolean> {
     return advanced > 0.15;
   });
 }
+
+/** On the Settings page: spreads networks over these node agents (comma-separated; none: the engine alone), with
+ *  equal shares. */
+export async function setMachines(page: Page, agents: string) {
+  const remove = page.getByTestId("remove-machine");
+  while ((await remove.count()) > 0) await remove.first().click();
+  if (!agents) return;
+  await page.getByTestId("add-machine").click();
+  await page.getByTestId("machine-address").fill(agents);
+  await page.getByTestId("machine-address").blur();
+  await expect(remove).toHaveCount(agents.split(",").length);
+}

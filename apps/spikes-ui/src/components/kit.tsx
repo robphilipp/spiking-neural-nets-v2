@@ -34,19 +34,21 @@ export function Row({ className, ...props }: ComponentProps<"div">) {
   return <div className={cn("flex flex-wrap items-end gap-3", className)} {...props} />;
 }
 
-/** A labeled text or number input. */
+/** A labeled text or number input. `hideLabel`: the label is only for screen readers (in a table, say, whose column
+ *  says what it is). */
 export function Field({
   label,
+  hideLabel,
   className,
   width,
   help,
   error,
   ...input
-}: { label: string; width?: number; help?: ReactNode; error?: boolean } & ComponentProps<typeof Input>) {
+}: { label: string; hideLabel?: boolean; width?: number; help?: ReactNode; error?: boolean } & ComponentProps<typeof Input>) {
   const id = useId();
   return (
     <div className={cn("grid gap-1", className)} style={width ? { width } : undefined}>
-      <Label htmlFor={id} className="text-xs font-normal text-muted-foreground">
+      <Label htmlFor={id} className={cn("text-xs font-normal text-muted-foreground", hideLabel && "sr-only")}>
         {label}
       </Label>
       <Input id={id} aria-invalid={error || undefined} {...input} />
@@ -75,6 +77,7 @@ export function NumberField({
   ...input
 }: {
   label: string;
+  hideLabel?: boolean;
   value: number;
   onChange: (value: number) => void;
   min?: number;

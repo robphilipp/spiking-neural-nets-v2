@@ -5,6 +5,7 @@ import { Heading, Notice, Panel } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { defaultServer, useConnection } from "../connection";
+import { clusterSettings, inUse } from "../machines";
 import { opened, useProject, useSettings } from "../store";
 import { inTauri } from "../tauriClient";
 
@@ -40,11 +41,7 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [saves, setSaves] = useState<SavedRun[]>([]);
   const shards = useProject((s) => s.project.run.shards);
-  const nodes = useSettings((s) => s.nodes)
-    .split(",")
-    .map((n) => n.trim())
-    .filter(Boolean);
-  const nodeDelayMs = useSettings((s) => s.nodeDelayMs);
+  const machines = useSettings((s) => inUse(s.machines).length);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refresh = useCallback(() => {
@@ -88,9 +85,9 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
               </Heading>
               <Button
                 data-testid="continue-run"
-                title={`Open it as a new session on ${shards} shard${shards === 1 ? "" : "s"}${nodes.length ? ` of each of ${nodes.length} nodes` : ""} (the Run page's and Settings' choices), ready to continue`}
+                title={`Open it as a new session on ${shards} shard${shards === 1 ? "" : "s"}${machines ? ` here and ${machines} other machine${machines === 1 ? "" : "s"}` : ""} (the Run page's and Settings' choices), ready to continue`}
                 onClick={attempt(async () => {
-                  const opened_ = await client!.openSave(s.id, shards, nodes, nodeDelayMs);
+                  const opened_ = await client!.openSave(s.id, { shards, ...clusterSettings(useSettings.getState(), shards) });
                   const [description, network] = await Promise.all([client!.getDescription(opened_.id), client!.getNetwork(opened_.id)]);
                   opened({ id: opened_.id, name: opened_.name, description, state: opened_.state, simMs: opened_.simMs, network });
                   onOpen();

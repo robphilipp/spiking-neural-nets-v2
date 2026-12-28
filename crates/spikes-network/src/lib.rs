@@ -24,7 +24,7 @@ pub mod modulators;
 pub mod neuron;
 pub mod snapshot;
 
-pub use build::{BuildOptions, Network, NewConnection, build};
+pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
 pub use inputs::{
     INPUT_DELAY, PeriodicInput, PoissonInput, PulseInput, SignalInput, direct_delay, direct_delay_between_nodes,
 };

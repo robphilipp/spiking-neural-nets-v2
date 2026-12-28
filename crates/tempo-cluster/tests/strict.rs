@@ -77,6 +77,7 @@ fn placement(node: u32) -> NodePlacement {
     NodePlacement {
         node,
         shards_per_node: SHARDS.to_vec(),
+        partitions_per_node: Vec::new(),
     }
 }
 
@@ -300,6 +301,7 @@ fn relays(
         cluster: node.as_ref().map(|(node, _)| NodePlacement {
             node: *node,
             shards_per_node: vec![2, 2],
+            partitions_per_node: Vec::new(),
         }),
         ..RuntimeConfig::default()
     });

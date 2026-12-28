@@ -19,6 +19,7 @@ use spikes_api::protocol::{
 };
 use tempo_runtime::{SimDuration, SimTime};
 
+use crate::cluster::NodeSplit;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
 use crate::viewer::{Selection, ViewSettings, Viewer};
@@ -213,6 +214,8 @@ impl Connection {
                 let node_delay = node_delay(settings.node_delay_ms)?;
                 s.set_nodes(settings.nodes.clone().unwrap_or_default())
                     .map_err(api_error)?;
+                s.set_split(node_split(settings.node_shards.clone(), settings.node_shares.clone()))
+                    .map_err(api_error)?;
                 s.set_node_delay(node_delay).map_err(api_error)?;
                 s.build(BuildSettings {
                     seed: settings.seed.map_or(defaults.seed, u64::from),
@@ -264,6 +267,8 @@ impl Connection {
                             .map(|a| a.waited.iter().map(|&w| ms(w)).collect())
                             .unwrap_or_default(),
                         behind_ms: status.behind.get(i).copied().flatten().map(ms),
+                        partitions: status.partitions.get(i).copied().unwrap_or(0),
+                        pinned: status.pinned.get(i).copied().unwrap_or(0.0),
                     })
                     .collect();
                 Ok(Response::Cluster {
@@ -648,6 +653,8 @@ impl Connection {
                 id,
                 shards,
                 nodes,
+                node_shards,
+                node_shares,
                 node_delay_ms,
             } => {
                 let node_delay = node_delay(node_delay_ms)?;
@@ -660,7 +667,14 @@ impl Connection {
                 let shards = shards.map_or(BuildSettings::default().shards, |n| n as usize);
                 let session = self
                     .engine
-                    .open_saved(save.name, &bytes, shards, nodes.unwrap_or_default(), node_delay)
+                    .open_saved(
+                        save.name,
+                        &bytes,
+                        shards,
+                        nodes.unwrap_or_default(),
+                        node_split(node_shards, node_shares),
+                        node_delay,
+                    )
                     .map_err(api_error)?;
                 self.watch(&session);
                 Ok(Response::Session {
@@ -924,6 +938,15 @@ fn used_data(formula: &str, files: &[spikes_signal::DataFile]) -> Vec<spikes_sig
 }
 
 /// The shortest delay between nodes: at most a second.
+/// How a network is divided between a cluster's nodes, as the API gives it.
+fn node_split(shards: Option<Vec<u32>>, shares: Option<Vec<f64>>) -> NodeSplit {
+    NodeSplit {
+        shards: shards.unwrap_or_default().into_iter().map(|s| s as usize).collect(),
+        shares: shares.unwrap_or_default(),
+    }
+}
+
+/// The shortest delay between nodes, as the API gives it.
 fn node_delay(ms: Option<f64>) -> Result<SimDuration, ApiError> {
     match ms {
         None => Ok(SimDuration::ZERO),

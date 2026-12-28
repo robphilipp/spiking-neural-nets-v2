@@ -19,13 +19,16 @@ use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
 use crate::{EdgeIdx, GroupId, RouteId, SpatialBroadcast, TopologyOp};
 
-/// Where this runtime sits in a cluster: its node index and every node's shard count (in node order).
+/// Where this runtime sits in a cluster: its node index, and every node's shard and partition counts (in node order).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodePlacement {
     /// This node.
     pub node: u32,
     /// How many shards each node runs.
     pub shards_per_node: Vec<usize>,
+    /// How many partitions each node runs (all of them together: every partition); empty for equal numbers. Results
+    /// don't depend on it: see [`share_out`] to give a faster node more.
+    pub partitions_per_node: Vec<u32>,
 }
 
 impl NodePlacement {
@@ -34,6 +37,7 @@ impl NodePlacement {
         Self {
             node: 0,
             shards_per_node: vec![shards],
+            partitions_per_node: Vec::new(),
         }
     }
 
@@ -44,6 +48,10 @@ impl NodePlacement {
 
     /// The partitions node `node` runs: `[first, end)`.
     pub fn partitions_of(&self, node: u32, partitions: u32) -> (u32, u32) {
+        if let Some(&count) = self.partitions_per_node.get(node as usize) {
+            let first = self.partitions_per_node[..node as usize].iter().sum();
+            return (first, first + count);
+        }
         let n = u64::from(self.nodes());
         let p = u64::from(partitions);
         let first = |k: u64| (k * p).div_ceil(n) as u32;
@@ -52,12 +60,31 @@ impl NodePlacement {
 
     /// The node and shard that run `partition`.
     pub fn home_of(&self, partition: u32, partitions: u32) -> (u32, u16) {
-        let node = (u64::from(partition) * u64::from(self.nodes()) / u64::from(partitions)) as u32;
+        let node = (0..self.nodes())
+            .find(|&node| partition < self.partitions_of(node, partitions).1)
+            .expect("a partition below `partitions`");
         let (first, end) = self.partitions_of(node, partitions);
         let shards = self.shards_per_node[node as usize] as u64;
         let shard = (u64::from(partition - first) * shards / u64::from(end - first)) as u16;
         (node, shard)
     }
+}
+
+/// Divides `partitions` over nodes in proportion to `shares` (each ≥ 0, and not all 0), as closely as whole partitions
+/// allow: for [`NodePlacement::partitions_per_node`]. A node whose share is well below one partition gets none.
+pub fn share_out(shares: &[f64], partitions: u32) -> Vec<u32> {
+    let total: f64 = shares.iter().sum();
+    let exact: Vec<f64> = shares.iter().map(|s| s / total * f64::from(partitions)).collect();
+    let mut counts: Vec<u32> = exact.iter().map(|e| e.floor() as u32).collect();
+    // What's left goes to the largest remainders (the first nodes, of equal ones).
+    let mut order: Vec<usize> = (0..shares.len()).collect();
+    let remainder = |i: usize| exact[i] - exact[i].floor();
+    order.sort_by(|&a, &b| remainder(b).total_cmp(&remainder(a)));
+    let left = partitions.saturating_sub(counts.iter().sum()) as usize;
+    for &i in order.iter().cycle().take(left) {
+        counts[i] += 1;
+    }
+    counts
 }
 
 /// A broadcast's target, as sent to another node.

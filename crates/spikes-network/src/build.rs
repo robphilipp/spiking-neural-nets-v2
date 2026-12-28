@@ -265,6 +265,24 @@ fn expected_work(description: &NetworkDescription) -> Vec<u64> {
     work
 }
 
+/// How much of a description's expected work each of `nodes` nodes has pinned to it (0 to 1). `names`: which node each
+/// node name of the description is, as in [`BuildOptions::nodes`].
+pub fn pinned_work(description: &NetworkDescription, names: &HashMap<String, u32>, nodes: usize) -> Vec<f64> {
+    let work = expected_work(description);
+    let total = work.iter().sum::<u64>().max(1) as f64;
+    let mut pinned = vec![0.0; nodes];
+    for (node, work) in description.pinned_nodes().iter().zip(work) {
+        if let Some(slot) = node
+            .as_deref()
+            .and_then(|name| names.get(name))
+            .and_then(|&k| pinned.get_mut(k as usize))
+        {
+            *slot += work as f64 / total;
+        }
+    }
+    pinned
+}
+
 /// A weight is a magnitude (the sign comes from the synapse), so a draw below zero is zero.
 fn draw(spec: WeightSpec, rng: &mut Xoshiro256PlusPlus) -> f64 {
     let w = match spec {

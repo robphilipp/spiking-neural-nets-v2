@@ -65,6 +65,7 @@ fn field_updates_and_injections_cross_nodes() {
                                 cluster: Some(NodePlacement {
                                     node,
                                     shards_per_node: vec![1, 1],
+                                    partitions_per_node: Vec::new(),
                                 }),
                                 ..RuntimeConfig::default()
                             });
@@ -128,6 +129,7 @@ fn a_shortest_delay_between_nodes_holds_for_field_updates_and_messages() {
             cluster: Some(NodePlacement {
                 node,
                 shards_per_node: vec![1, 1],
+                partitions_per_node: Vec::new(),
             }),
             ..RuntimeConfig::default()
         });

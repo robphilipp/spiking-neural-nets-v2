@@ -371,6 +371,14 @@ shards: number | null,
  */
 nodes: Array<string> | null, 
 /**
+ * Worker threads of each of those nodes (as for `build`).
+ */
+nodeShards: Array<number> | null, 
+/**
+ * How much of the network each node runs (as for `build`).
+ */
+nodeShares: Array<number> | null, 
+/**
  * The shortest delay between those nodes in ms (as for `build`).
  */
 nodeDelayMs: number | null, };

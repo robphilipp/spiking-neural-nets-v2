@@ -6,6 +6,7 @@ import type { Network, NetworkPreview, SourceError, State as SessionState } from
 import { create } from "zustand";
 import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./inputEdit";
 import { emptyInputFile, type InputFile } from "./inputFile";
+import { type Machines, parseMachines } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
 import type { ThemeChoice } from "./theme";
 
@@ -35,13 +36,11 @@ export function rememberIn<S, P>(store: { subscribe: (f: (s: S, before: S) => vo
 
 // ----- settings (remembered in this browser) -----
 
-export interface Settings {
+export interface Settings extends Machines {
   /** The spikes-server address, e.g. http://127.0.0.1:7070. Empty: the server this page came from. */
   server: string;
   token: string;
   theme: ThemeChoice;
-  /** Node agents (`host:port`, comma-separated) to spread networks over; empty: the engine alone. */
-  nodes: string;
   /** The shortest delay (ms) between neurons on different nodes; 0: as the network describes. */
   nodeDelayMs: number;
   /** Show a tooltip for the neuron under the pointer in the 3D view. */
@@ -49,9 +48,14 @@ export interface Settings {
 }
 
 const SETTINGS_KEY = "spikes.settings";
-const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", nodes: "", nodeDelayMs: 0, tooltips: true };
+const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", mainShare: 100, machines: [], nodeDelayMs: 0, tooltips: true };
 
-export const useSettings = create<Settings>()(() => ({ ...DEFAULT_SETTINGS, ...recall<Partial<Settings>>(SETTINGS_KEY, {}) }));
+/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`). */
+export function settingsFrom({ nodes, ...saved }: Partial<Settings> & { nodes?: string }): Settings {
+  return { ...DEFAULT_SETTINGS, ...(nodes ? { machines: parseMachines(nodes) } : {}), ...saved };
+}
+
+export const useSettings = create<Settings>()(() => settingsFrom(recall(SETTINGS_KEY, {})));
 useSettings.subscribe((s) => remember(SETTINGS_KEY, s));
 
 export function updateSettings(change: Partial<Settings>) {

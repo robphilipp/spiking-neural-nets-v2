@@ -12,13 +12,15 @@ spikes-server --node --listen 0.0.0.0:7400
 spikes-server --listen 0.0.0.0:7070 --token-file token --ui apps/spikes-ui/dist
 ```
 
-In the UI, set **Settings › Cluster › Nodes** to the agents, e.g. `10.0.0.5:7400, 10.0.0.6:7400`, then build on
-the Run page. Every node runs the Run page's shard count. Over the API, pass `nodes` in `build`'s settings.
+In the UI, add each machine under **Settings › Cluster** with its agent's address, e.g. `10.0.0.5:7400`, then build on
+the Run page. Untick **Use** to build without it and keep its settings. Over the API, pass `nodes` in `build`'s settings.
+Every machine must run the same version of Spikes.
 
 ## How it works
 
 - Every node builds the same network from the same description and keeps only its own neurons: the network is
-  split into 64 spatial partitions, spread over the nodes, then over each node's shards. A neuron's ID doesn't depend
+  split into 64 spatial partitions, spread over the nodes (in equal numbers, or [as you
+  say](#machines-that-arent-equally-fast)), then over each node's shards. A neuron's ID doesn't depend
   on where it runs, so results don't either.
 - Spikes between nodes go directly from node to node over TCP, in batches. Dopamine (and any modulator) reaches every
   node.
@@ -32,6 +34,36 @@ the Run page. Every node runs the Run page's shard count. Over the API, pass `no
   whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
   mostly waiting for the network or the clock.
 - Requests about one neuron (inspecting it, observing it, connecting or pruning) go to the node that has it.
+
+## Machines that aren't equally fast
+
+Every node waits for the busiest one, so with equal shares a slow machine sets the speed for all of them. Two can then
+be slower than the fast one alone. In **Settings › Cluster**, each machine has:
+
+- **Share**: how much of the network it runs, in percent. Changing one machine's share leaves the others the rest.
+  Shares are rounded to whole partitions, of the network's 64, which the table shows.
+- **Shards**: its worker threads, about one per fast core. Empty: as many as the engine (the Run page's shards).
+
+A machine's shards get equal numbers of its partitions, as far as they go, and wait for the one with the most. Shares
+that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).
+Each machine needs at least as many partitions as it has shards.
+
+**After a run, the cluster panel suggests a split**, from how busy each node was, with a button that sets it for the next
+build. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
+machines, and says so if the engine's machine alone would be about as fast. After other runs it counts the work only,
+because the nodes may have waited for the clock. Another run after the build says whether the split fits.
+
+An example: a sheet of 5,000 cortical neurons on two machines, with three cores of the same speed on one and one on the
+other. The first alone ran at 0.18×, both with equal shares at 0.12×, and with 75% / 25% at 0.24×.
+
+- Results are the same however the network is divided, to the nanosecond, unless there's a [shortest delay between
+  nodes](#how-often-the-nodes-check-in): then they depend on which neurons share a node.
+- Neurons pinned to a node (`node=`) stay there, and the others fill up the shares. If the network pins more to a node
+  than its share, its share doesn't matter.
+- The split applies at the next build. It doesn't change during a run.
+- A saved run can continue with another split.
+
+Over the API: `nodeShards` and `nodeShares` in `build`'s settings.
 
 ## Lockstep or best effort
 

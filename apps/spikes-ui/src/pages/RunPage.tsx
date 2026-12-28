@@ -47,6 +47,7 @@ import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, use
 import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
+import { clusterSettings, PARTITIONS } from "../machines";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -197,8 +198,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [layoutName, setLayoutName] = useState<string | null>(null);
   /** Building (and giving the run its inputs): nothing else may start meanwhile. */
   const [building, setBuilding] = useState(false);
-  const nodesSetting = useSettings((s) => s.nodes);
-  const nodeDelayMs = useSettings((s) => s.nodeDelayMs);
   /** The node agents the network was last built on (empty: the engine alone). */
   const builtNodes = useSession((s) => s.builtNodes);
   const setLockstep = viewSetter("run", "lockstep");
@@ -1073,7 +1072,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     <div className="flex flex-col gap-3">
       <Panel>
         <Row className="items-end">
-          <NumberField label="Shards" width={90} integer min={1} max={256} value={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
+          <NumberField label="Shards" width={90} integer min={1} max={PARTITIONS} value={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
           <NumberField label="Seed" width={90} integer min={0} value={seed} onChange={(v) => runSettingsChanged({ seed: v })} />
           <Button
             variant={needsRebuild && !running ? "default" : "outline"}
@@ -1083,8 +1082,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             onClick={act(async () => {
               setBuilding(true);
               try {
-                const nodes = replay ? [] : nodesSetting.split(",").map((n) => n.trim()).filter(Boolean);
-                await buildNetwork(client!, id, { shards, seed, nodes, nodeDelayMs, inputs: replay ? null : inputs, inputsKey: inputsKey(inputsName, inputs), dataFiles: useProject.getState().dataFiles });
+                await buildNetwork(client!, id, {
+                  shards,
+                  seed,
+                  cluster: replay ? null : clusterSettings(useSettings.getState(), shards),
+                  inputs: replay ? null : inputs,
+                  inputsKey: inputsKey(inputsName, inputs),
+                  dataFiles: useProject.getState().dataFiles,
+                });
               } finally {
                 setBuilding(false);
               }
@@ -1492,7 +1497,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         </div>
       </Panel>
 
-      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} lockstep={lockstep} onLockstep={setLockstep} />}
+      {network && client && builtNodes.length > 0 && <ClusterPanel client={client} session={id} running={running} flatOut={asFastAsPossible} lockstep={lockstep} onLockstep={setLockstep} />}
 
       <ChartStack items={stackItems.slice(0, toolbarAt)} onEdit={openLayoutEditor} />
 

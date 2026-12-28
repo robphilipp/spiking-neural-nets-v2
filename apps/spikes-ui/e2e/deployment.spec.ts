@@ -1,13 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addBackground } from "./helpers";
+import { addBackground, setMachines } from "./helpers";
 
 async function open(page: Page, example: string, nodes: string) {
   await page.goto("/");
   await expect(page.getByTestId("connection")).toHaveText("connected");
   if (nodes) {
     await page.getByTestId("nav-settings").click();
-    await page.getByTestId("cluster-nodes").fill(nodes);
-    await page.getByTestId("cluster-nodes").blur();
+    await setMachines(page, nodes);
   }
   await page.getByTestId("nav-network").click();
   await page.getByLabel("Open an example").click();

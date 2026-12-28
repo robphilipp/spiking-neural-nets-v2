@@ -80,7 +80,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 5;
+const PROTOCOL: u32 = 6;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -146,7 +146,9 @@ enum Request {
         cluster: u64,
         node: u32,
         mesh: Vec<SocketAddr>,
-        shards: u32,
+        /// How many shards and partitions each node runs.
+        shards_per_node: Vec<u32>,
+        partitions_per_node: Vec<u32>,
         /// The description's source text (for recordings) and the description itself (a generated network has
         /// no text to parse).
         text: String,
@@ -300,6 +302,79 @@ pub struct ClusterStatus {
     pub lockstep: bool,
     /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
     pub node_delay: SimDuration,
+    /// How many of the network's partitions (64, of about equal work) each node runs, the coordinator first.
+    pub partitions: Vec<u32>,
+    /// How much of the network's expected work is pinned to each node (0 to 1), whatever its share.
+    pub pinned: Vec<f64>,
+}
+
+/// How a cluster's work is divided between its nodes (see [`crate::Session::set_split`]). By default each node gets an
+/// equal share, on as many shards as the coordinator has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeSplit {
+    /// Each node agent's shards, in the order the agents were given; empty: as many as the coordinator's.
+    pub shards: Vec<usize>,
+    /// Each node's share of the network, the coordinator's first: numbers relative to each other (3 and 1, or 75 and
+    /// 25). Empty: equal shares.
+    pub shares: Vec<f64>,
+}
+
+impl NodeSplit {
+    /// Where node 0 of a cluster with these node agents runs what, with `shards` shards here.
+    fn placement(&self, agents: &[NodeEntry], shards: usize) -> Result<tempo_runtime::NodePlacement, SessionError> {
+        let invalid = |message: String| Err(SessionError::Invalid(message));
+        let nodes = agents.len() + 1;
+        if !self.shards.is_empty() && self.shards.len() != agents.len() {
+            return invalid(format!(
+                "{} shard counts for {} node agents",
+                self.shards.len(),
+                agents.len()
+            ));
+        }
+        if !self.shares.is_empty() && self.shares.len() != nodes {
+            return invalid(format!(
+                "{} shares for {nodes} nodes (this machine's comes first)",
+                self.shares.len()
+            ));
+        }
+        if self.shares.iter().any(|s| !(s.is_finite() && *s > 0.0)) {
+            return invalid("every node's share must be above 0: leave a node out instead".into());
+        }
+        let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+        let mut shards_per_node = vec![shards];
+        if self.shards.is_empty() {
+            shards_per_node.resize(nodes, shards);
+        } else {
+            shards_per_node.extend(&self.shards);
+        }
+        let placement = tempo_runtime::NodePlacement {
+            node: 0,
+            shards_per_node,
+            partitions_per_node: if self.shares.is_empty() {
+                Vec::new()
+            } else {
+                tempo_runtime::share_out(&self.shares, partitions)
+            },
+        };
+        for (k, &shards) in placement.shards_per_node.iter().enumerate() {
+            let (first, end) = placement.partitions_of(k as u32, partitions);
+            let count = (end - first) as usize;
+            let node = match k {
+                0 => "this machine",
+                _ => agents[k - 1].0.as_deref().unwrap_or(&agents[k - 1].1),
+            };
+            if shards == 0 {
+                return invalid(format!("{node} needs at least one shard"));
+            }
+            if count < shards {
+                return invalid(format!(
+                    "{node} gets {count} of the network's {partitions} partitions, too few for its {shards} shards: \
+                     give it a larger share or fewer shards"
+                ));
+            }
+        }
+        Ok(placement)
+    }
 }
 
 /// A connection to one node agent.
@@ -394,6 +469,9 @@ pub(crate) struct Coordinator {
     lockstep: AtomicBool,
     /// The shortest delay between nodes.
     node_delay: SimDuration,
+    /// How many partitions each node runs, and how much of the expected work is pinned to it.
+    partitions: Vec<u32>,
+    pinned: Vec<f64>,
     /// Whether the nodes report weight changes: only while a viewer shows weights or the run is recorded.
     weights: Mutex<WeightsWanted>,
     ended_changed: Condvar,
@@ -441,12 +519,14 @@ impl Coordinator {
     /// them). The coordinator is node 0.
     pub(crate) fn start(
         nodes: &[String],
+        split: &NodeSplit,
         node_delay: SimDuration,
         text: &str,
         description: &spikes_dna::NetworkDescription,
         settings: &BuildSettings,
     ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
         let entries = node_entries(nodes);
+        let placement = split.placement(&entries, settings.shards)?;
         // Node names: `main` is the coordinator, a named entry is its node (in the order given).
         let mut node_names: std::collections::HashMap<String, u32> =
             std::collections::HashMap::from([("main".into(), 0)]);
@@ -465,8 +545,8 @@ impl Coordinator {
                 .any(|n| n.as_deref() == Some(name.as_str()));
             if pinned && !node_names.contains_key(name) {
                 return Err(SessionError::Invalid(format!(
-                    "the network pins neurons to node '{name}': name one of the node agents '{name}' (e.g. \
-                     {name}=host:port in Settings)"
+                    "the network pins neurons to node '{name}': give one of the node agents that name in \
+                     Settings › Cluster ({name}=host:port in the API)"
                 )));
             }
         }
@@ -493,9 +573,13 @@ impl Coordinator {
             }
         }
         let n = mesh.len() as u32;
-        let shards = settings.shards;
         let cluster: u64 = rand::random();
-        let link = StrictLink::new(0, n, shards, vec![field_codec::<spikes_network::ModulatorField>()]);
+        let link = StrictLink::new(
+            0,
+            n,
+            settings.shards,
+            vec![field_codec::<spikes_network::ModulatorField>()],
+        );
         let coordinator = Arc::new(Self {
             clients,
             link: link.clone(),
@@ -509,6 +593,11 @@ impl Coordinator {
             paced: AtomicU64::new(0),
             lockstep: AtomicBool::new(true),
             node_delay,
+            partitions: (0..n)
+                .map(|k| placement.partitions_of(k, tempo_runtime::RuntimeConfig::default().partitions))
+                .map(|(first, end)| end - first)
+                .collect(),
+            pinned: spikes_network::pinned_work(description, &node_names, n as usize),
             weights: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
@@ -522,7 +611,8 @@ impl Coordinator {
                 cluster,
                 node: i as u32 + 1,
                 mesh: mesh.clone(),
-                shards: shards as u32,
+                shards_per_node: placement.shards_per_node.iter().map(|&s| s as u32).collect(),
+                partitions_per_node: placement.partitions_per_node.clone(),
                 text: text.to_string(),
                 description: Box::new(description.clone()),
                 seed: settings.seed,
@@ -540,10 +630,7 @@ impl Coordinator {
         drop(done_tx);
         let mesh_for_connect = mesh.clone();
         let setup = NodeSetup {
-            placement: tempo_runtime::NodePlacement {
-                node: 0,
-                shards_per_node: vec![shards; n as usize],
-            },
+            placement,
             node_names,
             node_delay,
             link,
@@ -956,6 +1043,16 @@ impl Coordinator {
         Ok(all)
     }
 
+    /// How many partitions each node runs.
+    pub(crate) fn partitions(&self) -> Vec<u32> {
+        self.partitions.clone()
+    }
+
+    /// How much of the network's expected work is pinned to each node.
+    pub(crate) fn pinned(&self) -> Vec<f64> {
+        self.pinned.clone()
+    }
+
     /// The node agents' addresses.
     pub(crate) fn addresses(&self) -> Vec<String> {
         self.clients.iter().map(|c| c.address.clone()).collect()
@@ -1231,7 +1328,8 @@ fn handle(
             cluster,
             node,
             mesh: addresses,
-            shards,
+            shards_per_node,
+            partitions_per_node,
             text,
             description,
             seed,
@@ -1248,7 +1346,10 @@ fn handle(
                 .take()
                 .ok_or_else(|| SessionError::Invalid("build before prepare".into()))?;
             let s = crate::Session::described(id, format!("node {node}"), text, *description);
-            let shards = shards as usize;
+            let shards_per_node: Vec<usize> = shards_per_node.iter().map(|&s| s as usize).collect();
+            let shards = *shards_per_node
+                .get(node as usize)
+                .ok_or_else(|| SessionError::Invalid(format!("no shards for node {node}")))?;
             let link = StrictLink::new(
                 node,
                 addresses.len() as u32,
@@ -1258,7 +1359,8 @@ fn handle(
             let setup = NodeSetup {
                 placement: tempo_runtime::NodePlacement {
                     node,
-                    shards_per_node: vec![shards; addresses.len()],
+                    shards_per_node,
+                    partitions_per_node,
                 },
                 node_names: node_names.into_iter().collect(),
                 node_delay: SimDuration::from_nanos(node_delay_ns),
@@ -1349,8 +1451,11 @@ fn handle(
     })
 }
 
+/// A node agent: its name, if it has one, and its address.
+pub(crate) type NodeEntry = (Option<String>, String);
+
 /// Node agents as given: `host:port`, or `name=host:port` for a node a description can pin neurons to.
-pub(crate) fn node_entries(nodes: &[String]) -> Vec<(Option<String>, String)> {
+pub(crate) fn node_entries(nodes: &[String]) -> Vec<NodeEntry> {
     nodes
         .iter()
         .map(|entry| match entry.split_once('=') {

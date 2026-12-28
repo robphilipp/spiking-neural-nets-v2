@@ -2,7 +2,10 @@ import type { Cluster, ProtocolClient } from "@spikes/client";
 import { useEffect, useState } from "react";
 import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { inUse, PARTITIONS, shareOut, suggestSplit, withShares } from "@/machines";
+import { updateSettings, useSession, useSettings } from "@/store";
 
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -17,25 +20,80 @@ const behindText = (ms: number | null) => (ms === null ? "—" : ms < 1000 ? `${
 
 const percent = (share: number | undefined) => (share === undefined ? "—" : `${Math.round(100 * share)}%`);
 
+const shareText = (partitions: number) => `${Math.round((1000 * partitions) / PARTITIONS) / 10}%`;
+
+/** After a run: how the network could be divided better between the nodes, by how busy each was, and a button to do that
+ *  at the next build. */
+function Suggestion({ cluster, flatOut }: { cluster: Cluster; flatOut: boolean }) {
+  const mainShare = useSettings((s) => s.mainShare);
+  const machines = useSettings((s) => s.machines);
+  const s = suggestSplit(cluster.nodes, flatOut);
+  if (!s) return null;
+  if (s.kind !== "split") {
+    return (
+      <p className="text-sm text-muted-foreground" data-testid="cluster-suggestion">
+        {s.kind === "fits"
+          ? "The split fits how fast the nodes are."
+          : s.kind === "alone"
+            ? `Node 0 alone would be about as fast, or faster: ${
+                s.waiting
+                  ? `waiting for the network between the machines costs more than the other${cluster.nodes.length > 2 ? "s help" : " helps"}. A longer shortest delay between nodes (Settings › Cluster) needs less waiting.`
+                  : `the other${cluster.nodes.length > 2 ? "s are" : " is"} too slow to help.`
+              }`
+            : `Another split would suit how fast the nodes are, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
+      </p>
+    );
+  }
+  const used = inUse(machines);
+  const sameNodes = used.map((m) => m.address).join() === cluster.nodes.slice(1).map((n) => n.address).join();
+  const set = sameNodes && shareOut([mainShare, ...used.map((m) => m.share)]).join() === s.partitions.join();
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">
+      <span>
+        <span className="font-medium">Suggested split: {s.partitions.map(shareText).join(" / ")}.</span> By how busy the nodes were, it could run{" "}
+        {flatOut ? `about ${s.faster.toFixed(1)}× as fast.` : `up to ${s.faster.toFixed(1)}× as fast, less what waiting for the network costs. (A run as fast as possible counts that too.)`}
+      </span>
+      {set ? (
+        <span className="text-muted-foreground">Set: the next build uses it.</span>
+      ) : (
+        sameNodes && (
+          <Button variant="outline" size="sm" onClick={() => updateSettings(withShares({ mainShare, machines }, s.partitions))} title="Sets the shares in Settings › Cluster" data-testid="use-suggestion">
+            Use it at the next build
+          </Button>
+        )
+      )}
+    </div>
+  );
+}
+
 /** A session built on node agents: its nodes, how busy they are, their traffic and how timely spikes are between them, refreshed every
  *  second; and whether runs keep the nodes in lockstep. */
 export function ClusterPanel({
   client,
   session,
   running,
+  flatOut,
   lockstep,
   onLockstep,
 }: {
   client: ProtocolClient;
   session: number;
   running: boolean;
+  /** Runs go as fast as possible, rather than at a set speed. */
+  flatOut: boolean;
   lockstep: boolean;
   onLockstep: (lockstep: boolean) => void;
 }) {
   const [cluster, setCluster] = useState<Cluster | null>(null);
   /** How busy each node is: over the last second or so while running, over the whole run once it has ended. */
   const [busy, setBusy] = useState<(Busy | null)[]>([]);
+  /** `cluster` is from after the run: the nodes have reported all of it. */
+  const [ended, setEnded] = useState(false);
+  /** Whether the last run was as fast as possible (the setting may have changed since). */
+  const [ranFlatOut, setRanFlatOut] = useState(flatOut);
+  if (running && ranFlatOut !== flatOut) setRanFlatOut(flatOut);
   const [error, setError] = useState<string | null>(null);
+  const build = useSession((s) => s.build);
   useEffect(() => {
     let live = true;
     let last: Cluster["nodes"] = [];
@@ -49,6 +107,7 @@ export function ClusterPanel({
           last = c.nodes;
           setCluster(c);
           setBusy(shown);
+          setEnded(!running);
           setError(null);
         })
         .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)));
@@ -58,7 +117,7 @@ export function ClusterPanel({
       live = false;
       clearInterval(timer);
     };
-  }, [client, session, running]);
+  }, [client, session, running, build]);
 
   if (error) return <Notice tone="warning">Cluster: {error}</Notice>;
   if (!cluster) return null;
@@ -98,6 +157,9 @@ export function ClusterPanel({
           <TableRow>
             <TableHead>Node</TableHead>
             <TableHead>Address</TableHead>
+            <TableHead className="text-right" title="How much of the network it runs (Settings › Cluster, when it was built)">
+              Share
+            </TableHead>
             <TableHead className="text-right" title="How much of the time the node's shards worked, on average, rather than waiting for other shards or nodes, or for the clock">
               Busy
             </TableHead>
@@ -118,6 +180,9 @@ export function ClusterPanel({
             <TableRow key={i} data-testid="cluster-node">
               <TableCell>{i}</TableCell>
               <TableCell>{n.address}</TableCell>
+              <TableCell className="text-right tabular-nums" title={`${n.partitions} of ${PARTITIONS} partitions, on ${n.shardsWaitedMs.length || "its"} shards`} data-testid="cluster-share">
+                {shareText(n.partitions)}
+              </TableCell>
               <TableCell className="text-right tabular-nums" data-testid="cluster-busy">
                 {percent(busy[i]?.average)}
               </TableCell>
@@ -139,6 +204,7 @@ export function ClusterPanel({
         {running ? "Busy: over the last second." : "Busy: over the whole run."} The node with the busiest shard holds the others back. If none is close to 100%, the
         nodes are mostly waiting for the network or the clock.
       </p>
+      {!running && ended && <Suggestion cluster={cluster} flatOut={ranFlatOut} />}
       {!cluster.lockstep && cluster.links.length > 0 && (
         <div>
           <Heading className="mb-1">Timeliness (best effort)</Heading>

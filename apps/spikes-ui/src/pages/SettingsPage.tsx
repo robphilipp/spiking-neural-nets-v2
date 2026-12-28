@@ -3,6 +3,7 @@ import { Field, Heading, Notice, NumberField, Panel } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { MachinesTable } from "../components/MachinesTable";
 import { useConnection } from "../connection";
 import { updateSettings, useSettings } from "../store";
 import { inTauri } from "../tauriClient";
@@ -13,14 +14,14 @@ export function SettingsPage() {
   const { status, error } = useConnection();
   const [server, setServer] = useState(settings.server);
   const [token, setToken] = useState(settings.token);
-  const [nodes, setNodes] = useState(settings.nodes);
   const themeId = useId();
 
   return (
-    <div className="flex max-w-xl flex-col gap-3">
+    <div className="flex max-w-4xl flex-col gap-3">
       <Panel>
         <Heading>Engine</Heading>
         <Field
+          className="max-w-xl"
           label="Server"
           placeholder={inTauri() ? "this computer (built-in engine)" : "this page's server"}
           help={
@@ -31,7 +32,7 @@ export function SettingsPage() {
           value={server}
           onChange={(e) => setServer(e.target.value)}
         />
-        <Field label="Access token" type="password" value={token} onChange={(e) => setToken(e.target.value)} help="If the server was started with --token-file" />
+        <Field className="max-w-xl" label="Access token" type="password" value={token} onChange={(e) => setToken(e.target.value)} help="If the server was started with --token-file" />
         <div className="flex items-center gap-3">
           <Button onClick={() => updateSettings({ server: server.trim(), token: token.trim() })}>Connect</Button>
           <span className="text-sm text-muted-foreground">{status}</span>
@@ -40,16 +41,9 @@ export function SettingsPage() {
       </Panel>
       <Panel>
         <Heading>Cluster</Heading>
-        <Field
-          label="Nodes"
-          placeholder="none: the engine alone"
-          value={nodes}
-          onChange={(e) => setNodes(e.target.value)}
-          onBlur={() => updateSettings({ nodes: nodes.trim() })}
-          data-testid="cluster-nodes"
-          help="Spread networks over other machines: their node agents (spikes-server --node --listen host:port), comma-separated. Name one (camera=host:port) to run there the neurons a network pins to that node (node=camera). Each runs the Run page's shards. Applies at the next build."
-        />
+        <MachinesTable />
         <NumberField
+          className="max-w-xl"
           label="Shortest delay between nodes (ms)"
           min={0}
           max={1000}

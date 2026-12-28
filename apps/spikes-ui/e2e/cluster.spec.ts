@@ -1,14 +1,14 @@
 import { expect, type Page, test } from "@playwright/test";
 import { WebSocketClient } from "@spikes/client";
-import { addBackground } from "./helpers";
+import { addBackground, setMachines } from "./helpers";
 
-/** Builds the line-sensor network with background input; returns the spike count after a 1 s run. */
-async function runLineSensor(page: Page, baseURL: string, nodes: string, nodeDelayMs = 0): Promise<number> {
+/** Builds the line-sensor network with background input, on these nodes (null: the machines set before); returns the
+ *  spike count after a 1 s run. */
+async function runLineSensor(page: Page, baseURL: string, nodes: string | null, nodeDelayMs = 0): Promise<number> {
   await page.goto("/");
   await expect(page.getByTestId("connection")).toHaveText("connected");
   await page.getByTestId("nav-settings").click();
-  await page.getByTestId("cluster-nodes").fill(nodes);
-  await page.getByTestId("cluster-nodes").blur();
+  if (nodes !== null) await setMachines(page, nodes);
   await page.getByTestId("node-delay").fill(String(nodeDelayMs));
   await page.getByTestId("nav-network").click();
   await page.getByLabel("Open an example").click();
@@ -97,4 +97,68 @@ test("a network spread over two node agents runs exactly as on the server alone,
   await expect(page.getByTestId("cluster-link").first()).toContainText("→");
   await expect(page.getByTestId("cluster-link").first()).toContainText("%");
   await page.screenshot({ path: "test-results/cluster.png", fullPage: true });
+});
+
+test("a faster machine gets a larger share, with the same results, and the panel suggests one", async ({ page, baseURL }) => {
+  test.setTimeout(120_000);
+  const alone = await runLineSensor(page, baseURL!, "");
+  await page.getByTestId("nav-settings").click();
+  await setMachines(page, "127.0.0.1:17091, slow=127.0.0.1:17092");
+  const share = page.getByTestId("machine-share");
+  const partitions = page.getByTestId("machine-partitions");
+  await expect(partitions).toHaveText([/^22 /, /^21 /, /^21 /]);
+  await expect(page.getByTestId("machine-name").nth(1)).toHaveValue("slow");
+  // One not in use keeps its settings for later.
+  await page.getByTestId("machine-use").nth(0).uncheck();
+  await expect(partitions).toHaveText(["32 · 16 per shard", "not used", "32 · 16 per shard"]);
+  // The others' shares follow a change of one.
+  await share.nth(0).fill("75");
+  await expect(share.nth(2)).toHaveValue("25");
+  await page.getByTestId("machine-shards").nth(2).fill("20");
+  await page.getByTestId("machine-shards").nth(2).blur();
+  await expect(page.getByText("slow gets 16 of the 64 partitions, too few for its 20 shards")).toBeVisible();
+  await page.getByTestId("machine-shards").nth(2).fill("1");
+  await page.getByTestId("machine-shards").nth(2).blur();
+  await expect(partitions).toHaveText(["48 · 24 per shard", "not used", "16 · 16 per shard"]);
+  await expect(page.locator("[aria-invalid=true]")).toHaveCount(0);
+  await page.screenshot({ path: "test-results/machines.png", fullPage: true });
+  // Remembered.
+  await page.reload();
+  await page.getByTestId("nav-settings").click();
+  await expect(partitions).toHaveText([/^48 /, "not used", "16 · 16 per shard"]);
+
+  expect(await runLineSensor(page, baseURL!, null)).toBe(alone);
+  await expect(page.getByTestId("cluster-share")).toHaveText(["75%", "25%"]);
+
+  // Nearly everything on the slow one: the panel says how to divide it better after a run, and does it.
+  await page.getByTestId("nav-settings").click();
+  await share.nth(2).fill("90");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "populations", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await page.getByTestId("nav-inputs").click();
+  await page.getByTestId("source-row-background").click();
+  await page.getByLabel("Target neurons", { exact: true }).fill("exc-");
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByText("4,000 neurons")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("cluster-share")).toHaveText(["9.4%", "90.6%"]);
+  await expect(page.getByTestId("cluster-suggestion")).toHaveCount(0);
+  await page.getByLabel("As fast as possible").check();
+  await page.getByLabel("Run for (s)").fill("0.5");
+  await page.getByLabel("Run for (s)").blur();
+  await page.getByTestId("start").click();
+  const suggestion = page.getByTestId("cluster-suggestion");
+  await expect(suggestion).toContainText("Suggested split: ", { timeout: 30_000 });
+  const [main, slow] = /split: ([\d.]+)% \/ ([\d.]+)%/.exec(await suggestion.innerText())!.slice(1).map(Number) as [number, number];
+  expect(main + slow).toBeCloseTo(100, 0);
+  expect(slow).toBeLessThan(75);
+  await page.getByTestId("cluster").screenshot({ path: "test-results/suggestion.png" });
+  await page.getByTestId("use-suggestion").click();
+  await expect(suggestion).toContainText("Set: the next build uses it.");
+  await page.getByTestId("build").click();
+  await expect(page.getByTestId("cluster-share")).toHaveText([`${main}%`, `${slow}%`]);
+  await expect(suggestion).toHaveCount(0);
 });

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use spikes_api::frame::decode;
+use spikes_session::cluster::NodeSplit;
 use spikes_session::{
     BuildSettings, Engine, InputSpec, RunSettings, Selection, Session, SessionNotice, Speed, ViewSettings, Viewer,
 };
@@ -87,13 +88,19 @@ fn run(session: &Session, ms: u64, record: Option<PathBuf>) -> Option<spikes_rec
     })
 }
 
-/// Builds the line-sensor network (on `nodes`, if any), drives its inputs, observes some neurons, and runs it twice
+/// Builds the line-sensor network (on `nodes`, if any, divided as `split` says), drives its inputs, observes some neurons, and runs it twice
 /// (the second time recorded); returns what a viewer saw, a neuron's final state, and the recording's row counts.
-fn line_sensor(engine: &Engine, nodes: Vec<String>, record: PathBuf) -> (Seen, String, String, String) {
+fn line_sensor(
+    engine: &Engine,
+    nodes: Vec<String>,
+    split: NodeSplit,
+    record: PathBuf,
+) -> (Seen, String, String, String) {
     let session = engine
         .create("line", data("networks", "line-sensor-layers-wta.boo"))
         .unwrap();
     session.set_nodes(nodes).unwrap();
+    session.set_split(split).unwrap();
     let network = session
         .build(BuildSettings {
             shards: 2,
@@ -154,24 +161,131 @@ fn a_cluster_session_sees_exactly_what_one_process_sees() {
             let engine = Engine::new();
             let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
             let (alone, alone_state, alone_rows, alone_synapses) =
-                line_sensor(&engine, Vec::new(), tmp.join("cluster-alone"));
+                line_sensor(&engine, Vec::new(), NodeSplit::default(), tmp.join("cluster-alone"));
             assert!(
                 alone.spikes.len() > 200 && !alone.membrane.is_empty(),
                 "{} spikes",
                 alone.spikes.len()
             );
-            let (cluster, cluster_state, cluster_rows, cluster_synapses) =
-                line_sensor(&engine, agents(2), tmp.join("cluster-3"));
-            assert_eq!(cluster.spikes.len(), alone.spikes.len());
-            assert_eq!(cluster.spikes, alone.spikes, "the same spikes at the same times");
-            assert_eq!(cluster.membrane, alone.membrane, "the same membrane traces");
-            assert_eq!(cluster.weights, alone.weights, "the same weights");
-            assert_eq!(cluster_state, alone_state, "a neuron on another node answers queries");
-            assert_eq!(cluster_rows, alone_rows, "the recording has everything");
-            assert_eq!(
-                cluster_synapses, alone_synapses,
-                "the same synapses after connecting and pruning"
-            );
+            // Equal shares, and uneven ones with other numbers of shards, down to a node with almost everything.
+            let splits = [
+                NodeSplit::default(),
+                NodeSplit {
+                    shards: vec![1, 3],
+                    shares: vec![70.0, 10.0, 20.0],
+                },
+                NodeSplit {
+                    shards: vec![5, 1],
+                    shares: vec![1.0, 30.0, 0.5],
+                },
+            ];
+            for (k, split) in splits.into_iter().enumerate() {
+                let (cluster, cluster_state, cluster_rows, cluster_synapses) =
+                    line_sensor(&engine, agents(2), split, tmp.join(format!("cluster-3-{k}")));
+                assert_eq!(cluster.spikes.len(), alone.spikes.len());
+                assert_eq!(cluster.spikes, alone.spikes, "the same spikes at the same times");
+                assert_eq!(cluster.membrane, alone.membrane, "the same membrane traces");
+                assert_eq!(cluster.weights, alone.weights, "the same weights");
+                assert_eq!(cluster_state, alone_state, "a neuron on another node answers queries");
+                // (How many system notices there are depends on which neurons share a shard: a new connection between
+                // two shards can shorten the delay between them, which is one.)
+                let recorded = |rows: &str| rows.split_once(", system: ").unwrap().0.to_string();
+                assert_eq!(
+                    recorded(&cluster_rows),
+                    recorded(&alone_rows),
+                    "the recording has everything"
+                );
+                if k == 0 {
+                    assert_eq!(cluster_rows, alone_rows);
+                }
+                assert_eq!(
+                    cluster_synapses, alone_synapses,
+                    "the same synapses after connecting and pruning"
+                );
+            }
+        },
+    )
+}
+
+/// How many partitions and shards each node of the session's cluster runs.
+fn division(session: &Session) -> (Vec<u32>, Vec<usize>) {
+    let nodes = session.deployment().unwrap().nodes;
+    let shards = nodes.iter().map(|n| n.shard_neurons.len()).collect();
+    (session.cluster_status().unwrap().partitions, shards)
+}
+
+#[test]
+fn a_faster_node_gets_a_larger_share() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_faster_node_gets_a_larger_share",
+        || {
+            let engine = Engine::new();
+            let session = engine.create("shares", PINNED.replace(", node=edge", "")).unwrap();
+            let build = |shards: usize| {
+                session.build(BuildSettings {
+                    shards,
+                    ..BuildSettings::default()
+                })
+            };
+            // By default every node gets the same.
+            session.set_nodes(agents(1)).unwrap();
+            build(3).unwrap();
+            assert_eq!(division(&session), (vec![32, 32], vec![3, 3]));
+            session
+                .set_split(NodeSplit {
+                    shards: vec![2],
+                    shares: vec![75.0, 25.0],
+                })
+                .unwrap();
+            build(3).unwrap();
+            assert_eq!(division(&session), (vec![48, 16], vec![3, 2]));
+            assert_eq!(session.cluster_status().unwrap().pinned, [0.0, 0.0]);
+            // Synapses are most of the work: about a quarter of them are on the helper.
+            let synapses: Vec<u64> = session.deployment().unwrap().nodes.iter().map(|n| n.synapses).collect();
+            let helper = synapses[1] as f64 / synapses.iter().sum::<u64>() as f64;
+            assert!((0.2..0.3).contains(&helper), "{synapses:?}");
+
+            // Splits that don't fit are refused, and say why; the session can be built again afterwards.
+            for (shards, shares, why) in [
+                (vec![4], vec![97.0, 3.0], "gets 2 of the network's 64 partitions"),
+                (vec![1], vec![99.9, 0.1], "gets 0 of the network's 64 partitions"),
+                (vec![1], vec![1.0, 0.0], "above 0"),
+                (vec![1], vec![1.0, f64::NAN], "above 0"),
+                (vec![1], vec![1.0], "1 shares for 2 nodes"),
+                (vec![1, 1], vec![], "2 shard counts for 1 node agents"),
+                (vec![0], vec![], "at least one shard"),
+                (vec![65], vec![], "at most 64 shards"),
+                (vec![40], vec![], "gets 32 of the network's 64 partitions"),
+            ] {
+                session.set_split(NodeSplit { shards, shares }).unwrap();
+                let err = build(3).unwrap_err().to_string();
+                assert!(err.contains(why), "{err}");
+            }
+            // Other nodes start from equal shares again.
+            session.set_nodes(agents(2)).unwrap();
+            build(1).unwrap();
+            assert_eq!(division(&session), (vec![22, 21, 21], vec![1, 1, 1]));
+            engine.close(session.id()).unwrap();
+
+            // Pinned neurons stay where they're pinned; the rest follow the shares.
+            let pinned = engine.create("pinned", PINNED).unwrap();
+            pinned.set_nodes(vec![format!("edge={}", agents(1)[0])]).unwrap();
+            pinned
+                .set_split(NodeSplit {
+                    shards: Vec::new(),
+                    shares: vec![3.0, 1.0],
+                })
+                .unwrap();
+            pinned.build(BuildSettings::default()).unwrap();
+            let d = pinned.deployment().unwrap();
+            let on = |name: &str| d.groups.iter().find(|g| g.name == name).unwrap().per_node.clone();
+            assert_eq!(on("sensors"), [0, 20]);
+            let cortex = on("cortex");
+            assert!((35..65).contains(&cortex[1]), "{cortex:?}");
+            let work = pinned.cluster_status().unwrap().pinned;
+            assert!(work[0] == 0.0 && work[1] > 0.0 && work[1] < 0.02, "{work:?}");
+            engine.close(pinned.id()).unwrap();
         },
     )
 }
@@ -256,7 +370,9 @@ fn with_node_delay(engine: &Engine, node_delay: SimDuration) -> (Vec<String>, u6
     run(&session, 100, None);
     let after = states(&session);
     engine.close(session.id()).unwrap();
-    let continued = engine.open_saved("saved", &saved, 2, agents(1), node_delay).unwrap();
+    let continued = engine
+        .open_saved("saved", &saved, 2, agents(1), NodeSplit::default(), node_delay)
+        .unwrap();
     run(&continued, 100, None);
     assert_eq!(states(&continued), after, "a saved run continues with the same delays");
     engine.close(continued.id()).unwrap();
@@ -549,7 +665,8 @@ fn a_run_saved_on_a_cluster_continues_anywhere() {
             let (cluster_save, on_cluster) = saved_run(&engine, agents(2));
             assert_eq!(on_cluster, expected, "a cluster runs it exactly like one process");
 
-            // Saved on 2 nodes; saved in one process: continued in one process, on 2 nodes, on 3.
+            // Saved on 2 nodes; saved in one process: continued in one process, on 2 agents, on 3 with
+            // uneven shares.
             for (saved, what) in [
                 (&cluster_save, "saved on a cluster"),
                 (&local_save, "saved in one process"),
@@ -559,6 +676,11 @@ fn a_run_saved_on_a_cluster_continues_anywhere() {
                         .create("continued", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
                         .unwrap();
                     session.set_nodes(agents(nodes)).unwrap();
+                    if nodes == 3 {
+                        let shares = vec![1.0, 5.0, 2.0, 2.0];
+                        let shards = vec![3, 1, 2];
+                        session.set_split(NodeSplit { shards, shares }).unwrap();
+                    }
                     let network = session.load_saved(saved, 1).unwrap();
                     assert_eq!(
                         network.synapse_count,

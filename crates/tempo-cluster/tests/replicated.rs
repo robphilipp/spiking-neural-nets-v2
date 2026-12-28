@@ -103,6 +103,7 @@ fn copies_on_every_node_do_what_one_source_does() {
                             let placement = NodePlacement {
                                 node,
                                 shards_per_node: shards,
+                                partitions_per_node: Vec::new(),
                             };
                             run(here, Some((placement, link)))
                         })

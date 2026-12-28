@@ -112,6 +112,7 @@ fn every_node_builds_its_share_of_the_same_network() {
         let mut rt = runtime(Some(NodePlacement {
             node,
             shards_per_node: vec![1, 1, 1],
+            partitions_per_node: Vec::new(),
         }));
         let part = build(&mut rt, &d, &BuildOptions::default());
         let mine = synapses(&rt, &part);

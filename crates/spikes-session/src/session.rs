@@ -16,7 +16,8 @@ use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
 
 use crate::cluster::{
-    ClockOrder, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, RouteChange, WeightReports, WeightsWanted,
+    ClockOrder, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange, WeightReports,
+    WeightsWanted,
 };
 use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
@@ -76,6 +77,9 @@ impl Speed {
 /// delays (from neurons a few µm apart) would shrink the shards' synchronization windows to µs, making multi-shard
 /// runs slower than one shard. Set `BuildSettings::min_delay` to zero for the raw `distance / speed` delays.
 pub const DEFAULT_MIN_DELAY: SimDuration = SimDuration::from_micros(100);
+
+/// The most shards a session, or a node of its cluster, can run on: one per partition of the network.
+const MAX_SHARDS: usize = 64;
 
 /// How to build the network.
 #[derive(Copy, Clone, Debug)]
@@ -355,6 +359,8 @@ struct Inner {
     release_site: Option<ModulatorRef>,
     /// Node agents to build on (see [`crate::cluster`]); empty for this process alone.
     nodes: Vec<String>,
+    /// How the network is divided between them (see [`Session::set_split`]).
+    split: NodeSplit,
     /// The shortest delay between those nodes (see [`Session::set_node_delay`]).
     node_delay: SimDuration,
     /// The cluster this session coordinates, once built on nodes.
@@ -370,9 +376,9 @@ struct Inner {
     inputs: Vec<(InputSpec, SimTime)>,
     /// The input set given since the build ([`Session::set_inputs`]), and its trials, which a reset applies again.
     input_set: Option<(Vec<InputSource>, Vec<Trial>)>,
-    /// The node agents the network was last built on, and the synapses each node made (this one first), for
-    /// [`Session::deployment`].
-    built_on: (Vec<String>, Vec<u64>),
+    /// The node agents the network was last built on, their shards, and the synapses each node made (this one first),
+    /// for [`Session::deployment`].
+    built_on: (Vec<String>, Vec<usize>, Vec<u64>),
     /// Each neuron's node and shard, once asked for or a run starts (a run takes the runtime, but not the neurons'
     /// homes with it).
     homes: Option<Arc<Vec<(u32, u16)>>>,
@@ -436,6 +442,7 @@ impl Session {
                     replay: None,
                     release_site: None,
                     nodes: Vec::new(),
+                    split: NodeSplit::default(),
                     node_delay: SimDuration::ZERO,
                     cluster: None,
                     member: None,
@@ -443,7 +450,7 @@ impl Session {
                     auto_slowdown: false,
                     inputs: Vec::new(),
                     input_set: None,
-                    built_on: (Vec::new(), Vec::new()),
+                    built_on: Default::default(),
                     homes: None,
                 }),
                 changed: Condvar::new(),
@@ -557,6 +564,11 @@ impl Session {
         if settings.shards == 0 {
             return Err(SessionError::Invalid("at least one shard is needed".into()));
         }
+        if settings.shards > MAX_SHARDS || self.inner().split.shards.iter().any(|&s| s > MAX_SHARDS) {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_SHARDS} shards are possible"
+            )));
+        }
         let mut inner = self.inner();
         expect_not_running(&inner)?;
         if let Some(data) = inner.replay.clone() {
@@ -575,6 +587,7 @@ impl Session {
         } else {
             Some(Coordinator::start(
                 &inner.nodes,
+                &inner.split,
                 inner.node_delay,
                 &inner.text,
                 &inner.description,
@@ -614,7 +627,7 @@ impl Session {
                     let mut per_node = vec![net.synapse_count];
                     per_node.extend(&others);
                     net.synapse_count += others.iter().sum::<u64>();
-                    inner.built_on = (inner.nodes.clone(), per_node);
+                    inner.built_on = (inner.nodes.clone(), inner.split.shards.clone(), per_node);
                 }
                 Err(e) => {
                     coordinator.close();
@@ -822,7 +835,7 @@ impl Session {
         inner.settings = settings;
         inner.inputs.clear();
         inner.input_set = None;
-        inner.built_on = (Vec::new(), Vec::new());
+        inner.built_on = Default::default();
         inner.homes = None;
         Ok((rt, net, network))
     }
@@ -846,7 +859,7 @@ impl Session {
         let mut inner = self.inner();
         let homes = homes(&mut inner)?;
         let network = &inner.network;
-        let (nodes, synapses) = &inner.built_on;
+        let (nodes, agent_shards, synapses) = &inner.built_on;
         let synapses = if synapses.is_empty() {
             vec![network.synapse_count]
         } else {
@@ -856,6 +869,7 @@ impl Session {
             &inner.description,
             nodes,
             inner.settings.shards,
+            agent_shards,
             &homes,
             &synapses,
             inner.replay.is_some(),
@@ -864,7 +878,8 @@ impl Session {
 
     /// Builds node agents on these addresses from the next build on, as one cluster that this session coordinates;
     /// empty for this process alone. Each is `host:port`, or `name=host:port` to be the node a description's
-    /// `node=name` pins neurons to (see [`crate::cluster`]).
+    /// `node=name` pins neurons to (see [`crate::cluster`]). They get equal shares of the network, unless
+    /// [`Self::set_split`] says otherwise afterwards.
     pub fn set_nodes(&self, nodes: Vec<String>) -> Result<(), SessionError> {
         let mut inner = self.inner();
         expect_not_running(&inner)?;
@@ -872,6 +887,18 @@ impl Session {
             return Err(SessionError::Invalid("a replay runs in this process".into()));
         }
         inner.nodes = nodes;
+        inner.split = NodeSplit::default();
+        Ok(())
+    }
+
+    /// From the next build on, how the network is divided between the nodes last given to [`Self::set_nodes`], and how
+    /// many shards each runs: for machines that aren't equally fast. Results don't depend on it (but for a node delay:
+    /// see [`Self::set_node_delay`]). The build fails if it doesn't fit the nodes, or gives one fewer partitions of the
+    /// network (of 64) than shards.
+    pub fn set_split(&self, split: NodeSplit) -> Result<(), SessionError> {
+        let mut inner = self.inner();
+        expect_not_running(&inner)?;
+        inner.split = split;
         Ok(())
     }
 
@@ -925,6 +952,8 @@ impl Session {
             behind: cluster.behind(self.clock().ok().and_then(|clock| clock.headway())),
             lockstep: cluster.lockstep(),
             node_delay: cluster.node_delay(),
+            partitions: cluster.partitions(),
+            pinned: cluster.pinned(),
         })
     }
 
@@ -1846,7 +1875,7 @@ impl Session {
         }
         inner.network = Arc::clone(&network);
         inner.settings = settings;
-        inner.built_on = (Vec::new(), Vec::new());
+        inner.built_on = Default::default();
         inner.homes = None;
         inner.wiring = None;
         inner.release_site = None;

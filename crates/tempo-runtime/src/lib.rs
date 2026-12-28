@@ -59,7 +59,7 @@ pub use activity::{Activity, ActivityReading};
 pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
 pub use broadcast::{GroupId, SpatialBroadcast};
 pub use clock::{ClockHandle, ClockSchedule, Headway, Pacing, StopToken};
-pub use cluster::{Link, NodePlacement};
+pub use cluster::{Link, NodePlacement, share_out};
 pub use control::{Control, Injected, TopologyOp};
 pub use ctx::Ctx;
 pub use events::{Emitted, EventCallback};

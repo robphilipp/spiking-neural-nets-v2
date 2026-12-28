@@ -29,4 +29,13 @@ shardsWaitedMs: Array<number>,
  * How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
  * don't follow the clock on their own), or when not running.
  */
-behindMs: number | null, };
+behindMs: number | null, 
+/**
+ * How many of the network's 64 partitions it runs (each about the same work): its share.
+ */
+partitions: number, 
+/**
+ * How much of the network's expected work is pinned to it (0 to 1; `node=` in the description), whatever its
+ * share.
+ */
+pinned: number, };

@@ -383,13 +383,11 @@ export abstract class ProtocolClient {
     return (await this.expect({ type: "listSaves" }, "saves")).saves;
   }
 
-  /** Opens a saved run as a new session (on `nodes`, if any, at least `nodeDelayMs` apart), ready at the saved time
-   *  (start it to continue). */
+  /** Opens a saved run as a new session (on `nodes`, if any, divided between them as for `build`), ready at the saved
+   *  time (start it to continue). */
   async openSave(
     id: string,
-    shards?: number,
-    nodes?: string[],
-    nodeDelayMs?: number,
+    { shards, nodes, nodeShards, nodeShares, nodeDelayMs }: Pick<BuildSettings, "shards" | "nodes" | "nodeShards" | "nodeShares" | "nodeDelayMs"> = {},
   ): Promise<SessionSummary> {
     return (
       await this.expect(
@@ -398,6 +396,8 @@ export abstract class ProtocolClient {
           id,
           shards: shards ?? null,
           nodes: nodes ?? null,
+          nodeShards: nodeShards?.length ? nodeShards : null,
+          nodeShares: nodeShares?.length ? nodeShares : null,
           nodeDelayMs: nodeDelayMs ?? null,
         },
         "session",
