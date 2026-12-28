@@ -9,7 +9,7 @@ import { type Frame, type Notice, spikeCount, SpikesError, WebSocketClient } fro
 
 const root = join(__dirname, "..", "..", "..");
 const binary = join(root, "target", "debug", "spikes-server");
-const ring = readFileSync(join(root, "test-data", "v1", "ring.boo"), "utf8");
+const ring = readFileSync(join(root, "test-data", "networks", "ring.boo"), "utf8");
 
 interface Server {
   url: string;
