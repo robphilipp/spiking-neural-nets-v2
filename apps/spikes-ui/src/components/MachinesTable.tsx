@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { inUse, LEAST_MAIN, type Machine, mainShare, nameProblem, PARTITIONS, parseMachines, partitionsOf, withEqual, withRoom } from "../machines";
+import { colorOf, inUse, LEAST_MAIN, type Machine, mainShare, nameProblem, PARTITIONS, parseMachines, partitionsOf, shardsOf, withEqual, withRoom } from "../machines";
 import { runSettingsChanged, updateSettings, useProject, useSettings } from "../store";
 import { inTauri } from "../tauriClient";
 
@@ -53,7 +53,7 @@ const addressProblem = (text: string) => parseMachines(text).map((m) => nameProb
 
 const shardsProblem = (text: string) => {
   const n = Number(text);
-  return text === "" || (Number.isInteger(n) && n >= 1 && n <= PARTITIONS) ? null : `A whole number from 1 to ${PARTITIONS}, or empty for as many as on this machine`;
+  return text === "" || (Number.isInteger(n) && n >= 1 && n <= PARTITIONS) ? null : `A whole number from 1 to ${PARTITIONS}, or empty for one per fast core`;
 };
 
 /** How many partitions each of a machine's shards runs. */
@@ -71,14 +71,11 @@ function evenAt(partitions: number, shards: number, most: number): string | null
   return [below, below + shards].filter((n) => n >= shards && n <= most).map((n) => `${percent((100 * n) / PARTITIONS)}%`).join(" or ") || null;
 }
 
-/** The machines' colors in the bar and the table, this one's first. */
-const COLORS = ["#257de0", "#f47230", "#00a888", "#b05cc6", "#d9a400", "#8c8c8c"];
-const colorOf = (i: number) => COLORS[i % COLORS.length]!;
 const Swatch = ({ color }: { color: string | undefined }) => <span aria-hidden className="inline-block size-2.5 shrink-0 rounded-[2px]" style={{ background: color ?? "transparent" }} />;
 
 /** The machines networks are spread over, this one first: where they are, their shards, and how much of the network each
- *  runs. */
-export function MachinesTable() {
+ *  runs. `mainCores`: this one's fast cores, if known. */
+export function MachinesTable({ mainCores }: { mainCores: number | null }) {
   const machines = useSettings((s) => s.machines);
   const server = useSettings((s) => s.server);
   const shards = useProject((s) => s.project.run.shards);
@@ -88,13 +85,14 @@ export function MachinesTable() {
   /** An address, with the name before it (`name=host:port`) if given, or several, comma-separated. */
   const addressed = (i: number, text: string) => {
     const [first, ...more] = parseMachines(text);
-    const m = { ...machines[i]!, address: first?.address ?? "", name: first?.name || machines[i]!.name };
+    const m = { ...machines[i]!, address: first?.address ?? "", name: first?.name || machines[i]!.name, cores: null };
     updateSettings({ machines: withRoom(machines.flatMap((old, k) => (k === i ? [m, ...more] : [old])), [i]) });
   };
 
+  const theirs = shardsOf(machines, shards);
   const rows = [
     { name: "main", shards, partitions: partitions[0]! },
-    ...used.map((m, i) => ({ name: m.name || m.address, shards: m.shards ?? shards, partitions: partitions[i + 1]! })),
+    ...used.map((m, i) => ({ name: m.name || m.address, shards: theirs[i]!, partitions: partitions[i + 1]! })),
   ];
   const tooFew = rows.filter((r) => r.partitions < r.shards);
   const rest = mainShare(machines);
@@ -124,7 +122,7 @@ export function MachinesTable() {
             <TableHead title="Whether the next build uses it">Use</TableHead>
             <TableHead title="A network can pin neurons to a machine by its name (node=…)">Name</TableHead>
             <TableHead className="w-full min-w-44">Address</TableHead>
-            <TableHead className="min-w-20" title="Worker threads. Empty: as many as on this machine">
+            <TableHead className="min-w-20" title="Worker threads. Empty: one per fast core of the machine (a Mac's efficiency cores don't count: every shard waits for the slowest)">
               Shards
             </TableHead>
             <TableHead className="min-w-24" title="How much of the network it runs. main runs what the other machines don't">
@@ -160,6 +158,11 @@ export function MachinesTable() {
                 title="The Run page's shards"
                 data-testid="machine-shards"
               />
+              {mainCores !== null && mainCores !== shards && (
+                <div className="mt-1 text-xs whitespace-nowrap text-muted-foreground" title="How many shards suit it: one per fast core" data-testid="main-cores">
+                  {mainCores} fast {mainCores === 1 ? "core" : "cores"}
+                </div>
+              )}
             </TableCell>
             <TableCell className="text-sm whitespace-nowrap tabular-nums" title="What the other machines leave" data-testid="main-share">
               <span className="font-medium">{percent(rest)}</span> <span className="text-muted-foreground">{used.length > 0 ? "the rest" : "all"}</span>
@@ -190,7 +193,7 @@ export function MachinesTable() {
                     value={m.shards === null ? "" : String(m.shards)}
                     problem={shardsProblem}
                     onDone={(text) => change(i, { shards: text === "" ? null : Number(text) })}
-                    placeholder={String(shards)}
+                    placeholder={String(row?.shards ?? m.cores ?? shards)}
                     data-testid="machine-shards"
                   />
                 </TableCell>
@@ -231,7 +234,7 @@ export function MachinesTable() {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => updateSettings({ machines: [...machines, { name: "", address: "", shards: null, share: 0, on: true }] })}
+          onClick={() => updateSettings({ machines: [...machines, { name: "", address: "", shards: null, cores: null, share: 0, on: true }] })}
           data-testid="add-machine"
         >
           <Plus data-icon="inline-start" />

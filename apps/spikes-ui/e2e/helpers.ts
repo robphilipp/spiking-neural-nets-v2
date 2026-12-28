@@ -54,8 +54,8 @@ export async function audioRuns(page: Page): Promise<boolean> {
 }
 
 /** On the Settings page: spreads networks over these node agents (comma-separated; none: the engine alone), with
- *  equal shares. */
-export async function setMachines(page: Page, agents: string) {
+ *  equal shares, and two shards each unless `shards` says otherwise ("": their default, one per fast core). */
+export async function setMachines(page: Page, agents: string, shards = "2") {
   const remove = page.getByTestId("remove-machine");
   while ((await remove.count()) > 0) await remove.first().click();
   if (!agents) return;
@@ -63,4 +63,10 @@ export async function setMachines(page: Page, agents: string) {
   await page.getByTestId("machine-address").fill(agents);
   await page.getByTestId("machine-address").blur();
   await expect(remove).toHaveCount(agents.split(",").length);
+  if (!shards) return;
+  // (The first is main's.)
+  for (let i = 1; i <= agents.split(",").length; i++) {
+    await page.getByTestId("machine-shards").nth(i).fill(shards);
+    await page.getByTestId("machine-shards").nth(i).blur();
+  }
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, suggestSplit as suggest, withEqual, withPartitions, withRoom } from "../src/machines";
+import { clusterSettings, type Machine, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
-const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, share: 0, on: true, ...change });
+const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, cores: null, share: 0, on: true, ...change });
 
 describe("machines", () => {
   it("are read from text", () => {
@@ -22,6 +22,23 @@ describe("machines", () => {
   it("can't have the engine's own name, or one that reads as part of an address", () => {
     expect(["", "camera", "a b"].map(nameProblem)).toEqual([null, null, null]);
     expect(["main", "a=b", "a,b"].map((n) => nameProblem(n) !== null)).toEqual([true, true, true]);
+  });
+});
+
+describe("shards", () => {
+  it("are one per fast core, unless set, or not known", () => {
+    const machines = [machine({ share: 25, cores: 8 }), machine({ share: 25, cores: 8, shards: 3 }), machine({ share: 25 }), machine({ share: 25, cores: 4, on: false })];
+    expect(shardsOf(machines, 2)).toEqual([8, 3, 2]);
+    expect(clusterSettings({ machines, nodeDelayMs: 0 }, 2).nodeShards).toEqual([8, 3, 2]);
+    // No more than it has partitions; but a number that's set stays.
+    expect(shardsOf([machine({ share: 5, cores: 8 }), machine({ share: 5, shards: 8 })], 2)).toEqual([3, 8]);
+  });
+
+  it("follow the cores found at an address", () => {
+    const machines = [machine({ address: "a:1" }), machine({ address: "b:1", cores: 4 }), machine({ address: "c:1", cores: 2 })];
+    expect(withCores(machines, new Map([["a:1", 8], ["b:1", 6]])).map((m) => m.cores)).toEqual([8, 6, 2]);
+    expect(withCores(machines, new Map([["b:1", 4]]))).toBe(machines);
+    expect(settingsFrom({ machines: [machine({ cores: 8 }), machine({ cores: -1 })] }).machines.map((m) => m.cores)).toEqual([8, null]);
   });
 });
 
@@ -85,6 +102,19 @@ function run(nodes: { shards: number; partitions: number; each: number; pinned?:
     pinned: n.pinned ?? 0,
   }));
 }
+
+describe("pingAxis", () => {
+  it("covers the times on a logarithmic scale", () => {
+    const { at, ticks } = pingAxis([3.6, 12.8, 410]);
+    expect(ticks).toEqual([2, 5, 10, 20, 50, 100, 200, 500]);
+    expect([at(2), at(500)]).toEqual([0, 1]);
+    expect(at(20) - at(10)).toBeCloseTo(at(200) - at(100));
+    expect(pingAxis([0.03, 410]).ticks).toEqual([0.02, 0.1, 1, 10, 100, 500]);
+    // All the same, or none.
+    expect(pingAxis([5]).ticks).toEqual([5, 10]);
+    expect(pingAxis([]).ticks).toEqual([]);
+  });
+});
 
 describe("networkLimit", () => {
   it("is how far a check-in lets them go, in the time it takes", () => {

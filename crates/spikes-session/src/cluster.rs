@@ -80,7 +80,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 9;
+const PROTOCOL: u32 = 10;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -219,6 +219,8 @@ enum Request {
     Close,
     /// Answer at once: measures how long the way there and back takes.
     Ping,
+    /// How many shards suit the node's machine (see [`tempo_runtime::fast_cores`]).
+    Cores,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -226,6 +228,8 @@ enum Response {
     Ok,
     /// The mesh listener's address, and the node's [`PROTOCOL`].
     Prepared(SocketAddr, u32),
+    /// How many fast cores the node's machine has.
+    Cores(u32),
     Snapshot(NeuronSnapshot),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
@@ -491,24 +495,32 @@ impl NodeClient {
     }
 }
 
-/// How long a message to a node agent and its answer took (see [`check_node`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoundTrip {
+/// What checking a node agent found (see [`check_node`]): how long a message to it and its answer took, and its cores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeCheck {
     /// On average: what each check-in of a run in lockstep takes at least.
     pub average: Duration,
     /// The slowest.
     pub slowest: Duration,
+    /// Each one, in order.
+    pub times: Vec<Duration>,
+    /// How many shards suit its machine: its fast cores (see [`tempo_runtime::fast_cores`]).
+    pub cores: u32,
 }
 
-/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, and measures the
-/// network to it. Takes about 0.3 s, or up to a few seconds if there's no answer.
-pub fn check_node(node: &str) -> Result<RoundTrip, SessionError> {
+/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, asks how many
+/// cores it has, and measures the network to it. Takes up to 2 s (200 messages, if they take less), or a few
+/// seconds if there's no answer.
+pub fn check_node(node: &str) -> Result<NodeCheck, SessionError> {
     const PATIENCE: Duration = Duration::from_secs(2);
     let (_, address) = &node_entries(&[node.to_string()])[0];
     let client = NodeClient::connect_within(address, PATIENCE, PATIENCE)?;
     if !matches!(client.prepare()?, Response::Prepared(_, PROTOCOL)) {
         return Err(client.other_version());
     }
+    let Response::Cores(cores) = client.call(&Request::Cores)? else {
+        return Err(client.other_version());
+    };
     let ping = || {
         let started = Instant::now();
         client.ok(&Request::Ping).map(|()| started.elapsed())
@@ -517,12 +529,14 @@ pub fn check_node(node: &str) -> Result<RoundTrip, SessionError> {
     // Back to back, as in a run, so that a wireless network doesn't go to sleep in between.
     let started = Instant::now();
     let mut took = Vec::new();
-    while took.len() < 5 || (took.len() < 200 && started.elapsed() < Duration::from_millis(300)) {
+    while took.len() < 5 || (took.len() < 200 && started.elapsed() < Duration::from_secs(2)) {
         took.push(ping()?);
     }
-    Ok(RoundTrip {
+    Ok(NodeCheck {
         average: took.iter().sum::<Duration>() / took.len() as u32,
-        slowest: took.into_iter().max().unwrap_or_default(),
+        slowest: took.iter().copied().max().unwrap_or_default(),
+        times: took,
+        cores,
     })
 }
 
@@ -1583,6 +1597,7 @@ fn handle(
             Response::Ok
         }
         Request::Ping => Response::Ok,
+        Request::Cores => Response::Cores(tempo_runtime::fast_cores() as u32),
         Request::Close => {
             if let Some(s) = session.take() {
                 s.leave_cluster();

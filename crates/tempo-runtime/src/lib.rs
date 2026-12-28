@@ -55,7 +55,7 @@ mod snapshot;
 mod subscribe;
 mod system;
 
-pub use activity::{Activity, ActivityReading};
+pub use activity::{Activity, ActivityReading, fast_cores};
 pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
 pub use broadcast::{GroupId, SpatialBroadcast};
 pub use clock::{ClockHandle, ClockSchedule, Headway, Pacing, StopToken};

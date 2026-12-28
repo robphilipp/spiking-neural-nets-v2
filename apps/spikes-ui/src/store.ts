@@ -72,10 +72,11 @@ const isShare = (x: unknown): x is number => typeof x === "number" && Number.isF
 
 const isCount = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= PARTITIONS;
 
-const machineFrom = ({ name, address, shards, share, on }: Record<string, unknown>): Machine => ({
+const machineFrom = ({ name, address, shards, cores, share, on }: Record<string, unknown>): Machine => ({
   name: typeof name === "string" && nameProblem(name) === null ? name : "",
   address: typeof address === "string" ? address : "",
   shards: isCount(shards) ? shards : null,
+  cores: Number.isInteger(cores) && (cores as number) >= 1 ? (cores as number) : null,
   share: isShare(share) ? share : 0,
   on: on !== false,
 });

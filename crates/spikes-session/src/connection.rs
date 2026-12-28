@@ -348,14 +348,18 @@ impl Connection {
                 let checks = results
                     .into_iter()
                     .map(|result| match result {
-                        Ok(Ok(trip)) => api::NodeCheck {
-                            round_trip_ms: ms(trip.average),
-                            slowest_ms: ms(trip.slowest),
+                        Ok(Ok(found)) => api::NodeCheck {
+                            round_trip_ms: ms(found.average),
+                            slowest_ms: ms(found.slowest),
+                            times_ms: found.times.iter().map(|t| t.as_secs_f64() * 1e3).collect(),
+                            cores: Some(found.cores),
                             error: None,
                         },
                         failed => api::NodeCheck {
                             round_trip_ms: None,
                             slowest_ms: None,
+                            times_ms: Vec::new(),
+                            cores: None,
                             error: Some(match failed {
                                 Ok(Err(e)) => e.to_string(),
                                 _ => "the check failed".into(),
@@ -363,7 +367,10 @@ impl Connection {
                         },
                     })
                     .collect();
-                Ok(Response::NodeChecks { checks })
+                Ok(Response::NodeChecks {
+                    checks,
+                    cores: tempo_runtime::fast_cores() as u32,
+                })
             }
             Request::PreviewNetwork { text } => {
                 let p = crate::preview(&text).map_err(api_error)?;

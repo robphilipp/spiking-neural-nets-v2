@@ -4,7 +4,7 @@ import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { inUse, PARTITIONS, partitionsOf, suggestSplit, withPartitions } from "@/machines";
+import { inUse, PARTITIONS, partitionsOf, shardsOf, suggestSplit, withPartitions } from "@/machines";
 import { updateSettings, useProject, useSession, useSettings } from "@/store";
 
 function bytes(n: number): string {
@@ -55,7 +55,7 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
   const used = inUse(machines);
   const sameNodes = used.map((m) => m.address).join() === cluster.nodes.slice(1).map((n) => n.address).join();
   // Their shards may have been changed since: each needs a partition.
-  const crowded = [shards, ...used.map((m) => m.shards ?? shards)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
+  const crowded = [shards, ...shardsOf(withPartitions(machines, s.partitions), shards)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
   const set = sameNodes && partitionsOf(machines).join() === s.partitions.join();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">

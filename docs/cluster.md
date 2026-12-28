@@ -43,7 +43,10 @@ be slower than the fast one alone. In **Settings › Cluster**, each machine has
 - **Share**: how much of the network it runs, in percent. You set the other machines'; the engine's own (`main`) runs the
   rest, so changing one machine's share changes only `main`'s. A machine that's turned off leaves its share to `main`.
   Shares are rounded to whole partitions, of the network's 64, which the table shows.
-- **Shards**: its worker threads, about one per fast core. Empty: as many as the engine (the Run page's shards).
+- **Shards**: its worker threads. Empty: one per fast core of that machine, which its node agent reports (all cores, but
+  on a Mac only the performance cores: a shard on an efficiency core would hold the others back), and at most one per
+  partition. The number is remembered; for a machine that was never reached it's the engine's. The engine's own shards are
+  the Run page's; the table shows its fast cores when that's another number.
 
 A machine's shards get equal numbers of its partitions, as far as they go, and wait for the one with the most. Shares
 that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).
@@ -120,7 +123,10 @@ A single short connection between two nodes is enough to make them check in ofte
 that's 1,250 round trips per simulated second; over a network with a 5 ms round trip, the waiting alone takes over 6 s.
 
 **Settings › Cluster measures the network to each machine** when it's added, and whether its agent answers and runs the
-same version (`checkNodes` in the API). From the slowest round trip it works out how fast a run in lockstep can go at
+same version (`checkNodes` in the API). It sends each machine up to 200 small messages, one after the other, for at most
+2 s, and shows how long each took, on one (logarithmic) time axis for all machines. Dots close together are a steady
+connection; dots spread far to the right are a machine that sometimes answers late, which every node then waits for: often
+Wi-Fi that sleeps between messages or a weak signal. From the slowest average round trip it works out how fast a run in lockstep can go at
 most, however fast the machines are: the shortest delay between nodes divided by the round trip. With 2 ms and a round
 trip of 5 ms, that's 0.4× real time. If the engine's machine alone runs the network faster than that, adding a machine
 makes it slower. The other way round doesn't follow: a slow machine holds the others back on a fast network too, which

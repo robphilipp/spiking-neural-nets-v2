@@ -15,6 +15,8 @@ export function SettingsPage() {
   const { status, error } = useConnection();
   const [server, setServer] = useState(settings.server);
   const [token, setToken] = useState(settings.token);
+  /** The fast cores of the engine's machine, once known. */
+  const [mainCores, setMainCores] = useState<number | null>(null);
   const themeId = useId();
 
   return (
@@ -42,8 +44,8 @@ export function SettingsPage() {
       </Panel>
       <Panel>
         <Heading>Cluster</Heading>
-        <MachinesTable />
-        <NetworkCheck />
+        <MachinesTable mainCores={mainCores} />
+        <NetworkCheck onMainCores={setMainCores} />
         <NumberField
           className="max-w-xl"
           label="Shortest delay between nodes (ms)"

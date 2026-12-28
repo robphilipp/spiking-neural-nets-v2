@@ -183,7 +183,11 @@ test("the settings say what the network to each machine allows, before anything 
   await expect(page.getByTestId("network-check")).toHaveCount(0);
   await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9");
   const trips = page.getByTestId("round-trip");
-  await expect(trips).toHaveText([/^near [\d.]+ ms \(up to [\d.]+ ms\)$/, "gone —"], { timeout: 10_000 });
+  await expect(trips).toHaveText([/^[\d.]+ ms \(up to [\d.]+ ms\)$/, "—"], { timeout: 10_000 });
+  // Every message is a dot, which says what it was.
+  expect(await page.getByTestId("ping").count()).toBeGreaterThanOrEqual(5);
+  await page.getByTestId("ping").first().hover({ force: true });
+  await expect(page.getByTestId("ping-tooltip")).toHaveText(/^[\d.]+ ms · message \d+ of \d+$/);
   await expect(page.getByTestId("machine-unreachable")).toContainText("gone can't be used now");
   const limit = page.getByTestId("network-limit");
   await expect(limit).toContainText("1,000 times per simulated second");
@@ -201,7 +205,33 @@ test("the settings say what the network to each machine allows, before anything 
   await expect(trips).toHaveCount(1);
   await expect(page.getByTestId("machine-unreachable")).toHaveCount(0);
   await page.getByTestId("check-again").click();
-  await expect(trips).toHaveText(/^near [\d.]+ ms/);
+  await expect(trips).toHaveText(/^[\d.]+ ms/, { timeout: 10_000 });
+});
+
+test("a machine runs a shard per fast core, unless set", async ({ page, baseURL }) => {
+  await page.goto(baseURL!);
+  await page.getByTestId("nav-settings").click();
+  await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9", "");
+  await expect(page.getByTestId("round-trip")).toHaveCount(2, { timeout: 10_000 });
+  // It's the same machine as the engine's; one that doesn't answer gets the Run page's number.
+  const cores = /^(\d+) fast core/.exec(await page.getByTestId("main-cores").innerText())![1]!;
+  const shards = page.getByTestId("machine-shards");
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", cores);
+  await expect(shards.nth(2)).toHaveAttribute("placeholder", await shards.nth(0).inputValue());
+  await page.getByTestId("machines").screenshot({ path: "test-results/cores.png" });
+  // Never more than its partitions.
+  await page.getByTestId("machine-share").nth(0).fill("1.6");
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", "1");
+  await shards.nth(1).fill("3");
+  await shards.nth(1).blur();
+  await expect(page.getByText("near gets 1 of the 64 partitions, too few for its 3 shards")).toBeVisible();
+  // Remembered with the machine.
+  await shards.nth(1).fill("");
+  await shards.nth(1).blur();
+  await page.getByTestId("machine-share").nth(0).fill("50");
+  await page.reload();
+  await page.getByTestId("nav-settings").click();
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", cores);
 });
 
 test("a division that can't be built is refused, and the network there was still runs", async ({ page, baseURL }) => {
@@ -213,7 +243,7 @@ test("a division that can't be built is refused, and the network there was still
   const share = page.getByTestId("machine-share").nth(0);
   const invalid = page.locator("[aria-invalid=true]");
   // What a field can't take is marked, and gone when it's left.
-  for (const [field, text, before] of [[shards, "100", ""], [share, "66", "33.3"], [share, "x", "33.3"], [name, "main", ""], [name, "a=b", ""]] as const) {
+  for (const [field, text, before] of [[shards, "100", "2"], [share, "66", "33.3"], [share, "x", "33.3"], [name, "main", ""], [name, "a=b", ""]] as const) {
     await field.fill(text);
     await expect(invalid).toHaveCount(1);
     await field.blur();

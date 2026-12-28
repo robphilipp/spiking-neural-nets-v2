@@ -765,6 +765,8 @@ pub enum Response {
     NodeChecks {
         /// Each one's, in the order given.
         checks: Vec<NodeCheck>,
+        /// How many shards suit the engine's own machine: its fast cores.
+        cores: u32,
     },
     /// A description's network, to look at.
     Preview {
@@ -1028,6 +1030,11 @@ pub struct NodeCheck {
     pub round_trip_ms: Option<f64>,
     /// The slowest of them, in ms.
     pub slowest_ms: Option<f64>,
+    /// Each of them, in ms, in order: up to 200, sent one after the other for at most about 2 s.
+    pub times_ms: Vec<f64>,
+    /// How many shards suit its machine: its cores, without the slow (efficiency) cores of a Mac. `null` if it can't be
+    /// used.
+    pub cores: Option<u32>,
     /// Why it can't be used: it didn't answer, or runs another version.
     pub error: Option<String>,
 }
