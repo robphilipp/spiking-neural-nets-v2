@@ -4432,6 +4432,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spikes-sweep"
+version = "0.1.0"
+dependencies = [
+ "rand 0.10.4",
+ "spikes-dna",
+ "spikes-model",
+ "spikes-network",
+ "tempo-runtime",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

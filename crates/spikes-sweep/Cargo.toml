@@ -1,0 +1,18 @@
+[package]
+name = "spikes-sweep"
+description = "Prototype: a network's neurons taken one after another, each with all its events of a time window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rand.workspace = true
+spikes-dna = { path = "../spikes-dna" }
+spikes-model = { path = "../spikes-model" }
+spikes-network = { path = "../spikes-network" }
+tempo-runtime = { path = "../tempo-runtime" }
+
+[lints]
+workspace = true

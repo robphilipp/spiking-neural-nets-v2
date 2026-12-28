@@ -873,6 +873,27 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.shards[usize::from(slot.shard)].actor_mut(&self.world, id)
     }
 
+    /// The edges of `route` to actors on this node.
+    pub fn route_edges(&self, route: RouteId) -> Vec<RouteEdge> {
+        self.shards
+            .iter()
+            .filter_map(|shard| shard.routes.get(&route))
+            .flatten()
+            .map(|e| RouteEdge {
+                target: e.target,
+                delay: e.delay(),
+                edge: e.edge,
+            })
+            .collect()
+    }
+
+    /// The random-number stream of the actor with this ID as it is now, if it lives on this node.
+    pub fn actor_rng(&mut self, id: ActorId) -> Option<ActorRng> {
+        let slot = self.world.locate(id)?;
+        let store = &mut self.shards[usize::from(slot.shard)].stores[slot.store as usize];
+        store.meta_mut(slot.index).map(|meta| meta.rng.clone())
+    }
+
     /// Releases unused capacity in actor storage. Runs automatically before the first run after spawning.
     pub fn shrink_to_fit(&mut self) {
         for shard in &mut self.shards {
