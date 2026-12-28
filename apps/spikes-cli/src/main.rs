@@ -113,7 +113,7 @@ struct RunArgs {
     freeze_plasticity: bool,
     /// A plasticity schedule `TIME:GAIN,...`, e.g. `0s:1,60s:0,90s:1`: from each time on, every STDP change is
     /// scaled by the gain (1 before the first). The protocol switches learning, not a gate neuron.
-    #[arg(long, value_name = "TIME:GAIN,...", value_parser = parse_schedule)]
+    #[arg(long, value_name = "TIME:GAIN,...", value_delimiter = ',', value_parser = parse_step)]
     plasticity: Option<Vec<(SimDuration, f64)>>,
     /// After the run, write every synapse's weight and equilibrium, and every neuron's intrinsic and homeostatic
     /// shift, to this file (for `--load-weights`).
@@ -173,19 +173,13 @@ fn check(files: &[PathBuf]) -> Result<ExitCode> {
     Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
-fn parse_schedule(s: &str) -> std::result::Result<Vec<(SimDuration, f64)>, String> {
-    s.split(',')
-        .map(|step| {
-            let (time, gain) = step
-                .split_once(':')
-                .ok_or_else(|| format!("'{step}' isn't TIME:GAIN, like 60s:0"))?;
-            let gain: f64 = gain
-                .trim()
-                .parse()
-                .map_err(|_| format!("'{gain}' isn't a gain"))?;
-            Ok((parse_duration(time)?, gain))
-        })
-        .collect()
+/// One step of a plasticity schedule; clap splits the list, and collects the steps.
+fn parse_step(step: &str) -> std::result::Result<(SimDuration, f64), String> {
+    let (time, gain) = step
+        .split_once(':')
+        .ok_or_else(|| format!("'{step}' isn't TIME:GAIN, like 60s:0"))?;
+    let gain: f64 = gain.trim().parse().map_err(|_| format!("'{gain}' isn't a gain"))?;
+    Ok((parse_duration(time)?, gain))
 }
 
 fn parse_duration(s: &str) -> std::result::Result<SimDuration, String> {
@@ -490,4 +484,35 @@ fn migrate(files: &[PathBuf], write: bool) -> Result<ExitCode> {
         }
     }
     Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_args(extra: &[&str]) -> std::result::Result<RunArgs, clap::Error> {
+        let args = ["spikes", "run", "net.boo", "--for", "1s"].iter().chain(extra);
+        match Cli::try_parse_from(args)?.command {
+            Command::Run(args) => Ok(args),
+            _ => unreachable!("the command is run"),
+        }
+    }
+
+    #[test]
+    fn a_plasticity_schedule_is_read_step_by_step() {
+        let args = run_args(&["--plasticity", "0s:1,1.5s:0, 90s:0.5"]).unwrap();
+        let ms = SimDuration::from_millis_f64;
+        assert_eq!(
+            args.plasticity,
+            Some(vec![(ms(0.0), 1.0), (ms(1500.0), 0.0), (ms(90_000.0), 0.5)])
+        );
+        assert_eq!(run_args(&[]).unwrap().plasticity, None);
+    }
+
+    #[test]
+    fn a_wrong_step_of_a_plasticity_schedule_is_an_error() {
+        for wrong in ["", "60s", "0s:1,60s", "0s:1,60s:off", "0s:1,sixty:0", "0s:1,"] {
+            assert!(run_args(&["--plasticity", wrong]).is_err(), "'{wrong}' was accepted");
+        }
+    }
 }
