@@ -552,6 +552,7 @@ impl Model<'_> {
     }
 
     /// The random input the neuron draws itself has changed (or begun): looks ahead anew.
+    #[cold]
     pub fn on_background<R: Rng + ?Sized>(
         &self,
         st: &mut NeuronState,
@@ -1208,19 +1209,36 @@ impl Model<'_> {
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
-        let mut outcome = self.integrate(st, syns, event, rng, changes);
-        if !st.background.is_empty() {
-            let own = &st.background;
-            outcome.wakeup = if outcome.spike.is_none() && own.spare_mv >= 0.0 && event.now < own.until {
-                Wakeup::Keep
-            } else {
-                self.look_ahead(st, event.now)
-            };
+        if st.background.is_empty() {
+            self.integrate::<false, R>(st, syns, event, rng, changes)
+        } else {
+            self.integrate_with_background(st, syns, event, rng, changes)
         }
+    }
+
+    /// An integrator that draws its own random input. (Kept apart: neurons that don't shouldn't pay for it.)
+    #[inline(never)]
+    fn integrate_with_background<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut [Synapse],
+        event: Event,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Outcome {
+        let mut outcome = self.integrate::<true, R>(st, syns, event, rng, changes);
+        let own = &st.background;
+        outcome.wakeup = if outcome.spike.is_none() && own.spare_mv >= 0.0 && event.now < own.until {
+            Wakeup::Keep
+        } else {
+            self.look_ahead(st, event.now)
+        };
         outcome
     }
 
-    fn integrate<R: Rng + ?Sized>(
+    /// Takes an integrator to an event. `OWN`: it draws its own random input, and its wake-up is left to the caller.
+    #[inline(always)]
+    fn integrate<const OWN: bool, R: Rng + ?Sized>(
         &self,
         st: &mut NeuronState,
         syns: &mut [Synapse],
@@ -1232,8 +1250,7 @@ impl Model<'_> {
         let now = event.now;
         let from = st.last_event;
         let dt = self.elapse(st, now);
-        let own = !st.background.is_empty();
-        let decayed = if own {
+        let decayed = if OWN {
             self.through_background(st, from, now);
             if event.value.is_none() && st.background.next() <= now {
                 // Woken for one of its own signals: it is this event's input.
@@ -1261,7 +1278,7 @@ impl Model<'_> {
             }),
             ..event
         };
-        if own {
+        if OWN {
             let (charge, tau_ms) = event
                 .current
                 .map_or((0.0, 1.0), |(c, q)| (p.synaptic_jump(q, decayed), c.tau_ms));
@@ -1274,7 +1291,7 @@ impl Model<'_> {
             // direct modulator may still push it over when the period ends, so look again then.
             st.u = p.reset();
             self.depress(st, syns, event, changes);
-            let driven = !own && (direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0));
+            let driven = !OWN && (direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0));
             let wakeup = match self.refractory_end(st) {
                 Some(end) if driven => Wakeup::In(end.saturating_duration_since(now).max(SimDuration::NANOSECOND)),
                 _ => Wakeup::Keep,
@@ -1294,8 +1311,8 @@ impl Model<'_> {
             st.u = updated;
             self.depress(st, syns, event, changes);
             return Outcome {
-                wakeup: if own {
-                    Wakeup::Keep // (see `integrator`)
+                wakeup: if OWN {
+                    Wakeup::Keep
                 } else {
                     self.predict_crossing(st, updated, now, threshold - eta - st.b - st.h)
                 },
@@ -1328,7 +1345,7 @@ impl Model<'_> {
                 st.u = p.reset();
                 // Slow excitatory currents may carry it over again once the refractory period ends.
                 let wakeup = match self.refractory_end(st) {
-                    Some(end) if !own && st.currents.iter().any(|c| c.level > 0.0) => {
+                    Some(end) if !OWN && st.currents.iter().any(|c| c.level > 0.0) => {
                         let rest = end.saturating_duration_since(now);
                         match self.predict_crossing(st, st.u, now, threshold - st.b - st.h) {
                             Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
