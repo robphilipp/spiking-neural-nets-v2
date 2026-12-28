@@ -15,7 +15,7 @@ This is a monorepo. Projects are added as they're needed.
 | `packages/` | `spikes-client` (TypeScript client: protocol types, frames, sensors) | done |
 | `clients/` | `python/spikes_sensor` (stream sensor data, microphone example) | done |
 | `test-data/networks/` | test networks (v1's, migrated to the current language) | |
-| `docs/plans/` | Design plans: `actors/` (framework), `neurons/` (model crates), `app/` (engine, server, Tauri UI) | |
+| `docs/plans/` | Design plans: `actors/` (framework), `neurons/` (model crates), `app/` (engine, server, Tauri UI), `scale/` (a billion neurons) | |
 | `notes/` | Notes on the original v1 project | |
 
 ## Dependency rule

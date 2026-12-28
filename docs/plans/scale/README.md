@@ -1,0 +1,193 @@
+# Plan: a billion neurons, a trillion connections
+
+Status: **draft for review**, 2026-12-28. Nothing here is built. It builds on the early design note
+[actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of today's engine. What
+can be dropped from today's calculations is in [pruning.md](pruning.md).
+
+## Short answers
+
+- **Would the coordinator be overwhelmed?** Yes. Today every spike goes to it. At this size that is 5 billion spikes
+  per simulated second, 80 GB. It isn't the only thing that breaks: [five others](#what-breaks-today) do too.
+- **Do all events need to be stored?** No. Keep summaries of everything, and full detail only where somebody looks or
+  something happens. A run repeats exactly, so detail that wasn't kept can be computed again from a checkpoint.
+- **Can events stay on the machine that made them, with a dashboard fed separately and more slowly?** Yes, that is the
+  core of this plan. The simulation never waits for the dashboard.
+- **ClickHouse?** A good fit for the summaries, as an option. Raw spikes should stay in files on each node: no
+  database has to keep up with the simulation then, and small runs don't need one at all.
+- **Is storage the main obstacle?** No. Computing is. At today's cost per event, 128 machines with 64 cores each would
+  need about 5 minutes for one simulated second. The plan's target is about 1 minute.
+
+## The size of it
+
+10⁹ neurons, 10³ connections each, 5 spikes per second:
+
+| | Amount |
+| --- | --- |
+| Spikes | 5·10⁹ per simulated second |
+| Connection events (a spike arriving at one connection) | 5·10¹² per simulated second |
+| Memory for connections, today (72 bytes each, 108 while building) | 72 TB, 108 TB while building |
+| The same at 12 bytes each | 12 TB |
+| Computing, today (0.5 µs per connection event) | 2.5 million core-seconds per simulated second |
+| The same at 0.1 µs | 0.5 million |
+
+Time for one simulated second:
+
+| Machines (64 cores each) | Today's cost per event | At 0.1 µs |
+| --- | --- | --- |
+| 32 | 20 min | 4 min |
+| 128 | 5 min | 1 min |
+| 512 | 76 s | 15 s |
+| 7,800 | 5 s | 1 s (real time) |
+
+**This leaves out the random input from outside.** At the 2,700 events per neuron and second that our sheets use, it
+would add half as much again. It can be computed without events: see
+[pruning.md](pruning.md#1-the-outside-input-88-of-all-events).
+
+So real time needs a supercomputer. A simulated minute in about an hour, on 128 machines, is a realistic goal.
+
+**Where the numbers come from.** Measured on a 4-core machine with 15 GB, release build:
+
+- 0.5-0.6 µs per connection event for fixed connections (10,000 neurons with 1,000 connections each, 8 Hz), and as
+  much for `h6-a`, which has more to compute per event but fits better into the processor's cache.
+  [actors/08](../actors/08-scaling-to-billions.md) had assumed 0.025 µs.
+- About 0.85 KB per neuron and 108 bytes per connection at the peak while building.
+- 0.04-0.07 µs per event in a separate test program that stores 8 bytes per connection and handles each neuron's
+  events together, at their exact times. Its cells are simpler than ours (no slow currents, no failing signals), hence
+  the more careful target of 0.1 µs.
+
+**What others have reached** (from summaries, not checked in the papers):
+
+| Simulation | Size | Machine |
+| --- | --- | --- |
+| [NEST, 2013](https://www.riken.jp/en/news_pubs/research_news/pr/2013/20130802_1/) | 1.7·10⁹ neurons, 10¹³ connections | 82,944 processors, 40 min per simulated second |
+| [NEST GPU, 2025](https://arxiv.org/abs/2512.09502) | 2.3·10⁸ neurons, 2.6·10¹² connections | 1,024 GPUs |
+| [Digital Twin Brain, 2023](https://arxiv.org/pdf/2308.01241) | 8.6·10¹⁰ neurons, 4.8·10¹³ connections | 14,012 GPUs |
+
+So it can be done. NEST, too, first had to get rid of everything on a node that grows with the whole network ([Jordan
+et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5820465/)).
+
+## What breaks today
+
+| | Today | At 10⁹ neurons | Where |
+| --- | --- | --- | --- |
+| 1. Events | All spikes go to the coordinator, which shows and records them | 80 GB per simulated second into one machine | `Forwarder` in `spikes-session/src/cluster.rs`, `spikes-record` |
+| 2. Building | Every node goes through all neurons, whatever its share | About 260 GB on every node (measured: 270 MB on a node with 1.6% of a million neurons) | `spikes-network/src/build.rs`, positions in `spikes-dna` |
+| 3. Connections | 72 bytes each: 48 of state, 8 for the sender, 16 for the route | 72 TB | `spikes-model/src/synapse.rs`, routes in `tempo-runtime` |
+| 4. Computing | One event at a time in time order, so nearly each one waits for memory | 2.5 million core-seconds | `tempo-runtime/src/shard.rs`, `spikes-model/src/neuron.rs` |
+| 5. Check-ins | The coordinator collects a report from every node and answers each one, at every check-in. One connection between every two nodes | 128 nodes: 16,384 numbers per check-in, about 1,000 check-ins per simulated second, 8,128 connections | `tempo-cluster/src/link.rs`, `transport.rs` |
+| 6. Failures | A node that fails ends the run. Snapshots are put together on the coordinator | A long run on 128 machines will meet a failure; a snapshot is over 12 TB | `Request::SaveState` |
+
+Also: 64 partitions limit a cluster to 64 shards in all, and neuron numbers of 32 bits end at 4.3·10⁹. The second is
+enough here.
+
+**Already right:** connections are made on the receiver's node from random numbers of their own, a spike crosses the
+network once per node and is spread there, actors are found by block, viewers get less detail when zoomed out, and
+results don't depend on the number of nodes.
+
+## The design: three separate paths
+
+```
+ spikes        node ───── node ───── node        directly, only to nodes with a receiver
+ control       node ─ group ─ coordinator         a tree: check-ins, clock, commands. No events
+ observation   node ─ local store ─ summaries ─ dashboard     separate and slower; may skip detail, never slows the run
+```
+
+### Observation: what is kept, and where
+
+| Level | What | Kept | Size for 10⁹ neurons |
+| --- | --- | --- | --- |
+| Summaries | Spikes per tile of about 1,000 neurons and 10 ms, the same per region and for the whole network; rates, weights as distributions, speed and lag | Always, for the whole run | About 0.1 GB per simulated second |
+| Recent spikes | Every spike, on the node that made it | The last seconds or minutes, then overwritten | 21 GB per simulated second, 170 MB on each of 128 nodes |
+| Chosen detail | Every spike, potential and weight change of chosen neurons, regions or times | As long as wanted | As chosen |
+| Checkpoints | The full state | Every few simulated seconds or minutes | 12 TB or more each, spread over the nodes |
+
+- **Every weight change can't be kept**: 40 TB per simulated second. Weights are read from checkpoints, or followed
+  for chosen connections.
+- **Zooming in** asks the node that has the neurons. It answers from its recent spikes, exact to the nanosecond. If
+  they are gone, the dashboard offers to compute that stretch again from the checkpoint before it.
+- **Triggers** keep detail by themselves. For example, when a region passes 50 Hz, each node keeps its recent spikes
+  from 2 s before to 2 s after. A seizure is then recorded in full although nobody was looking.
+- **Under load** a node first drops recent spikes, then makes summaries coarser. The dashboard says what is missing.
+  The simulation doesn't wait.
+- **Small runs stay as they are**: all spikes, recorded in full. The switch happens by size, or by hand.
+
+### ClickHouse, or files?
+
+Measured with ClickHouse 26.12 running inside a program on this 4-core machine, with 30 million random spikes of a
+million neurons:
+
+| | Rows per second taken in | Size per spike |
+| --- | --- | --- |
+| Every spike, exact time | 12 million | 4.3 bytes (16 in our Arrow files) |
+| Every spike, to 10 µs | 12 million | 2.4 bytes |
+| Summaries of 1,000 neurons and 10 ms | from 69 million spikes per second | 0.02 bytes |
+
+The rate of the whole network over 6 s took 3 ms from the summaries. All spikes of one tile for 1 s took 4 ms.
+
+**Recommendation:**
+
+- **Recent spikes and chosen detail: files on each node** (Arrow, then Parquet, which we write already).
+- **Summaries: a store behind an interface,** with two versions. Files are the default. ClickHouse is for clusters and
+  for long runs that are compared with each other. It can also read the Parquet files.
+- **Not ClickHouse for every spike.** It could probably keep up at the slow speeds above, spread over several
+  machines. But it adds a system that must keep up, for data hardly anyone reads.
+
+## Phases
+
+Each phase is useful by itself, and stops if its test fails.
+
+| Phase | What changes | Test |
+| --- | --- | --- |
+| **0. Prune and measure** | [pruning.md](pruning.md). Benchmarks for time per event, bytes per neuron and per connection, run with the tests | The numbers above come out of one command |
+| **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
+| **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
+| **3. Small connections** | Fixed ones 8 bytes, learning ones 12-16. State that a network doesn't use isn't stored | Same spikes and weights as before for all example networks, or the differences listed (smaller numbers round differently) |
+| **4. Cheap events** | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today. At most 0.1 µs per event |
+| **5. Communication** | Check-ins through a tree. Connections only between nodes that exchange spikes | 128 simulated nodes: check-ins take less than 5% of the time |
+| **6. Checkpoints** | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
+| **7. If still needed** | GPUs, or connections computed again at each spike instead of stored | Decide after phase 4, with its numbers |
+
+**Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
+outside input. 3 and 4 go together, as the way connections are stored decides how fast events are. 2 is needed from
+about 10⁷ neurons, 5 from about 16 nodes, 6 before the first long run on many machines.
+
+**Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
+area. That puts neurons in other places than today. So existing networks keep the present way, and large ones ask for
+the new one.
+
+## Milestones
+
+At 5 Hz and 1,000 connections per neuron, with phases 0-4 done:
+
+| Neurons / connections | Connections' memory | Machine | One simulated second |
+| --- | --- | --- | --- |
+| 10⁶ / 10⁹ | 12 GB (today 72, 108 while building) | One Mac, 8 cores | About 1 min (today 5) |
+| 10⁷ / 10¹⁰ | 120 GB | 4 machines of 32 cores | About 40 s |
+| 10⁸ / 10¹¹ | 1.2 TB | 16 machines of 64 cores | About 50 s |
+| 10⁹ / 10¹² | 12 TB | 128 machines of 64 cores | About 1 min |
+
+**Cost of the last one:** at an assumed $3.50 per machine and hour (prices not checked), 128 machines cost about $450
+per hour. That is about one simulated minute.
+
+**Traffic between the 128 nodes** is no obstacle, even if connections go anywhere: about 40 GB per node and simulated
+second, or 0.7 GB/s at that speed. With wiring that is mostly local, as in the sheet, it is a small part of that.
+
+## Risks
+
+- **0.1 µs per event is a target, not a measurement of our cells.** The test program is simpler. Phase 4 therefore
+  starts with a prototype of `h6-a`'s cell.
+- **Learning costs more** than fixed connections, in memory and time. If all 10¹² learn, plan for 16 TB and more.
+- **Activity decides the price.** A seizure at 200 Hz costs 40 times as much as 5 Hz. A run needs a limit at which it
+  stops or saves its state.
+- **Slow experiments.** A setting that needs many tries should be found in small networks first.
+
+## Decisions needed
+
+1. **Is one simulated second per minute good enough,** and which milestone is wanted first? Recommended: 10⁶ neurons
+   on one Mac, then 10⁷ on a few machines.
+2. **Handling each neuron's events together** (phase 4). You decided against it in December for today's networks,
+   where it gained little. Here it is the largest saving. The results would stay exactly the same.
+3. **Which connections learn?** All, or for example only those between excitatory cells?
+4. **ClickHouse as an option for summaries, files as the default:** agreed?
+5. **The outside input as push and noise:** may it be built as an option? It is the largest saving for today's calm
+   networks (5 times less computing for `h6-a`), but single spikes differ.

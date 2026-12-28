@@ -4,6 +4,9 @@ Added 2026-11-22. **Requirement**: start at 10³–10⁶ neurons, but the design
 over time without rewriting the core. This doc lists what has to be right *from the start* (cheap now, expensive
 to retrofit) and what can come later.
 
+> **Update 2026-12-28:** [the plan for a billion neurons](../scale/README.md) continues this note. Measured, an event costs about 0.5 µs and a connection
+> 72 bytes today, not the 25 ns and 32 bytes estimated below.
+
 ## Sizing at 10⁹ neurons (estimates)
 
 | Quantity | 10⁹ neurons × 10³ synapses | 10⁹ × 10⁴ synapses |
