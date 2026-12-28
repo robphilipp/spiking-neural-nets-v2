@@ -1,8 +1,8 @@
 # Plan: a billion neurons, a trillion connections
 
-Status: **draft for review**, 2026-12-28. Nothing here is built. It builds on the early design note
-[actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of today's engine. What
-can be dropped from today's calculations is in [pruning.md](pruning.md).
+Status: **reviewed, first decisions made** ([below](#decisions)), 2026-12-28. Nothing here is built. It builds on the
+early design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
+today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
 
 ## Short answers
 
@@ -15,7 +15,8 @@ can be dropped from today's calculations is in [pruning.md](pruning.md).
 - **ClickHouse?** A good fit for the summaries, as an option. Raw spikes should stay in files on each node: no
   database has to keep up with the simulation then, and small runs don't need one at all.
 - **Is storage the main obstacle?** No. Computing is. At today's cost per event, 128 machines with 64 cores each would
-  need about 5 minutes for one simulated second. The plan's target is about 1 minute.
+  need about 5 minutes for one simulated second. The plan's first goal is about 1 minute, and it has to get faster
+  from there.
 
 ## The size of it
 
@@ -43,7 +44,8 @@ Time for one simulated second:
 would add half as much again. It can be computed without events: see
 [pruning.md](pruning.md#1-the-outside-input-88-of-all-events).
 
-So real time needs a supercomputer. A simulated minute in about an hour, on 128 machines, is a realistic goal.
+So real time needs a supercomputer. A simulated minute in about an hour, on 128 machines, is a realistic first goal.
+It is too slow to stay with: see [faster than that](#faster-than-that).
 
 **Where the numbers come from.** Measured on a 4-core machine with 15 GB, release build:
 
@@ -141,15 +143,17 @@ Each phase is useful by itself, and stops if its test fails.
 | **0. Prune and measure** | [pruning.md](pruning.md). Benchmarks for time per event, bytes per neuron and per connection, run with the tests | The numbers above come out of one command |
 | **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
-| **3. Small connections** | Fixed ones 8 bytes, learning ones 12-16. State that a network doesn't use isn't stored | Same spikes and weights as before for all example networks, or the differences listed (smaller numbers round differently) |
+| **3. Small connections** | Fixed ones 8 bytes, learning ones 12-16. Which ones learn is set for each type of connection, as now. State that a network doesn't use isn't stored | Same spikes and weights as before for all example networks, or the differences listed (smaller numbers round differently) |
 | **4. Cheap events** | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today. At most 0.1 µs per event |
 | **5. Communication** | Check-ins through a tree. Connections only between nodes that exchange spikes | 128 simulated nodes: check-ins take less than 5% of the time |
 | **6. Checkpoints** | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
-| **7. If still needed** | GPUs, or connections computed again at each spike instead of stored | Decide after phase 4, with its numbers |
+| **7. Faster still** | GPUs for the cells and connections. Perhaps fixed connections computed again at each spike instead of stored | A prototype of one node's share: at least 5 times faster than the same node without it |
 
 **Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
-outside input. 3 and 4 go together, as the way connections are stored decides how fast events are. 2 is needed from
-about 10⁷ neurons, 5 from about 16 nodes, 6 before the first long run on many machines.
+outside input. Then a prototype of 4 with `h6-a`'s cell, before anything large is built: speed is what matters most,
+and it decides whether 7 has to come early. 3 and 4 are built together, as the way connections are stored decides how
+fast events are. 2 is needed from about 10⁷ neurons, 5 from about 16 nodes, 6 before the first long run on many
+machines.
 
 **Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
 area. That puts neurons in other places than today. So existing networks keep the present way, and large ones ask for
@@ -172,22 +176,50 @@ per hour. That is about one simulated minute.
 **Traffic between the 128 nodes** is no obstacle, even if connections go anywhere: about 40 GB per node and simulated
 second, or 0.7 GB/s at that speed. With wiring that is mostly local, as in the sheet, it is a small part of that.
 
+## Faster than that
+
+A minute per simulated second is where to start, not where to end. What can make it faster, for 10⁶ neurons on one Mac
+with 8 cores:
+
+| | One simulated second |
+| --- | --- |
+| Today | About 5 min |
+| First goal: 0.1 µs per event | About 1 min |
+| 0.05 µs, as in the test program | About 30 s |
+| The same in a calm sheet, at 2 Hz instead of 5 | About 12 s |
+| Real time at 5 Hz | Needs 0.0016 µs per event, 60 times less than the first goal |
+
+- **More machines** help in proportion, as long as check-ins stay cheap (phase 5).
+- **GPUs** are what others use at this size. How much they would gain with our cells and exact times isn't known, so
+  phase 7 starts with a prototype.
+- **Smaller networks are fast sooner.** In real time on 8 cores, with 1,000 connections each at 5 Hz: about 3,000
+  neurons today, 16,000 at the first goal, 32,000 at 0.05 µs.
+
+The next goal is set when the prototype of phase 4 has shown what an event of `h6-a` really costs.
+
 ## Risks
 
 - **0.1 µs per event is a target, not a measurement of our cells.** The test program is simpler. Phase 4 therefore
   starts with a prototype of `h6-a`'s cell.
-- **Learning costs more** than fixed connections, in memory and time. If all 10¹² learn, plan for 16 TB and more.
+- **Learning costs more** than fixed connections, in memory and time. Not all will learn. With the mix of `h6-a`,
+  where 58% do (those onto excitatory cells), 10¹² connections take about 12.6 TB at 16 bytes for a learning one,
+  instead of 16 TB if all did.
 - **Activity decides the price.** A seizure at 200 Hz costs 40 times as much as 5 Hz. A run needs a limit at which it
   stops or saves its state.
 - **Slow experiments.** A setting that needs many tries should be found in small networks first.
 
-## Decisions needed
+## Decisions
 
-1. **Is one simulated second per minute good enough,** and which milestone is wanted first? Recommended: 10⁶ neurons
-   on one Mac, then 10⁷ on a few machines.
-2. **Handling each neuron's events together** (phase 4). You decided against it in December for today's networks,
-   where it gained little. Here it is the largest saving. The results would stay exactly the same.
-3. **Which connections learn?** All, or for example only those between excitatory cells?
+Made on 2026-12-28:
+
+1. **A minute per simulated second is too slow, but a good starting goal.** So speed comes first in the order of the
+   phases.
+2. **Each neuron's events are handled together** (phase 4). Spikes and weights stay exactly the same.
+3. **Not all connections learn.** Which ones is set for each type of connection. The sizes here assume the mix of
+   `h6-a`: those onto excitatory cells learn, those onto inhibitory cells are fixed.
+
+Still open:
+
 4. **ClickHouse as an option for summaries, files as the default:** agreed?
 5. **The outside input as push and noise:** may it be built as an option? It is the largest saving for today's calm
    networks (5 times less computing for `h6-a`), but single spikes differ.
