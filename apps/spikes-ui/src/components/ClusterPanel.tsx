@@ -1,5 +1,5 @@
 import type { Cluster, ProtocolClient } from "@spikes/client";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,12 @@ const percent = (share: number | undefined) => (share === undefined ? "—" : `$
 
 const shareText = (partitions: number) => `${Math.round((1000 * partitions) / PARTITIONS) / 10}%`;
 
+const Advice = ({ children }: { children: ReactNode }) => (
+  <p className="text-sm text-muted-foreground" data-testid="cluster-suggestion">
+    {children}
+  </p>
+);
+
 /** After a run: how the network could be divided better between the nodes, by where the activity was and how fast each
  *  is, and a button to do that at the next build. */
 function Suggestion({ cluster }: { cluster: Cluster }) {
@@ -29,10 +35,12 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
   const machines = useSettings((s) => s.machines);
   const shards = useProject((s) => s.project.run.shards);
   const s = suggestSplit(cluster);
-  if (!s) return null;
+  if (!s) {
+    return <Advice>{cluster.nodes.some((n) => n.runMs > 0) ? "The last run had too little to do to say whether another split between the nodes would be faster." : "After a run, this says whether another split between the nodes would be faster."}</Advice>;
+  }
   if (s.kind !== "split") {
     return (
-      <p className="text-sm text-muted-foreground" data-testid="cluster-suggestion">
+      <Advice>
         {s.kind === "fits"
           ? "The split fits where the activity was and how fast the nodes are."
           : s.kind === "alone"
@@ -42,7 +50,7 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
                   : `the other${cluster.nodes.length > 2 ? "s are" : " is"} too slow to help.`
               }`
             : `Another split would suit where the activity was, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
-      </p>
+      </Advice>
     );
   }
   const used = inUse(machines);
@@ -129,7 +137,7 @@ export function ClusterPanel({
     <Panel data-testid="cluster">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
         <Heading>Cluster · {cluster.nodes.length} nodes</Heading>
-        <span className={muted} title="How often the nodes have checked in with each other: once per shortest delay between them (Settings › Cluster can make it longer)">
+        <span className={muted} title="How often the nodes checked in with each other in this run, or the last one: once per shortest delay between them (Settings › Cluster can make it longer)">
           {cluster.rounds.toLocaleString()} check-ins
         </span>
         {cluster.nodeDelayMs > 0 && (
@@ -137,11 +145,17 @@ export function ClusterPanel({
             ≥ {cluster.nodeDelayMs} ms between nodes
           </span>
         )}
-        <span className={muted} title="Wall time the coordinator waited for the other nodes">
-          waited {(cluster.waitedMs / 1000).toFixed(2)} s
+        <span
+          className={muted}
+          title="How long the coordinator waited for the other nodes in this run, or the last one: for the network between them, and otherwise for them to finish their part"
+          data-testid="cluster-waited"
+        >
+          waited {(cluster.waitedMs / 1000).toFixed(2)} s{cluster.lockstep && cluster.waitedMs > 0 && `, ${(Math.min(cluster.networkMs, cluster.waitedMs) / 1000).toFixed(2)} s of it for the network`}
         </span>
-        <span className={muted}>{cluster.received.toLocaleString()} events received</span>
-        <span className={cluster.late > 0 ? "text-sm text-warning" : muted} title="Spikes that arrived after their time and were delivered late">
+        <span className={muted} title="Spikes and other events from the other nodes, in this run or the last one">
+          {cluster.received.toLocaleString()} events received
+        </span>
+        <span className={cluster.late > 0 ? "text-sm text-warning" : muted} title="Spikes that arrived after their time and were delivered late, since the network was built">
           {cluster.late.toLocaleString()} late
         </span>
         <div className="flex-1" />
@@ -207,7 +221,7 @@ export function ClusterPanel({
         {running ? "Busy: over the last second." : "Busy: over the whole run."} The node with the busiest shard holds the others back. If none is close to 100%, the
         nodes are mostly waiting for the network or the clock.
       </p>
-      {!running && ended && <Suggestion cluster={cluster} />}
+      {running ? <Advice>When the run has ended (Stop ends a paused one), this says whether another split between the nodes would be faster.</Advice> : ended && <Suggestion cluster={cluster} />}
       {!cluster.lockstep && cluster.links.length > 0 && (
         <div>
           <Heading className="mb-1">Timeliness (best effort)</Heading>

@@ -282,7 +282,7 @@ impl Connection {
                         late: links.iter().map(|l| l.late).sum(),
                         lockstep: status.lockstep,
                         flat_out: status.flat_out,
-                        network_ms: ms(status.network),
+                        network_ms: ms(stats.network),
                         node_delay_ms: status.node_delay.as_millis_f64(),
                         links,
                         failure: stats.failure.clone(),
@@ -332,6 +332,39 @@ impl Connection {
             Request::GetNetwork { session } => Ok(Response::Network {
                 network: api_network(&self.session(session)?.network()),
             }),
+            Request::CheckNodes { nodes } => {
+                if nodes.len() > 64 {
+                    return Err(error(ErrorCode::Invalid, "at most 64 nodes"));
+                }
+                // All at once: one that doesn't answer takes a while.
+                let results = std::thread::scope(|scope| {
+                    let checks: Vec<_> = nodes
+                        .iter()
+                        .map(|node| scope.spawn(|| crate::cluster::check_node(node)))
+                        .collect();
+                    checks.into_iter().map(|c| c.join()).collect::<Vec<_>>()
+                });
+                let ms = |d: std::time::Duration| Some(d.as_secs_f64() * 1e3);
+                let checks = results
+                    .into_iter()
+                    .map(|result| match result {
+                        Ok(Ok(trip)) => api::NodeCheck {
+                            round_trip_ms: ms(trip.average),
+                            slowest_ms: ms(trip.slowest),
+                            error: None,
+                        },
+                        failed => api::NodeCheck {
+                            round_trip_ms: None,
+                            slowest_ms: None,
+                            error: Some(match failed {
+                                Ok(Err(e)) => e.to_string(),
+                                _ => "the check failed".into(),
+                            }),
+                        },
+                    })
+                    .collect();
+                Ok(Response::NodeChecks { checks })
+            }
             Request::PreviewNetwork { text } => {
                 let p = crate::preview(&text).map_err(api_error)?;
                 let split = |v: &[(u32, u32)]| -> (Vec<u32>, Vec<u32>) { v.iter().copied().unzip() };

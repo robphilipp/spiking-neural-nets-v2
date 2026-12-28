@@ -4,6 +4,7 @@ import type { Deployment } from "./Deployment";
 import type { Network } from "./Network";
 import type { NetworkPreview } from "./NetworkPreview";
 import type { NeuronState } from "./NeuronState";
+import type { NodeCheck } from "./NodeCheck";
 import type { Recording } from "./Recording";
 import type { SavedRun } from "./SavedRun";
 import type { SensorInfo } from "./SensorInfo";
@@ -34,7 +35,11 @@ text: string, } | { "type": "cluster",
 /**
  * The state.
  */
-cluster: Cluster, } | { "type": "preview", 
+cluster: Cluster, } | { "type": "nodeChecks", 
+/**
+ * Each one's, in the order given.
+ */
+checks: Array<NodeCheck>, } | { "type": "preview", 
 /**
  * The network.
  */

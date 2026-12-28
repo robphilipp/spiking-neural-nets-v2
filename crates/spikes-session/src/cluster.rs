@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use spikes_network::{Event, SimMsg};
 use tempo_cluster::Arrivals;
-use tempo_cluster::{PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
+use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
     Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
 };
@@ -80,7 +80,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 8;
+const PROTOCOL: u32 = 9;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -217,6 +217,8 @@ enum Request {
     RestoreState(Box<tempo_runtime::Snapshot>),
     /// Done: drop the network.
     Close,
+    /// Answer at once: measures how long the way there and back takes.
+    Ping,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -247,6 +249,14 @@ fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut buf = vec![0u8; u32::from_le_bytes(len) as usize];
     stream.read_exact(&mut buf)?;
     Ok(buf)
+}
+
+/// Why a request failed. (The system calls running out of time something else, like "resource temporarily unavailable".)
+fn what_happened(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "it didn't answer in time".into(),
+        _ => e.to_string(),
+    }
 }
 
 /// What nodes send the coordinator over the mesh, after (and in order with) their spikes.
@@ -294,8 +304,8 @@ enum ToNode {
 pub struct ClusterStatus {
     /// The node agents' addresses (nodes 1, 2, …; the coordinator is node 0).
     pub nodes: Vec<String>,
-    /// The coordinator's link: traffic, waiting, failure.
-    pub link: tempo_cluster::LinkStats,
+    /// The coordinator's link in the current (or last) run: traffic and waiting; failure.
+    pub link: LinkStats,
     /// How timely events are on each link: (from node, to node, arrivals).
     pub links: Vec<(u32, u32, Arrivals)>,
     /// How busy each node's shards are in the current (or last) run, and how many events each of its partitions had,
@@ -310,9 +320,6 @@ pub struct ClusterStatus {
     /// The current (or last) run went as fast as possible from its start to its end, without a pause: its shards
     /// waited only for each other and for other nodes, never for the clock.
     pub flat_out: bool,
-    /// How much of the current (or last) run every node spent waiting, so that none worked: for the network between
-    /// them. (Known in lockstep.)
-    pub network: Duration,
     /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
     pub node_delay: SimDuration,
     /// How many of the network's partitions (64, each expected to be about equal work) each node runs, the coordinator first.
@@ -422,17 +429,20 @@ struct NodeClient {
 
 impl NodeClient {
     fn connect(address: &str) -> Result<Self, SessionError> {
+        Self::connect_within(address, Duration::from_secs(5), REQUEST_TIMEOUT)
+    }
+
+    /// `connect`: how long that may take; `answer`: how long each answer may.
+    fn connect_within(address: &str, connect: Duration, answer: Duration) -> Result<Self, SessionError> {
         let unreachable = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {address}: {e}"));
         let addr = address
             .to_socket_addrs()
             .map_err(|e| unreachable(&e))?
             .next()
             .ok_or_else(|| unreachable(&"no address"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| unreachable(&e))?;
+        let stream = TcpStream::connect_timeout(&addr, connect).map_err(|e| unreachable(&e))?;
         stream.set_nodelay(true).map_err(|e| unreachable(&e))?;
-        stream
-            .set_read_timeout(Some(REQUEST_TIMEOUT))
-            .map_err(|e| unreachable(&e))?;
+        stream.set_read_timeout(Some(answer)).map_err(|e| unreachable(&e))?;
         Ok(Self {
             address: address.to_string(),
             stream: Mutex::new(stream),
@@ -448,7 +458,7 @@ impl NodeClient {
         let mut stream = lock(&self.stream);
         let bytes = postcard::to_stdvec(request).map_err(|e| failed(&e))?;
         write_frame(&mut stream, &bytes).map_err(|e| failed(&e))?;
-        let reply = read_frame(&mut stream).map_err(|e| failed(&e))?;
+        let reply = read_frame(&mut stream).map_err(|e| failed(&what_happened(&e)))?;
         match postcard::from_bytes(&reply).map_err(|e| failed(&e))? {
             Response::Err(message) => Err(failed(&message)),
             response => Ok(response),
@@ -461,7 +471,7 @@ impl NodeClient {
         let mut stream = lock(&self.stream);
         let reply = write_frame(&mut stream, &request)
             .and_then(|()| read_frame(&mut stream))
-            .map_err(|e| SessionError::Invalid(format!("node {}: {e}", self.address)))?;
+            .map_err(|e| SessionError::Invalid(format!("node {}: {}", self.address, what_happened(&e))))?;
         match postcard::from_bytes(&reply) {
             Ok(Response::Err(message)) => Err(SessionError::Invalid(format!("node {}: {message}", self.address))),
             Ok(response) => Ok(response),
@@ -479,6 +489,41 @@ impl NodeClient {
     fn ok(&self, request: &Request) -> Result<(), SessionError> {
         self.call(request).map(|_| ())
     }
+}
+
+/// How long a message to a node agent and its answer took (see [`check_node`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundTrip {
+    /// On average: what each check-in of a run in lockstep takes at least.
+    pub average: Duration,
+    /// The slowest.
+    pub slowest: Duration,
+}
+
+/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, and measures the
+/// network to it. Takes about 0.3 s, or up to a few seconds if there's no answer.
+pub fn check_node(node: &str) -> Result<RoundTrip, SessionError> {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    let (_, address) = &node_entries(&[node.to_string()])[0];
+    let client = NodeClient::connect_within(address, PATIENCE, PATIENCE)?;
+    if !matches!(client.prepare()?, Response::Prepared(_, PROTOCOL)) {
+        return Err(client.other_version());
+    }
+    let ping = || {
+        let started = Instant::now();
+        client.ok(&Request::Ping).map(|()| started.elapsed())
+    };
+    ping()?; // (The first can take longer.)
+    // Back to back, as in a run, so that a wireless network doesn't go to sleep in between.
+    let started = Instant::now();
+    let mut took = Vec::new();
+    while took.len() < 5 || (took.len() < 200 && started.elapsed() < Duration::from_millis(300)) {
+        took.push(ping()?);
+    }
+    Ok(RoundTrip {
+        average: took.iter().sum::<Duration>() / took.len() as u32,
+        slowest: took.into_iter().max().unwrap_or_default(),
+    })
 }
 
 /// A coordinator's view of its cluster.
@@ -506,8 +551,8 @@ pub(crate) struct Coordinator {
     lockstep: AtomicBool,
     /// See [`ClusterStatus::flat_out`].
     flat_out: AtomicBool,
-    /// The link's [`LinkStats::network`] when the current (or last) run started.
-    network_before: Mutex<Duration>,
+    /// The link's traffic and waiting when the current (or last) run started.
+    before: Mutex<LinkStats>,
     /// The shortest delay between nodes.
     node_delay: SimDuration,
     /// How many partitions each node runs, and how much of the expected work is pinned to it.
@@ -662,7 +707,7 @@ impl Coordinator {
             paced: AtomicU64::new(0),
             lockstep: AtomicBool::new(true),
             flat_out: AtomicBool::new(false),
-            network_before: Mutex::default(),
+            before: Mutex::default(),
             node_delay,
             partitions: (0..n)
                 .map(|k| placement.partitions_of(k, tempo_runtime::RuntimeConfig::default().partitions))
@@ -821,7 +866,7 @@ impl Coordinator {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
         lock(&self.activity).fill(ActivityReading::default());
         lock(&self.headways).fill((0, None));
-        *lock(&self.network_before) = self.link.stats().network;
+        *lock(&self.before) = self.link.stats();
         self.lockstep.store(lockstep, Ordering::Release);
         self.link.set_lockstep(lockstep);
         let order = {
@@ -990,9 +1035,9 @@ impl Coordinator {
         self.flat_out.load(Ordering::Acquire)
     }
 
-    /// See [`ClusterStatus::network`].
-    pub(crate) fn network(&self) -> Duration {
-        self.link.stats().network.saturating_sub(*lock(&self.network_before))
+    /// See [`ClusterStatus::link`].
+    pub(crate) fn traffic(&self) -> LinkStats {
+        self.link.stats().since(&lock(&self.before))
     }
 
     /// The shortest delay between nodes it was built with.
@@ -1537,6 +1582,7 @@ fn handle(
             built(session)?.restore_here(&snapshot)?;
             Response::Ok
         }
+        Request::Ping => Response::Ok,
         Request::Close => {
             if let Some(s) = session.take() {
                 s.leave_cluster();

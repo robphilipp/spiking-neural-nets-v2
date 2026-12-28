@@ -47,6 +47,7 @@ test("a longer delay between nodes needs fewer check-ins, and keeps its results"
   await runLineSensor(page, baseURL!, nodes);
   await expect(page.getByTestId("cluster-node-delay")).toHaveCount(0);
   await expect(page.getByTestId("cluster")).toContainText("check-ins");
+  await expect(page.getByTestId("cluster-waited")).toHaveText(/^waited \d+\.\d\d s, \d+\.\d\d s of it for the network$/);
   const before = await checkIns(page);
   const spikes = await runLineSensor(page, baseURL!, nodes, 5);
   await expect(page.getByTestId("cluster-node-delay")).toHaveText("≥ 5 ms between nodes");
@@ -145,12 +146,13 @@ test("a faster machine gets a larger share, with the same results, and the panel
   await page.getByTestId("build").click();
   await expect(page.getByText("4,000 neurons")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("cluster-share")).toHaveText(["9.4%", "90.6%"]);
-  await expect(page.getByTestId("cluster-suggestion")).toHaveCount(0);
+  const suggestion = page.getByTestId("cluster-suggestion");
+  await expect(suggestion).toContainText("After a run, this says whether another split");
   await page.getByLabel("As fast as possible").check();
   await page.getByLabel("Run for (s)").fill("0.5");
   await page.getByLabel("Run for (s)").blur();
   await page.getByTestId("start").click();
-  const suggestion = page.getByTestId("cluster-suggestion");
+  await expect(suggestion).toContainText("When the run has ended");
   await expect(suggestion).toContainText("Suggested split: ", { timeout: 30_000 });
   const [main, slow] = /split: ([\d.]+)% \/ ([\d.]+)%/.exec(await suggestion.innerText())!.slice(1).map(Number) as [number, number];
   expect(main + slow).toBeCloseTo(100, 0);
@@ -160,7 +162,34 @@ test("a faster machine gets a larger share, with the same results, and the panel
   await expect(suggestion).toContainText("Set: the next build uses it.");
   await page.getByTestId("build").click();
   await expect(page.getByTestId("cluster-share")).toHaveText([`${main}%`, `${slow}%`]);
-  await expect(suggestion).toHaveCount(0);
+  await expect(suggestion).toContainText("After a run, this says whether another split");
+});
+
+test("the settings say what the network to each machine allows, before anything is built on it", async ({ page, baseURL }) => {
+  await page.goto(baseURL!);
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("network-check")).toHaveCount(0);
+  await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9");
+  const trips = page.getByTestId("round-trip");
+  await expect(trips).toHaveText([/^near [\d.]+ ms \(up to [\d.]+ ms\)$/, "gone —"], { timeout: 10_000 });
+  await expect(page.getByTestId("machine-unreachable")).toContainText("gone can't be used now");
+  const limit = page.getByTestId("network-limit");
+  await expect(limit).toContainText("1,000 times per simulated second");
+  await page.getByTestId("node-delay").fill("5");
+  await expect(limit).toContainText("With a shortest delay of 5 ms between nodes, they check in with each other 200 times");
+  await page.screenshot({ path: "test-results/network-check.png", fullPage: true });
+  // Too many check-ins to keep up with real time: it says what helps.
+  await expect(limit).not.toContainText("raises the limit");
+  await page.getByTestId("node-delay").fill("0.001");
+  await expect(limit).toContainText("A longer shortest delay (below) raises the limit");
+  await limit.screenshot({ path: "test-results/network-limit.png" });
+  await page.getByTestId("node-delay").fill("5");
+  // Only the machines in use are checked.
+  await page.getByTestId("machine-use").nth(1).uncheck();
+  await expect(trips).toHaveCount(1);
+  await expect(page.getByTestId("machine-unreachable")).toHaveCount(0);
+  await page.getByTestId("check-again").click();
+  await expect(trips).toHaveText(/^near [\d.]+ ms/);
 });
 
 test("a division that can't be built is refused, and the network there was still runs", async ({ page, baseURL }) => {

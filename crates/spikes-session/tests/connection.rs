@@ -373,3 +373,24 @@ fn inputs_carry_their_data_files_as_base64() {
     assert!(e.message.contains("data file 'd'"), "{}", e.message);
     c.ok(json!({"type": "setInputs", "session": s, "sources": [source], "data": [file]}));
 }
+
+#[test]
+fn node_agents_can_be_checked_before_building_on_them() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || spikes_session::cluster::serve_node(listener));
+    let mut client = Client::new(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let request = json!({ "type": "checkNodes", "nodes": [format!("helper={agent}"), "nowhere"] });
+    let Outcome::Ok(Response::NodeChecks { checks }) = client.call(request) else {
+        panic!("checked");
+    };
+    let [there, nowhere] = &checks[..] else {
+        panic!("{checks:?}")
+    };
+    assert!(there.error.is_none() && there.round_trip_ms.unwrap() > 0.0, "{there:?}");
+    assert!(there.slowest_ms >= there.round_trip_ms, "{there:?}");
+    assert!(nowhere.error.as_ref().unwrap().contains("nowhere"), "{nowhere:?}");
+    assert_eq!((nowhere.round_trip_ms, nowhere.slowest_ms), (None, None));
+    let many = json!({ "type": "checkNodes", "nodes": vec!["nowhere"; 65] });
+    assert!(matches!(client.call(many), Outcome::Error(_)));
+}

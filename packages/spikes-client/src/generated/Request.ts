@@ -51,7 +51,11 @@ session: number, } | { "type": "getCluster",
 /**
  * The session.
  */
-session: number, } | { "type": "previewNetwork", 
+session: number, } | { "type": "checkNodes", 
+/**
+ * Each as in `build`'s `nodes`; at most 64.
+ */
+nodes: Array<string>, } | { "type": "previewNetwork", 
 /**
  * The `.boo` text.
  */

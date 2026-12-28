@@ -11,19 +11,21 @@ export type Cluster = {
  */
 nodes: Array<ClusterNode>, 
 /**
- * How often the nodes have checked in with each other so far.
+ * How often the nodes have checked in with each other in the current (or last) run.
  */
 rounds: number, 
 /**
- * Wall time the coordinator spent waiting for the other nodes (their reports and spikes in flight), in ms.
+ * Wall time the coordinator spent waiting for the other nodes in that run, in ms: for them to do their part, and
+ * for the network (`networkMs` of it).
  */
 waitedMs: number, 
 /**
- * Spikes and other events received from the other nodes.
+ * Spikes and other events received from the other nodes in that run.
  */
 received: number, 
 /**
- * Events that arrived too late for their time and were delivered late (always 0 in lockstep).
+ * Events that arrived too late for their time and were delivered late, since the network was built (always 0 in
+ * lockstep).
  */
 late: number, 
 /**
@@ -45,7 +47,7 @@ networkMs: number,
  */
 nodeDelayMs: number, 
 /**
- * How timely events are on each link between nodes.
+ * How timely events have been on each link between nodes since the network was built.
  */
 links: Array<ClusterLink>, 
 /**

@@ -17,6 +17,7 @@ import type { Trial } from "./generated/Trial";
 import type { Network } from "./generated/Network";
 import type { NetworkPreview } from "./generated/NetworkPreview";
 import type { NeuronState } from "./generated/NeuronState";
+import type { NodeCheck } from "./generated/NodeCheck";
 import type { Notice } from "./generated/Notice";
 import type { Recording } from "./generated/Recording";
 import type { Request } from "./generated/Request";
@@ -218,6 +219,12 @@ export abstract class ProtocolClient {
   async getCluster(session: number): Promise<Cluster> {
     return (await this.expect({ type: "getCluster", session }, "cluster"))
       .cluster;
+  }
+
+  /** Checks that these node agents (as in `build`'s `nodes`) answer and run the engine's version, and measures the
+   *  network to each, before building on them. Takes up to a few seconds if one doesn't answer. */
+  async checkNodes(nodes: string[]): Promise<NodeCheck[]> {
+    return (await this.expect({ type: "checkNodes", nodes }, "nodeChecks")).checks;
   }
 
   /** The sensors connected to a session (from any client), with their counters. */

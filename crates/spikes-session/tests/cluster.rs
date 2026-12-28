@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spikes_api::frame::decode;
 use spikes_session::cluster::NodeSplit;
@@ -1176,7 +1176,7 @@ fn a_run_says_how_it_went() {
         session.set_nodes(agents(1)).unwrap();
         session.build(BuildSettings::default()).unwrap();
         let status = || session.cluster_status().unwrap();
-        assert!(!status().flat_out && status().network.is_zero());
+        assert!(!status().flat_out && status().link.network.is_zero());
         session
             .add_input(InputSpec::Poisson {
                 targets: (0..120).collect(),
@@ -1189,13 +1189,22 @@ fn a_run_says_how_it_went() {
         let first = status();
         assert!(first.flat_out);
         // Check-ins take time, but no node can have waited for all of the run.
-        assert!(!first.network.is_zero(), "{first:?}");
+        assert!(!first.link.network.is_zero(), "{first:?}");
         for node in &first.activity {
             let least = node.waited.iter().min().unwrap();
-            assert!(first.network <= *least + Duration::from_millis(5), "{first:?}");
+            assert!(first.link.network <= *least + Duration::from_millis(5), "{first:?}");
         }
         session.step(SimDuration::from_millis(1)).unwrap();
-        assert!(status().flat_out && status().network < first.network, "{:?}", status());
+        assert!(
+            status().flat_out && status().link.network < first.link.network,
+            "{:?}",
+            status()
+        );
+        // So do the check-ins and the traffic, and waiting for the network is part of all waiting.
+        let (step, first) = (status().link, first.link);
+        assert!(step.rounds > 0 && 10 * step.rounds < first.rounds, "{step:?} {first:?}");
+        assert!(step.sent[1] < first.sent[1] && step.received < first.received && step.waited < first.waited);
+        assert!(first.network <= first.waited + Duration::from_millis(5), "{first:?}");
 
         let start = |speed: Speed| {
             session
@@ -1290,6 +1299,75 @@ fn nodes_report_weight_changes_only_when_used() {
             assert!(shown.0[2] > hidden.0[2] + 100, "{:?} {:?}", shown.0, hidden.0);
             assert_eq!(run_on(agents(2), false, "weights-cluster-hidden"), hidden);
             assert_eq!(run_on(agents(2), true, "weights-cluster-shown"), shown);
+        },
+    );
+}
+
+/// Passes everything on to `address` and back, `delay` later each way.
+fn slow_way_to(address: String, delay: Duration) -> String {
+    use std::io::{Read, Write};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let here = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for near in listener.incoming() {
+            let (near, far) = (near.unwrap(), std::net::TcpStream::connect(&address).unwrap());
+            for (mut from, mut to) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
+                to.set_nodelay(true).unwrap();
+                std::thread::spawn(move || {
+                    let mut buffer = [0u8; 4096];
+                    while let Ok(n @ 1..) = from.read(&mut buffer) {
+                        std::thread::sleep(delay);
+                        if to.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = to.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    here
+}
+
+/// Before building on a node agent, one can ask how long the network to it takes, and whether it's there at all.
+#[test]
+fn checking_a_node_measures_the_way_there_and_back() {
+    use spikes_session::cluster::check_node;
+    tempo_testkit::with_timeout(
+        Duration::from_secs(60),
+        "checking_a_node_measures_the_way_there_and_back",
+        || {
+            let agent = agents(1).remove(0);
+            let near = check_node(&format!("name={agent}")).unwrap();
+            assert!(
+                Duration::ZERO < near.average && near.average <= near.slowest,
+                "{near:?}"
+            );
+            let far = check_node(&slow_way_to(agent.clone(), Duration::from_millis(10))).unwrap();
+            assert!(far.average >= Duration::from_millis(20), "{far:?}");
+            assert!(
+                far.average > near.average && far.average <= far.slowest,
+                "{far:?} {near:?}"
+            );
+
+            // Nobody there: it says so.
+            let nobody = {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.local_addr().unwrap().to_string()
+            };
+            let error = check_node(&nobody).unwrap_err().to_string();
+            assert!(error.contains(&nobody), "{error}");
+            // Something there that never answers: it gives up.
+            let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+            let started = Instant::now();
+            let error = check_node(&silent.local_addr().unwrap().to_string()).unwrap_err();
+            assert!(error.to_string().contains("didn't answer"), "{error}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+
+            // The agent still takes a network.
+            let session = Engine::new().create("checked", SAVED_NET).unwrap();
+            session.set_nodes(vec![agent]).unwrap();
+            session.build(BuildSettings::default()).unwrap();
         },
     );
 }

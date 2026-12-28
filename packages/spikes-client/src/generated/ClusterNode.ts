@@ -9,11 +9,11 @@ export type ClusterNode = {
  */
 address: string, 
 /**
- * Events the coordinator sent it.
+ * Events the coordinator sent it in the current (or last) run.
  */
 eventsSent: number, 
 /**
- * Bytes the coordinator sent it.
+ * Bytes the coordinator sent it in that run.
  */
 bytesSent: number, 
 /**

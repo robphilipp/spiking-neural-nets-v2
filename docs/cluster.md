@@ -48,7 +48,7 @@ A machine's shards get equal numbers of its partitions, as far as they go, and w
 that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).
 Each machine needs at least as many partitions as it has shards.
 
-**After a run, the cluster panel suggests a split**, with a button that sets it for the next build. The nodes count the
+**After a run, the cluster panel (on the Run page, above the charts) suggests a split**, with a button that sets it for the next build. The nodes count the
 events in each partition, and measure how long they work on them. That tells where the activity is, and how fast each
 machine is. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
 machines, and says so if the engine's machine alone would be about as fast. After other runs, and after one that was
@@ -118,6 +118,13 @@ between them need, which costs no network.
 A single short connection between two nodes is enough to make them check in often. With a shortest delay of 0.8 ms,
 that's 1,250 round trips per simulated second; over a network with a 5 ms round trip, the waiting alone takes over 6 s.
 
+**Settings › Cluster measures the network to each machine** when it's added, and whether its agent answers and runs the
+same version (`checkNodes` in the API). From the slowest round trip it works out how fast a run in lockstep can go at
+most, however fast the machines are: the shortest delay between nodes divided by the round trip. With 2 ms and a round
+trip of 5 ms, that's 0.4× real time. If the engine's machine alone runs the network faster than that, adding a machine
+makes it slower. The other way round doesn't follow: a slow machine holds the others back on a fast network too, which
+only a run shows.
+
 **Settings › Cluster › Shortest delay between nodes** sets a floor (`nodeDelayMs` in the API): connections between
 neurons on different nodes, also ones made during a run, and modulator releases take at least this long. With 5 ms, the
 nodes check in 200 times per simulated second. Connections within a node don't change.
@@ -135,7 +142,9 @@ nodes check in 200 times per simulated second. Connections within a node don't c
 - A saved run keeps the delays it had. If it continues with a shortest delay between nodes, connections that are between
   nodes there take at least that long too.
 
-The setting applies at the next build. The cluster panel shows the floor in use and the number of check-ins.
+The setting applies at the next build. The cluster panel shows the floor in use, the number of check-ins in the run, and
+how long the coordinator waited: for the network (when every node was waiting), and otherwise for the others to finish
+their part.
 
 ## Containers
 

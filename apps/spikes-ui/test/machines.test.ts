@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, type Machines, nameProblem, PARTITIONS, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
+import { clusterSettings, type Machine, type Machines, nameProblem, networkLimit, PARTITIONS, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
 const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, share: 100, on: true, ...change });
@@ -87,6 +87,15 @@ function run(nodes: { shards: number; partitions: number; each: number; pinned?:
     pinned: n.pinned ?? 0,
   }));
 }
+
+describe("networkLimit", () => {
+  it("is how far a check-in lets them go, in the time it takes", () => {
+    expect(networkLimit(5, 2)).toEqual({ checkIns: 500, speed: 0.4 });
+    expect(networkLimit(0.5, 1)).toEqual({ checkIns: 1000, speed: 2 });
+    // They check in at least every 10 ms.
+    expect(networkLimit(5, 50)).toEqual(networkLimit(5, 10));
+  });
+});
 
 /** From a run as fast as possible, in which nobody waited for the network. */
 const suggestSplit = (nodes: Parameters<typeof suggest>[0]["nodes"]) => suggest({ nodes, flatOut: true, networkMs: 0 });

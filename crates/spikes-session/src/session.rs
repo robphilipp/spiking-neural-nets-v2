@@ -985,13 +985,12 @@ impl Session {
         let cluster = self.coordinator()?;
         Some(crate::cluster::ClusterStatus {
             nodes: cluster.addresses(),
-            link: cluster.link.stats(),
+            link: cluster.traffic(),
             links: cluster.links(),
             activity: cluster.activity(),
             behind: cluster.behind(self.clock().ok().and_then(|clock| clock.headway())),
             lockstep: cluster.lockstep(),
             flat_out: cluster.flat_out(),
-            network: cluster.network(),
             node_delay: cluster.node_delay(),
             partitions: cluster.partitions(),
             pinned: cluster.pinned(),

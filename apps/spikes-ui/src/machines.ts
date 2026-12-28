@@ -104,6 +104,17 @@ export function withShares({ mainShare, machines }: Machines, shares: number[]):
   };
 }
 
+/** The nodes check in with each other at least this often (ms of simulated time), however long the delays between them. */
+const LONGEST_WINDOW_MS = 10;
+
+/** What a round trip over the network allows a run in lockstep, however fast the machines are: every check-in takes at
+ *  least one, and lets the nodes go on by the shortest delay between them (`delayMs`). `speed`: simulated seconds per
+ *  second, at most. */
+export function networkLimit(roundTripMs: number, delayMs: number): { checkIns: number; speed: number } {
+  const every = Math.min(delayMs, LONGEST_WINDOW_MS);
+  return { checkIns: 1000 / every, speed: every / roundTripMs };
+}
+
 /** What a run on a cluster says about how well it's divided. */
 type Measured = Pick<Cluster, "flatOut" | "networkMs"> & {
   nodes: Pick<ClusterNode, "runMs" | "shardsWaitedMs" | "partitionEvents" | "cores" | "partitions" | "pinned">[];

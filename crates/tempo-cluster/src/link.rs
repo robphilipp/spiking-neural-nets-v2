@@ -83,6 +83,22 @@ pub struct LinkStats {
     pub lockstep: bool,
 }
 
+impl LinkStats {
+    /// The traffic and waiting since `before`, an earlier reading of the same link. (Arrivals are still all of them.)
+    pub fn since(mut self, before: &Self) -> Self {
+        let less = |now: &mut Vec<u64>, before: &[u64]| {
+            now.iter_mut().zip(before).for_each(|(n, b)| *n = n.saturating_sub(*b));
+        };
+        less(&mut self.sent, &before.sent);
+        less(&mut self.bytes_sent, &before.bytes_sent);
+        self.received = self.received.saturating_sub(before.received);
+        self.rounds = self.rounds.saturating_sub(before.rounds);
+        self.waited = self.waited.saturating_sub(before.waited);
+        self.network = self.network.saturating_sub(before.network);
+        self
+    }
+}
+
 /// Lateness of one node's events.
 #[derive(Default)]
 struct Timeliness {

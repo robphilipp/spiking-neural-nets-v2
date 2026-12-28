@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { MachinesTable } from "../components/MachinesTable";
+import { NetworkCheck } from "../components/NetworkCheck";
 import { useConnection } from "../connection";
 import { updateSettings, useSettings } from "../store";
 import { inTauri } from "../tauriClient";
@@ -42,6 +43,7 @@ export function SettingsPage() {
       <Panel>
         <Heading>Cluster</Heading>
         <MachinesTable />
+        <NetworkCheck />
         <NumberField
           className="max-w-xl"
           label="Shortest delay between nodes (ms)"

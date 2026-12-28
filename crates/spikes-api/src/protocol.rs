@@ -148,6 +148,12 @@ pub enum Request {
         /// The session.
         session: u32,
     },
+    /// Checks that these node agents answer and run the engine's version, and measures the network to each, before
+    /// building on them (no session needed). Takes up to a few seconds if one doesn't answer.
+    CheckNodes {
+        /// Each as in `build`'s `nodes`; at most 64.
+        nodes: Vec<String>,
+    },
     /// A description's network, built just to look at (no session needed, nothing runs).
     PreviewNetwork {
         /// The `.boo` text.
@@ -755,6 +761,11 @@ pub enum Response {
         /// The state.
         cluster: Cluster,
     },
+    /// Node agents checked (`checkNodes`).
+    NodeChecks {
+        /// Each one's, in the order given.
+        checks: Vec<NodeCheck>,
+    },
     /// A description's network, to look at.
     Preview {
         /// The network.
@@ -978,15 +989,17 @@ pub struct DeployedGroup {
 pub struct Cluster {
     /// Every node, the coordinator first.
     pub nodes: Vec<ClusterNode>,
-    /// How often the nodes have checked in with each other so far.
+    /// How often the nodes have checked in with each other in the current (or last) run.
     #[ts(type = "number")]
     pub rounds: u64,
-    /// Wall time the coordinator spent waiting for the other nodes (their reports and spikes in flight), in ms.
+    /// Wall time the coordinator spent waiting for the other nodes in that run, in ms: for them to do their part, and
+    /// for the network (`networkMs` of it).
     pub waited_ms: f64,
-    /// Spikes and other events received from the other nodes.
+    /// Spikes and other events received from the other nodes in that run.
     #[ts(type = "number")]
     pub received: u64,
-    /// Events that arrived too late for their time and were delivered late (always 0 in lockstep).
+    /// Events that arrived too late for their time and were delivered late, since the network was built (always 0 in
+    /// lockstep).
     #[ts(type = "number")]
     pub late: u64,
     /// The current (or last) run kept every node in lockstep.
@@ -999,10 +1012,24 @@ pub struct Cluster {
     pub network_ms: f64,
     /// The shortest delay between nodes it was built with, in ms (0: as described).
     pub node_delay_ms: f64,
-    /// How timely events are on each link between nodes.
+    /// How timely events have been on each link between nodes since the network was built.
     pub links: Vec<ClusterLink>,
     /// Why the cluster failed, if it did.
     pub failure: Option<String>,
+}
+
+/// What checking a node agent found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NodeCheck {
+    /// How long a message to it and its answer took, on average, in ms: what each check-in of a run in lockstep takes at
+    /// least. `null` if it can't be used.
+    pub round_trip_ms: Option<f64>,
+    /// The slowest of them, in ms.
+    pub slowest_ms: Option<f64>,
+    /// Why it can't be used: it didn't answer, or runs another version.
+    pub error: Option<String>,
 }
 
 /// Events from one node to another.
@@ -1033,10 +1060,10 @@ pub struct ClusterLink {
 pub struct ClusterNode {
     /// `host:port` of its agent; "coordinator" for this server.
     pub address: String,
-    /// Events the coordinator sent it.
+    /// Events the coordinator sent it in the current (or last) run.
     #[ts(type = "number")]
     pub events_sent: u64,
-    /// Bytes the coordinator sent it.
+    /// Bytes the coordinator sent it in that run.
     #[ts(type = "number")]
     pub bytes_sent: u64,
     /// Wall time since the current run started, or the last run's, in ms, when the node measured `shardsWaitedMs`.
