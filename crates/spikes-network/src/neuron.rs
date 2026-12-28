@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rand::RngExt;
 use spikes_model::{
     Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Synapse, SynapseParams,
     Wakeup, WeightChange,
@@ -32,6 +33,21 @@ pub struct NetworkParams {
     pub weight_events: Arc<AtomicBool>,
     /// The run's plasticity schedule (see [`spikes_model::Model::schedule`]), sorted by time.
     pub plasticity_schedule: Vec<(tempo_runtime::SimTime, f64)>,
+}
+
+impl NetworkParams {
+    /// Whether this network's neurons may draw their random outside input themselves, as far as its synapses go (see
+    /// [`spikes_model::Model::draws_background`] for the neuron itself): not with more kinds of slow currents than a
+    /// neuron can look ahead with.
+    pub fn may_draw_background(&self) -> bool {
+        let mut kinds: Vec<_> = Vec::new();
+        for c in self.synapses.iter().filter_map(|s| s.current) {
+            if !kinds.contains(&(c.tau_ms, c.gate)) {
+                kinds.push((c.tau_ms, c.gate));
+            }
+        }
+        kinds.len() < spikes_model::background::MAX_CURRENTS // (and one for adaptation)
+    }
 }
 
 /// A neuron.
@@ -109,6 +125,13 @@ impl NeuronActor {
             Update::Input(input) => model.on_input(state, synapses, now, input, rng, changes),
             Update::Wake => model.on_wakeup(state, synapses, now, rng, changes),
             Update::Modulate => model.on_modulation(state, synapses, now, rng, changes),
+            Update::StartBackground { hz, mv } => {
+                let seed = rng.random();
+                model.on_background(state, synapses, now, |own| own.start(hz, mv, now, seed), rng, changes)
+            }
+            Update::EndBackground { hz, mv } => {
+                model.on_background(state, synapses, now, |own| own.end(hz, mv), rng, changes)
+            }
         };
         self.handle(ctx, outcome);
     }
@@ -168,6 +191,12 @@ impl Actor<SimMsg, Event> for NeuronActor {
                 }
             }
             SimMsg::Neuron(NeuronMsg::Modulate) => self.update(ctx, Update::Modulate),
+            SimMsg::Neuron(NeuronMsg::StartBackground { hz, mv }) => {
+                self.update(ctx, Update::StartBackground { hz, mv });
+            }
+            SimMsg::Neuron(NeuronMsg::EndBackground { hz, mv }) => {
+                self.update(ctx, Update::EndBackground { hz, mv });
+            }
             // A spike sent directly rather than along a route has no synapse: treat it as external input.
             SimMsg::Neuron(NeuronMsg::Spike { mv }) => {
                 self.update(ctx, Update::Input(Input::External { mv: f64::from(mv) }));
@@ -202,4 +231,6 @@ enum Update {
     Input(Input),
     Wake,
     Modulate,
+    StartBackground { hz: f32, mv: f32 },
+    EndBackground { hz: f32, mv: f32 },
 }

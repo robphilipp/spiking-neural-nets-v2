@@ -73,6 +73,21 @@ describe("input files", () => {
     expect(parseInputFile(serializeInputFile(f))).toEqual(f);
   });
 
+  it("can have a poisson source drawn inside the neurons", () => {
+    const text = (own: string) => `[[source]]\nname = "outside"\nkind = "poisson"\nneurons = { prefix = "AW" }\nhz = 2300\nmv = 0.3\n${own}`;
+    const own = parseInputFile(text("in_neurons = true"));
+    expect(own.sources[0]).toMatchObject({ kind: "poisson", hz: 2300, inNeurons: true });
+    expect(parseInputFile(serializeInputFile(own))).toEqual(own);
+    expect(engineSources(own, network)[0]!.input).toMatchObject({ type: "poisson", inNeurons: true });
+    // Off is the same as not said, in the file and for the engine.
+    for (const off of ["", "in_neurons = false"]) {
+      const sent = parseInputFile(text(off));
+      expect(serializeInputFile(sent)).not.toContain("in_neurons");
+      expect(engineSources(sent, network)[0]!.input).not.toHaveProperty("inNeurons");
+    }
+    expect(() => parseInputFile(text('in_neurons = "yes"'))).toThrow(/source 'outside': in_neurons must be true or false/);
+  });
+
   it("say what's wrong, naming the source", () => {
     const bad = (body: string) => () => parseInputFile(`[[source]]\nname = "s"\n${body}`, "x.inputs.toml");
     expect(bad('kind = "poisson"\nneurons = { prefix = "a" }\nhz = 0\nmv = 1')).toThrow(/x.inputs.toml: source 's': hz/);

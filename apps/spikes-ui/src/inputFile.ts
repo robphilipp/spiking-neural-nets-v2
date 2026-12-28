@@ -9,6 +9,9 @@
 //   neurons = { prefix = "in-" }     # or { regex = "^AS[HK]" }, or { set = "nociceptive" }
 //   hz = 5                           # per neuron
 //   mv = 12
+//   in_neurons = true                # optional: each neuron draws its events itself instead of being sent them (just as
+//                                    # random, with other random numbers). Saves time from 200 Hz on, for integrators
+//                                    # without membrane noise; other neurons, and slower input, are sent them as usual
 //   start = "0 ms"                   # optional; times are "500 ms", "1 s", … or plain numbers (ms)
 //   duration = "10 s"                # optional: for ever
 //   enabled = true                   # optional
@@ -149,7 +152,7 @@ export interface DataRef {
 export type Source = Base &
   (
     | { kind: "pulse"; at: number[]; mv: number }
-    | { kind: "poisson"; hz: number; mv: number }
+    | { kind: "poisson"; hz: number; mv: number; inNeurons?: boolean }
     | { kind: "periodic"; period: number; mv: number }
     | { kind: "signal"; formula: string; sample: number; encoding: SampleEncoding; channels?: number; layout?: Layout }
     | { kind: "file"; data: string; gain: number; sample: number; encoding: SampleEncoding; channels?: number; layout?: Layout }
@@ -355,8 +358,18 @@ export function parseInputFile(text: string, file = "the input file"): InputFile
         const at = r.at === undefined ? [] : Array.isArray(r.at) ? r.at : [r.at];
         return { ...base, kind: "pulse", at: at.map((t) => parseTime(t, `${what}: at`)), mv: num(r.mv, `${what}: mv`) };
       }
-      case "poisson":
-        return { ...base, kind: "poisson", hz: num(r.hz, `${what}: hz`, (n) => n > 0), mv: num(r.mv, `${what}: mv`) };
+      case "poisson": {
+        if (r.in_neurons !== undefined && typeof r.in_neurons !== "boolean") {
+          throw new InputFileError(`${what}: in_neurons must be true or false (got ${JSON.stringify(r.in_neurons)})`);
+        }
+        return {
+          ...base,
+          kind: "poisson",
+          hz: num(r.hz, `${what}: hz`, (n) => n > 0),
+          mv: num(r.mv, `${what}: mv`),
+          ...(r.in_neurons ? { inNeurons: true } : {}),
+        };
+      }
       case "periodic":
         return { ...base, kind: "periodic", period: parseTime(r.period, `${what}: period`), mv: num(r.mv, `${what}: mv`) };
       case "signal": {
@@ -588,6 +601,7 @@ export function serializeInputFile(file: InputFile): string {
       case "poisson":
         out.hz = s.hz;
         out.mv = s.mv;
+        if (s.inNeurons) out.in_neurons = true;
         break;
       case "periodic":
         out.period = formatTime(s.period);
@@ -735,7 +749,7 @@ export function engineSources(file: InputFile, network: Network, data: DataSets 
           case "pulse":
             return { type: "pulses", targets, atMs: s.at, mv: s.mv };
           case "poisson":
-            return { type: "poisson", targets, rateHz: s.hz * targets.length, mv: s.mv, durationMs };
+            return { type: "poisson", targets, rateHz: s.hz * targets.length, mv: s.mv, durationMs, ...(s.inNeurons ? { inNeurons: true } : {}) };
           case "periodic":
             return { type: "periodic", targets, periodMs: s.period, mv: s.mv, durationMs };
           case "signal":

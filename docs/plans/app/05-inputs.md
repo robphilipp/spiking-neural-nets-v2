@@ -57,7 +57,7 @@ encoding) and *when* (its schedule).
 | Kind | Settings | Replaces |
 |---|---|---|
 | `pulse` | times (one or a list), mV | Stimulate, scripted pulses |
-| `poisson` | Hz per neuron, mV | Background input |
+| `poisson` | Hz per neuron, mV, optionally drawn inside the neurons (`in_neurons = true`: as random, and faster from hundreds of Hz on) | Background input |
 | `periodic` | period, mV | the engine's `Periodic` input |
 | `signal` | a formula over `t`, `c`, `n` (today's language), sample interval, encoding | the designed signal |
 | `file` | a recorded sensor stream or a data file (CSV/WAV), played in simulated time, encoding | "a recorded sensor stream can drive a new run" (01 §5) |
