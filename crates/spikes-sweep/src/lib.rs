@@ -6,6 +6,9 @@
 //! window, in the same order and at the same exact times as in the event queue of `tempo-runtime`. Its results are the
 //! same, but its memory is fetched once per window, there is no queue, and what the next neurons need is fetched ahead.
 //!
+//! One case is left out: a slow current that carries a neuron over its threshold in the very nanosecond in which a
+//! signal arrives. The event queue goes by the sender's ID then; here the signal's synapse is brought up to date first.
+//!
 //! Not for use yet: one thread, no modulators, no inputs except what neurons draw themselves.
 
 use rand::RngExt;
