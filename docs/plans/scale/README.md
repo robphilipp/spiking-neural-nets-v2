@@ -217,9 +217,10 @@ Made on 2026-12-28:
 2. **Each neuron's events are handled together** (phase 4). Spikes and weights stay exactly the same.
 3. **Not all connections learn.** Which ones is set for each type of connection. The sizes here assume the mix of
    `h6-a`: those onto excitatory cells learn, those onto inhibitory cells are fixed.
+4. **The outside input without messages** may be built as an option. It is, on the branch `claude/background-input`: each
+   cell draws its own random events, which takes 2.2 to 2.7 times less computing for `h6-a`. See
+   [pruning.md](pruning.md).
 
 Still open:
 
-4. **ClickHouse as an option for summaries, files as the default:** agreed?
-5. **The outside input as push and noise:** may it be built as an option? It is the largest saving for today's calm
-   networks (5 times less computing for `h6-a`), but single spikes differ.
+5. **ClickHouse as an option for summaries, files as the default:** agreed?

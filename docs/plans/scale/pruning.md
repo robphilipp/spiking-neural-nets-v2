@@ -1,7 +1,7 @@
 # What can be pruned
 
-Status: **findings, nothing changed yet**, 2026-12-28. Part of [the plan for a billion neurons](README.md), but it
-helps today's networks first.
+Status: **findings; the first one is built as an option** on the branch `claude/background-input`, 2026-12-28. Part
+of [the plan for a billion neurons](README.md), but it helps today's networks first.
 
 **In short:** most of the work of a calm sheet isn't the network at all. It is the random input from outside.
 
@@ -15,28 +15,35 @@ is handled like a spike. For `h6-a` left alone, per simulated second:
 | From outside | 13.5 million |
 | Between the cells of the sheet | 1.9 million |
 
-**So many small events are, in effect, a steady push plus noise.** Both can be computed directly, without any events.
-Our cells already have exact noise of this kind (`membrane_noise`). What was missing is the push, and a check whether
-the noise crossed the threshold between two events.
+**Built: each cell draws these events itself**, on the branch `claude/background-input`. They are the same kind of
+events, just as random and at exact times, but no message is sent and sorted for each. A cell looks ahead to when they
+take it over its threshold, and is woken then. An input file asks for it with `in_neurons = true` on a `poisson`
+source, or with a switch in the app's source editor. Without it, all spikes stay exactly the same (and runs take
+about 1.5% longer, because each cell stores a little more).
 
-A prototype outside the repository did this for `h6-a`:
-
-| | As now | Push and noise |
+| | As now | Drawn inside the cells |
 | --- | --- | --- |
-| Computing for 6 s alone, mean of three wirings | 51.7 s | **10.3 s** |
-| Excitatory cells | 1.52 Hz | 1.53 Hz |
-| Inhibitory cells | 2.90 Hz | 2.75 Hz |
-| Irregularity (LV) | 0.67 | 0.65 |
-| How much cells fire together (Fano factor, 5 ms) | 1.86 | 2.15 |
-| Computing for the lessons and cues, 48 s | 444 s | **187 s** |
+| Computing for 2 s alone, mean of three wirings | 11.8 s | **4.3 s** |
+| Computing for the lessons and cues, 48 s, mean of two wirings | 451 s | **197 s** |
+| Excitatory cells alone (twelve wirings) | 1.52 Hz | 1.51 Hz |
+| Inhibitory cells alone | 2.88 Hz | 2.86 Hz |
+| Irregularity (LV) | 0.67 | 0.67 |
+| How much cells fire together (Fano factor, 5 ms) | 2.01 | 1.94 |
 
-It learns and replays its shapes about as well: see the table below.
+It learns and replays its shapes as well: see the table below.
 
-- **The results are alike, not the same.** Single spikes differ, as with another random seed. Inhibitory cells fire 5%
-  less, and cells fire together slightly more. Part of that is probably because a push has no steps, and can be
-  corrected.
-- **In a seizure it gains little.** There nearly all events come from the sheet itself.
-- It would be a new kind of input that a network asks for. Existing input files stay as they are.
+- **The results are alike, not the same.** Single spikes differ, as with another random seed, because each cell has its
+  own random numbers.
+- **The small gap for inhibitory cells comes from today's version.** It holds the magnesium gate of a slow current
+  still from one event to the next, which makes cells fire slightly too much. The new one follows the gate. Compared
+  with a cell followed in steps of 10 µs, it is the closer one.
+- **In a seizure it gains nothing.** There nearly all events come from the sheet itself.
+- **Not every cell can do it.** Cells with membrane noise (the default is 0.1 mV; the cortex sheets use none), bistable
+  cells, resonators, and cells whose threshold a modulator moves get the events as messages, as before. So do all
+  cells when the input is below 200 Hz per cell.
+
+Another way was tried first: a steady push plus noise instead of single events. It was a little faster alone, but fired
+inhibitory cells 5% less, and cells together slightly more. So it wasn't built.
 
 ## 2. Mechanisms in `h6-a`: which ones does its replay need?
 
@@ -48,8 +55,8 @@ answer in all of these runs (at most 0.9).
 | --- | --- | --- | --- |
 | As it is | 1 | 11.8, 3.9, 2.5, 3.0 | 8.2, 2.3, 1.2, 1.5 |
 | | 12 | 14.8, 4.9, 2.7, 3.2 | 9.0, 2.6, 1.4, 1.3 |
-| Outside input as push and noise | 1 | 12.7, 4.2, 2.4, 3.2 | 9.2, 2.8, 1.6, 1.5 |
-| | 12 | 12.2, 4.0, 2.2, 2.9 | 9.8, 2.9, 1.5, 1.8 |
+| Outside input drawn inside the cells | 1 | 12.9, 4.1, 2.6, 3.2 | 8.8, 2.5, 1.3, 1.3 |
+| | 12 | 14.4, 4.9, 2.9, 3.8 | 7.6, 2.1, 0.9, 1.2 |
 | Without `scaling` | 1 | 14.3, 4.9, 2.8, 3.1 | 9.9, 2.6, 1.3, 1.4 |
 | | 12 | 15.3, 5.3, 2.9, 3.2 | 9.2, 2.7, 1.2, 1.2 |
 | Without `homeostasis` | 1 | 10.9, 3.5, 2.1, 2.2 | 7.2, 1.6, 1.0, 1.3 |
@@ -97,7 +104,7 @@ but less than 3% in time, which is no more than the noise of the measurement. No
 
 ## Suggested order
 
-1. The outside input as push and noise, as an option, with the small difference in inhibitory rates corrected.
+1. The outside input drawn inside the cells, as an option: built.
 2. `scaling` out of the next search, checked with the shapes that come back by themselves.
 3. Remove `stdp_mu` and the custom gate.
 4. Memory together with phase 3 of [the plan](README.md#phases).
