@@ -119,12 +119,6 @@ impl Background {
         self.spare_mv = -1.0;
     }
 
-    /// What the signals bring on average, in mV/ms.
-    pub(crate) fn drive(&self) -> f64 {
-        let of = |s: &Stream| f64::from(s.hz) * f64::from(s.mv) * 1e-3;
-        of(&self.first) + self.more.iter().flat_map(|m| m.iter()).map(of).sum::<f64>()
-    }
-
     /// When the next signal comes (never, without any).
     #[inline]
     pub(crate) fn next(&self) -> SimTime {
@@ -150,7 +144,7 @@ impl Background {
 /// `e^(−x)` for `x ≥ 0`: a short series for the small steps between signals (to 1e-12), otherwise [`f64::exp`].
 #[inline]
 fn decayed(x: f64) -> f64 {
-    if x < 0.03 {
+    if x.abs() < 0.03 {
         // (Grouped so that the processor can work on several terms at once.)
         let xx = x * x;
         (1.0 - x) + xx * (1.0 / 2.0 - x * (1.0 / 6.0)) + (xx * xx) * (1.0 / 24.0 - x * (1.0 / 120.0))
@@ -171,21 +165,22 @@ pub const MAX_CURRENTS: usize = 8;
 /// The currents are followed in stretches, of a quarter of the shortest time constant at most.
 const STRETCH: f64 = 0.25;
 
-/// The currents' gates are held for each stretch, so none is longer than this (in ms).
-const GATE_HOLD_MS: f64 = 2.0;
+/// No stretch is longer than this, in ms: a gate opens in a straight line for each, so the potential shouldn't get far.
+const LONGEST_MS: f64 = 2.0;
 
 /// An integrator followed from signal to signal: its potential and its currents.
 ///
-/// With its gates held, a current that decays with `τs` holds the potential at `b·e^(−t/τs)` above where it would be
-/// without, for `b = I·g/(1/τm − 1/τs)`. So the potential is the leak, plus those of all currents together (`held`), plus
-/// a rest that only decays with the membrane and jumps with the signals (`free`): that is all there is to follow.
+/// Its potential is the leak and what the currents add to it since the stretch began (`held`, the same whatever
+/// signals come), and a rest that only fades and jumps with the signals (`free`): that is all there is to follow.
 pub(crate) struct Walk<'a> {
     p: &'a NeuronParams,
     per_tau: f64,
+    /// How fast the rest fades, per ms: `1/τm`, less what open gates add with every mV (below 0 while they add more than
+    /// leaks out).
+    rate: f64,
     at: SimTime,
     free: f64,
-    /// The leak and what the currents hold, over this stretch: the coefficients of a polynomial in the time since its
-    /// start (5 terms of their series: right to 1e-5 of the currents' share).
+    /// As a polynomial in the time since the stretch began (right to 1e-5 of the currents' share).
     held: [f64; 5],
     currents: &'a mut [Current],
     /// How long a stretch is, and how far into this one the walk is, in ms.
@@ -193,8 +188,6 @@ pub(crate) struct Walk<'a> {
     into: f64,
     /// When the absolute refractory period ends (at the start of the run, if there was no spike).
     refractory_until: SimTime,
-    /// What the signals bring on average, in mV/ms.
-    drive: f64,
 }
 
 impl<'a> Walk<'a> {
@@ -204,23 +197,23 @@ impl<'a> Walk<'a> {
         at: SimTime,
         currents: &'a mut [Current],
         last_fire: Option<SimTime>,
-        drive: f64,
     ) -> Self {
-        debug_assert!(currents.len() <= MAX_CURRENTS);
+        // (0 or less: no leak.)
+        let per_tau = if p.decay_ms > 0.0 { 1.0 / p.decay_ms } else { 0.0 };
         let mut walk = Self {
             p,
-            per_tau: 1.0 / p.decay_ms,
+            per_tau,
+            rate: per_tau,
             at,
             free: 0.0,
             held: [p.leak(), 0.0, 0.0, 0.0, 0.0],
             stretch: currents
                 .iter()
-                .fold(GATE_HOLD_MS, |s, c| s.min(c.tau_ms * STRETCH))
+                .fold(LONGEST_MS, |s, c| s.min(c.tau_ms * STRETCH))
                 .max(1e-3),
             currents,
             into: 0.0,
             refractory_until: last_fire.map_or(SimTime::ZERO, |t| t.saturating_add(duration_ms(p.refractory_ms))),
-            drive,
         };
         walk.start_stretch(u);
         walk
@@ -242,37 +235,46 @@ impl<'a> Walk<'a> {
     /// How fast the potential rises now, in mV/ms.
     pub(crate) fn slope(&self) -> f64 {
         let (h, t) = (&self.held, self.into);
-        h[1] + t * (2.0 * h[2] + t * (3.0 * h[3] + t * 4.0 * h[4])) - self.free * self.per_tau
+        h[1] + t * (2.0 * h[2] + t * (3.0 * h[3] + t * 4.0 * h[4])) - self.free * self.rate
     }
 
     /// Starts a stretch at potential `u`.
     #[inline]
     fn start_stretch(&mut self, u: f64) {
         self.into = 0.0;
-        self.held = [self.p.leak(), 0.0, 0.0, 0.0, 0.0];
-        // Each gate is taken for the middle of the stretch: `ahead` is how far the potential will have come by then, at
-        // the pace of now. (It is a few tenths of a mV, over which a gate's curve is straight.)
-        let mut flow = self.drive - (u - self.p.leak()) * self.per_tau;
-        let mut open = [1.0; MAX_CURRENTS];
-        for (c, open) in self.currents.iter().zip(&mut open) {
-            *open = c.open(u);
-            flow += c.level * *open;
+        self.free = u - self.p.leak();
+        if self.currents.is_empty() {
+            return;
         }
-        let ahead = flow * 0.5 * self.stretch;
-        for (c, open) in self.currents.iter().zip(open) {
-            let open = open + c.gate.map_or(0.0, |g| open * (1.0 - open) * ahead / g.slope_mv);
-            let per_s = 1.0 / c.tau_ms;
-            // (Equal time constants would divide by zero. A hair apart they behave the same.)
-            let apart = self.per_tau - per_s;
-            let apart = if apart.abs() < 1e-6 { 1e-6 } else { apart };
-            let mut term = c.level * open.clamp(0.0, 1.0) / apart;
-            self.held[0] += term;
-            for (h, n) in self.held[1..].iter_mut().zip([1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0]) {
-                term *= -per_s * n;
-                *h += term;
+        // What flows in, as a polynomial. Within the stretch each gate opens in a straight line: by `open` now, and a
+        // little more for every mV above `u`. What the latter adds (`more`, per ms, halfway through the stretch) acts
+        // like a smaller leak toward `u`.
+        let (mut flow, mut more) = ([0.0; 4], 0.0);
+        for c in self.currents.iter() {
+            let mut term = c.level;
+            if let Some(g) = c.gate {
+                let open = g.open(u);
+                term *= open;
+                more += term * (1.0 - open) / g.slope_mv * (1.0 - 0.5 * self.stretch / c.tau_ms);
+            }
+            let per_s = -1.0 / c.tau_ms;
+            for (f, n) in flow.iter_mut().zip([1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0]) {
+                *f += term;
+                term *= per_s * n;
             }
         }
-        self.free = u - self.held[0];
+        flow[0] -= more * self.free;
+        self.rate = self.per_tau - more;
+        // What it adds up to while it leaks out at `rate`: `held′ = flow − rate·held`, term by term.
+        let mut term = 0.0;
+        for ((h, f), n) in self.held[1..]
+            .iter_mut()
+            .zip(flow)
+            .zip([1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0])
+        {
+            term = (f - self.rate * term) * n;
+            *h = term;
+        }
     }
 
     /// Brings the currents themselves up to where the walk is, and returns the potential there.
@@ -316,7 +318,7 @@ impl<'a> Walk<'a> {
 
     #[inline]
     fn leap(&mut self, dt: f64) {
-        self.free *= decayed(dt * self.per_tau);
+        self.free *= decayed(dt * self.rate);
         self.into += dt;
         self.floor();
     }
@@ -479,20 +481,28 @@ mod tests {
             tau_ms: 290.0,
         });
         let arrivals = arrivals(2_500);
-        for (name, table, adaptation, mv) in [
-            ("jumps", vec![SynapseParams::fixed()], None, 1.0),
-            ("adaptation", vec![SynapseParams::fixed()], adaptation, 1.0),
+        let no_leak = NeuronParams {
+            decay_ms: 0.0,
+            ..cell(None)
+        };
+        for (name, p, table) in [
+            ("jumps", cell(None), vec![SynapseParams::fixed()]),
+            ("adaptation", cell(adaptation), vec![SynapseParams::fixed()]),
             (
                 "currents",
+                cell(None),
                 vec![slow(6.0, None, None), slow(10.0, None, None)],
-                None,
-                1.0,
             ),
-            ("jumps and currents", vec![slow(100.0, None, Some(1.0))], None, 1.0),
+            (
+                "one that fades like the potential",
+                cell(None),
+                vec![slow(20.0, None, None)],
+            ),
+            ("jumps and currents", cell(None), vec![slow(100.0, None, Some(1.0))]),
+            ("no leak", no_leak, vec![SynapseParams::fixed()]),
         ] {
-            let p = cell(adaptation);
-            let (sent, one_by_one) = spikes(&p, &table, &arrivals, mv, Given::Sent);
-            let (own, events) = spikes(&p, &table, &arrivals, mv, Given::Own);
+            let (sent, one_by_one) = spikes(&p, &table, &arrivals, 1.0, Given::Sent);
+            let (own, events) = spikes(&p, &table, &arrivals, 1.0, Given::Own);
             assert!(sent.len() > 50, "{name}: only {} spikes", sent.len());
             assert_eq!((own.len(), in_both(&sent, &own)), (sent.len(), sent.len()), "{name}");
             assert!(
@@ -515,24 +525,32 @@ mod tests {
 
     #[test]
     fn gated_currents_open_as_if_followed_finely() {
-        // Between events a gate is held, so the two differ a little; both should be close to what fine steps give.
-        let table = [slow(100.0, Some(VoltageGate::magnesium_block(1.0)), Some(1.5))];
-        let (p, arrivals) = (cell(None), arrivals(2_500));
-        let (fine, _) = spikes(&p, &table, &arrivals, 1.0, Given::SentFinely);
-        let (own, _) = spikes(&p, &table, &arrivals, 1.0, Given::Own);
-        assert!(fine.len() > 200);
-        assert!(
-            fine.len().abs_diff(own.len()) <= 3,
-            "{} spikes, {}",
-            fine.len(),
-            own.len()
-        );
-        assert!(
-            in_both(&fine, &own) > fine.len() * 8 / 10,
-            "{} of {}",
-            in_both(&fine, &own),
-            fine.len()
-        );
+        // (Sent signals hold each gate from one to the next, which makes the neuron fire a little more. So this is
+        // compared with a neuron followed in fine steps.) The stronger the gated current, the more it feeds itself.
+        for (ratio, mv, same) in [(1.5, 1.0, 0.98), (13.0, 0.6, 0.9)] {
+            let table = [slow(100.0, Some(VoltageGate::magnesium_block(1.0)), Some(ratio))];
+            let adaptation = Adaptation {
+                amount_mv: 40.0,
+                tau_ms: 290.0,
+            };
+            let (p, arrivals) = (cell((ratio > 2.0).then_some(adaptation)), arrivals(4_000));
+            let (fine, _) = spikes(&p, &table, &arrivals, mv, Given::SentFinely);
+            let (own, _) = spikes(&p, &table, &arrivals, mv, Given::Own);
+            let label = format!(
+                "{} spikes, {}, {} the same",
+                fine.len(),
+                own.len(),
+                in_both(&fine, &own)
+            );
+            assert!(
+                fine.len() > 100 && fine.len().abs_diff(own.len()) <= 1,
+                "{ratio}: {label}"
+            );
+            assert!(
+                in_both(&fine, &own) as f64 > same * fine.len() as f64,
+                "{ratio}: {label}"
+            );
+        }
     }
 
     #[test]

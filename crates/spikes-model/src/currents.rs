@@ -38,7 +38,7 @@ pub struct Current {
 
 impl Current {
     /// The gate's opening at potential `u_mv` (1 without a gate).
-    pub(crate) fn open(&self, u_mv: f64) -> f64 {
+    fn open(&self, u_mv: f64) -> f64 {
         self.gate.map_or(1.0, |g| g.open(u_mv))
     }
 }

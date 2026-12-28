@@ -1064,7 +1064,6 @@ impl Model<'_> {
             from,
             &mut st.currents,
             st.last_fire,
-            st.background.drive(),
         );
         loop {
             let next = st.background.next();
@@ -1121,7 +1120,7 @@ impl Model<'_> {
         }; background::MAX_CURRENTS];
         let currents = &mut copied[..st.currents.len()];
         currents.copy_from_slice(&st.currents);
-        let mut walk = Walk::new(self.neuron, st.u, now, currents, st.last_fire, st.background.drive());
+        let mut walk = Walk::new(self.neuron, st.u, now, currents, st.last_fire);
         let mut signals = st.background.clone();
         let fixed = self.neuron.threshold_mv - st.b - st.h;
         // The potential needed at `t`: the threshold, higher just after a spike and by its own adaptation.
@@ -1181,7 +1180,9 @@ impl Model<'_> {
     /// Notes input for a neuron that draws its own random input: by how much it can raise the potential until the time
     /// the neuron has looked ahead to. `jump` in mV, and `charge` for a current with time constant `tau_ms`.
     fn note_input(&self, st: &mut NeuronState, now: SimTime, jump: f64, charge: f64, tau_ms: f64) {
-        let left = since_ms(st.background.until, now).min(self.neuron.decay_ms);
+        // (A time constant of 0 or less means no leak.)
+        let tau_m = Some(self.neuron.decay_ms).filter(|&t| t > 0.0).unwrap_or(f64::INFINITY);
+        let left = since_ms(st.background.until, now).min(tau_m);
         // A higher potential also opens gates, which raises it further. While that is less than what leaks out, the
         // difference shrinks.
         let opening: f64 = st
@@ -1190,7 +1191,7 @@ impl Model<'_> {
             .filter(|c| c.level > 0.0)
             .filter_map(|c| c.gate.map(|g| c.level / (4.0 * g.slope_mv)))
             .sum();
-        let raised = if opening * self.neuron.decay_ms < 1.0 {
+        let raised = if opening == 0.0 || opening * tau_m < 1.0 {
             jump.max(0.0) + charge.max(0.0) / tau_ms * left
         } else {
             f64::INFINITY
