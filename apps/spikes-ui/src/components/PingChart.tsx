@@ -15,7 +15,7 @@ export function PingChart({ nodes }: { nodes: { name: string; check: NodeCheck }
   const axis = pingAxis(nodes.flatMap((n) => n.check.timesMs));
   const top = (i: number, n: number) => EDGE + (n < 2 ? 0.5 : i / (n - 1)) * (HEIGHT - 2 * EDGE);
   return (
-    <div className="grid max-w-3xl grid-cols-[auto_minmax(8rem,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm" data-testid="ping-chart">
+    <div className="grid grid-cols-[auto_minmax(8rem,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm" data-testid="ping-chart">
       {nodes.map(({ name, check }, node) => {
         const times = check.timesMs;
         const shown = near?.node === node ? times[near.ping] : undefined;

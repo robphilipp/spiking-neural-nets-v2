@@ -22,6 +22,7 @@ function TextField({
   onDone: (value: string) => void;
   problem?: (value: string) => string | null;
   placeholder?: string;
+  className?: string;
   "data-testid"?: string;
 }) {
   const [text, setText] = useState(value);
@@ -178,10 +179,10 @@ export function MachinesTable({ mainCores }: { mainCores: number | null }) {
                 <TableCell>
                   <Checkbox checked={m.on} onCheckedChange={(on) => change(i, { on: on === true })} aria-label={`Use ${name}`} data-testid="machine-use" />
                 </TableCell>
-                <TableCell className="min-w-28">
+                <TableCell className="min-w-68">
                   <div className="flex items-center gap-2">
                     <Swatch color={row && colorOf(used.indexOf(m) + 1)} />
-                    <TextField label={`Name of ${name}`} value={m.name} problem={nameProblem} onDone={(text) => change(i, { name: text })} placeholder="none" data-testid="machine-name" />
+                    <TextField className="flex-1" label={`Name of ${name}`} value={m.name} problem={nameProblem} onDone={(text) => change(i, { name: text })} placeholder="none" data-testid="machine-name" />
                   </div>
                 </TableCell>
                 <TableCell>
