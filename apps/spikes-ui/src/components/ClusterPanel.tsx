@@ -4,7 +4,7 @@ import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { inUse, PARTITIONS, shareOut, suggestSplit, withShares } from "@/machines";
+import { inUse, PARTITIONS, partitionsOf, suggestSplit, withPartitions } from "@/machines";
 import { updateSettings, useProject, useSession, useSettings } from "@/store";
 
 function bytes(n: number): string {
@@ -31,7 +31,6 @@ const Advice = ({ children }: { children: ReactNode }) => (
 /** After a run: how the network could be divided better between the nodes, by where the activity was and how fast each
  *  is, and a button to do that at the next build. */
 function Suggestion({ cluster }: { cluster: Cluster }) {
-  const mainShare = useSettings((s) => s.mainShare);
   const machines = useSettings((s) => s.machines);
   const shards = useProject((s) => s.project.run.shards);
   const s = suggestSplit(cluster);
@@ -57,7 +56,7 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
   const sameNodes = used.map((m) => m.address).join() === cluster.nodes.slice(1).map((n) => n.address).join();
   // Their shards may have been changed since: each needs a partition.
   const crowded = [shards, ...used.map((m) => m.shards ?? shards)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
-  const set = sameNodes && shareOut([mainShare, ...used.map((m) => m.share)]).join() === s.partitions.join();
+  const set = sameNodes && partitionsOf(machines).join() === s.partitions.join();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">
       <span>
@@ -74,7 +73,7 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
         <span className="text-muted-foreground">Set: the next build uses it.</span>
       ) : (
         sameNodes && (
-          <Button variant="outline" size="sm" onClick={() => updateSettings(withShares({ mainShare, machines }, s.partitions))} title="Sets the shares in Settings › Cluster" data-testid="use-suggestion">
+          <Button variant="outline" size="sm" onClick={() => updateSettings({ machines: withPartitions(machines, s.partitions) })} title="Sets the shares in Settings › Cluster" data-testid="use-suggestion">
             Use it at the next build
           </Button>
         )

@@ -6,7 +6,7 @@ import type { Network, NetworkPreview, SourceError, State as SessionState } from
 import { create } from "zustand";
 import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./inputEdit";
 import { emptyInputFile, type InputFile } from "./inputFile";
-import { type Machine, type Machines, nameProblem, PARTITIONS, parseMachines } from "./machines";
+import { inUse, type Machine, nameProblem, PARTITIONS, parseMachines, withRoom } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
 import type { ThemeChoice } from "./theme";
 
@@ -36,7 +36,9 @@ export function rememberIn<S, P>(store: { subscribe: (f: (s: S, before: S) => vo
 
 // ----- settings (remembered in this browser) -----
 
-export interface Settings extends Machines {
+export interface Settings {
+  /** The other machines networks are spread over. */
+  machines: Machine[];
   /** The spikes-server address, e.g. http://127.0.0.1:7070. Empty: the server this page came from. */
   server: string;
   token: string;
@@ -48,17 +50,19 @@ export interface Settings extends Machines {
 }
 
 const SETTINGS_KEY = "spikes.settings";
-const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", mainShare: 100, machines: [], nodeDelayMs: 0, tooltips: true };
+const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", machines: [], nodeDelayMs: 0, tooltips: true };
 
-/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`). What isn't as it should be (a
+/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`), and machines' shares to be
+ *  relative, also to this one's (`mainShare`). What isn't as it should be (a
  *  browser's storage can be edited) is left out. */
 export function settingsFrom(remembered: unknown): Settings {
-  const { nodes, machines, mainShare, nodeDelayMs, ...saved } = (isObject(remembered) ? remembered : {}) as Partial<Settings> & { nodes?: unknown };
+  const { nodes, machines, mainShare, nodeDelayMs, ...saved } = (isObject(remembered) ? remembered : {}) as Partial<Settings> & { nodes?: unknown; mainShare?: unknown };
+  const known = Array.isArray(machines) ? (machines as unknown[]).filter(isObject).map(machineFrom) : parseMachines(typeof nodes === "string" ? nodes : "");
+  const total = isShare(mainShare) ? mainShare + inUse(known).reduce((sum, m) => sum + m.share, 0) : 100;
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
-    mainShare: isShare(mainShare) ? mainShare : DEFAULT_SETTINGS.mainShare,
-    machines: Array.isArray(machines) ? (machines as unknown[]).filter(isObject).map(machineFrom) : parseMachines(typeof nodes === "string" ? nodes : ""),
+    machines: withRoom(known.map((m) => ({ ...m, share: Math.min(100, (100 * m.share) / total) }))),
     nodeDelayMs: typeof nodeDelayMs === "number" && nodeDelayMs >= 0 && nodeDelayMs <= 1000 ? nodeDelayMs : DEFAULT_SETTINGS.nodeDelayMs,
   };
 }
@@ -66,11 +70,13 @@ export function settingsFrom(remembered: unknown): Settings {
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
 const isShare = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
 
+const isCount = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= PARTITIONS;
+
 const machineFrom = ({ name, address, shards, share, on }: Record<string, unknown>): Machine => ({
   name: typeof name === "string" && nameProblem(name) === null ? name : "",
   address: typeof address === "string" ? address : "",
-  shards: Number.isInteger(shards) && (shards as number) >= 1 && (shards as number) <= PARTITIONS ? (shards as number) : null,
-  share: isShare(share) ? share : DEFAULT_SETTINGS.mainShare,
+  shards: isCount(shards) ? shards : null,
+  share: isShare(share) ? share : 0,
   on: on !== false,
 });
 

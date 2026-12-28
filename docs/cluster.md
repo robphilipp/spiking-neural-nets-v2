@@ -40,7 +40,8 @@ Every machine must run the same version of Spikes.
 Every node waits for the busiest one, so with equal shares a slow machine sets the speed for all of them. Two can then
 be slower than the fast one alone. In **Settings › Cluster**, each machine has:
 
-- **Share**: how much of the network it runs, in percent. Changing one machine's share leaves the others the rest.
+- **Share**: how much of the network it runs, in percent. You set the other machines'; the engine's own (`main`) runs the
+  rest, so changing one machine's share changes only `main`'s. A machine that's turned off leaves its share to `main`.
   Shares are rounded to whole partitions, of the network's 64, which the table shows.
 - **Shards**: its worker threads, about one per fast core. Empty: as many as the engine (the Run page's shards).
 
