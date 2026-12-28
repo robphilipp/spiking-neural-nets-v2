@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
+import { clusterSettings, type Machine, mainShards, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
 const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, cores: null, share: 0, on: true, ...change });
@@ -32,6 +32,15 @@ describe("shards", () => {
     expect(clusterSettings({ machines, nodeDelayMs: 0 }, 2).nodeShards).toEqual([8, 3, 2]);
     // No more than it has partitions; but a number that's set stays.
     expect(shardsOf([machine({ share: 5, cores: 8 }), machine({ share: 5, shards: 8 })], 2)).toEqual([3, 8]);
+  });
+
+  it("of this machine are the project's, or one per fast core", () => {
+    expect(mainShards(3, [], 8)).toBe(3);
+    expect(mainShards(null, [], 8)).toBe(8);
+    expect(mainShards(null, [], null)).toBe(2);
+    // No more than it has partitions.
+    expect(mainShards(null, [machine({ share: 95 })], 8)).toBe(3);
+    expect(mainShards(8, [machine({ share: 95 })], 8)).toBe(8);
   });
 
   it("follow the cores found at an address", () => {

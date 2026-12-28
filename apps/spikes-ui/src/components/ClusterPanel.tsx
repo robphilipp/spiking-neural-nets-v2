@@ -4,8 +4,8 @@ import { type Busy, busyOf } from "@/busy";
 import { Heading, Notice, Panel, Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { inUse, PARTITIONS, partitionsOf, shardsOf, suggestSplit, withPartitions } from "@/machines";
-import { updateSettings, useProject, useSession, useSettings } from "@/store";
+import { inUse, mainShards, PARTITIONS, partitionsOf, shardsOf, suggestSplit, withPartitions } from "@/machines";
+import { updateSettings, useEngine, useProject, useSession, useSettings } from "@/store";
 
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -33,6 +33,7 @@ const Advice = ({ children }: { children: ReactNode }) => (
 function Suggestion({ cluster }: { cluster: Cluster }) {
   const machines = useSettings((s) => s.machines);
   const shards = useProject((s) => s.project.run.shards);
+  const cores = useEngine((s) => s.cores);
   const s = suggestSplit(cluster);
   if (!s) {
     return <Advice>{cluster.nodes.some((n) => n.runMs > 0) ? "The last run had too little to do to say whether another split between the nodes would be faster." : "After a run, this says whether another split between the nodes would be faster."}</Advice>;
@@ -55,7 +56,9 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
   const used = inUse(machines);
   const sameNodes = used.map((m) => m.address).join() === cluster.nodes.slice(1).map((n) => n.address).join();
   // Their shards may have been changed since: each needs a partition.
-  const crowded = [shards, ...shardsOf(withPartitions(machines, s.partitions), shards)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
+  const divided = withPartitions(machines, s.partitions);
+  const main = mainShards(shards, divided, cores);
+  const crowded = [main, ...shardsOf(divided, main)].findIndex((n, i) => n > (s.partitions[i] ?? 0));
   const set = sameNodes && partitionsOf(machines).join() === s.partitions.join();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">

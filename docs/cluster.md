@@ -43,10 +43,11 @@ be slower than the fast one alone. In **Settings › Cluster**, each machine has
 - **Share**: how much of the network it runs, in percent. You set the other machines'; the engine's own (`main`) runs the
   rest, so changing one machine's share changes only `main`'s. A machine that's turned off leaves its share to `main`.
   Shares are rounded to whole partitions, of the network's 64, which the table shows.
-- **Shards**: its worker threads. Empty: one per fast core of that machine, which its node agent reports (all cores, but
-  on a Mac only the performance cores: a shard on an efficiency core would hold the others back), and at most one per
-  partition. The number is remembered; for a machine that was never reached it's the engine's. The engine's own shards are
-  the Run page's; the table shows its fast cores when that's another number.
+- **Shards**: its worker threads. Empty: one per fast core of that machine (all cores, but on a Mac only the performance
+  cores: a shard on an efficiency core would hold the others back), and at most one per partition. Node agents report
+  their cores, and the number is remembered; a machine that was never reached gets as many as the engine's. The engine's
+  own are the Run page's shards, saved with the project if set. A small network can run faster on fewer: its shards
+  spend more time waiting for each other than working.
 
 A machine's shards get equal numbers of its partitions, as far as they go, and wait for the one with the most. Shares
 that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).

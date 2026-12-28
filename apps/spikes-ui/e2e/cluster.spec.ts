@@ -214,10 +214,16 @@ test("a machine runs a shard per fast core, unless set", async ({ page, baseURL 
   await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9", "");
   await expect(page.getByTestId("round-trip")).toHaveCount(2, { timeout: 10_000 });
   // It's the same machine as the engine's; one that doesn't answer gets the Run page's number.
-  const cores = /^(\d+) fast core/.exec(await page.getByTestId("main-cores").innerText())![1]!;
   const shards = page.getByTestId("machine-shards");
+  await expect(page.getByTestId("main-cores")).toHaveCount(0);
+  await shards.nth(0).fill("50");
+  await shards.nth(0).blur();
+  const cores = /^(\d+) fast core/.exec(await page.getByTestId("main-cores").innerText())![1]!;
   await expect(shards.nth(1)).toHaveAttribute("placeholder", cores);
-  await expect(shards.nth(2)).toHaveAttribute("placeholder", await shards.nth(0).inputValue());
+  await expect(shards.nth(2)).toHaveAttribute("placeholder", "50");
+  await shards.nth(0).fill("");
+  await shards.nth(0).blur();
+  await expect(shards.nth(0)).toHaveAttribute("placeholder", cores);
   await page.getByTestId("machines").screenshot({ path: "test-results/cores.png" });
   // Never more than its partitions.
   await page.getByTestId("machine-share").nth(0).fill("1.6");

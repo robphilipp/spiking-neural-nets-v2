@@ -10,7 +10,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { networkUpdated, stateChanged, useSession, useSettings } from "./store";
+import { networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
 import { inTauri, TauriClient } from "./tauriClient";
 
 interface Connection {
@@ -104,6 +104,20 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       client?.close();
     };
   }, [server, token]);
+
+  // How many shards suit the engine's machine: for builds without a set number.
+  useEffect(() => {
+    let live = true;
+    connection.client
+      ?.checkNodes([])
+      // (An older engine doesn't say.)
+      .then(({ cores }) => live && useEngine.setState({ cores: cores ?? null }))
+      .catch(() => {});
+    return () => {
+      live = false;
+      useEngine.setState({ cores: null });
+    };
+  }, [connection.client]);
 
   // Errors outside any request: until now they went nowhere, so input the engine rejected failed silently.
   useEffect(() => {

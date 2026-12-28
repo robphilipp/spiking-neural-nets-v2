@@ -78,8 +78,13 @@ export function withPartitions(machines: Machine[], partitions: number[]): Machi
   return machines.map((m) => (used.includes(m) ? { ...m, share: (100 * partitions[used.indexOf(m) + 1]!) / PARTITIONS } : m));
 }
 
+/** How many shards this machine (the engine's) runs: the number set for the project, or one per fast core (though no more
+ *  than its partitions). While its cores aren't known (null), 2. */
+export const mainShards = (set: number | null, machines: Machine[], cores: number | null): number =>
+  set ?? (cores === null ? 2 : Math.max(1, Math.min(cores, partitionsOf(machines)[0]!)));
+
 /** How many shards each of the machines in use runs, without this one: the number set, or one per fast core (though no more
- *  than its partitions). While its cores aren't known, as many as this machine (`shards`: the Run page's). */
+ *  than its partitions). While its cores aren't known, as many as this machine (`shards`). */
 export function shardsOf(machines: Machine[], shards: number): number[] {
   const partitions = partitionsOf(machines);
   return inUse(machines).map((m, i) => m.shards ?? (m.cores === null ? shards : Math.min(m.cores, partitions[i + 1]!)));
@@ -91,7 +96,7 @@ export function withCores(machines: Machine[], found: Map<string, number>): Mach
   return machines.some(news) ? machines.map((m) => (news(m) ? { ...m, cores: found.get(m.address)! } : m)) : machines;
 }
 
-/** How a build is spread over the machines in use, for the engine; `shards`: the Run page's. */
+/** How a build is spread over the machines in use, for the engine; `shards`: this machine's. */
 export function clusterSettings(
   { machines, nodeDelayMs }: { machines: Machine[]; nodeDelayMs: number },
   shards: number,

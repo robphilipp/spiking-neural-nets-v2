@@ -33,6 +33,7 @@ import { NeuronMatchField } from "../components/NeuronMatchField";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { NetworkSelect } from "../components/NetworkSelect";
+import { ShardsField } from "../components/TextField";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
 import { useConnection } from "../connection";
 import { useWidth } from "../hooks/useWidth";
@@ -43,11 +44,11 @@ import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
-import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings } from "../store";
+import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings, useShards } from "../store";
 import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
-import { clusterSettings, PARTITIONS } from "../machines";
+import { clusterSettings } from "../machines";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -150,7 +151,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const inputNames = useProject((s) => s.project.inputs);
   const inputsName = useProject((s) => s.project.selectedInputs);
   const inputs = useProject((s) => (s.project.selectedInputs === null ? null : (s.inputFiles[s.project.selectedInputs] ?? emptyInputFile())));
-  const { shards, seed } = run;
+  const { seed } = run;
+  const shards = useShards();
   const asFastAsPossible = run.speed === null;
   const [lastSpeedLog, setLastSpeedLog] = useState(0);
   const speedLog = run.speed ? Math.round(Math.log2(run.speed)) : lastSpeedLog;
@@ -1072,7 +1074,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     <div className="flex flex-col gap-3">
       <Panel>
         <Row className="items-end">
-          <NumberField label="Shards" width={90} integer min={1} max={PARTITIONS} value={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
+          <ShardsField label="Shards" width={90} value={run.shards} fallback={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
           <NumberField label="Seed" width={90} integer min={0} value={seed} onChange={(v) => runSettingsChanged({ seed: v })} />
           <Button
             variant={needsRebuild && !running ? "default" : "outline"}

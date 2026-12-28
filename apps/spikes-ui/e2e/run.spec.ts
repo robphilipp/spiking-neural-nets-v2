@@ -167,12 +167,22 @@ test("number fields can be emptied and retyped", async ({ page }) => {
 
   // The same on the Run page.
   await page.getByTestId("nav-run").click();
+  const seed = page.getByLabel("Seed", { exact: true });
   const shards = page.getByLabel("Shards", { exact: true });
+  await seed.fill("3");
+  await seed.fill("");
+  await expect(seed).toHaveValue("");
+  await shards.click();
+  await expect(seed).toHaveValue("3");
+
+  // Shards can stay empty: one per fast core, which it shows.
   await shards.fill("3");
-  await shards.fill("");
-  await expect(shards).toHaveValue("");
-  await page.getByLabel("Seed", { exact: true }).click();
+  await seed.click();
   await expect(shards).toHaveValue("3");
+  await shards.fill("");
+  await seed.click();
+  await expect(shards).toHaveValue("");
+  await expect(shards).toHaveAttribute("placeholder", /^\d+$/);
 });
 
 test("the no-spikes toast waits for a simulated second of silence: 8 wall seconds at ×1/8", async ({ page }) => {

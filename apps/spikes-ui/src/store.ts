@@ -6,7 +6,7 @@ import type { Network, NetworkPreview, SourceError, State as SessionState } from
 import { create } from "zustand";
 import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./inputEdit";
 import { emptyInputFile, type InputFile } from "./inputFile";
-import { inUse, type Machine, nameProblem, PARTITIONS, parseMachines, withRoom } from "./machines";
+import { inUse, type Machine, mainShards, nameProblem, PARTITIONS, parseMachines, withRoom } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
 import type { ThemeChoice } from "./theme";
 
@@ -86,6 +86,20 @@ useSettings.subscribe((s) => remember(SETTINGS_KEY, s));
 
 export function updateSettings(change: Partial<Settings>) {
   useSettings.setState(change);
+}
+
+/** What the connected engine's machine is like. `cores`: its fast cores; null: not known (yet). */
+export const useEngine = create<{ cores: number | null }>()(() => ({ cores: null }));
+
+/** How many shards the engine's own machine runs at the next build. */
+export function shardsNow(): number {
+  return mainShards(useProject.getState().project.run.shards, useSettings.getState().machines, useEngine.getState().cores);
+}
+/** The same, followed. */
+export function useShards(): number {
+  const set = useProject((s) => s.project.run.shards);
+  const machines = useSettings((s) => s.machines);
+  return mainShards(set, machines, useEngine((s) => s.cores));
 }
 
 // ----- the project: settings saved with the network, in a folder (desktop) -----

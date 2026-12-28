@@ -1,61 +1,15 @@
 import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
 import { Field, Notice, NumberField } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { colorOf, inUse, LEAST_MAIN, type Machine, mainShare, nameProblem, PARTITIONS, parseMachines, partitionsOf, shardsOf, withEqual, withRoom } from "../machines";
-import { runSettingsChanged, updateSettings, useProject, useSettings } from "../store";
+import { runSettingsChanged, updateSettings, useEngine, useProject, useSettings, useShards } from "../store";
 import { inTauri } from "../tauriClient";
-
-/** Text that applies when it's done: on leaving the field, or with Enter. While `problem` finds something wrong with it, the
- *  field shows that; left like that, it goes back to what it was. */
-function TextField({
-  value,
-  onDone,
-  problem = () => null,
-  ...field
-}: {
-  label: string;
-  value: string;
-  onDone: (value: string) => void;
-  problem?: (value: string) => string | null;
-  placeholder?: string;
-  className?: string;
-  "data-testid"?: string;
-}) {
-  const [text, setText] = useState(value);
-  const [shown, setShown] = useState(value);
-  if (value !== shown) {
-    setShown(value);
-    setText(value);
-  }
-  const wrong = problem(text.trim());
-  return (
-    <Field
-      hideLabel
-      value={text}
-      error={wrong !== null}
-      title={wrong ?? undefined}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        // (What it's changed to comes back as `value`.)
-        setText(value);
-        if (wrong === null && text.trim() !== value) onDone(text.trim());
-      }}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      {...field}
-    />
-  );
-}
+import { ShardsField, TextField } from "./TextField";
 
 const addressProblem = (text: string) => parseMachines(text).map((m) => nameProblem(m.name)).find((p) => p !== null) ?? null;
-
-const shardsProblem = (text: string) => {
-  const n = Number(text);
-  return text === "" || (Number.isInteger(n) && n >= 1 && n <= PARTITIONS) ? null : `A whole number from 1 to ${PARTITIONS}, or empty for one per fast core`;
-};
 
 /** How many partitions each of a machine's shards runs. */
 function perShard(partitions: number, shards: number): string {
@@ -75,11 +29,13 @@ function evenAt(partitions: number, shards: number, most: number): string | null
 const Swatch = ({ color }: { color: string | undefined }) => <span aria-hidden className="inline-block size-2.5 shrink-0 rounded-[2px]" style={{ background: color ?? "transparent" }} />;
 
 /** The machines networks are spread over, this one first: where they are, their shards, and how much of the network each
- *  runs. `mainCores`: this one's fast cores, if known. */
-export function MachinesTable({ mainCores }: { mainCores: number | null }) {
+ *  runs. */
+export function MachinesTable() {
   const machines = useSettings((s) => s.machines);
   const server = useSettings((s) => s.server);
-  const shards = useProject((s) => s.project.run.shards);
+  const mainSet = useProject((s) => s.project.run.shards);
+  const mainCores = useEngine((s) => s.cores);
+  const shards = useShards();
   const used = inUse(machines);
   const partitions = partitionsOf(machines);
   const change = (i: number, to: Partial<Machine>) => updateSettings({ machines: withRoom(machines.map((m, k) => (k === i ? { ...m, ...to } : m)), [i]) });
@@ -148,18 +104,8 @@ export function MachinesTable({ mainCores }: { mainCores: number | null }) {
             </TableCell>
             <TableCell className="text-sm text-muted-foreground">{inTauri() && !server ? "this computer" : "the engine"}</TableCell>
             <TableCell>
-              <NumberField
-                label="Shards of main"
-                hideLabel
-                integer
-                min={1}
-                max={PARTITIONS}
-                value={shards}
-                onChange={(v) => runSettingsChanged({ shards: v })}
-                title="The Run page's shards"
-                data-testid="machine-shards"
-              />
-              {mainCores !== null && mainCores !== shards && (
+              <ShardsField label="Shards of main" hideLabel value={mainSet} fallback={shards} onChange={(v) => runSettingsChanged({ shards: v })} data-testid="machine-shards" />
+              {mainSet !== null && mainCores !== null && mainCores !== mainSet && (
                 <div className="mt-1 text-xs whitespace-nowrap text-muted-foreground" title="How many shards suit it: one per fast core" data-testid="main-cores">
                   {mainCores} fast {mainCores === 1 ? "core" : "cores"}
                 </div>
@@ -189,14 +135,7 @@ export function MachinesTable({ mainCores }: { mainCores: number | null }) {
                   <TextField label={`Address of ${name}`} value={m.address} problem={addressProblem} onDone={(text) => addressed(i, text)} placeholder="host:port" data-testid="machine-address" />
                 </TableCell>
                 <TableCell>
-                  <TextField
-                    label={`Shards of ${name}`}
-                    value={m.shards === null ? "" : String(m.shards)}
-                    problem={shardsProblem}
-                    onDone={(text) => change(i, { shards: text === "" ? null : Number(text) })}
-                    placeholder={String(row?.shards ?? m.cores ?? shards)}
-                    data-testid="machine-shards"
-                  />
+                  <ShardsField label={`Shards of ${name}`} hideLabel value={m.shards} fallback={row?.shards ?? m.cores ?? shards} onChange={(v) => change(i, { shards: v })} data-testid="machine-shards" />
                 </TableCell>
                 <TableCell>
                   {row ? (

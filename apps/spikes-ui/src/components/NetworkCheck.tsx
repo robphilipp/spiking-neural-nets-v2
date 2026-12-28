@@ -12,8 +12,8 @@ const times = (x: number) => `${x < 0.1 ? x.toFixed(3) : x < 10 ? x.toFixed(2) :
 
 /** Measures the network to each machine in use, whenever they change, and says how much waiting for it slows a run down:
  *  whether a machine can help at all shows before anything is built on it. The machines also say how many fast cores they
- *  have, which is remembered with them; `onMainCores` gets the engine's own. */
-export function NetworkCheck({ onMainCores }: { onMainCores: (cores: number) => void }) {
+ *  have, which is remembered with them. */
+export function NetworkCheck() {
   const { client } = useConnection();
   const machines = useSettings((s) => s.machines);
   const nodeDelayMs = useSettings((s) => s.nodeDelayMs);
@@ -31,10 +31,9 @@ export function NetworkCheck({ onMainCores }: { onMainCores: (cores: number) => 
     setFailed(null);
     client
       .checkNodes(addresses.split(","))
-      .then(({ checks, cores }) => {
+      .then(({ checks }) => {
         if (!live) return;
         setFound({ addresses, checks });
-        onMainCores(cores);
         const at = addresses.split(",");
         const known = new Map(checks.flatMap((c, i) => (c.cores === null ? [] : [[at[i]!, c.cores] as const])));
         const { machines } = useSettings.getState();
@@ -46,7 +45,7 @@ export function NetworkCheck({ onMainCores }: { onMainCores: (cores: number) => 
     return () => {
       live = false;
     };
-  }, [client, addresses, again, onMainCores]);
+  }, [client, addresses, again]);
 
   if (!client || used.length === 0) return null;
   const checks = found?.addresses === addresses ? found.checks : [];
