@@ -26,7 +26,8 @@ pub mod snapshot;
 
 pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
 pub use inputs::{
-    INPUT_DELAY, PeriodicInput, PoissonInput, PulseInput, SignalInput, direct_delay, direct_delay_between_nodes,
+    BackgroundInput, INPUT_DELAY, PeriodicInput, PoissonInput, PulseInput, SignalInput, direct_delay,
+    direct_delay_between_nodes,
 };
 pub use messages::{
     Event, InputMsg, InputRef, ModulatorMsg, ModulatorRef, NeuronMsg, NeuronRef, Ref, ReplayMsg, SimMsg, Tell,

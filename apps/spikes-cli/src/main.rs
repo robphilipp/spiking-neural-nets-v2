@@ -90,6 +90,10 @@ struct RunArgs {
     /// total, MV each. Repeatable.
     #[arg(long, value_name = "PREFIX:HZ:MV")]
     poisson: Vec<String>,
+    /// Poisson input like `--poisson`, but drawn inside each neuron instead of sent to it: `PREFIX:HZ:MV` (repeatable).
+    /// The same random process, and much less to compute at hundreds of events per second and neuron.
+    #[arg(long, value_name = "PREFIX:HZ:MV")]
+    background: Vec<String>,
     /// Periodic input `PREFIX:MS:MV`: every matching neuron gets MV every MS milliseconds. Repeatable.
     #[arg(long, value_name = "PREFIX:MS:MV")]
     periodic: Vec<String>,
@@ -325,6 +329,15 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     for spec in &args.poisson {
         let [prefix, hz, mv] = fields::<3>(spec, "--poisson")?;
         session.add_input(InputSpec::Poisson {
+            targets: matching(&session, &prefix)?,
+            rate_hz: number(&hz, spec)?,
+            mv: number(&mv, spec)?,
+            duration: args.duration,
+        })?;
+    }
+    for spec in &args.background {
+        let [prefix, hz, mv] = fields::<3>(spec, "--background")?;
+        session.add_input(InputSpec::Background {
             targets: matching(&session, &prefix)?,
             rate_hz: number(&hz, spec)?,
             mv: number(&mv, spec)?,

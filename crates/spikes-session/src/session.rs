@@ -9,8 +9,8 @@ use std::time::Duration;
 use spikes_dna::NetworkDescription;
 use spikes_model::Phase;
 use spikes_network::{
-    BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef, PeriodicInput,
-    PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
+    BackgroundInput, BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef,
+    PeriodicInput, PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
 };
 use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
@@ -186,15 +186,33 @@ pub enum InputSpec {
         /// saved run keep them.
         data: Vec<spikes_signal::DataFile>,
     },
+    /// [`Self::Poisson`] with the events drawn inside the neurons rather than sent to them: the same random process
+    /// (other random numbers), and much less to compute where every neuron gets hundreds of events a second or more.
+    /// Neurons that can't (see `spikes_model::Model::draws_background`), and slow sources, get them sent.
+    Background {
+        /// Neurons (by index).
+        targets: Vec<u32>,
+        /// Mean rate in Hz (over all targets).
+        rate_hz: f64,
+        /// Input per event in mV.
+        mv: f32,
+        /// How long; `None` for ever.
+        duration: Option<SimDuration>,
+    },
 }
+
+/// Below this rate per neuron, in Hz, a neuron doesn't draw its events itself: it would wake to look ahead about as
+/// often as they come.
+const MIN_BACKGROUND_HZ: f64 = 200.0;
 
 impl InputSpec {
     /// Every neuron it reaches.
     fn targets(&self) -> Vec<u32> {
         match self {
-            Self::Poisson { targets, .. } | Self::Periodic { targets, .. } | Self::Pulses { targets, .. } => {
-                targets.clone()
-            }
+            Self::Poisson { targets, .. }
+            | Self::Background { targets, .. }
+            | Self::Periodic { targets, .. }
+            | Self::Pulses { targets, .. } => targets.clone(),
             Self::Signal { channels, .. } => channels.iter().flatten().copied().collect(),
         }
     }
@@ -205,7 +223,9 @@ impl InputSpec {
             return Err(SessionError::NotFound(format!("neuron {i}")));
         }
         match self {
-            Self::Poisson { rate_hz, .. } if !(rate_hz.is_finite() && *rate_hz > 0.0) => {
+            Self::Poisson { rate_hz, .. } | Self::Background { rate_hz, .. }
+                if !(rate_hz.is_finite() && *rate_hz > 0.0) =>
+            {
                 Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")))
             }
             Self::Periodic { period, .. } if period.is_zero() => {
@@ -1461,8 +1481,9 @@ impl Session {
         self.not_replay("take input")?;
         let network = self.network();
         let input_copy = input.clone();
-        let mut inner = self.inner();
-        let state = state_of(&inner);
+        let mut guard = self.inner();
+        let inner = &mut *guard;
+        let state = state_of(inner);
         let Stage::Ready(built) = &mut inner.phase else {
             return Err(SessionError::State {
                 state,
@@ -1470,11 +1491,11 @@ impl Session {
             });
         };
         let start = start.unwrap_or_else(|| built.rt.now());
-        spawn_input(&mut built.rt, &network, input, start)?;
+        spawn_input(built, &network, &inner.description, input, start)?;
         inner.inputs.push((input_copy.clone(), start));
         // Every node spawns it too, and drives its own neurons.
         if let Some(cluster) = inner.cluster.clone() {
-            drop(inner);
+            drop(guard);
             cluster.add_input(&input_copy, start)?;
         }
         Ok(())
@@ -2885,7 +2906,14 @@ const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE1";
 /// Spawns a synthetic input that starts at `start`. Every node of a cluster has a copy, driving its own neurons with
 /// what a single source would send them: background input to a whole network would otherwise be most of the traffic
 /// between nodes.
-fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start: SimTime) -> Result<(), SessionError> {
+fn spawn_input(
+    built: &mut Built,
+    network: &NetworkInfo,
+    description: &NetworkDescription,
+    input: InputSpec,
+    start: SimTime,
+) -> Result<(), SessionError> {
+    let rt = &mut built.rt;
     input.validate(network)?;
     let resolve =
         |list: &[u32]| -> Vec<NeuronRef> { list.iter().filter_map(|&i| network.id(i).map(NeuronRef::new)).collect() };
@@ -2906,6 +2934,42 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
                 start,
                 until: duration.map_or(SimTime::MAX, |d| start.saturating_add(d)),
             });
+        }
+        InputSpec::Background {
+            targets,
+            rate_hz,
+            mv,
+            duration,
+        } => {
+            let hz = rate_hz / targets.len().max(1) as f64;
+            let able = hz >= MIN_BACKGROUND_HZ && built.net.as_ref().is_some_and(|n| n.params.may_draw_background());
+            let (own, sent): (Vec<u32>, Vec<u32>) = targets.iter().partition(|&&i| {
+                let Some(d) = description.neurons.get(i as usize) else {
+                    return false;
+                };
+                able && spikes_model::Model::draws_background(d.params(), d.receptors())
+            });
+            let until = duration.map_or(SimTime::MAX, |d| start.saturating_add(d));
+            if !own.is_empty() {
+                rt.spawn_replicated(BackgroundInput {
+                    hz: hz as f32,
+                    targets: resolve(&own),
+                    mv,
+                    delay,
+                    start,
+                    until,
+                });
+            }
+            if !sent.is_empty() {
+                rt.spawn_replicated(PoissonInput {
+                    rate_hz: hz * sent.len() as f64,
+                    targets: resolve(&sent),
+                    mv,
+                    delay,
+                    start,
+                    until,
+                });
+            }
         }
         InputSpec::Periodic {
             period, mv, duration, ..

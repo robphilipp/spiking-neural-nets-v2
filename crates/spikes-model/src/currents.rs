@@ -38,7 +38,7 @@ pub struct Current {
 
 impl Current {
     /// The gate's opening at potential `u_mv` (1 without a gate).
-    fn open(&self, u_mv: f64) -> f64 {
+    pub(crate) fn open(&self, u_mv: f64) -> f64 {
         self.gate.map_or(1.0, |g| g.open(u_mv))
     }
 }
@@ -155,8 +155,13 @@ pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f
     for c in currents.iter_mut() {
         c.level *= decay(dt, c.tau_ms);
     }
-    currents.retain(|c| (c.level * c.tau_ms).abs() > NEGLIGIBLE_MV);
+    drop_negligible(currents);
     added
+}
+
+/// Drops the currents that have faded.
+pub(crate) fn drop_negligible(currents: &mut Vec<Current>) {
+    currents.retain(|c| (c.level * c.tau_ms).abs() > NEGLIGIBLE_MV);
 }
 
 /// Whether a voltage-gated excitatory current is flowing.

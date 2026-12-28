@@ -92,6 +92,53 @@ impl Actor<SimMsg, Event> for PoissonInput {
     }
 }
 
+/// Has each target draw signals of `mv` itself, at Poisson-distributed times, from `start` until `until`: what a
+/// [`PoissonInput`] would send it, without a message for each (see [`spikes_model::background`]).
+#[derive(Clone, Debug)]
+pub struct BackgroundInput {
+    /// Mean rate in Hz, of each target.
+    pub hz: f32,
+    /// The neurons. One listed twice gets twice the signals.
+    pub targets: Vec<NeuronRef>,
+    /// Signal strength in mV.
+    pub mv: f32,
+    /// Delay to its start and its end at the neurons (as if each signal took this long).
+    pub delay: SimDuration,
+    /// When to start.
+    pub start: SimTime,
+    /// When to stop.
+    pub until: SimTime,
+}
+
+impl Actor<SimMsg, Event> for BackgroundInput {
+    fn on_start(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
+        if self.start <= self.until {
+            let at = self.start.max(ctx.now());
+            ctx.send_at(ctx.me(), at, SimMsg::Input(InputMsg::Tick));
+        }
+    }
+
+    fn on_message(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, _from: ActorId, msg: SimMsg) {
+        if msg != SimMsg::Input(InputMsg::Tick) {
+            return;
+        }
+        // Its first tick starts it, its second ends it.
+        let (hz, mv) = (self.hz, self.mv);
+        let ends = ctx.now() >= self.until;
+        for &target in &self.targets {
+            let msg = if ends {
+                NeuronMsg::EndBackground { hz, mv }
+            } else {
+                NeuronMsg::StartBackground { hz, mv }
+            };
+            ctx.tell(target, self.delay, msg);
+        }
+        if !ends && self.until < SimTime::MAX {
+            ctx.send_at(ctx.me(), self.until, SimMsg::Input(InputMsg::Tick));
+        }
+    }
+}
+
 /// Sends `mv` to every target every `period`, from `start` until `until`.
 #[derive(Clone, Debug)]
 pub struct PeriodicInput {

@@ -6,6 +6,7 @@
 //!
 //! - [`neuron`]: monostable and bistable integrators and resonators; [`neuron::Model::on_input`] and
 //!   [`neuron::Model::on_wakeup`] are the per-event updates.
+//! - [`background`]: random input that a neuron draws itself, instead of getting it as messages.
 //! - [`synapse`]: weights (decay, limits, stickiness, noise), stochastic release, STDP traces.
 //! - [`stdp`]: the learning rules.
 //! - [`intrinsic`]: intrinsic plasticity, with optional homeostasis.
@@ -16,6 +17,7 @@
 //! The model follows the documented v1 model (wiki, `dna-defs.md`, paper), not v1's code where the two differ;
 //! the differences are listed in `docs/plans/neurons/README.md`.
 
+pub mod background;
 pub mod crossing;
 pub mod currents;
 pub mod intrinsic;
@@ -25,6 +27,7 @@ pub mod stdp;
 pub mod synapse;
 pub mod units;
 
+pub use background::Background;
 pub use currents::{Adaptation, SynapticCurrent, VoltageGate};
 pub use intrinsic::{Homeostasis, IntrinsicParams};
 pub use modulation::{MAX_TARGETED_RECEPTORS, Modulators, NoModulators, Pulse, Receptor, ThreeFactor};
