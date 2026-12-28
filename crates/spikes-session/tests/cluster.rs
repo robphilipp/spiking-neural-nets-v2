@@ -1120,6 +1120,53 @@ fn every_node_reports_how_busy_it_is() {
     );
 }
 
+/// The nodes count the same events in each partition however the network is divided, and count anew for each run.
+#[test]
+fn each_partitions_events_are_counted() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "each_partitions_events_are_counted",
+        || {
+            let engine = Engine::new();
+            let counted = |shares: Vec<f64>| {
+                let session = engine.create("counted", SAVED_NET).unwrap();
+                session.set_nodes(agents(1)).unwrap();
+                session
+                    .set_split(NodeSplit {
+                        shards: vec![2],
+                        shares,
+                    })
+                    .unwrap();
+                session.build(BuildSettings::default()).unwrap();
+                session
+                    .add_input(InputSpec::Poisson {
+                        targets: (0..30).collect(),
+                        rate_hz: 3_000.0,
+                        mv: 12.0,
+                        duration: None,
+                    })
+                    .unwrap();
+                let mut runs = Vec::new();
+                for ms in [100, 20] {
+                    run(&session, ms, None);
+                    let status = session.cluster_status().unwrap();
+                    for (node, partitions) in status.activity.iter().zip(&status.partitions) {
+                        assert_eq!(node.events.len(), *partitions as usize);
+                        assert!(node.cores > 0);
+                    }
+                    runs.push(status.activity.into_iter().flat_map(|a| a.events).collect::<Vec<u64>>());
+                }
+                engine.close(session.id()).unwrap();
+                runs
+            };
+            let even = counted(vec![1.0, 1.0]);
+            assert_eq!(even, counted(vec![5.0, 1.0]));
+            let total: Vec<u64> = even.iter().map(|run| run.iter().sum()).collect();
+            assert!(total[1] > 0 && 3 * total[1] < total[0], "{total:?}");
+        },
+    );
+}
+
 /// How long the nodes waited for the network counts per run, and whether the run went as fast as possible throughout.
 #[test]
 fn a_run_says_how_it_went() {

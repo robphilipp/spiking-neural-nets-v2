@@ -1044,10 +1044,17 @@ pub struct ClusterNode {
     /// How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
     /// it was busy. Empty until the node first reports it (every half second, and at the run's end).
     pub shards_waited_ms: Vec<f64>,
+    /// How many events (spikes arriving, inputs, timers) the neurons of each partition the node runs handled in the
+    /// run, in order: where the work is. The network's partitions are numbered through its nodes. Reported with
+    /// `shardsWaitedMs`.
+    #[ts(type = "Array<number>")]
+    pub partition_events: Vec<u64>,
+    /// How many shards its machine can run at once (its processor's cores or threads). Reported with `shardsWaitedMs`.
+    pub cores: u32,
     /// How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
     /// don't follow the clock on their own), or when not running.
     pub behind_ms: Option<f64>,
-    /// How many of the network's 64 partitions it runs (each about the same work): its share.
+    /// How many of the network's 64 partitions it runs (each expected to be about the same work): its share.
     pub partitions: u32,
     /// How much of the network's expected work is pinned to it (0 to 1; `node=` in the description), whatever its
     /// share.

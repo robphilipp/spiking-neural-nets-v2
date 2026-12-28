@@ -22,8 +22,8 @@ const percent = (share: number | undefined) => (share === undefined ? "—" : `$
 
 const shareText = (partitions: number) => `${Math.round((1000 * partitions) / PARTITIONS) / 10}%`;
 
-/** After a run: how the network could be divided better between the nodes, by how busy each was, and a button to do that
- *  at the next build. */
+/** After a run: how the network could be divided better between the nodes, by where the activity was and how fast each
+ *  is, and a button to do that at the next build. */
 function Suggestion({ cluster }: { cluster: Cluster }) {
   const mainShare = useSettings((s) => s.mainShare);
   const machines = useSettings((s) => s.machines);
@@ -34,14 +34,14 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="cluster-suggestion">
         {s.kind === "fits"
-          ? "The split fits how busy the nodes were."
+          ? "The split fits where the activity was and how fast the nodes are."
           : s.kind === "alone"
             ? `Node 0 alone would be about as fast, or faster: ${
                 s.waiting
                   ? `waiting for the network between the machines costs more than the other${cluster.nodes.length > 2 ? "s help" : " helps"}. A longer shortest delay between nodes (Settings › Cluster) needs less waiting.`
                   : `the other${cluster.nodes.length > 2 ? "s are" : " is"} too slow to help.`
               }`
-            : `Another split would suit how busy the nodes were, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
+            : `Another split would suit where the activity was, but the network pins ${Math.round(100 * cluster.nodes[s.node]!.pinned)}% of its work to node ${s.node}, and shares don't move pinned neurons. Take node=… out of the network to divide it by share.`}
       </p>
     );
   }
@@ -53,11 +53,10 @@ function Suggestion({ cluster }: { cluster: Cluster }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="cluster-suggestion">
       <span>
-        <span className="font-medium">Suggested split: {s.partitions.map(shareText).join(" / ")}.</span> By how busy the nodes were, it could run{" "}
-        {cluster.flatOut
-          ? `about ${s.faster.toFixed(1)}× as fast.`
-          : `up to ${s.faster.toFixed(1)}× as fast, less what waiting for the network costs. (A run as fast as possible, without a pause, counts that too.)`}{" "}
-        This estimate takes activity to be spread evenly over the network. If some parts are much more active, it can be wrong: compare the speeds.
+        <span className="font-medium">Suggested split: {s.partitions.map(shareText).join(" / ")}.</span> By where the activity was and how fast each node worked
+        on it, this could run up to {s.faster.toFixed(1)}× as fast
+        {cluster.flatOut ? "." : ", less what waiting for the network costs. (A run as fast as possible, without a pause, counts that too.)"}
+        {s.unsure !== null && ` Node ${s.unsure} had too little to do to tell how fast it is, so this takes it to be as fast as the others: look again after the next run.`}
       </span>
       {sameNodes && crowded >= 0 ? (
         <span className="text-muted-foreground">

@@ -2,8 +2,8 @@ import type { BuildSettings, Cluster, ClusterNode } from "@spikes/client";
 
 // The machines a network is spread over (Settings › Cluster), and how it's divided between them.
 
-/** How many partitions of about equal work the engine divides a network into, whatever it runs on. A machine's share
- *  is a number of them, and its shards get them in equal numbers, as far as they go. */
+/** How many partitions the engine divides a network into, whatever it runs on, each expected to be about equal work. A
+ *  machine's share is a number of them, and its shards get them in equal numbers, as far as they go. */
 export const PARTITIONS = 64;
 
 /** A node agent on another machine. */
@@ -105,11 +105,14 @@ export function withShares({ mainShare, machines }: Machines, shares: number[]):
 }
 
 /** What a run on a cluster says about how well it's divided. */
-type Measured = Pick<Cluster, "flatOut" | "networkMs"> & { nodes: Pick<ClusterNode, "runMs" | "shardsWaitedMs" | "partitions" | "pinned">[] };
+type Measured = Pick<Cluster, "flatOut" | "networkMs"> & {
+  nodes: Pick<ClusterNode, "runMs" | "shardsWaitedMs" | "partitionEvents" | "cores" | "partitions" | "pinned">[];
+};
 
 export type Suggestion =
-  /** Divided like this, it would run about `faster` times as fast (at most, if waiting wasn't counted). */
-  | { kind: "split"; partitions: number[]; faster: number }
+  /** Divided like this, it would run about `faster` times as fast (at most, if waiting wasn't counted). `unsure`: a node
+   *  (its index) that had too little to do to say how fast it is, taken to be as fast as the others. */
+  | { kind: "split"; partitions: number[]; faster: number; unsure: number | null }
   /** It's divided about as well as it can be. */
   | { kind: "fits" }
   /** The first machine alone would be about as fast, or faster: the others are too slow to help, or `waiting` for the
@@ -118,50 +121,95 @@ export type Suggestion =
   /** A better division would need less on this node (its index) than what the network pins there. */
   | { kind: "pinned"; node: number };
 
-/** Less work than this (ms, all shards together) says little about how fast a machine is. */
+/** Less work than this (ms, on all shards of a node together) says little. */
 const ENOUGH_WORK_MS = 100;
-/** A gain smaller than this isn't worth another build. */
-const WORTHWHILE = 1.05;
+/** A node whose shards worked less than this much of what the busiest shard did had little but overhead to do. */
+const ENOUGH_TO_DO = 0.1;
+/** A gain smaller than this isn't worth another build: the same run varies about as much from one time to the next. */
+const WORTHWHILE = 1.1;
+/** One machine that takes at most this much longer than all of them does as well. */
+const ABOUT_AS_FAST = 1.05;
 
-/** How the network could be divided better, from how busy each node (the coordinator first) was in a run. Null if
- *  that isn't known yet. After a run as fast as possible, waiting is counted: when even the busiest shard waited, it was
- *  for the network between the machines, or for shards that were busier for a moment. In other runs it may have waited
- *  for the clock, and only the work is counted. It's an estimate: it takes every partition of a node to be as much work
- *  as its others, though where the activity is can make some of them much more. */
+const sum = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0);
+
+/** How the network could be divided better, from a run: which partitions the events were in, and how long each node (the
+ *  coordinator first) worked on its events. Null if that isn't known yet. After a run as fast as possible, waiting is
+ *  counted: when even the busiest shard waited, it was for the network between the machines, or for shards that were
+ *  busier for a moment. In other runs it may have waited for the clock, and only the work is counted. It's an estimate:
+ *  it takes a node's events to be equally much work, and other runs to be active where this one was. */
 export function suggestSplit({ nodes, flatOut, networkMs }: Measured): Suggestion | null {
   const shards = nodes.map((n) => n.shardsWaitedMs.length);
-  const work = nodes.map((n) => n.shardsWaitedMs.reduce((sum, w) => sum + Math.max(0, n.runMs - w), 0));
-  if (nodes.length < 2 || shards.includes(0) || work.some((w) => w < ENOUGH_WORK_MS) || nodes.some((n) => n.partitions === 0)) return null;
-  // How long one of its shards worked on one partition. Everyone waits for the busiest shard, which has the most.
-  const each = work.map((w, i) => w / nodes[i]!.partitions);
-  const busiest = (counts: number[]) => Math.max(...counts.map((count, i) => Math.ceil(count / shards[i]!) * each[i]!));
-  const now = busiest(nodes.map((n) => n.partitions));
-  const alone = Math.ceil(PARTITIONS / shards[0]!) * each[0]!;
+  const events = nodes.flatMap((n) => n.partitionEvents);
+  if (nodes.length < 2 || shards.includes(0) || nodes.some((n) => n.partitionEvents.length !== n.partitions) || events.length !== PARTITIONS) return null;
+  const worked = nodes.map((n) => n.shardsWaitedMs.map((w) => Math.max(0, n.runMs - w)));
+  const busiest = Math.max(...worked.flat());
+  // (More shards than cores: they were waiting for a core some of that time.)
+  const work = worked.map((shard, i) => Math.min(sum(shard), nodes[i]!.cores * nodes[i]!.runMs));
+  if (Math.max(...work) < ENOUGH_WORK_MS) return null;
+
+  // How long a shard of each node works on an event. That of a node with little to do is mostly overhead: it isn't slower
+  // than that, and may well be as fast as the others.
+  const measured = nodes.map((n, i) => (sum(n.partitionEvents) > 0 ? work[i]! / sum(n.partitionEvents) : Infinity));
+  const busy = worked.map((shard) => sum(shard) / shard.length >= ENOUGH_TO_DO * busiest);
+  const fastest = Math.min(...measured.filter((_, i) => busy[i]));
+  const known = measured.map((ms, i) => busy[i]! || ms <= fastest);
+  const each = measured.map((ms, i) => (known[i] ? ms : fastest));
+  if (!each.every(Number.isFinite)) return null;
+
+  // How long node `i` takes for `count` partitions from `first` on. Everyone waits for its busiest shard, or for all of
+  // them if they have to take turns. (They get the partitions as the engine gives them out: `home_of` in tempo-runtime.)
+  const before = [0];
+  for (const e of events) before.push(before.at(-1)! + e);
+  const time = (i: number, first: number, count: number) => {
+    const start = (shard: number) => before[first + Math.ceil((shard * count) / shards[i]!)]!;
+    return each[i]! * Math.max((before[first + count]! - before[first]!) / nodes[i]!.cores, ...Array.from({ length: shards[i]! }, (_, shard) => start(shard + 1) - start(shard)));
+  };
+  const partitions = nodes.map((n) => n.partitions);
+  const now = Math.max(...partitions.map((count, i) => time(i, sum(partitions.slice(0, i)), count)));
+  const alone = time(0, 0, PARTITIONS);
   const waiting = flatOut ? Math.min(...nodes.flatMap((n) => n.shardsWaitedMs.map((w) => Math.max(0, w)))) : 0;
   // One machine's shards would wait for each other too, but not for the network.
   const waitingAlone = waiting - Math.min(networkMs, waiting);
 
-  // The shortest time in which all shards together get through every partition, each shard having at least one.
-  const least = Math.max(...each);
-  const capacity = (time: number) => each.map((e, i) => shards[i]! * Math.floor(time / e + 1e-9));
-  const sum = (counts: number[]) => counts.reduce((a, b) => a + b, 0);
-  const times = each.flatMap((e) => Array.from({ length: PARTITIONS }, (_, k) => (k + 1) * e)).sort((a, b) => a - b);
-  const best = times.find((t) => t >= least && sum(capacity(t)) >= PARTITIONS);
-  if (best === undefined) return null;
-  // They may have time for more partitions than there are: fewer, then, for those that would be the busiest.
-  const counts = capacity(best);
-  while (sum(counts) > PARTITIONS) {
-    const load = counts.map((count, i) => (count > shards[i]! ? (count * each[i]!) / shards[i]! : -1));
-    const most = load.indexOf(Math.max(...load));
-    if (load[most]! < 0) return null; // (More shards than partitions: the engine wouldn't build it.)
-    counts[most]!--;
-  }
+  // The shortest time in which they get through all of it; and of the divisions that take that, one that has the others
+  // finish early too, and moves few partitions.
+  const shortest = divide(shards, time, Math.max);
+  if (!shortest) return null; // (More shards than partitions: the engine wouldn't build it.)
+  const best = shortest.cost;
+  const counts = divide(
+    shards,
+    (i, first, count) => {
+      const t = time(i, first, count) / best;
+      return t > 1 + 1e-9 ? Infinity : t ** 2 + 1e-3 * ((count - partitions[i]!) / PARTITIONS) ** 2;
+    },
+    (a, b) => a + b,
+  )!.counts;
 
   const faster = (now + waiting) / (best + waiting);
-  if (alone + waitingAlone <= (best + waiting) * WORTHWHILE && alone + waitingAlone < now + waiting) return { kind: "alone", waiting: alone > best * WORTHWHILE };
+  if (known[0] && alone + waitingAlone <= (best + waiting) * ABOUT_AS_FAST && alone + waitingAlone < now + waiting) return { kind: "alone", waiting: alone > best * ABOUT_AS_FAST };
   if (faster < WORTHWHILE) return { kind: "fits" };
   // Pinned neurons stay where they are, whatever the shares: a node can't have less than those.
   const pinned = nodes.findIndex((n, i) => n.pinned > Math.min(n.partitions, counts[i]!) / PARTITIONS + 0.01);
   if (pinned >= 0) return { kind: "pinned", node: pinned };
-  return { kind: "split", partitions: counts, faster };
+  const unsure = known.indexOf(false);
+  return { kind: "split", partitions: counts, faster, unsure: unsure < 0 ? null : unsure };
+}
+
+/** The cheapest way to divide the partitions, in order, over nodes with these shards (each needs a partition). `cost`: of
+ *  node `i` for `count` partitions from `first` on; `together`: of nodes' costs. */
+function divide(shards: number[], cost: (i: number, first: number, count: number) => number, together: (a: number, b: number) => number): { cost: number; counts: number[] } | null {
+  // The best for the nodes so far, by how many partitions they have.
+  let best: ({ cost: number; counts: number[] } | undefined)[] = [{ cost: 0, counts: [] }];
+  shards.forEach((least, i) => {
+    const next: typeof best = [];
+    best.forEach((sofar, first) => {
+      if (!sofar) return;
+      for (let count = least; first + count <= PARTITIONS; count++) {
+        const total = together(sofar.cost, cost(i, first, count));
+        if (total < (next[first + count]?.cost ?? Infinity)) next[first + count] = { cost: total, counts: [...sofar.counts, count] };
+      }
+    });
+    best = next;
+  });
+  return best[PARTITIONS] ?? null;
 }

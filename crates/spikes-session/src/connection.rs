@@ -266,6 +266,8 @@ impl Connection {
                             .get(i)
                             .map(|a| a.waited.iter().map(|&w| ms(w)).collect())
                             .unwrap_or_default(),
+                        partition_events: status.activity.get(i).map(|a| a.events.clone()).unwrap_or_default(),
+                        cores: status.activity.get(i).map_or(0, |a| a.cores as u32),
                         behind_ms: status.behind.get(i).copied().flatten().map(ms),
                         partitions: status.partitions.get(i).copied().unwrap_or(0),
                         pinned: status.pinned.get(i).copied().unwrap_or(0.0),

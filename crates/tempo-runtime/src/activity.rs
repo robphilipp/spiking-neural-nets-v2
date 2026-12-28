@@ -1,11 +1,13 @@
-//! How busy each shard is, readable while a run goes.
+//! How busy each shard is and where the work is, readable while a run goes.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// How a runtime's shards spend the wall time of the current (or last) run: working, or waiting for each other, for
-/// other nodes, or for the clock. Clones read the same runtime; reading never holds a run up.
+/// other nodes, or for the clock; and how many events each partition's actors handled. Clones read the same runtime;
+/// reading never holds a run up.
 #[derive(Clone, Debug)]
 pub struct Activity(Arc<Meters>);
 
@@ -16,16 +18,25 @@ struct Meters {
     started: AtomicU64,
     ended: AtomicU64,
     shards: Vec<Meter>,
+    /// The partitions this node runs.
+    partitions: Range<usize>,
+    cores: usize,
 }
 
-/// One shard's waiting. Only the shard writes it. (On cache lines of its own: shards write theirs all the time.)
-#[derive(Debug, Default)]
+/// Events handled in a run, by partition. The last count is of replicated actors' events: every node handles those,
+/// whichever partitions it runs.
+pub(crate) type EventCounts = Arc<[AtomicU64]>;
+
+/// One shard's waiting, and the events it handled. Only the shard writes it. (On cache lines of its own: shards write
+/// theirs all the time.)
+#[derive(Debug)]
 #[repr(align(128))]
 struct Meter {
     /// Waits that are over, in ns.
     waited: AtomicU64,
     /// Since when it has been waiting, in ns since the epoch; 0 while it works.
     since: AtomicU64,
+    events: EventCounts,
 }
 
 /// What [`Activity::read`] saw.
@@ -35,15 +46,27 @@ pub struct ActivityReading {
     pub run: Duration,
     /// How much of that each shard has spent waiting, by shard.
     pub waited: Vec<Duration>,
+    /// How many events the actors of each partition this node runs handled in the run, in order: where the work is.
+    pub events: Vec<u64>,
+    /// How many shards this machine can run at once.
+    pub cores: usize,
 }
 
 impl Activity {
-    pub(crate) fn new(shards: usize) -> Self {
+    /// For a node with this many shards that runs `own` of the network's `partitions` partitions.
+    pub(crate) fn new(shards: usize, own: Range<u32>, partitions: u32) -> Self {
+        let meter = || Meter {
+            waited: AtomicU64::new(0),
+            since: AtomicU64::new(0),
+            events: (0..=partitions).map(|_| AtomicU64::new(0)).collect(),
+        };
         Self(Arc::new(Meters {
             epoch: Instant::now(),
             started: AtomicU64::new(0),
             ended: AtomicU64::new(0),
-            shards: (0..shards).map(|_| Meter::default()).collect(),
+            shards: (0..shards).map(|_| meter()).collect(),
+            partitions: own.start as usize..own.end as usize,
+            cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
         }))
     }
 
@@ -69,7 +92,18 @@ impl Activity {
         ActivityReading {
             waited: waited.collect(),
             run: Duration::from_nanos(run),
+            events: m
+                .partitions
+                .clone()
+                .map(|p| m.shards.iter().map(|s| s.events[p].load(Relaxed)).sum())
+                .collect(),
+            cores: m.cores,
         }
+    }
+
+    /// Where shard `shard` counts the events it handles.
+    pub(crate) fn events(&self, shard: usize) -> EventCounts {
+        Arc::clone(&self.0.shards[shard].events)
     }
 
     /// Starts measuring a run, which ends when the guard is dropped.
@@ -77,6 +111,7 @@ impl Activity {
         for s in &self.0.shards {
             s.waited.store(0, Relaxed);
             s.since.store(0, Relaxed);
+            s.events.iter().for_each(|n| n.store(0, Relaxed));
         }
         self.0.ended.store(0, Relaxed);
         self.0.started.store(self.0.now(), Relaxed);
@@ -132,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_wait_counts_while_it_lasts_and_a_run_ends() {
-        let activity = Activity::new(2);
+        let activity = Activity::new(2, 0..8, 8);
         assert_eq!(activity.read().run, Duration::ZERO);
         let run = activity.run();
         let wait = activity.wait(1);

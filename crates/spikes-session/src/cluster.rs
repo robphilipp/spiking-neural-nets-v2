@@ -80,7 +80,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 7;
+const PROTOCOL: u32 = 8;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -264,7 +264,13 @@ enum AppMsg {
     /// How timely the events from each node have been: (events, late, max ns, p99 ns), per sending node.
     Arrivals(Vec<(u64, u64, u64, u64)>),
     /// How the node's shards spend their run: its wall time so far and how much of it each has waited, in ns.
-    Activity { run_ns: u64, waited_ns: Vec<u64> },
+    Activity {
+        run_ns: u64,
+        waited_ns: Vec<u64>,
+        /// How many events each of its partitions had in the run.
+        events: Vec<u64>,
+        cores: usize,
+    },
     /// How the node's best-effort run is doing against the clock ([`ClockOrder::moves`] says which); nothing when it has
     /// ended.
     Headway { moves: u64, headway: Option<Headway> },
@@ -292,8 +298,9 @@ pub struct ClusterStatus {
     pub link: tempo_cluster::LinkStats,
     /// How timely events are on each link: (from node, to node, arrivals).
     pub links: Vec<(u32, u32, Arrivals)>,
-    /// How busy each node's shards are in the current (or last) run, the coordinator first; the others' as they last
-    /// reported (every half second, and at the run's end; none yet: no shards).
+    /// How busy each node's shards are in the current (or last) run, and how many events each of its partitions had,
+    /// the coordinator first; the others' as they last reported (every half second, and at the run's end; none yet: no
+    /// shards).
     pub activity: Vec<ActivityReading>,
     /// How far each node is behind the clock, in wall time, the coordinator first; the others' as they last reported.
     /// `None` when they don't follow it on their own: in lockstep, or not running.
@@ -308,7 +315,7 @@ pub struct ClusterStatus {
     pub network: Duration,
     /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
     pub node_delay: SimDuration,
-    /// How many of the network's partitions (64, of about equal work) each node runs, the coordinator first.
+    /// How many of the network's partitions (64, each expected to be about equal work) each node runs, the coordinator first.
     pub partitions: Vec<u32>,
     /// How much of the network's expected work is pinned to each node (0 to 1), whatever its share.
     pub pinned: Vec<f64>,
@@ -752,11 +759,18 @@ impl Coordinator {
                             .collect();
                     }
                 }
-                Ok(AppMsg::Activity { run_ns, waited_ns }) => {
+                Ok(AppMsg::Activity {
+                    run_ns,
+                    waited_ns,
+                    events,
+                    cores,
+                }) => {
                     if let Some(slot) = lock(&me.activity).get_mut(from as usize) {
                         *slot = ActivityReading {
                             run: Duration::from_nanos(run_ns),
                             waited: waited_ns.into_iter().map(Duration::from_nanos).collect(),
+                            events,
+                            cores,
                         };
                     }
                 }
@@ -1294,6 +1308,8 @@ fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
     let msg = AppMsg::Activity {
         run_ns: ns(now.run),
         waited_ns: now.waited.into_iter().map(ns).collect(),
+        events: now.events,
+        cores: now.cores,
     };
     link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
 }

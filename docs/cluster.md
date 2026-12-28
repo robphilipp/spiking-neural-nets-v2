@@ -48,14 +48,19 @@ A machine's shards get equal numbers of its partitions, as far as they go, and w
 that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).
 Each machine needs at least as many partitions as it has shards.
 
-**After a run, the cluster panel suggests a split**, from how busy each node was, with a button that sets it for the next
-build. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
+**After a run, the cluster panel suggests a split**, with a button that sets it for the next build. The nodes count the
+events in each partition, and measure how long they work on them. That tells where the activity is, and how fast each
+machine is. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
 machines, and says so if the engine's machine alone would be about as fast. After other runs, and after one that was
 paused, it counts the work only, because the nodes may have waited for the clock.
 
-The suggestion is an estimate. It can't tell a slow machine from one whose part of the network is more active than the
-rest, so it takes activity to be spread evenly. Where a small part of the network does most of the work, the split it
-suggests can be slower than the one before: compare the speeds, and keep the faster one.
+The suggestion is an estimate:
+
+- It goes by the run you did. If other input makes other parts of the network active, another split can be better.
+- The gain it gives is the most to expect. The more evenly the machines are loaded, the more of the network's delays they
+  wait for.
+- A node that had almost nothing to do says little about its speed. It's taken to be as fast as the others, and the
+  panel says so: look again after a run with the new split.
 
 An example: a sheet of 5,000 cortical neurons on two machines, with three cores of the same speed on one and one on the
 other. The first alone ran at 0.18×, both with equal shares at 0.12×, and with 75% / 25% at 0.24×.

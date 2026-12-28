@@ -208,6 +208,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             isolate_panics: config.isolate_panics,
             spatial_cell: config.spatial_cell,
         };
+        let (first, end) = placement.partitions_of(placement.node, config.partitions);
+        let activity = Activity::new(config.shards, first..end, config.partitions);
         let shards = (0..config.shards)
             .map(|i| {
                 let queue = match config.queue {
@@ -215,7 +217,14 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     QueueKind::Wheel { bucket } => Queue::Wheel(WheelQueue::with_bucket(bucket)),
                 };
                 let events = EventOut::new(Arc::clone(&subscribers));
-                Shard::new(i as u16, queue, events, Arc::clone(&system), settings)
+                Shard::new(
+                    i as u16,
+                    queue,
+                    events,
+                    Arc::clone(&system),
+                    activity.events(i),
+                    settings,
+                )
             })
             .collect();
         let world = World {
@@ -255,7 +264,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             needs_shrink: false,
             placement,
             link: None,
-            activity: Activity::new(config.shards),
+            activity,
             config,
         }
     }
@@ -466,6 +475,11 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     kind,
                     store,
                     count: 0,
+                    counted: if replicated {
+                        self.config.partitions
+                    } else {
+                        partition.0
+                    },
                     replicated,
                 }));
                 (block, 0)
@@ -811,7 +825,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         total
     }
 
-    /// How busy the shards are, readable from anywhere while a run goes.
+    /// How busy the shards are, and how many events each partition had, readable from anywhere while a run goes.
     pub fn activity(&self) -> Activity {
         self.activity.clone()
     }

@@ -45,8 +45,9 @@ impl Actor<Msg, u64> for Target {
 
 const PARTITIONS: u32 = 12;
 
-/// What was emitted (when, by whom, what), and how many events went to other nodes.
-type Outcome = (Vec<(SimTime, ActorId, u64)>, u64);
+/// What was emitted (when, by whom, what), how many events went to other nodes, and how many each partition of the node
+/// handled in the last run.
+type Outcome = (Vec<(SimTime, ActorId, u64)>, u64, Vec<u64>);
 
 fn run(shards: usize, cluster: Option<(NodePlacement, StrictLink<Msg>)>) -> Outcome {
     let (placement, link) = cluster.unzip();
@@ -74,10 +75,21 @@ fn run(shards: usize, cluster: Option<(NodePlacement, StrictLink<Msg>)>) -> Outc
     for end in [20, 50] {
         rt.run_until(SimTime::from_start(SimDuration::from_millis(end)));
     }
-    let events = rt.take_events().into_iter().map(|e| (e.at, e.src, e.event)).collect();
+    let events: Vec<_> = rt.take_events().into_iter().map(|e| (e.at, e.src, e.event)).collect();
     let stats = rt.stats();
     assert_eq!(stats.lookahead_violations + stats.late_remote, 0);
-    (events, stats.node_sends)
+    let handled = rt.activity().read().events;
+    // Each target's own events, in the last run: the sources' aren't any partition's.
+    let last = SimTime::from_start(SimDuration::from_millis(20));
+    let hits = |&&target: &&ActorId| {
+        events
+            .iter()
+            .filter(|(at, src, _)| *src == target && *at >= last)
+            .count() as u64
+    };
+    let here = targets.iter().filter(|&&t| rt.is_local(t));
+    assert_eq!(handled, here.map(|t| hits(&t)).collect::<Vec<_>>());
+    (events, stats.node_sends, handled)
 }
 
 #[test]
@@ -86,7 +98,11 @@ fn copies_on_every_node_do_what_one_source_does() {
         std::time::Duration::from_secs(60),
         "copies_on_every_node_do_what_one_source_does",
         || {
-            let (mut alone, _) = run(2, None);
+            let (mut alone, _, handled) = run(2, None);
+            assert!(
+                handled.len() == PARTITIONS as usize && !handled.contains(&0),
+                "{handled:?}"
+            );
             alone.sort_unstable();
             assert!(alone.len() > 1900, "{} events", alone.len());
 
@@ -111,13 +127,18 @@ fn copies_on_every_node_do_what_one_source_does() {
                     .collect();
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            let mut together = Vec::new();
-            for (events, node_sends) in outcomes {
+            let (mut together, mut by_node) = (Vec::new(), Vec::new());
+            for (events, node_sends, handled) in outcomes {
                 assert_eq!(node_sends, 0, "nothing the sources send crosses between nodes");
                 together.extend(events);
+                by_node.extend(handled);
             }
             together.sort_unstable();
             assert_eq!(together, alone);
+            assert_eq!(
+                by_node, handled,
+                "the nodes' partitions, one after the other, handled what they do alone"
+            );
         },
     );
 }

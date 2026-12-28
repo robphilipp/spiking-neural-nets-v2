@@ -26,12 +26,22 @@ runMs: number,
  */
 shardsWaitedMs: Array<number>, 
 /**
+ * How many events (spikes arriving, inputs, timers) the neurons of each partition the node runs handled in the
+ * run, in order: where the work is. The network's partitions are numbered through its nodes. Reported with
+ * `shardsWaitedMs`.
+ */
+partitionEvents: Array<number>, 
+/**
+ * How many shards its machine can run at once (its processor's cores or threads). Reported with `shardsWaitedMs`.
+ */
+cores: number, 
+/**
  * How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
  * don't follow the clock on their own), or when not running.
  */
 behindMs: number | null, 
 /**
- * How many of the network's 64 partitions it runs (each about the same work): its share.
+ * How many of the network's 64 partitions it runs (each expected to be about the same work): its share.
  */
 partitions: number, 
 /**

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
-use crate::activity::Activity;
+use crate::activity::{Activity, EventCounts};
 use crate::barrier::{Decision, Proposal, WindowBarrier};
 use crate::broadcast::{GroupId, SpatialIndex, Target};
 use crate::clock::{ClockHandle, ClockState, ClockView, wait_for};
@@ -128,6 +128,8 @@ pub(crate) struct BlockEntry {
     pub(crate) kind: u16,
     pub(crate) store: u32,
     pub(crate) count: u32,
+    /// Where their events are counted: their partition, or for replicated actors the place after the last.
+    pub(crate) counted: u32,
     /// Every node has a copy of these actors (see [`crate::Runtime::spawn_replicated`]), so on each node `node` is
     /// that node itself.
     pub(crate) replicated: bool,
@@ -140,6 +142,7 @@ pub(crate) struct Slot {
     pub(crate) kind: u16,
     pub(crate) store: u32,
     pub(crate) index: u32,
+    pub(crate) counted: u32,
 }
 
 /// Where actors and routes live. Shared (read-only) by shards during a run and by the control plane. Every node of
@@ -283,6 +286,7 @@ impl Directory {
             kind: entry.kind,
             store: entry.store,
             index,
+            counted: entry.counted,
         })
     }
 
@@ -624,6 +628,8 @@ pub(crate) struct Shard<M, E> {
     pub(crate) last_event: SimTime,
     /// Wall time spent waiting for the other shards (and nodes) at window ends.
     pub(crate) sync_wait: std::time::Duration,
+    /// How many events the actors here handled in the current run, by partition.
+    handled: EventCounts,
     /// Reused buffer for draining mailboxes.
     spare: Batch<M>,
 }
@@ -717,6 +723,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         queue: Queue<Item<M>>,
         events: EventOut<E>,
         system: Arc<SystemBus>,
+        handled: EventCounts,
         settings: ShardSettings,
     ) -> Self {
         Self {
@@ -750,6 +757,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             spatial: SpatialIndex::new(settings.spatial_cell),
             last_event: SimTime::ZERO,
             sync_wait: std::time::Duration::ZERO,
+            handled,
             spare: Vec::new(),
         }
     }
@@ -1009,6 +1017,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
         self.stores[slot.store as usize].dispatch(slot.index, &mut self.core, &self.routes, world, key, item);
         self.core.stats.delivered += 1;
+        // (Only this shard writes it: no need for an atomic addition.)
+        let handled = &self.handled[slot.counted as usize];
+        handled.store(handled.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
         self.core.stats.routed_delivered += u64::from(matches!(kind, DeliveryKind::Routed(_)));
     }
 

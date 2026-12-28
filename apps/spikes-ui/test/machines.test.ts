@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, type Machines, nameProblem, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
+import { clusterSettings, type Machine, type Machines, nameProblem, PARTITIONS, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
 const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, share: 100, on: true, ...change });
@@ -65,11 +65,27 @@ describe("shares", () => {
   });
 });
 
-/** A node whose shards each work `each` ms on a partition, in a run that takes as long as the busiest shard needs. */
-function run(nodes: { shards: number; partitions: number; each: number; pinned?: number }[]) {
-  const load = nodes.map((n) => Array.from({ length: n.shards }, (_, s) => (Math.floor(((s + 1) * n.partitions) / n.shards) - Math.floor((s * n.partitions) / n.shards)) * n.each));
-  const runMs = Math.max(...load.flat());
-  return nodes.map((n, i) => ({ runMs, shardsWaitedMs: load[i]!.map((l) => runMs - l), partitions: n.partitions, pinned: n.pinned ?? 0 }));
+const even = Array<number>(PARTITIONS).fill(1000);
+const sum = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0);
+
+/** Nodes whose shards each work `each` ms on 1000 events, in a run with these events per partition that takes as long as
+ *  the busiest shard needs (or its machine, with fewer cores than shards), and `overhead` ms on each shard besides. */
+function run(nodes: { shards: number; partitions: number; each: number; pinned?: number; cores?: number }[], events = even, overhead = 0) {
+  const own = nodes.map((n, i) => events.slice(sum(nodes.slice(0, i).map((m) => m.partitions))).slice(0, n.partitions));
+  const load = nodes.map((n, i) => {
+    const shards = Array<number>(n.shards).fill(overhead);
+    own[i]!.forEach((e, p) => (shards[Math.floor((p * n.shards) / n.partitions)]! += (e / 1000) * n.each));
+    return shards;
+  });
+  const runMs = Math.max(...load.flat(), ...load.map((shards, i) => sum(shards) / (nodes[i]!.cores ?? 64)));
+  return nodes.map((n, i) => ({
+    runMs,
+    shardsWaitedMs: load[i]!.map((l) => runMs - l),
+    partitionEvents: own[i]!,
+    cores: n.cores ?? 64,
+    partitions: n.partitions,
+    pinned: n.pinned ?? 0,
+  }));
 }
 
 /** From a run as fast as possible, in which nobody waited for the network. */
@@ -78,7 +94,7 @@ const suggestSplit = (nodes: Parameters<typeof suggest>[0]["nodes"]) => suggest(
 describe("suggestSplit", () => {
   it("gives each machine what it can do", () => {
     // The same cores, three here and one there: three times as much here, and twice as fast as half and half.
-    expect(suggestSplit(run([{ shards: 3, partitions: 32, each: 50 }, { shards: 1, partitions: 32, each: 50 }]))).toEqual({ kind: "split", partitions: [48, 16], faster: 2 });
+    expect(suggestSplit(run([{ shards: 3, partitions: 32, each: 50 }, { shards: 1, partitions: 32, each: 50 }]))).toEqual({ kind: "split", partitions: [48, 16], faster: 2, unsure: null });
     // Slower cores there: and a number of partitions that suits the shards.
     const s = suggestSplit(run([{ shards: 8, partitions: 32, each: 20 }, { shards: 4, partitions: 32, each: 50 }]))!;
     expect(s).toMatchObject({ kind: "split", partitions: [56, 8] });
@@ -129,7 +145,51 @@ describe("suggestSplit", () => {
     expect(waited(500, [48, 16], 0)).toEqual({ kind: "fits" });
     expect(waited(500, [48, 16], 200)).toEqual({ kind: "fits" });
     // Otherwise they may have waited for the clock.
-    expect(waited(500, [32, 32], 0, false)).toEqual({ kind: "split", partitions: [48, 16], faster: 2 });
+    expect(waited(500, [32, 32], 0, false)).toMatchObject({ kind: "split", partitions: [48, 16], faster: 2 });
+  });
+
+  it("goes by where the activity is, from any division", () => {
+    // Two machines that are equally fast; partitions 24 to 31 are ten times as active as the rest.
+    const events = even.map((e, p) => (p >= 24 && p < 32 ? 10 * e : e));
+    const nodes = (here: number, each = 10) => run([{ shards: 1, partitions: here, each: 10 }, { shards: 1, partitions: 64 - here, each }], events);
+    for (const here of [32, 15, 46, 18, 60]) expect(suggestSplit(nodes(here))).toMatchObject({ kind: "split", partitions: [28, 36] });
+    expect(suggestSplit(nodes(28))).toEqual({ kind: "fits" });
+    // The other half as fast: of the 136, 94 here and 42 there, which take it as long as 84.
+    for (const here of [32, 20, 44]) expect(suggestSplit(nodes(here, 20))).toMatchObject({ kind: "split", partitions: [31, 33] });
+  });
+
+  it("doesn't take a machine that had little to do for a slow one", () => {
+    // All the activity is in the first machine's part. The other's shard worked 20 ms, on nearly nothing.
+    const events = even.map((e, p) => (p < 32 ? e : 1));
+    const nodes = (here: number, each: number) => run([{ shards: 1, partitions: here, each: 50 }, { shards: 1, partitions: 64 - here, each }], events, 20);
+    expect(suggestSplit(nodes(32, 50))).toMatchObject({ kind: "split", partitions: [16, 48], unsure: 1 });
+    expect(suggestSplit(nodes(16, 50))).toEqual({ kind: "fits" });
+    // It is slower: the next run tells.
+    expect(suggestSplit(nodes(32, 150))).toMatchObject({ kind: "split", partitions: [16, 48], unsure: 1 });
+    expect(suggestSplit(nodes(16, 150))).toMatchObject({ kind: "split", partitions: [24, 40], unsure: null });
+    expect(suggestSplit(nodes(24, 150))).toEqual({ kind: "fits" });
+    // Nothing at all is no different.
+    const none = even.map((e, p) => (p < 32 ? e : 0));
+    expect(suggestSplit(run([{ shards: 1, partitions: 32, each: 50 }, { shards: 1, partitions: 32, each: 50 }], none))).toMatchObject({ partitions: [16, 48], unsure: 1 });
+  });
+
+  it("doesn't recommend the first machine alone before it has had something to do", () => {
+    // Everything happens on the other machine, which has one shard; the first has 32.
+    const events = even.map((e, p) => (p < 32 ? 0 : e));
+    const nodes = (here: number) => run([{ shards: 32, partitions: here, each: 50 }, { shards: 1, partitions: 64 - here, each: 50 }], events);
+    const s = suggestSplit(nodes(32))!;
+    expect(s).toMatchObject({ kind: "split", unsure: 0 });
+    expect(suggestSplit(nodes((s as { partitions: number[] }).partitions[0]!))).toEqual({ kind: "fits" });
+  });
+
+  it("knows that shards without a core of their own take turns", () => {
+    const nodes = (here: number) => run([{ shards: 4, partitions: here, each: 50 }, { shards: 4, partitions: 64 - here, each: 50, cores: 2 }]);
+    const s = suggestSplit(nodes(32))!;
+    expect(s.kind === "split" && s.partitions[0]).toBeGreaterThanOrEqual(42);
+    expect(suggestSplit(nodes(44))).toEqual({ kind: "fits" });
+    // A shard that waits for a core says it works: all four, then, all the time.
+    const waiting = nodes(32).map((n, i) => (i === 1 ? { ...n, shardsWaitedMs: [0, 0, 0, 0] } : n));
+    expect(suggestSplit(waiting)).toMatchObject({ partitions: s.kind === "split" && s.partitions });
   });
 
   it("can't move pinned neurons", () => {
@@ -140,7 +200,7 @@ describe("suggestSplit", () => {
   });
 
   it("waits until there's something to go by", () => {
-    expect(suggestSplit([{ runMs: 0, shardsWaitedMs: [], partitions: 32, pinned: 0 }, { runMs: 0, shardsWaitedMs: [], partitions: 32, pinned: 0 }])).toBeNull();
+    expect(suggestSplit([32, 32].map((partitions) => ({ runMs: 0, shardsWaitedMs: [], partitionEvents: [], cores: 0, partitions, pinned: 0 })))).toBeNull();
     expect(suggestSplit(run([{ shards: 2, partitions: 32, each: 0.1 }, { shards: 2, partitions: 32, each: 0.1 }]))).toBeNull();
   });
 });
