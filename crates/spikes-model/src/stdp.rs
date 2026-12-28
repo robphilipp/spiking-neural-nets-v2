@@ -112,12 +112,18 @@ impl TripletStdp {
         )
     }
 
-    /// The change at a presynaptic spike, from the postsynaptic traces at that moment.
-    pub fn depression(&self, now: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
-        let scale = self
-            .sliding
-            .map_or(1.0, |(target, _)| if target > 0.0 { (now.rate_hz / target).powi(2) } else { 1.0 });
-        hard_gate(-self.depression * scale * now.o1, weight, min, max)
+    /// The change at a presynaptic spike `dt_ms` after the postsynaptic traces were `trace`.
+    pub fn depression(&self, trace: PostTrace, dt_ms: f64, weight: f64, min: f64, max: f64) -> f64 {
+        // (As [`Self::decayed`], without the trace it doesn't need: this runs at every signal.)
+        let o1 = trace.o1 * (-dt_ms / self.depression_ms).exp();
+        let scale = self.sliding.map_or(1.0, |(target, window)| {
+            if target > 0.0 {
+                (trace.rate_hz * (-dt_ms / window).exp() / target).powi(2)
+            } else {
+                1.0
+            }
+        });
+        hard_gate(-self.depression * scale * o1, weight, min, max)
     }
 }
 
@@ -535,10 +541,10 @@ mod tests {
         // A pre spike 5 ms after that post spike (and 55 ms after the first).
         let now = t.decayed(t.spiked(before), 5.0);
         let o1 = (-5.0f64 / 33.7).exp() + (-55.0f64 / 33.7).exp();
-        assert!((t.depression(now, 1.0, 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
+        assert!((t.depression(now, 0.0, 1.0, 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
         // Sliding depression: at twice the target rate, four times as strong.
         let s = TripletStdp { sliding: Some((5.0, 1_000.0)), ..t };
         let fast = PostTrace { o1: 1.0, o2: 0.0, rate_hz: 10.0 };
-        assert!((s.depression(fast, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
+        assert!((s.depression(fast, 0.0, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
     }
 }

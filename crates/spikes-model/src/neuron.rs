@@ -22,7 +22,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use rand_core::Rng;
 use tempo_core::{SimDuration, SimTime};
 
-use crate::background::{self, Background, Walk};
+use crate::background::{self, Background};
 use crate::crossing;
 use crate::currents::{self, Adaptation, Current, SynapticCurrent};
 use crate::intrinsic::IntrinsicParams;
@@ -197,16 +197,6 @@ impl NeuronParams {
         // V⁺ = E + (V − E)·(1 − w/(E − E_L)); the fraction is at most 1 (a pulse can't carry V past E).
         (e - v) * (value / span).min(1.0)
     }
-}
-
-/// How a neuron that follows its own random input reaches the threshold.
-enum Crossing {
-    /// A signal takes it over, at this time.
-    Signal(SimTime),
-    /// A current carries it over between two signals, after this time (at this time, if followed closely).
-    Between(SimTime),
-    /// It doesn't, and stays at least this far below (in mV).
-    None { spare: f64 },
 }
 
 /// How far a neuron that draws its own random input looks ahead at least and at most, in ms.
@@ -395,6 +385,9 @@ pub struct Model<'a> {
     /// The run's plasticity schedule: from each time on, every STDP change is scaled by its gain (1 before the
     /// first). Set by the experimenter's protocol, not by the network.
     pub schedule: &'a [(SimTime, f64)],
+    /// Whether a neuron that draws its own random input asks to be woken when that makes it spike. If not, it has to be
+    /// taken through it, up to each event ([`Self::run_background`]).
+    pub wakes: bool,
 }
 
 impl std::fmt::Debug for Model<'_> {
@@ -415,6 +408,7 @@ impl<'a> Model<'a> {
             receptors: &[],
             modulators: &NoModulators,
             schedule: &[],
+            wakes: true,
         }
     }
 
@@ -563,8 +557,17 @@ impl Model<'_> {
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
         let mut outcome = self.on_modulation(st, syns, now, rng, changes);
+        if let Some(own) = &mut st.background.0 {
+            st.u = own.come_to(now);
+            own.way.settle(&mut st.currents);
+            self.elapse(st, now);
+        }
+        let refractory_until = self.refractory_end(st).filter(|&until| now <= until);
         change(&mut st.background);
-        outcome.wakeup = self.look_ahead(st, now);
+        if let Some(own) = &mut st.background.0 {
+            own.begin(self.neuron, &st.currents, now, st.u, refractory_until);
+            outcome.wakeup = self.look_ahead(st, now);
+        }
         outcome
     }
 
@@ -628,6 +631,9 @@ impl Model<'_> {
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) {
+        if syn.last == now {
+            return; // it is
+        }
         let params = &self.synapses[usize::from(syn.params)];
         if let Some((kind, tf)) = self.three_factor(params.rule)
             && syn.eligibility != 0.0
@@ -789,10 +795,16 @@ impl Model<'_> {
         }
         self.normalize(syns, now, since_previous, rng, changes);
         if self.synapses.iter().any(|p| p.scaling.is_some()) {
+            // (Neighbors mostly have the same parameters, and so the same factor.)
+            let mut factor = None;
             for (i, syn) in syns.iter_mut().enumerate() {
                 if let Some(s) = self.synapses[usize::from(syn.params)].scaling {
+                    let factor = match factor {
+                        Some((of, factor)) if of == syn.params => factor,
+                        _ => factor.insert((syn.params, s.at_spike())).1,
+                    };
                     self.catch_up(syn, i as u32, now, rng, changes);
-                    self.scale(syn, i as u32, s.at_spike(), changes);
+                    self.scale(syn, i as u32, factor, changes);
                 }
             }
         }
@@ -949,10 +961,9 @@ impl Model<'_> {
         let (lower, upper) = params.limit.bounds();
         let weight = f64::from(syn.weight);
         if let LearningRule::Triplet(t) = &params.learning {
-            // (As [`Self::post_traces`], for this rule alone: this runs at every signal.)
             let stored = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
-            let now = t.decayed(stored, st.last_fire.map_or(0.0, |f| since_ms(event.now, f)));
-            let dw = t.depression(now, weight, lower, upper);
+            let since = st.last_fire.map_or(0.0, |f| since_ms(event.now, f));
+            let dw = t.depression(stored, since, weight, lower, upper);
             self.learn(syn, index, dw, &event.fx, changes);
             return;
         }
@@ -1056,64 +1067,195 @@ impl Model<'_> {
 
     // ----- integrators -----
 
-    /// Brings a neuron that draws its own random input from `from` to `now`, through the signals before `now`. They
-    /// didn't reach the threshold: the neuron looked ahead ([`Self::look_ahead`]) and would have been woken.
-    fn through_background(&self, st: &mut NeuronState, from: SimTime, now: SimTime) {
-        let mut walk = Walk::new(
-            self.neuron,
-            st.u,
-            from,
-            &mut st.currents,
-            st.last_fire,
-        );
-        loop {
-            let next = st.background.next();
-            // (A wake-up is at least a nanosecond away, so a signal just before `now` may be what it is for.)
-            if next.saturating_add(SimDuration::NANOSECOND) >= now {
-                break;
-            }
-            walk.pass(next);
-            walk.signal(st.background.take());
+    /// The threshold of a neuron that draws its own random input.
+    fn own_threshold(&self, st: &NeuronState) -> background::Threshold {
+        let adaptation = self.neuron.threshold_adaptation.as_ref();
+        let refractoriness = st.last_fire.map_or(0.0, |_| self.neuron.base_refractoriness);
+        background::Threshold {
+            fixed_mv: self.neuron.threshold_mv - st.b - st.h,
+            adapted_mv: adaptation.map_or(0.0, |_| st.theta),
+            adaptation_ms: adaptation.map_or(1.0, |a| a.tau_ms),
+            since: st.last_event,
+            refractoriness,
+            free: if refractoriness == 0.0 {
+                SimTime::ZERO // (not needed)
+            } else {
+                self.refractory_end(st).unwrap_or(SimTime::ZERO)
+            },
         }
-        walk.pass(now);
-        st.u = walk.settle();
+    }
+
+    /// For a neuron that draws its own random input: goes through it up to `limit` (not included), or to the first spike
+    /// it causes before, and returns that. After a spike, call it again for the rest.
+    ///
+    /// Until where it is called doesn't change the neuron's course.
+    pub fn run_background<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut [Synapse],
+        limit: SimTime,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Option<(SimTime, Outcome)> {
+        loop {
+            let threshold = self.own_threshold(st);
+            let own = st.background.0.as_mut()?;
+            match own.walk::<false>(self.neuron, &mut st.currents, &threshold, limit, &mut 0.0) {
+                background::Stop::Limit => return None,
+                background::Stop::Slow => {
+                    let now = own.way.at();
+                    self.elapse(st, now);
+                    currents::drop_negligible(&mut st.currents);
+                }
+                background::Stop::Threshold { before, after } => {
+                    let now = own.way.at();
+                    own.way.settle(&mut st.currents);
+                    let event = Event {
+                        now,
+                        value: None,
+                        synapse: None,
+                        fx: self.effects(now),
+                        current: None,
+                    };
+                    return Some((now, self.fire_own(st, syns, &event, (before, after), rng, changes)));
+                }
+            }
+        }
+    }
+
+    /// The spike of a neuron that draws its own random input, whose potential went from `before` to `after`.
+    fn fire_own<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut [Synapse],
+        event: &Event,
+        (before, after): (f64, f64),
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Outcome {
+        let p = self.neuron;
+        let raised = self.refractoriness(st, event.now).unwrap_or(0.0) + st.excitability();
+        let rise = rise_delay_ms(before + raised, after + raised, p.threshold_mv, p.rise_ms);
+        self.elapse(st, event.now);
+        self.fire(st, syns, event, rng, changes);
         currents::drop_negligible(&mut st.currents);
+        st.u = p.reset();
+        let until = self.refractory_end(st);
+        if let Some(own) = &mut st.background.0 {
+            own.begin(p, &st.currents, event.now, st.u, until);
+        }
+        Outcome::spike(duration_ms(rise), st.u)
+    }
+
+    /// An event at a neuron that draws its own random input: input from elsewhere, or a wake-up.
+    #[inline(never)]
+    fn integrate_background<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut [Synapse],
+        event: Event,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Outcome {
+        let now = event.now;
+        let mut spike = None;
+        while let Some((at, fired)) =
+            self.run_background(st, syns, now.saturating_add(SimDuration::NANOSECOND), rng, changes)
+        {
+            debug_assert!(
+                at == now || !self.wakes,
+                "it looked ahead, and didn't see its spike at {at}"
+            );
+            spike = spike.or(fired.spike);
+        }
+        let mut outcome = if event.value.is_some() {
+            self.take_input(st, syns, event, rng, changes)
+        } else {
+            let own = st.background.0.as_ref().expect("it draws its own input");
+            Outcome::quiet(own.way.potential_at(now, self.neuron))
+        };
+        outcome.spike = spike.or(outcome.spike);
+        if let Some(own) = &st.background.0 {
+            st.u = own.way.potential_at(now, self.neuron); // (only to be shown)
+        }
+        if self.wakes
+            && let Some(own) = &st.background.0
+        {
+            outcome.wakeup = if outcome.spike.is_none() && own.spare_mv >= 0.0 && now < own.until {
+                Wakeup::Keep
+            } else {
+                self.look_ahead(st, now)
+            };
+        }
+        outcome
+    }
+
+    /// Input from elsewhere for a neuron that draws its own random input, and has gone through that up to now.
+    fn take_input<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut [Synapse],
+        event: Event,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Outcome {
+        let p = self.neuron;
+        let now = event.now;
+        let threshold = self.own_threshold(st).at(now);
+        self.depress(st, syns, event, changes);
+        let own = st.background.0.as_mut().expect("it draws its own input");
+        let met = own.come_to(now);
+        let refractory_until = own.way.refractory_until;
+        let before = if refractory_until.is_some() { p.reset() } else { met };
+        let value = event.value.unwrap_or(0.0);
+        let jump = if event.synapse.is_some() {
+            p.synaptic_jump(value, before)
+        } else {
+            value
+        };
+        let after = if refractory_until.is_some() {
+            before
+        } else {
+            (before + jump).max(p.min_potential_mv)
+        };
+        let fires = refractory_until.is_none() && after >= threshold;
+        // A gate is only followed in a straight line from where the potential was: a jump needs a new start.
+        let anew = event.current.is_some() || fires || currents::gated_excitation(&st.currents);
+        if anew {
+            own.way.settle(&mut st.currents);
+        }
+        if let Some((c, q)) = event.current {
+            // With a reversal potential, the driving force is taken at arrival and held for the current's course.
+            let q = p.synaptic_jump(q, met);
+            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
+            own.note_input(&st.currents, p.decay_ms, now, jump, q, c.tau_ms);
+        } else {
+            own.note_input(&st.currents, p.decay_ms, now, jump, 0.0, 1.0);
+        }
+        if fires {
+            return self.fire_own(st, syns, &event, (before, after), rng, changes);
+        }
+        if anew {
+            own.begin(p, &st.currents, now, after, refractory_until);
+        } else {
+            own.jump(after - met);
+        }
+        let eta = self.refractoriness(st, now).unwrap_or(0.0);
+        Outcome::quiet((after + eta).max(p.min_potential_mv))
     }
 
     /// For a neuron that draws its own random input: when to wake it, if nothing else happens before. That is when a
     /// signal or a slow current takes it over the threshold, or, if none does for a while, when to look again.
     fn look_ahead(&self, st: &mut NeuronState, now: SimTime) -> Wakeup {
-        // The longer the last look was good for, the further this one goes: each takes the neuron through all signals.
-        let last = st.background.reach_ms;
-        let lasted = last - since_ms(st.background.until, now) as f32;
-        let reach = if lasted >= last { 2.0 * last } else { 1.5 * lasted };
-        let reach = reach.clamp(LOOK_MS.0, LOOK_MS.1);
-        let until = now
-            .max(self.refractory_end(st).unwrap_or(now))
-            .saturating_add(duration_ms(f64::from(reach)));
-
-        let (crossing, spare) = match self.next_crossing(st, now, until, SimTime::MAX) {
-            Crossing::Signal(at) => (Some(at), 0.0),
-            Crossing::None { spare } => (None, spare),
-            // A current carries it over between two signals: gone through again, with small steps from there on.
-            Crossing::Between(from) => match self.next_crossing(st, now, until, from) {
-                Crossing::Signal(at) | Crossing::Between(at) => (Some(at), 0.0),
-                Crossing::None { spare } => (None, spare),
-            },
+        let threshold = self.own_threshold(st);
+        let Some(own) = &mut st.background.0 else {
+            return Wakeup::Cancel;
         };
-        let own = &mut st.background;
-        own.until = crossing
-            .unwrap_or(until)
-            .max(now.saturating_add(SimDuration::NANOSECOND));
-        own.reach_ms = since_ms(own.until, now) as f32;
-        // (Less a little: the same signals taken in other steps end a hair elsewhere.)
-        own.spare_mv = if crossing.is_some() { 0.0 } else { (spare - 1e-3) as f32 };
-        Wakeup::In(own.until.saturating_duration_since(now))
-    }
-
-    /// Follows a neuron that draws its own random input from `now` until it reaches the threshold, to `until` at most.
-    /// From `closely` on, it approaches a crossing by a current step by step.
-    fn next_crossing(&self, st: &NeuronState, now: SimTime, until: SimTime, closely: SimTime) -> Crossing {
+        // The longer the last look was good for, the further this one goes: each takes the neuron through all signals.
+        let last = own.reach_ms;
+        let lasted = last - since_ms(own.until, now) as f32;
+        let reach = if lasted >= last { 2.0 * last } else { 1.5 * lasted };
+        let limit = now.saturating_add(duration_ms(f64::from(reach.clamp(LOOK_MS.0, LOOK_MS.1))));
         let mut copied = [Current {
             tau_ms: 1.0,
             level: 0.0,
@@ -1121,83 +1263,22 @@ impl Model<'_> {
         }; background::MAX_CURRENTS];
         let currents = &mut copied[..st.currents.len()];
         currents.copy_from_slice(&st.currents);
-        let mut walk = Walk::new(self.neuron, st.u, now, currents, st.last_fire);
-        let mut signals = st.background.clone();
-        let fixed = self.neuron.threshold_mv - st.b - st.h;
-        // The potential needed at `t`: the threshold, higher just after a spike and by its own adaptation.
-        let needed = |t: SimTime| {
-            let refractoriness = self.refractoriness(st, t).unwrap_or(f64::NEG_INFINITY);
-            let adapted = match &self.neuron.threshold_adaptation {
-                Some(a) if st.theta != 0.0 => st.theta * decay(since_ms(t, now), a.tau_ms),
-                _ => 0.0,
-            };
-            fixed + adapted - refractoriness
-        };
-        // The refractory period's end is a step too: currents may carry it over the threshold from there on.
-        let free = self
-            .refractory_end(st)
-            .map_or(SimTime::ZERO, |end| end.saturating_add(SimDuration::NANOSECOND));
+        let mut ahead = (**own).clone();
         let mut spare = f64::INFINITY;
-        let mut at = now;
-        loop {
-            let next = signals.next();
-            let mut to = if at < free { next.min(free) } else { next.min(until) };
-            if at >= closely && at >= free {
-                // As fast as it rises now, relative to the threshold, it needs this long. It only gets slower, so this
-                // stays short of the crossing.
-                let threshold = needed(at);
-                let falls = (threshold - needed(at.saturating_add(SimDuration::MICROSECOND))) * 1e3;
-                let rises = walk.slope() + falls;
-                if rises > 0.0 {
-                    let step = duration_ms((threshold - walk.potential()).max(0.0) / rises);
-                    to = to.min(at.saturating_add(step.max(SimDuration::NANOSECOND)));
-                }
-            }
-            walk.pass(to);
-            let threshold = needed(to);
-            let mut left = threshold - walk.potential();
-            if left <= 0.0 {
-                break if at < closely {
-                    Crossing::Between(at)
-                } else {
-                    Crossing::Between(to)
-                };
-            }
-            spare = spare.min(left);
-            if to == next {
-                walk.signal(signals.take());
-                left = threshold - walk.potential();
-                if left <= 0.0 {
-                    break Crossing::Signal(to);
-                }
-                spare = spare.min(left);
-            } else if to == until {
-                break Crossing::None { spare };
-            }
-            at = to;
-        }
-    }
-
-    /// Notes input for a neuron that draws its own random input: by how much it can raise the potential until the time
-    /// the neuron has looked ahead to. `jump` in mV, and `charge` for a current with time constant `tau_ms`.
-    fn note_input(&self, st: &mut NeuronState, now: SimTime, jump: f64, charge: f64, tau_ms: f64) {
-        // (A time constant of 0 or less means no leak.)
-        let tau_m = Some(self.neuron.decay_ms).filter(|&t| t > 0.0).unwrap_or(f64::INFINITY);
-        let left = since_ms(st.background.until, now).min(tau_m);
-        // A higher potential also opens gates, which raises it further. While that is less than what leaks out, the
-        // difference shrinks.
-        let opening: f64 = st
-            .currents
-            .iter()
-            .filter(|c| c.level > 0.0)
-            .filter_map(|c| c.gate.map(|g| c.level / (4.0 * g.slope_mv)))
-            .sum();
-        let raised = if opening == 0.0 || opening * tau_m < 1.0 {
-            jump.max(0.0) + charge.max(0.0) / tau_ms * left
+        let stop = ahead.walk::<true>(self.neuron, currents, &threshold, limit, &mut spare);
+        let at = if stop == background::Stop::Limit {
+            limit
         } else {
-            f64::INFINITY
+            ahead.way.at()
         };
-        st.background.spare_mv -= raised as f32;
+        own.until = at.max(now.saturating_add(SimDuration::NANOSECOND));
+        own.reach_ms = since_ms(own.until, now) as f32;
+        own.spare_mv = match stop {
+            background::Stop::Threshold { .. } => 0.0,
+            // (Less a little, for rounding.)
+            _ => (spare - 1e-3) as f32,
+        };
+        Wakeup::In(own.until.saturating_duration_since(now))
     }
 
     /// Monostable integrator, and bistable integrator at rest.
@@ -1209,61 +1290,18 @@ impl Model<'_> {
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
-        if st.background.is_empty() {
-            self.integrate::<false, R>(st, syns, event, rng, changes)
-        } else {
-            self.integrate_with_background(st, syns, event, rng, changes)
+        if !st.background.is_empty() {
+            return self.integrate_background(st, syns, event, rng, changes);
         }
-    }
-
-    /// An integrator that draws its own random input. (Kept apart: neurons that don't shouldn't pay for it.)
-    #[inline(never)]
-    fn integrate_with_background<R: Rng + ?Sized>(
-        &self,
-        st: &mut NeuronState,
-        syns: &mut [Synapse],
-        event: Event,
-        rng: &mut R,
-        changes: &mut Vec<WeightChange>,
-    ) -> Outcome {
-        let mut outcome = self.integrate::<true, R>(st, syns, event, rng, changes);
-        let own = &st.background;
-        outcome.wakeup = if outcome.spike.is_none() && own.spare_mv >= 0.0 && event.now < own.until {
-            Wakeup::Keep
-        } else {
-            self.look_ahead(st, event.now)
-        };
-        outcome
-    }
-
-    /// Takes an integrator to an event. `OWN`: it draws its own random input, and its wake-up is left to the caller.
-    #[inline(always)]
-    fn integrate<const OWN: bool, R: Rng + ?Sized>(
-        &self,
-        st: &mut NeuronState,
-        syns: &mut [Synapse],
-        mut event: Event,
-        rng: &mut R,
-        changes: &mut Vec<WeightChange>,
-    ) -> Outcome {
         let p = self.neuron;
         let now = event.now;
-        let from = st.last_event;
         let dt = self.elapse(st, now);
-        let decayed = if OWN {
-            self.through_background(st, from, now);
-            if event.value.is_none() && st.background.next() <= now {
-                // Woken for one of its own signals: it is this event's input.
-                event.value = Some(st.background.take());
-            }
-            st.u
-        } else {
-            let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
-            let d = decay(dt, p.decay_ms);
-            // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
-            let leak = p.leak();
-            (leak + (st.u - leak) * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv)
-        };
+        let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
+        let d = decay(dt, p.decay_ms);
+        // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
+        let leak = p.leak();
+        let decayed =
+            (leak + (st.u - leak) * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
             // With a reversal potential, the driving force is taken at arrival and held for the current's course.
             currents::add(&mut st.currents, c.tau_ms, p.synaptic_jump(q, decayed), c.gate);
@@ -1278,12 +1316,6 @@ impl Model<'_> {
             }),
             ..event
         };
-        if OWN {
-            let (charge, tau_ms) = event
-                .current
-                .map_or((0.0, 1.0), |(c, q)| (p.synaptic_jump(q, decayed), c.tau_ms));
-            self.note_input(st, now, event.value.unwrap_or(0.0), charge, tau_ms);
-        }
         let threshold = p.threshold_mv * event.fx.threshold;
         let direct = event.fx.direct_mv;
         let Some(eta) = self.refractoriness(st, now) else {
@@ -1291,7 +1323,7 @@ impl Model<'_> {
             // direct modulator may still push it over when the period ends, so look again then.
             st.u = p.reset();
             self.depress(st, syns, event, changes);
-            let driven = !OWN && (direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0));
+            let driven = direct > 0.0 || st.currents.iter().any(|c| c.level > 0.0);
             let wakeup = match self.refractory_end(st) {
                 Some(end) if driven => Wakeup::In(end.saturating_duration_since(now).max(SimDuration::NANOSECOND)),
                 _ => Wakeup::Keep,
@@ -1311,11 +1343,7 @@ impl Model<'_> {
             st.u = updated;
             self.depress(st, syns, event, changes);
             return Outcome {
-                wakeup: if OWN {
-                    Wakeup::Keep
-                } else {
-                    self.predict_crossing(st, updated, now, threshold - eta - st.b - st.h)
-                },
+                wakeup: self.predict_crossing(st, updated, now, threshold - eta - st.b - st.h),
                 ..Outcome::quiet((updated + eta).max(p.min_potential_mv))
             };
         }
@@ -1345,7 +1373,7 @@ impl Model<'_> {
                 st.u = p.reset();
                 // Slow excitatory currents may carry it over again once the refractory period ends.
                 let wakeup = match self.refractory_end(st) {
-                    Some(end) if !OWN && st.currents.iter().any(|c| c.level > 0.0) => {
+                    Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
                         let rest = end.saturating_duration_since(now);
                         match self.predict_crossing(st, st.u, now, threshold - st.b - st.h) {
                             Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
