@@ -104,3 +104,54 @@ pub fn snapshot_codec() -> SnapshotCodec<SimMsg, Event> {
         .stateless::<ModulatorRelease>("modulator release")
         .field::<ModulatorField>()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::neuron::NetworkParams;
+
+    /// What a neuron was saved as before it could draw random input itself.
+    #[derive(Serialize)]
+    struct Before {
+        state: NeuronState,
+        synapses: Vec<Synapse>,
+        pre: Vec<ActorId>,
+        out: Option<RouteId>,
+        timer: Timer,
+    }
+
+    #[test]
+    fn a_neuron_keeps_its_own_input_and_one_saved_before_there_was_any_still_loads() {
+        let params = Arc::new(NetworkParams {
+            neurons: vec![spikes_model::NeuronParams::monostable_integrator(15.0)],
+            synapses: Vec::new(),
+            record_weights: false,
+            weight_events: Arc::default(),
+            receptors: vec![Vec::new()],
+            releases: vec![None],
+            modulators: Arc::default(),
+            plasticity_schedule: Vec::new(),
+        });
+        let mut neuron = NeuronActor::new(Arc::clone(&params), 0, [0.0; 3]);
+        neuron.state.u = 3.0;
+        let s = neuron.save();
+        let before = Before {
+            state: s.state,
+            synapses: s.synapses,
+            pre: s.pre,
+            out: s.out,
+            timer: s.timer,
+        };
+        let mut loaded = NeuronActor::new(Arc::clone(&params), 0, [0.0; 3]);
+        loaded.restore(postcard::from_bytes(&postcard::to_stdvec(&before).unwrap()).unwrap());
+        assert_eq!(loaded.state, neuron.state);
+
+        neuron.state.background.start(2_000.0, 0.3, tempo_runtime::SimTime::ZERO, 7);
+        let mut loaded = NeuronActor::new(params, 0, [0.0; 3]);
+        loaded.restore(postcard::from_bytes(&postcard::to_stdvec(&neuron.save()).unwrap()).unwrap());
+        assert_eq!(loaded.state, neuron.state);
+        assert!(!loaded.state.background.is_empty());
+    }
+}

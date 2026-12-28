@@ -382,7 +382,7 @@ export function describeSource(s: Source): string {
     case "pulse":
       return `${s.mv} mV pulse${s.at.length > 1 ? "s" : ""} to ${to}${when}${trial}`;
     case "poisson":
-      return `random pulses, ${s.hz} Hz each, ${s.mv} mV, to ${to}${when}${trial}`;
+      return `random pulses, ${s.hz} Hz each, ${s.mv} mV, to ${to}${when}${trial}${s.inNeurons ? ", drawn inside the neurons" : ""}`;
     case "periodic":
       return `a ${s.mv} mV pulse every ${formatTime(s.period)} to ${to}${when}${trial}`;
     case "signal":

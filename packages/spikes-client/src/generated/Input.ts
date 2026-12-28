@@ -20,7 +20,13 @@ mv: number,
 /**
  * How long; `null` for ever.
  */
-durationMs: number | null, } | { "type": "periodic", 
+durationMs: number | null, 
+/**
+ * The neurons draw their events themselves instead of being sent them: the same random process with other
+ * random numbers, and faster at hundreds of events a second for each neuron. (Neurons that can't, and slow
+ * inputs, are sent them all the same.)
+ */
+inNeurons?: boolean, } | { "type": "periodic", 
 /**
  * Neuron indices.
  */

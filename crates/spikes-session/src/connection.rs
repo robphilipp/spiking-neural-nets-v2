@@ -867,12 +867,25 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
             rate_hz,
             mv,
             duration_ms,
-        } => InputSpec::Poisson {
-            targets,
-            rate_hz,
-            mv,
-            duration: duration_ms.map(duration).transpose()?,
-        },
+            in_neurons,
+        } => {
+            let duration = duration_ms.map(duration).transpose()?;
+            if in_neurons {
+                InputSpec::Background {
+                    targets,
+                    rate_hz,
+                    mv,
+                    duration,
+                }
+            } else {
+                InputSpec::Poisson {
+                    targets,
+                    rate_hz,
+                    mv,
+                    duration,
+                }
+            }
+        }
         api::Input::Periodic {
             targets,
             period_ms,

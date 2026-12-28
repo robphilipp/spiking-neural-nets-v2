@@ -509,6 +509,12 @@ pub enum Input {
         /// How long; `null` for ever.
         #[serde(default)]
         duration_ms: Option<f64>,
+        /// The neurons draw their events themselves instead of being sent them: the same random process with other
+        /// random numbers, and faster at hundreds of events a second for each neuron. (Neurons that can't, and slow
+        /// inputs, are sent them all the same.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        in_neurons: bool,
     },
     /// Every target, every period.
     Periodic {
