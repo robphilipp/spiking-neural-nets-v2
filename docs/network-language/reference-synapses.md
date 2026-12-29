@@ -343,6 +343,8 @@ $$
 w = w_0\, g^{1/(p_- - p_+)}
 $$
 
+With `own_reference`, $w_0$ is each synapse's own `equilibrium` where that is larger than `reference_weight`.
+
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | name | *required* | Its name, for synapses' `learning`. |
@@ -361,6 +363,7 @@ $$
 | `homeostatic_rate` | frequency (Hz) | – | Sliding depression: depression scales with (rate/homeostatic_rate)², so the receiver settles near this rate (default: fixed depression). *Only for `stdp_triplet`.* |
 | `homeostatic_window` | time (ms) | `1 s` | Sliding depression: the window over which the receiver's rate is averaged. *Only for `stdp_triplet`.* |
 | `reference_weight` | number | – | Makes changes depend on the weight, so that strong synapses gain relatively less and settle without a limit: at this weight they are as given (default: the same changes at any weight). *Only for `stdp_triplet`.* |
+| `own_reference` | `true` or `false` | `false` | With `reference_weight`: each synapse's own `equilibrium` takes its place where that is larger, as a lasting value around which the weight settles. *Only for `stdp_triplet`.* |
 | `potentiation_power` | number | `0.4` | With `reference_weight`: potentiation scales with (weight/reference_weight) to this power. *Only for `stdp_triplet`.* |
 | `depression_power` | number | `1` | With `reference_weight`: depression scales with (weight/reference_weight) to this power. *Only for `stdp_triplet`.* |
 

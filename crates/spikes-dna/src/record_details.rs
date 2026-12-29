@@ -535,7 +535,9 @@ With $w_0$ (`reference_weight`), potentiation is also multiplied by $(w/w_0)^{p_
 
 $$
 w = w_0\, g^{1/(p_- - p_+)}
-$$"#,
+$$
+
+With `own_reference`, $w_0$ is each synapse's own `equilibrium` where that is larger than `reference_weight`."#,
     ),
     (
         "stickiness",

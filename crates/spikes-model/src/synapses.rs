@@ -37,6 +37,8 @@ impl Kept {
     const RELEASES: Self = Self(Self::LAST | Self::FACILITATION | Self::DEPLETION);
     const LEARNS: Self = Self(Self::LAST | Self::TRACE | Self::CHANGES);
     const RELEASES_AND_LEARNS: Self = Self(Self::RELEASES.0 | Self::LEARNS.0);
+    const RELEASES_AND_LEARNS_AROUND: Self = Self(Self::RELEASES_AND_LEARNS.0 | Self::EQUILIBRIUM);
+    const LEARNS_AROUND: Self = Self(Self::LEARNS.0 | Self::EQUILIBRIUM);
 
     /// What a synapse with these parameters needs; `gated`: if its receiver has receptors for three-factor learning.
     fn of(p: &SynapseParams, gated: bool) -> Self {
@@ -58,7 +60,10 @@ impl Kept {
             (Self::TRACE, learns),
             (Self::ALPHA, matches!(p.learning, LearningRule::Alpha(_))),
             (Self::ELIGIBILITY, gated),
-            (Self::EQUILIBRIUM, relaxes || p.normalize),
+            (
+                Self::EQUILIBRIUM,
+                relaxes || p.normalize || p.learning.has_lasting_values(),
+            ),
             (Self::CHANGES, learns || relaxes || p.normalize || p.scaling.is_some()),
         ];
         Self(flags.iter().filter(|f| f.1).map(|f| f.0).sum())
@@ -341,12 +346,22 @@ impl Synapses {
         runs[r].first..runs.get(r + 1).map_or(self.len, |next| next.first)
     }
 
-    /// Whether the synapses in a run learn and keep no more than most that do: [`Self::at_spike`] is for these. (So their
-    /// weights have no decay, noise or normalization, and no modulator turns their traces into changes.) A run of only a few
-    /// is faster done one by one.
-    pub(crate) fn has_common(&self, r: usize) -> bool {
-        let kept = self.runs()[r].kept;
-        (kept == Kept::LEARNS || kept == Kept::RELEASES_AND_LEARNS) && self.numbers(r).len() >= 4
+    /// Whether the synapses in a run, with these parameters, learn and keep no more than most that do: [`Self::at_spike`] is
+    /// for these. (So their weights have no decay, noise or normalization, and no modulator turns their traces into changes.
+    /// They may have lasting values.) A run of only a few is faster done one by one.
+    pub(crate) fn has_common(&self, r: usize, p: &SynapseParams) -> bool {
+        let common = match self.runs()[r].kept {
+            Kept::LEARNS | Kept::RELEASES_AND_LEARNS => true,
+            // (The equilibrium must be there as the lasting value, and for nothing else.)
+            Kept::LEARNS_AROUND | Kept::RELEASES_AND_LEARNS_AROUND => {
+                p.learning.has_lasting_values()
+                    && !p.normalize
+                    && matches!(p.decay, WeightDecay::None)
+                    && p.weight_noise == 0.0
+            }
+            _ => false,
+        };
+        common && self.numbers(r).len() >= 4
     }
 
     /// The memory of a run's synapses, `W` words each.
@@ -421,6 +436,7 @@ impl Synapses {
         match slot.kept {
             Kept::RELEASES => self.unpack(slot, Kept::RELEASES),
             Kept::RELEASES_AND_LEARNS => self.unpack(slot, Kept::RELEASES_AND_LEARNS),
+            Kept::RELEASES_AND_LEARNS_AROUND => self.unpack(slot, Kept::RELEASES_AND_LEARNS_AROUND),
             Kept::LEARNS => self.unpack(slot, Kept::LEARNS),
             kept => self.unpack(slot, kept),
         }
@@ -490,6 +506,7 @@ impl Synapses {
         match slot.kept {
             Kept::RELEASES => self.pack(slot, Kept::RELEASES, s),
             Kept::RELEASES_AND_LEARNS => self.pack(slot, Kept::RELEASES_AND_LEARNS, s),
+            Kept::RELEASES_AND_LEARNS_AROUND => self.pack(slot, Kept::RELEASES_AND_LEARNS_AROUND, s),
             Kept::LEARNS => self.pack(slot, Kept::LEARNS, s),
             kept => self.pack(slot, kept, s),
         }
@@ -594,7 +611,7 @@ mod tests {
     use tempo_core::SimDuration;
 
     use super::*;
-    use crate::stdp::{AlphaStdp, ExponentialStdp};
+    use crate::stdp::{AlphaStdp, ByWeight, ExponentialStdp, TripletStdp};
     use crate::synapse::{Release, Scaling, ShortTerm};
 
     /// Parameters of every kind, and how many words their synapses take without and with three-factor learning.
@@ -612,6 +629,21 @@ mod tests {
             excitation_period_ms: 20.0,
         });
         let alpha = LearningRule::Alpha(AlphaStdp::new(-0.1, 20.0, 0.1));
+        let around = LearningRule::Triplet(TripletStdp {
+            pair_potentiation: 0.0,
+            triplet_potentiation: 0.01,
+            depression: 0.01,
+            potentiation_ms: 20.0,
+            depression_ms: 20.0,
+            triplet_ms: 100.0,
+            sliding: None,
+            by_weight: Some(ByWeight {
+                reference: 0.5,
+                own: true,
+                potentiation: 0.4,
+                depression: 1.0,
+            }),
+        });
         let kind = |words, change: &dyn Fn(&mut SynapseParams)| {
             let mut p = SynapseParams::fixed();
             change(&mut p);
@@ -631,6 +663,8 @@ mod tests {
             kind([4, 5], &|p| p.learning = hard.clone()),
             kind([6, 7], &|p| (p.release, p.learning) = (Some(release), hard.clone())),
             kind([6, 7], &|p| p.learning = alpha.clone()),
+            kind([5, 6], &|p| p.learning = around.clone()),
+            kind([7, 8], &|p| (p.release, p.learning) = (Some(release), around.clone())),
             kind([4, 4], &|p| p.decay = WeightDecay::Exponential { tau_ms: 100.0 }),
             kind([4, 4], &|p| p.weight_noise = 0.1),
             kind([2, 2], &|p| p.normalize = true),

@@ -866,7 +866,8 @@ impl Model<'_> {
                     }
                     let mut syn = syns.load(slot);
                     self.catch_up(&mut syn, i, now, &mut factors, rng, changes);
-                    let dw = t.potentiation(f64::from(syn.trace[0]), trace, f64::from(syn.weight), lower, upper);
+                    let synapse = (f64::from(syn.weight), f64::from(syn.equilibrium));
+                    let dw = t.potentiation(f64::from(syn.trace[0]), trace, synapse, lower, upper);
                     syn.count = 0;
                     self.learn(&mut syn, i, dw, event.fx, changes);
                     syns.store(slot, &syn);
@@ -919,7 +920,8 @@ impl Model<'_> {
 
     /// Whether the synapses in a run are updated several at once when the neuron spikes ([`Synapses::at_spike`]).
     fn has_common(&self, syns: &Synapses, r: usize) -> bool {
-        syns.has_common(r) && self.three_factor(self.synapses[syns.runs()[r].params()].rule).is_none()
+        let params = &self.synapses[syns.runs()[r].params()];
+        syns.has_common(r, params) && self.three_factor(params.rule).is_none()
     }
 
     /// Changes the neuron's postsynaptic trace (by learning-rule index) for each triplet rule of the network.
@@ -1086,7 +1088,7 @@ impl Model<'_> {
             (LearningRule::Triplet(t), last) => {
                 let stored = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
                 let since = last.map_or(0.0, |f| since_ms(now, f));
-                t.depression(stored, since, weight, lower, upper)
+                t.depression(stored, since, (weight, f64::from(syn.equilibrium)), lower, upper)
             }
             (rule, Some(fired)) => rule.depression(since_ms(now, fired), weight, lower, upper),
             (rule, None) => rule.depression_before_any_spike(weight, lower),

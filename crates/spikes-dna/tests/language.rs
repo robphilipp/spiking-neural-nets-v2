@@ -423,6 +423,7 @@ fn a_triplet_rule_can_depend_on_the_weight() {
     assert_eq!(by_weight(""), None);
     let measured = ByWeight {
         reference: 0.8,
+        own: false,
         potentiation: 0.4,
         depression: 1.0,
     };
@@ -435,9 +436,15 @@ fn a_triplet_rule_can_depend_on_the_weight() {
             ..measured
         })
     );
+    assert_eq!(
+        by_weight(", reference_weight=0.8, own_reference=true"),
+        Some(ByWeight { own: true, ..measured })
+    );
     for (bad, says) in [
         ("reference_weight=0", "'reference_weight' must be above 0"),
-        ("reference_weight=1, depression_power=-1", "the powers 0 or more"),
+        ("reference_weight=1, depression_power=-1", "the powers between 0 and 1"),
+        ("reference_weight=1, potentiation_power=2", "the powers between 0 and 1"),
+        ("own_reference=true", "'own_reference' needs a 'reference_weight'"),
         ("depression_power=1", "'depression_power' needs a 'reference_weight'"),
     ] {
         let errors = rule(&format!(", {bad}")).unwrap_err();

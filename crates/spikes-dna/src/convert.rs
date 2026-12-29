@@ -1040,25 +1040,28 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
                     "the triplet rule's times and 'homeostatic_rate' must be above 0",
                 );
             }
-            let power = |key, default, errors: &mut Errors| {
+            for key in ["own_reference", "potentiation_power", "depression_power"] {
                 if rec.get(key).is_some() && rec.get("reference_weight").is_none() {
                     errors.add(rec.span_of(key), format!("'{key}' needs a 'reference_weight'"));
                 }
-                rec.quantity(key, Quantity::Dimensionless, Some(default), errors)
-            };
-            let (potentiation, depression) = (
-                power("potentiation_power", 0.4, errors),
-                power("depression_power", 1.0, errors),
-            );
+            }
+            let mut power = |key, default| rec.quantity(key, Quantity::Dimensionless, Some(default), errors);
+            let (potentiation, depression) = (power("potentiation_power", 0.4), power("depression_power", 1.0));
+            let own = rec.boolean("own_reference", false, errors);
             let by_weight = rec
                 .optional("reference_weight", Quantity::Dimensionless, errors)
                 .map(|reference| ByWeight {
                     reference,
+                    own,
                     potentiation,
                     depression,
                 });
-            if by_weight.is_some_and(|b| !(b.reference > 0.0 && b.potentiation >= 0.0 && b.depression >= 0.0)) {
-                errors.add(rec.span, "'reference_weight' must be above 0, and the powers 0 or more");
+            let is_power = |p: f64| (0.0..=1.0).contains(&p);
+            if by_weight.is_some_and(|b| !(b.reference > 0.0 && is_power(b.potentiation) && is_power(b.depression))) {
+                errors.add(
+                    rec.span,
+                    "'reference_weight' must be above 0, and the powers between 0 and 1",
+                );
             }
             LearningRule::Triplet(TripletStdp {
                 pair_potentiation: e.excitation_amplitude,

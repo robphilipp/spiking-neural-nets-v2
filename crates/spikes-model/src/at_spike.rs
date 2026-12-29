@@ -120,30 +120,31 @@ impl Synapses {
     pub(crate) fn at_spike(&mut self, r: usize, spike: &AtSpike<'_>, changes: Changes<'_>) {
         let p = spike.params;
         let (min, max) = p.limit.bounds();
-        let hard = |dw, w| hard_gate(dw, w, min, max);
+        let hard = |dw, w, _| hard_gate(dw, w, min, max);
         match &p.learning {
             LearningRule::HardLimit(e) => self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, hard),
             LearningRule::Inhibitory(i) => self.at_spike_by::<false>(r, spike, i.learning_rate, changes, hard),
             LearningRule::Triplet(t) => match &t.by_weight {
                 None => self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, hard),
                 Some(by) => {
-                    let gate = |dw, w| weight_gate(dw, w, min, max, by);
+                    let gate = |dw, w, equilibrium| weight_gate(dw, (w, equilibrium), min, max, by);
                     self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, gate);
                 }
             },
             LearningRule::SoftLimit(e) => {
-                let soft = |dw, w| soft_gate(dw, w, min, max);
+                let soft = |dw, w, _| soft_gate(dw, w, min, max);
                 self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, soft);
             }
             LearningRule::Mu(e, mu) => {
-                let gate = |dw, w| mu_gate(dw, w, min, max, *mu);
+                let gate = |dw, w, _| mu_gate(dw, w, min, max, *mu);
                 self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, gate);
             }
             LearningRule::None | LearningRule::Alpha(_) => unreachable!("not a common kind"),
         }
     }
 
-    /// The learning rule's change is a synapse's trace times `amplitude`, taken through a `gate` for its weight.
+    /// The learning rule's change is a synapse's trace times `amplitude`, taken through a `gate` for its weight (and its
+    /// equilibrium, if that is its lasting value).
     #[inline(always)]
     fn at_spike_by<const TRIPLET: bool>(
         &mut self,
@@ -151,26 +152,28 @@ impl Synapses {
         spike: &AtSpike<'_>,
         amplitude: f64,
         changes: Changes<'_>,
-        gate: impl Fn(f64, f64) -> f64 + Copy,
+        gate: impl Fn(f64, f64, f64) -> f64 + Copy,
     ) {
         let first = self.numbers(r).start;
-        if self.runs()[r].releases() {
-            pass::<6, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate);
-        } else {
-            pass::<4, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate);
+        match (self.runs()[r].releases(), spike.params.learning.has_lasting_values()) {
+            (true, false) => pass::<6, 5, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate),
+            (false, false) => pass::<4, 3, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate),
+            (true, true) => pass::<7, 5, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate),
+            (false, true) => pass::<5, 3, TRIPLET>(self.run_words(r), first, spike, amplitude, changes, gate),
         }
     }
 }
 
 /// Goes over a run of synapses of `W` words each: the weight with its sign, the two of the time of its last update (the second
-/// with the flag for signals), the release sums if there are any, and the STDP trace.
-fn pass<const W: usize, const TRIPLET: bool>(
+/// with the flag for signals), the release sums if there are any, the STDP trace (which is number `T`), and the equilibrium if
+/// it is the synapse's lasting value.
+fn pass<const W: usize, const T: usize, const TRIPLET: bool>(
     run: &mut [[u32; W]],
     first: u32,
     spike: &AtSpike<'_>,
     amplitude: f64,
     changes: Changes<'_>,
-    gate: impl Fn(f64, f64) -> f64,
+    gate: impl Fn(f64, f64, f64) -> f64,
 ) {
     let now = spike.now.as_nanos();
     let (min, max) = limits(spike.params.limit);
@@ -189,6 +192,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
     let mut late = [0.0f32; SOME];
     let mut growth = [0.0f64; SOME];
     let mut trace = [0.0f32; SOME];
+    let mut lasting = [0.0f32; SOME];
     let mut kept = [0.0f32; SOME];
     let mut grown = [0.0f32; SOME];
     let mut learned = [0.0f32; SOME];
@@ -207,7 +211,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
             // Without scaling, only those that carried a signal are updated.
             while next < run.len() && n < SOME {
                 at[n] = next;
-                n += usize::from(is_marked::<W, TRIPLET>(&run[next]));
+                n += usize::from(is_marked::<W, T, TRIPLET>(&run[next]));
                 next += 1;
             }
         }
@@ -216,7 +220,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
         for l in 0..n {
             let s = &run[at[l]];
             let since = u64::from(s[1]) | u64::from(s[2] & !TOP) << 32;
-            marked[l] = f64::from(u8::from(is_marked::<W, TRIPLET>(s)));
+            marked[l] = f64::from(u8::from(is_marked::<W, T, TRIPLET>(s)));
             late[l] = f32::from(u8::from(since < now));
             // Many were last updated at the previous spike, or together with the one before.
             decays.since[times] = since;
@@ -230,7 +234,9 @@ fn pass<const W: usize, const TRIPLET: bool>(
             let s = &run[at[l]];
             kept[l] = f32::from_bits(s[0] & !TOP);
             growth[l] = decays.growth[time[l]];
-            trace[l] = f32::from_bits(s[W - 1]) * decays.trace[time[l]];
+            trace[l] = f32::from_bits(s[T]) * decays.trace[time[l]];
+            // (Without a lasting value this is the trace, which no rule asks for.)
+            lasting[l] = f32::from_bits(s[W - 1]);
         }
 
         // Bring the weights up to date,
@@ -249,7 +255,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
         // learn,
         for l in 0..n {
             let old = f64::from(grown[l]);
-            let dw = marked[l] * gate(f64::from(trace[l]) * amplitude, old);
+            let dw = marked[l] * gate(f64::from(trace[l]) * amplitude, old, f64::from(lasting[l]));
             let w = within(old + dw * spike.gain);
             learned[l] = if dw != 0.0 { w } else { grown[l] };
         }
@@ -268,11 +274,11 @@ fn pass<const W: usize, const TRIPLET: bool>(
             s[0] = after[l].to_bits() | s[0] & TOP;
             s[1] = now as u32;
             s[2] = (now >> 32) as u32 | if is_marked { 0 } else { s[2] & TOP };
-            if W == 6 {
+            if T == 5 {
                 s[3] = (f32::from_bits(s[3]) * decays.facilitation[time[l]]).to_bits();
                 s[4] = (f32::from_bits(s[4]) * decays.depletion[time[l]]).to_bits();
             }
-            s[W - 1] = if is_marked && !TRIPLET { 0 } else { trace[l].to_bits() };
+            s[T] = if is_marked && !TRIPLET { 0 } else { trace[l].to_bits() };
         }
         if spike.reports {
             for l in 0..n {
@@ -310,11 +316,11 @@ fn limits(limit: WeightLimit) -> (f32, f32) {
 
 /// Whether a synapse carried a signal that counts at this spike.
 #[inline(always)]
-fn is_marked<const W: usize, const TRIPLET: bool>(synapse: &[u32; W]) -> bool {
+fn is_marked<const W: usize, const T: usize, const TRIPLET: bool>(synapse: &[u32; W]) -> bool {
     if TRIPLET {
         // All pairs count: every earlier signal, not only those since the previous spike, and the trace isn't cleared.
         // (Its stored value only decays, so a negligible one stays negligible.)
-        f32::from_bits(synapse[W - 1]) >= NEGLIGIBLE_TRACE
+        f32::from_bits(synapse[T]) >= NEGLIGIBLE_TRACE
     } else {
         synapse[2] & TOP != 0
     }
@@ -348,6 +354,12 @@ mod tests {
             sliding: Some((15.0, 1000.0)),
             by_weight: None,
         };
+        let by_weight = ByWeight {
+            reference: 0.5,
+            own: false,
+            potentiation: 0.4,
+            depression: 1.0,
+        };
         let rules = [
             LearningRule::HardLimit(e),
             // (Weakens at the receiver's spikes.)
@@ -368,11 +380,11 @@ mod tests {
                 ..triplet
             }),
             LearningRule::Triplet(TripletStdp {
-                by_weight: Some(ByWeight {
-                    reference: 0.5,
-                    potentiation: 0.4,
-                    depression: 1.0,
-                }),
+                by_weight: Some(by_weight),
+                ..triplet
+            }),
+            LearningRule::Triplet(TripletStdp {
+                by_weight: Some(ByWeight { own: true, ..by_weight }),
                 ..triplet
             }),
             LearningRule::Alpha(AlphaStdp::new(-0.1, 20.0, 0.1)),
@@ -439,14 +451,14 @@ mod tests {
                     .flat_map(|&(kind, n)| (0..n).map(move |i| (kind, i)))
                     .map(|(kind, i)| {
                         let sign = if i % 3 == 0 { Sign::Inhibitory } else { Sign::Excitatory };
-                        Synapse::new((i % 16) as f64 * 0.1, 0.5, sign, kind)
+                        Synapse::new((i % 16) as f64 * 0.1, (i % 5) as f64 * 0.3, sign, kind)
                     })
                     .collect();
                 // With room for three-factor learning they are updated one by one.
                 let mut some = Synapses::new(&table, false, synapses.iter().cloned());
                 let mut single = Synapses::new(&table, true, synapses.iter().cloned());
-                assert_eq!(some.has_common(0), !matches!(p.learning, LearningRule::Alpha(_)));
-                assert!(!single.has_common(0));
+                assert_eq!(some.has_common(0, p), !matches!(p.learning, LearningRule::Alpha(_)));
+                assert!(!single.has_common(0, p));
 
                 let start = || (NeuronState::at_rest(&neuron), Xoshiro256PlusPlus::seed_from_u64(1));
                 let ((mut a, mut rng_a), (mut b, mut rng_b)) = (start(), start());

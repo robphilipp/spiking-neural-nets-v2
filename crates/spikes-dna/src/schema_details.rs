@@ -1630,7 +1630,7 @@ so a neuron firing above this rate depresses its inputs more, and one firing bel
 
 and depression by `(w / reference_weight)^depression_power`.
 
-- `w`: the weight before the change
+- `w`: the weight, which changes while a change goes on: a large loss takes a large share of it, but never all
 
 So at this weight the rule is as given. With a `depression_power` above the `potentiation_power`, a strong synapse gains relatively less than a weak one, as in slices (Bi & Poo 1998), and weights settle where gains and losses balance: `reference_weight` times their ratio, to the power 1/(`depression_power` − `potentiation_power`). Without it, weights drift until they reach one of the `limits`. A good choice is the weight that the amplitudes were measured at, such as the connections' initial weight.
 
@@ -1640,22 +1640,31 @@ The closer the two powers, the further apart weights settle, and the better a sy
     ),
     (
         "learningRule",
+        "own_reference",
+        r"For `stdp_triplet` with `reference_weight`: whether each synapse has a reference weight of its own. That is its `equilibrium` (by default its initial weight), or `reference_weight` where that is larger.
+
+A weight then settles around a lasting value of its own, instead of one that is the same for all synapses. What was learned before stays apart from what was not, although all go on learning: in real synapses, too, a change fades unless something makes it last (synaptic tagging and capture). A synapse whose lasting value is small can still learn as one that starts at `reference_weight`.
+
+Learning never changes the lasting value during a run. To make what a run has learned last, save its weights with the weights as equilibria, and load them for the next one.
+
+**Values:** `true` or `false` (default).",
+    ),
+    (
+        "learningRule",
         "potentiation_power",
         r"For `stdp_triplet` with `reference_weight`: how potentiation grows with the weight, as `(w / reference_weight)^potentiation_power`.
 
 - `0.4` (with `depression_power=1`): Morrison et al.'s (2007) fit to the measurements of Bi & Poo (1998)
 - `0`: potentiation is the same at any weight, as in van Rossum et al. (2000)
 
-**Note:** above 0, a synapse whose weight is exactly 0 stays at 0.
-
-**Values:** default 0.4.",
+**Values:** 0 to 1, default 0.4.",
     ),
     (
         "learningRule",
         "depression_power",
         r"For `stdp_triplet` with `reference_weight`: how depression grows with the weight, as `(w / reference_weight)^depression_power`. `1` takes the same share of any weight.
 
-**Values:** default 1.",
+**Values:** 0 to 1, default 1.",
     ),
     (
         "learningRule",

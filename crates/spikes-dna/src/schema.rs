@@ -1020,6 +1020,14 @@ pub static RECORDS: &[RecordSchema] = &[
             )
             .only(&["stdp_triplet"]),
             key(
+                "own_reference",
+                "With `reference_weight`: each synapse's own `equilibrium` takes its place where that is larger, as a \
+                 lasting value around which the weight settles.",
+                Value::Bool,
+            )
+            .only(&["stdp_triplet"])
+            .default("false"),
+            key(
                 "potentiation_power",
                 "With `reference_weight`: potentiation scales with (weight/reference_weight) to this power.",
                 Value::Number,

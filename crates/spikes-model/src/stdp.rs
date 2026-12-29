@@ -78,10 +78,17 @@ pub struct TripletStdp {
 /// `p₋ > p₊`, a strong synapse gains relatively less than a weak one, so weights settle where the two balance instead of
 /// at a limit. `p₊ = 0`, `p₋ = 1` is van Rossum et al. (2000); `p₊ = 0.4`, `p₋ = 1` is Morrison et al.'s (2007) fit to
 /// Bi & Poo (1998).
+///
+/// The scale changes with the weight while a change goes on, which matters for a large one: a loss of a share of the
+/// weight never takes all of it, however large. So a change `a` at `w₀` is the exact solution of `dw/ds = ±(w/w₀)^p` over
+/// `s = |a|`.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ByWeight {
     /// `w₀`: the weight at which the rule's amplitudes hold.
     pub reference: f64,
+    /// Whether a synapse's own equilibrium takes the place of `w₀` where it is larger: its weight then settles around that,
+    /// its lasting value.
+    pub own: bool,
     /// `p₊`.
     pub potentiation: f64,
     /// `p₋`.
@@ -89,10 +96,21 @@ pub struct ByWeight {
 }
 
 impl ByWeight {
-    /// The factor on a change by `dw` of a synapse of this weight.
-    pub(crate) fn factor(&self, dw: f64, weight: f64) -> f64 {
+    /// The change of a synapse of this weight and equilibrium that is `dw` at the reference weight.
+    fn change(&self, dw: f64, weight: f64, equilibrium: f64) -> f64 {
         let power = if dw < 0.0 { self.depression } else { self.potentiation };
-        (weight.max(0.0) / self.reference).powf(power)
+        if dw == 0.0 || power == 0.0 {
+            return dw;
+        }
+        let reference = if self.own { equilibrium.max(self.reference) } else { self.reference };
+        let (x, a) = (weight.max(0.0) / reference, dw / reference);
+        let after = if power == 1.0 {
+            x * a.exp()
+        } else {
+            let left = 1.0 - power;
+            (x.powf(left) + left * a).max(0.0).powf(1.0 / left)
+        };
+        reference * after - weight
     }
 }
 
@@ -126,9 +144,10 @@ impl TripletStdp {
         }
     }
 
-    /// The change at a postsynaptic spike, from the presynaptic trace `r1` and the traces just before the spike.
-    pub fn potentiation(&self, r1: f64, before: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
-        self.gate(r1 * self.amplitude(before), weight, min, max)
+    /// The change at a postsynaptic spike, from the presynaptic trace `r1` and the traces just before the spike, of a synapse
+    /// with this weight and equilibrium.
+    pub fn potentiation(&self, r1: f64, before: PostTrace, synapse: (f64, f64), min: f64, max: f64) -> f64 {
+        self.gate(r1 * self.amplitude(before), synapse, min, max)
     }
 
     /// The change at a postsynaptic spike per unit of the presynaptic trace, from the traces just before the spike.
@@ -136,8 +155,9 @@ impl TripletStdp {
         self.pair_potentiation + self.triplet_potentiation * before.o2
     }
 
-    /// The change at a presynaptic spike `dt_ms` after the postsynaptic traces were `trace`.
-    pub fn depression(&self, trace: PostTrace, dt_ms: f64, weight: f64, min: f64, max: f64) -> f64 {
+    /// The change at a presynaptic spike `dt_ms` after the postsynaptic traces were `trace`, of a synapse with this weight and
+    /// equilibrium.
+    pub fn depression(&self, trace: PostTrace, dt_ms: f64, synapse: (f64, f64), min: f64, max: f64) -> f64 {
         // (As [`Self::decayed`], without the trace it doesn't need: this runs at every signal.)
         let o1 = trace.o1 * (-dt_ms / self.depression_ms).exp();
         let scale = self.sliding.map_or(1.0, |(target, window)| {
@@ -147,13 +167,13 @@ impl TripletStdp {
                 1.0
             }
         });
-        self.gate(-self.depression * scale * o1, weight, min, max)
+        self.gate(-self.depression * scale * o1, synapse, min, max)
     }
 
-    /// A change as it is for a synapse of this weight.
-    fn gate(&self, dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    /// A change as it is for a synapse of this weight and equilibrium.
+    fn gate(&self, dw: f64, (weight, equilibrium): (f64, f64), min: f64, max: f64) -> f64 {
         match &self.by_weight {
-            Some(by) => weight_gate(dw, weight, min, max, by),
+            Some(by) => weight_gate(dw, (weight, equilibrium), min, max, by),
             None => hard_gate(dw, weight, min, max),
         }
     }
@@ -269,6 +289,11 @@ impl LearningRule {
         }
     }
 
+    /// `true` if weights settle around the synapses' own equilibria ([`ByWeight::own`]), so that its changes need them.
+    pub fn has_lasting_values(&self) -> bool {
+        matches!(self, Self::Triplet(TripletStdp { by_weight: Some(by), .. }) if by.own)
+    }
+
     /// `true` if this rule never changes weights.
     pub fn is_none(&self) -> bool {
         matches!(self, Self::None)
@@ -368,9 +393,9 @@ pub(crate) fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 
     dw * fraction.powf(mu)
 }
 
-/// A change that depends on the weight, and is hard-limited.
-pub(crate) fn weight_gate(dw: f64, weight: f64, min: f64, max: f64, by: &ByWeight) -> f64 {
-    hard_gate(dw * by.factor(dw, weight), weight, min, max)
+/// A change that depends on the weight (and maybe on the equilibrium), and is hard-limited.
+pub(crate) fn weight_gate(dw: f64, (weight, equilibrium): (f64, f64), min: f64, max: f64, by: &ByWeight) -> f64 {
+    hard_gate(by.change(dw, weight, equilibrium), weight, min, max)
 }
 
 /// How much room a soft-limited weight has before its bound. With an infinite bound (an unbounded weight), the
@@ -571,20 +596,21 @@ mod tests {
         // A post spike 10 ms after a pre spike, with an earlier post spike 50 ms before.
         let before = t.decayed(t.spiked(PostTrace::default()), 50.0);
         let r1 = (-10.0f64 / 16.8).exp();
-        let dw = t.potentiation(r1, before, 1.0, 0.0, 10.0);
+        let dw = t.potentiation(r1, before, (1.0, 1.0), 0.0, 10.0);
         assert!((dw - r1 * (0.001 + 0.006 * (-50.0f64 / 114.0).exp())).abs() < 1e-15);
         // A pre spike 5 ms after that post spike (and 55 ms after the first).
         let now = t.decayed(t.spiked(before), 5.0);
         let o1 = (-5.0f64 / 33.7).exp() + (-55.0f64 / 33.7).exp();
-        assert!((t.depression(now, 0.0, 1.0, 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
+        assert!((t.depression(now, 0.0, (1.0, 1.0), 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
         // Sliding depression: at twice the target rate, four times as strong.
         let s = TripletStdp { sliding: Some((5.0, 1_000.0)), ..t };
         let fast = PostTrace { o1: 1.0, o2: 0.0, rate_hz: 10.0 };
-        assert!((s.depression(fast, 0.0, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
+        assert!((s.depression(fast, 0.0, (1.0, 1.0), 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
     }
 
-    #[test]
-    fn a_triplet_rule_by_weight_strengthens_strong_synapses_relatively_less() {
+    /// A triplet rule, one that depends on the weight, and what a pair of spikes does by each to a synapse of some weight and
+    /// equilibrium: a gain and a loss.
+    fn by_weight() -> (TripletStdp, ByWeight) {
         let plain = TripletStdp {
             pair_potentiation: 0.0,
             triplet_potentiation: 0.006,
@@ -597,53 +623,120 @@ mod tests {
         };
         let by = ByWeight {
             reference: 0.5,
+            own: false,
             potentiation: 0.4,
             depression: 1.0,
         };
+        (plain, by)
+    }
+
+    const ONES: PostTrace = PostTrace {
+        o1: 1.0,
+        o2: 1.0,
+        rate_hz: 0.0,
+    };
+
+    fn up(t: &TripletStdp, synapse: (f64, f64)) -> f64 {
+        t.potentiation(1.0, ONES, synapse, 0.0, 10.0)
+    }
+
+    fn down(t: &TripletStdp, synapse: (f64, f64)) -> f64 {
+        t.depression(ONES, 0.0, synapse, 0.0, 10.0)
+    }
+
+    /// Where a weight settles with as many gains as losses in turn, all small.
+    fn settled(by: ByWeight, start: f64, equilibrium: f64) -> f64 {
+        let (plain, _) = by_weight();
         let rule = TripletStdp {
+            triplet_potentiation: 6e-4,
+            depression: 7e-4,
             by_weight: Some(by),
             ..plain
         };
-        let trace = PostTrace {
-            o1: 1.0,
-            o2: 1.0,
-            rate_hz: 0.0,
-        };
-        let up = |t: &TripletStdp, w| t.potentiation(1.0, trace, w, 0.0, 10.0);
-        let down = |t: &TripletStdp, w| t.depression(trace, 0.0, w, 0.0, 10.0);
-        // At the reference weight, as without.
-        assert!((up(&rule, 0.5) - up(&plain, 0.5)).abs() < 1e-15);
-        assert!((down(&rule, 0.5) - down(&plain, 0.5)).abs() < 1e-15);
-        // Four times as strong: 4^0.4 times the gain, 4 times the loss.
-        assert!((up(&rule, 2.0) - 0.006 * 4.0f64.powf(0.4)).abs() < 1e-15);
-        assert!((down(&rule, 2.0) + 0.007 * 4.0).abs() < 1e-15);
-        // Relative to the weight, gains shrink and losses don't.
-        assert!(up(&rule, 2.0) / 2.0 < up(&rule, 0.5) / 0.5);
-        assert!((down(&rule, 2.0) / 2.0 - down(&rule, 0.5) / 0.5).abs() < 1e-15);
-        // Limits hold as ever, and at 0 nothing is lost (nor, with a power above 0, gained).
-        assert_eq!(up(&rule, 10.0), 0.0);
-        assert_eq!(down(&rule, 0.0), 0.0);
-        assert_eq!(up(&rule, 0.0), 0.0);
-        let additive = TripletStdp {
-            by_weight: Some(ByWeight {
-                potentiation: 0.0,
-                ..by
-            }),
+        (0..50_000).fold(start, |w, _| {
+            let w = w + up(&rule, (w, equilibrium));
+            w + down(&rule, (w, equilibrium))
+        })
+    }
+
+    #[test]
+    fn a_triplet_rule_by_weight_strengthens_strong_synapses_relatively_less() {
+        let (plain, by) = by_weight();
+        // (A thousandth of the changes, so that the weight hardly moves while one goes on.)
+        let small = |by_weight| TripletStdp {
+            triplet_potentiation: 6e-6,
+            depression: 7e-6,
+            by_weight,
             ..plain
         };
-        assert_eq!(up(&additive, 0.0), 0.006);
-        // As many gains as losses in turn: the weight settles where the two balance, from below and from above. (In small
-        // steps, a tenth of the rule's: the formula holds for those.)
-        let settled = 0.5 * (0.006f64 / 0.007).powf(1.0 / 0.6);
-        for start in [0.05, 5.0] {
-            let w = (0..20_000).fold(start, |w, _| {
-                let w = w + 0.1 * up(&rule, w);
-                w + 0.1 * down(&rule, w)
-            });
-            assert!(
-                (w - settled).abs() < 0.005 * settled,
-                "from {start} to {w}, not {settled}"
-            );
+        let (rule, same) = (small(Some(by)), small(None));
+        let is_near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-4;
+        // At the reference weight, as without.
+        assert!(is_near(up(&rule, (0.5, 0.0)), up(&same, (0.5, 0.0))));
+        assert!(is_near(down(&rule, (0.5, 0.0)), down(&same, (0.5, 0.0))));
+        // Four times as strong: 4^0.4 times the gain, 4 times the loss.
+        assert!(is_near(up(&rule, (2.0, 0.0)), 6e-6 * 4.0f64.powf(0.4)));
+        assert!(is_near(down(&rule, (2.0, 0.0)), -7e-6 * 4.0));
+        // Limits hold as ever.
+        assert_eq!(up(&rule, (10.0, 0.0)), 0.0);
+        // Without a power for gains, they are the same at any weight.
+        let additive = small(Some(ByWeight {
+            potentiation: 0.0,
+            ..by
+        }));
+        assert_eq!(up(&additive, (0.0, 0.0)), 6e-6);
+        // As many gains as losses in turn: the weight settles where the two balance, from below and from above.
+        let balance = 0.5 * (0.006f64 / 0.007).powf(1.0 / 0.6);
+        for start in [0.0, 0.05, 5.0] {
+            let w = settled(by, start, 0.0);
+            assert!((w - balance).abs() < 0.005 * balance, "from {start} to {w}, not {balance}");
         }
+    }
+
+    #[test]
+    fn a_large_change_by_weight_is_as_many_small_ones() {
+        let (plain, by) = by_weight();
+        for (potentiation, depression) in [(0.4, 1.0), (0.0, 0.35), (0.7, 0.7)] {
+            let by = ByWeight {
+                potentiation,
+                depression,
+                ..by
+            };
+            let rule = |parts: f64| TripletStdp {
+                triplet_potentiation: 0.75 / parts,
+                depression: 0.75 / parts,
+                by_weight: Some(by),
+                ..plain
+            };
+            for start in [0.0, 0.3, 2.0] {
+                let once = (up(&rule(1.0), (start, 0.0)), down(&rule(1.0), (start, 0.0)));
+                let gained = (0..1000).fold(start, |w, _| w + up(&rule(1e3), (w, 0.0)));
+                let lost = (0..1000).fold(start, |w, _| w + down(&rule(1e3), (w, 0.0)));
+                assert!((start + once.0 - gained).abs() < 1e-9);
+                assert!((start + once.1 - lost).abs() < 1e-9);
+            }
+        }
+        // Three times what a loss in proportion would leave nothing of: a share of the weight is left.
+        let rule = TripletStdp {
+            depression: 1.5,
+            by_weight: Some(by),
+            ..plain
+        };
+        assert!((4.0 + down(&rule, (4.0, 0.0)) - 4.0 * (-3.0f64).exp()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_synapse_can_settle_around_a_weight_of_its_own() {
+        let (_, by) = by_weight();
+        let own = ByWeight { own: true, ..by };
+        let ratio = (0.006f64 / 0.007).powf(1.0 / 0.6);
+        for start in [0.05, 5.0] {
+            // Its equilibrium, or the common reference if that is larger.
+            for (equilibrium, around) in [(3.0, 3.0), (0.1, 0.5), (0.0, 0.5)] {
+                let w = settled(own, start, equilibrium);
+                assert!((w - ratio * around).abs() < 0.01 * around, "{equilibrium}: from {start} to {w}");
+            }
+        }
+        assert!((settled(by, 5.0, 3.0) - ratio * 0.5).abs() < 0.005);
     }
 }
