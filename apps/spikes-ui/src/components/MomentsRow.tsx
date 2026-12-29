@@ -40,8 +40,8 @@ export function MomentsRow({ settings, saved, network, onChange }: { settings: M
             onChange={(p) => change({ population: p === WHOLE ? null : p })}
             testId="moments-population"
           />
-          <NumberField label="From before it (s)" width={110} min={0} value={settings.beforeS} onChange={(beforeS) => change({ beforeS })} title="How much to save from before the burst" />
-          <NumberField label="To after it (s)" width={110} min={LEAST_AFTER} value={settings.afterS} onChange={(afterS) => change({ afterS })} title="How much to save from its beginning on" />
+          <NumberField label="Before (s)" width={90} min={0} value={settings.beforeS} onChange={(beforeS) => change({ beforeS })} title="How much to save from before the burst" />
+          <NumberField label="After (s)" width={90} min={LEAST_AFTER} value={settings.afterS} onChange={(afterS) => change({ afterS })} title="How much to save from its beginning on" />
         </>
       )}
       {text && (

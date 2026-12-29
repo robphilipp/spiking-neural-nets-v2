@@ -4,7 +4,7 @@ import { Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ColorBar } from "stream-charts";
 import { Button } from "@/components/ui/button";
-import { type Block, chosen, columnsOf, meanRate, nearestSpike, populationsOf, type Range, ratesOf, spanOf, timeOf, topOf, useOverview, useSpikes } from "../overview";
+import { type Block, chosen, columnsOf, dotSize, meanRate, nearestSpike, populationsOf, type Range, ratesOf, spanOf, timeOf, topOf, useOverview, useSpikes } from "../overview";
 
 /** The room around the cells, px: on the right as the time charts', below for the axis. */
 const RIGHT = 20;
@@ -155,12 +155,13 @@ function Cells({
     const ctx = target.getContext("2d")!;
     const perMs = target.width / (until - from);
     if (spikes) {
-      // One by one, on the color of silence: at least as large as can be seen.
+      // One by one, on the color of silence: the fewer there are, the larger.
       ctx.fillStyle = interpolateMagma(0);
       ctx.fillRect(0, 0, target.width, target.height);
       ctx.fillStyle = interpolateMagma(0.85);
       const perNeuron = target.height / neurons;
-      const [w, h] = [1.5 * scale, Math.max(1.5 * scale, 0.8 * perNeuron)];
+      const size = dotSize(spikes.count, width * height) * scale;
+      const [w, h] = [size, Math.max(size, 0.8 * perNeuron)];
       spikes.timesMs.forEach((t, i) => ctx.fillRect((t - from) * perMs - w / 2, (spikes.places[i]! + 0.5) * perNeuron - h / 2, w, h));
       return;
     }

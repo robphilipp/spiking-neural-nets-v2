@@ -1,6 +1,6 @@
 import type { Overview } from "@spikes/client";
 import { describe, expect, it } from "vitest";
-import { ask, chosen, columnMs, columnsOf, extended, meanRate, nearestSpike, populationsOf, ratesOf, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
+import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
 
 /** A run whose rows (two of `a`, one of `b`, 10, 5 and 2 neurons) make 1, 2 and 3 spikes in each 10 ms. */
 const ROWS = [
@@ -73,6 +73,10 @@ describe("the whole run at a glance", () => {
     expect(timeOf(overview(0, 3_000, 10), null, range)).toEqual({ fromMs: 0, toMs: 3_000 });
     const spikes = { fromMs: 1_003.2, untilMs: 1_004, count: 0, neurons: [], places: [], timesMs: [] };
     expect(timeOf(overview(1_003.2, 1_004.6, 10), spikes, range)).toEqual({ fromMs: 1_003.2, toMs: 1_004 });
+  });
+
+  it("draws few spikes larger than many", () => {
+    expect([0, 10, 1_000, 50_000].map((n) => dotSize(n, 100_000))).toEqual([4, 4, 2, 1.5]);
   });
 
   it("finds the spike pointed at", () => {

@@ -172,6 +172,9 @@ export function timeOf(overview: Overview, spikes: Spikes | null, range: Range |
   return { fromMs: Math.max(overview.fromMs, overview.beganMs, asked), toMs: overview.untilMs };
 }
 
+/** How large to draw each of `count` spikes, px, on so much area: they take a part of it, but each can be seen. */
+export const dotSize = (count: number, area: number) => Math.min(4, Math.max(1.5, Math.sqrt((0.04 * area) / Math.max(count, 1))));
+
 /** The spike nearest to a point, if one is within `reach` of it: `at` is where each spike is. */
 export function nearestSpike(spikes: Spikes, at: (i: number) => { x: number; y: number }, point: { x: number; y: number }, reach: number): number | null {
   let nearest: number | null = null;

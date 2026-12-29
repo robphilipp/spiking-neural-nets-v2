@@ -1159,14 +1159,18 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               data-testid="start"
               title="Start a run from the current state and time (with the speed, duration and recording set now)"
               onClick={act(async () => {
-                if (!replay) await client!.setTrigger(id, triggerFrom(moments));
-                await client!.start(id, {
+                const trigger = replay ? null : triggerFrom(moments);
+                const set = replay ? null : client!.setTrigger(id, trigger);
+                // (If the bursts can't be saved, the run doesn't start.)
+                if (trigger) await set;
+                const start = client!.start(id, {
                   speed,
                   durationMs: run.durationS === null ? null : run.durationS * 1000,
                   autoSlowdown: run.autoSlowdown,
                   record: record && !replay,
                   ...(builtNodes.length > 0 ? { lockstep } : {}),
                 });
+                await Promise.all([set, start]);
               })}
             >
               <Play data-icon="inline-start" />

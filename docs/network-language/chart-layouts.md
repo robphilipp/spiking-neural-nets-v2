@@ -569,7 +569,7 @@ panel) a run saves a recording of the spikes around each burst by itself:
 | Save bursts | `on` | `false` |
 | Above (Hz): a burst begins when the mean rate per neuron, over 100 ms, gets this high | `above_hz` | 50 |
 | Rate of: the whole network, any population (whichever fires fastest), or one | `population` (none, `"*"`, or a name) | whole network |
-| From before it (s), To after it (s): what is saved | `before_s`, `after_s` | 2, 2 |
+| Before (s), After (s): how much is saved from before the burst, and from its beginning on | `before_s`, `after_s` | 2, 2 |
 
 After a burst the rate has to stay below for a second before the next one counts, and a run saves 20 at most. You can
 change the settings during a run. The recordings are on the Recordings page, named after the network and the time of the

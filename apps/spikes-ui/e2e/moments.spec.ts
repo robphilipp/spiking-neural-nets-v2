@@ -25,8 +25,8 @@ test("a run saves its bursts by itself, as recordings", async ({ page }) => {
   await page.getByLabel("Above (Hz)").fill("5");
   await page.getByTestId("moments-population").click();
   await page.getByRole("option", { name: "any population" }).click();
-  await page.getByLabel("From before it (s)").fill("0.3");
-  await page.getByLabel("To after it (s)").fill("1");
+  await page.getByLabel("Before (s)").fill("0.3");
+  await page.getByLabel("After (s)").fill("1");
   await page.getByTestId("start").click();
   await expect(moments(page)).toHaveCount(0);
   await expect(page.getByTestId("state")).toHaveText("running");
