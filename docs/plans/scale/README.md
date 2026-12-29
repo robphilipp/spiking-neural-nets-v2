@@ -3,7 +3,7 @@
 Status: **reviewed, first decisions made** ([below](#decisions)), 2026-12-28. Built so far: the outside input without
 messages, as an option, [cheap events](#cheap-events-are-built), after [a prototype](#what-the-prototype-showed),
 [small connections](#connections-are-small), a command that measures all this,
-[several signals at once](#several-signals-at-once), and [half of phase 1](#nodes-keep-their-events). The plan builds on the early
+[several signals at once](#several-signals-at-once), and [three quarters of phase 1](#nodes-keep-their-events). The plan builds on the early
 design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
 today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
 
@@ -248,14 +248,15 @@ On the branch `claude/several-at-once`. Again every spike and every change of a 
 
 ## Nodes keep their events
 
-On the branch `claude/observation-path`: the first two of four steps of phase 1. Views, recordings and results are the
-same as before.
+The first three of four steps of phase 1. Steps 1 and 2 are in `main`, 3 is on the branch `claude/run-summary`. Results
+are the same as before.
 
 1. **Built: a node sends only what is looked at,** already in the detail the view can show, within the view's budget.
 2. **Built: each node records its own neurons** on its own disk. The coordinator collects these parts after the run. If one
    doesn't come, the recording says what it lacks and where that is.
-3. Next: **summaries** of the whole network for the whole run.
-4. Then: **recent spikes on the nodes**, detail on request, and triggers.
+3. **Built: each node counts its own neurons' spikes** from the start of the run, and answers with only the rows and columns
+   that a picture has. The chart "Whole run" shows them, and any part of the run closer, down to 10 ms.
+4. Next: **recent spikes on the nodes**, detail on request, and triggers.
 
 What the nodes send to the coordinator, 2026-12-29:
 
@@ -267,6 +268,12 @@ What the nodes send to the coordinator, 2026-12-29:
 
 - **The run doesn't wait for the recording anymore.** On the network of a real cluster that matters most: 267 MB in 0.3
   simulated seconds take over 2 s at 1 Gbit/s. On one machine it gains nothing.
+- **The counts cost nothing that can be measured:** t10 on one core takes 2.13 s without them and 2.16 s with them, where
+  runs differ by more than that. A picture of 4 s of t10 in columns of 10 ms is there in 2 ms.
+- **The counts are in memory for now,** up to 256 MB on each node: about 3 hours of a network with 256 tiles, longer if it is quiet. Then the
+  oldest detail goes. A store on disk comes with step 4, which needs one for spikes too.
+- **Still to come:** weights as distributions, speed and lag. And each node has the tiles of the whole network, not only
+  its own; that changes with phase 2, like all else that grows with the network.
 - **Collecting is only for sizes that fit on one machine.** A recording of a billion neurons has to stay on the nodes, and
   chosen detail has to be asked for there. That is step 4.
 
@@ -277,7 +284,7 @@ Each phase is useful by itself, and stops if its test fails.
 | Phase | What changes | Test |
 | --- | --- | --- |
 | **0. Prune and measure** (measuring is [built](#several-signals-at-once)) | [pruning.md](pruning.md). Time per event, bytes per neuron and per connection | The numbers above come out of one command |
-| **1. Observation path** ([half built](#nodes-keep-their-events)) | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
+| **1. Observation path** ([three of four steps built](#nodes-keep-their-events)) | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
 | **3. Small connections** ([built](#connections-are-small), without rounding) | State that a network doesn't use isn't stored: 20 bytes for a fixed one, 32-40 for a learning one. Which ones learn is set for each type of connection, as now. Rounded numbers could make it 8 and 12-16 | Same spikes and weights as before for all example networks |
 | **4. Cheap events** ([built](#cheap-events-are-built)) | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
