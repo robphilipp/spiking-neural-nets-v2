@@ -104,12 +104,12 @@ impl TripletStdp {
 
     /// The change at a postsynaptic spike, from the presynaptic trace `r1` and the traces just before the spike.
     pub fn potentiation(&self, r1: f64, before: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
-        hard_gate(
-            r1 * (self.pair_potentiation + self.triplet_potentiation * before.o2),
-            weight,
-            min,
-            max,
-        )
+        hard_gate(r1 * self.amplitude(before), weight, min, max)
+    }
+
+    /// The change at a postsynaptic spike per unit of the presynaptic trace, from the traces just before the spike.
+    pub(crate) fn amplitude(&self, before: PostTrace) -> f64 {
+        self.pair_potentiation + self.triplet_potentiation * before.o2
     }
 
     /// The change at a presynaptic spike `dt_ms` after the postsynaptic traces were `trace`.
@@ -307,33 +307,29 @@ impl LearningRule {
     }
 }
 
+/// The room a weight has before the bound that a change moves it toward.
+fn room(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    if dw > 0.0 { max - weight } else { weight - min }
+}
+
 /// A hard-limited change: none if the weight is already at the bound the change moves toward.
-fn hard_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
-    if dw > 0.0 {
-        heaviside(max - weight) * dw
-    } else {
-        heaviside(weight - min) * dw
-    }
+pub(crate) fn hard_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    heaviside(room(dw, weight, min, max)) * dw
 }
 
 /// A soft-limited change: scaled by the room left before the bound it moves toward.
-fn soft_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
-    if dw > 0.0 {
-        soft_room(max - weight) * dw
-    } else {
-        soft_room(weight - min) * dw
-    }
+pub(crate) fn soft_gate(dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+    soft_room(room(dw, weight, min, max)) * dw
 }
 
 /// A μ-limited change (Gütig et al. 2003): scaled by `((bound − w)/(max − min))^μ` for the bound it moves toward.
 /// Without finite bounds there is no range to scale by, so it is a hard-limited change.
-fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 {
+pub(crate) fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 {
     let range = max - min;
     if !range.is_finite() || range <= 0.0 {
         return hard_gate(dw, weight, min, max);
     }
-    let room = if dw > 0.0 { max - weight } else { weight - min };
-    let fraction = (room / range).clamp(0.0, 1.0);
+    let fraction = (room(dw, weight, min, max) / range).clamp(0.0, 1.0);
     if fraction == 0.0 {
         return 0.0;
     }
@@ -343,7 +339,8 @@ fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 {
 /// How much room a soft-limited weight has before its bound. With an infinite bound (an unbounded weight), the
 /// factor is 1, so soft limits behave like hard limits (v1 multiplied by `f64::MAX` here).
 fn soft_room(distance: f64) -> f64 {
-    if distance.is_finite() { distance.max(0.0) } else { 1.0 }
+    // (Asked in a way that can be done for several at once.)
+    if distance.abs() < f64::INFINITY { distance.max(0.0) } else { 1.0 }
 }
 
 #[cfg(test)]

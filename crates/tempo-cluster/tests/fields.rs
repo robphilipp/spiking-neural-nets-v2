@@ -87,13 +87,16 @@ fn field_updates_and_injections_cross_nodes() {
                             if node == 0 {
                                 let control = rt.control();
                                 let clock = rt.clock();
+                                // Slow at first: on a busy machine they'd be late otherwise.
+                                rt.clock().set_time_factor(100.0);
                                 std::thread::spawn(move || {
                                     drop(control.inject(writer, ms(12), Msg::Write(5)));
                                     drop(control.inject(reader, ms(15), Msg::Read));
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                    clock.set_time_factor(1.0);
                                     std::thread::sleep(std::time::Duration::from_millis(50));
                                     clock.stop();
                                 });
-                                rt.clock().set_time_factor(1.0);
                             }
                             rt.run();
                             rt.take_events().into_iter().map(|e| (e.at, e.event)).collect()

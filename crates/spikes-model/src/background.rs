@@ -441,6 +441,12 @@ impl Way {
         (h[0] + h[1] * t) + tt * (h[2] + h[3] * t) + (tt * tt) * h[4]
     }
 
+    /// Whether something may happen at the very time up to which it has been [walked](Own::walk), without that.
+    #[inline(always)]
+    pub(crate) fn stops_at(&self, limit: SimTime) -> bool {
+        self.to <= limit || self.rises && self.refractory_until.is_none() && self.u_to.is_none()
+    }
+
     /// The potential where it is.
     #[inline]
     pub(crate) fn potential(&self) -> f64 {

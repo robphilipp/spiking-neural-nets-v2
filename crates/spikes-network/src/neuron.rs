@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rand::{RngExt, SeedableRng};
 use spikes_model::{
-    Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Synapse, SynapseParams,
-    Synapses, Wakeup, WeightChange,
+    Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Signals, Synapse,
+    SynapseParams, Synapses, Wakeup, WeightChange,
 };
 use tempo_runtime::{
     Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, RouteId, SimDuration, SimTime, Timer, Turn, fetch_ahead,
@@ -181,6 +181,53 @@ fn set_timer(ctx: &mut Ctx<'_, SimMsg, Event>, timer: &mut Timer, wakeup: Wakeup
     }
 }
 
+/// Notes when a neuron wants to be woken, within its turn.
+#[inline(always)]
+fn wake_later(
+    turn: &mut Turn<'_, SimMsg, Event>,
+    timer: &mut Timer,
+    wake: &mut Option<Reserved>,
+    wakeup: Wakeup,
+    state: &NeuronState,
+) {
+    match wakeup {
+        Wakeup::Keep => {}
+        Wakeup::In(delay) if state.background.is_empty() => {
+            timer.cancel(); // (any message on its way)
+            *wake = Some(turn.ctx().reserve(delay));
+        }
+        _ => {
+            timer.cancel();
+            *wake = None;
+        }
+    }
+}
+
+/// The signals of a turn.
+struct Coming<'t, 'a>(&'t mut Turn<'a, SimMsg, Event>);
+
+impl Signals for Coming<'_, '_> {
+    type Rng = ActorRng;
+
+    #[inline(always)]
+    fn next_at(&mut self) -> Option<SimTime> {
+        self.0.routed_at()
+    }
+
+    #[inline(always)]
+    fn take(&mut self) -> Option<(u32, f64)> {
+        match self.0.arrive_routed()? {
+            (edge, SimMsg::Neuron(NeuronMsg::Spike { mv })) => Some((edge.0, f64::from(mv))),
+            _ => None,
+        }
+    }
+
+    #[inline(always)]
+    fn rng(&mut self) -> &mut ActorRng {
+        self.0.ctx().rng()
+    }
+}
+
 /// All of a neuron but its state and timer.
 struct Works<'a> {
     params: &'a NetworkParams,
@@ -219,6 +266,7 @@ impl Works<'_> {
         };
         let model = Model {
             wakes,
+            reports: self.reports(),
             ..Model::new(&params.neurons[self.population], &params.synapses)
         }
         .with_modulation(&params.receptors[self.population], modulators)
@@ -253,10 +301,33 @@ impl Works<'_> {
             Some(v) => v,
             None => &NoModulators,
         };
-        Model::new(&params.neurons[self.population], &params.synapses)
+        let model = Model {
+            reports: self.reports(),
+            ..Model::new(&params.neurons[self.population], &params.synapses)
+        };
+        model
             .with_modulation(&params.receptors[self.population], modulators)
             .with_schedule(&params.plasticity_schedule)
             .run_background(state, self.synapses, limit, rng, &mut self.changes)
+    }
+
+    /// Handles the signals that come next, up to the first that has consequences elsewhere: when, and what.
+    #[inline(always)]
+    fn on_signals(
+        &mut self,
+        turn: &mut Turn<'_, SimMsg, Event>,
+        state: &mut NeuronState,
+    ) -> Option<(SimTime, Outcome)> {
+        let params = self.params;
+        let model = Model {
+            wakes: false,
+            reports: self.reports(),
+            // (With receptors it does nothing: there is no need for the modulators.)
+            receptors: &params.receptors[self.population],
+            schedule: &params.plasticity_schedule,
+            ..Model::new(&params.neurons[self.population], &params.synapses)
+        };
+        model.on_signals(state, self.synapses, &mut Coming(turn), &mut self.changes)
     }
 
     /// Sends and emits what came of an update, except for the wake-up.
@@ -298,8 +369,13 @@ impl Works<'_> {
         }
     }
 
+    /// Whether anyone wants the changes of weights now.
+    fn reports(&self) -> bool {
+        self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed)
+    }
+
     fn report_weights(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
-        if self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed) {
+        if self.reports() {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
                     synapse: change.synapse,
@@ -363,7 +439,19 @@ impl Actor<SimMsg, Event> for NeuronActor {
         let (mut works, state, timer) = self.split();
         // The wake-up the neuron asked for last, unless a message for it is on its way.
         let mut wake: Option<Reserved> = None;
+        let watched = turn.ctx().is_observed();
         loop {
+            // (Of one that is watched, the potential is shown at each signal.)
+            if !watched
+                && wake.is_none()
+                && turn.routed_at().is_some()
+                && let Some((at, outcome)) = works.on_signals(turn, state)
+            {
+                turn.go_to(at);
+                works.report(turn.ctx(), &outcome);
+                wake_later(turn, timer, &mut wake, outcome.wakeup, state);
+                continue;
+            }
             let draws = !state.background.is_empty();
             let what = if draws {
                 let (next, point) = (turn.next_at(), state.background.next_point());
@@ -372,7 +460,7 @@ impl Actor<SimMsg, Event> for NeuronActor {
                     limit = limit.saturating_add(SimDuration::NANOSECOND);
                 }
                 // One that is watched stops at each of its own signals, to show its potential.
-                let shows = point < limit && turn.ctx().is_observed();
+                let shows = point < limit && watched;
                 if shows {
                     limit = point.saturating_add(SimDuration::NANOSECOND);
                 }
@@ -413,21 +501,7 @@ impl Actor<SimMsg, Event> for NeuronActor {
             };
             let outcome = works.update(turn.ctx(), state, what, false);
             works.report(turn.ctx(), &outcome);
-            match outcome.wakeup {
-                Wakeup::Keep => {}
-                _ if !state.background.is_empty() => {
-                    timer.cancel();
-                    wake = None;
-                }
-                Wakeup::Cancel => {
-                    timer.cancel();
-                    wake = None;
-                }
-                Wakeup::In(delay) => {
-                    timer.cancel(); // (any message on its way)
-                    wake = Some(turn.ctx().reserve(delay));
-                }
-            }
+            wake_later(turn, timer, &mut wake, outcome.wakeup, state);
         }
         if let Some(reserved) = wake {
             let token = timer.arm();

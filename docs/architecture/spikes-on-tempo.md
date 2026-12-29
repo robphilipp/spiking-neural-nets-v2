@@ -20,7 +20,7 @@ results are those of a network that keeps everything.
 | Synapse with STDP | 16 | |
 | Synapse with both | 24 | |
 | Sender | 4 | `Senders` in `crates/spikes-network/src/senders.rs` |
-| Place in the sender's route | 8 if the sender's connections on that shard have the same delay, otherwise 12 | `Edges` in `crates/tempo-runtime/src/route.rs` |
+| Place in the sender's route | 8 | `Edges` in `crates/tempo-runtime/src/route.rs` |
 
 The alpha rule, three-factor learning, and weight decay, noise or normalization add 4 or 8 bytes each. A neuron's
 synapses are numbered in the order they were made, and stored in *runs* with the same parameters: a new kind of synapse
@@ -46,7 +46,8 @@ the end, frames carry the lag the run last had.
 | --- | --- |
 | Building actors from a description | `crates/spikes-network/src/build.rs` |
 | Neuron and input actors, messages, events | `crates/spikes-network/src/{neuron,inputs,messages}.rs` |
-| Synapses in memory, and what happens at a spike | `crates/spikes-model/src/{synapses,synapse,neuron}.rs` |
+| Synapses in memory, and what happens at a spike | `crates/spikes-model/src/{synapses,synapse,neuron,at_spike}.rs` |
+| Signals at a neuron, many in a row | `crates/spikes-model/src/signals.rs` |
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |

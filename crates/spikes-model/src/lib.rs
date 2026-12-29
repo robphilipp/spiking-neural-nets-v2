@@ -17,12 +17,14 @@
 //! The model follows the documented v1 model (wiki, `dna-defs.md`, paper), not v1's code where the two differ;
 //! the differences are listed in `docs/plans/neurons/README.md`.
 
+mod at_spike;
 pub mod background;
 pub mod crossing;
 pub mod currents;
 pub mod intrinsic;
 pub mod modulation;
 pub mod neuron;
+pub mod signals;
 pub mod stdp;
 pub mod synapse;
 pub mod synapses;
@@ -35,6 +37,7 @@ pub use modulation::{MAX_TARGETED_RECEPTORS, Modulators, NoModulators, Pulse, Re
 pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };
+pub use signals::Signals;
 pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule, PostTrace, TripletStdp};
 pub use synapse::{
     Normalization, Release, Scaling, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit,

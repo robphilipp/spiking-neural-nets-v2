@@ -95,6 +95,11 @@ impl Run {
         usize::from(self.params)
     }
 
+    /// Whether they keep the sums for stochastic release.
+    pub(crate) fn releases(&self) -> bool {
+        self.kept.has(Kept::FACILITATION)
+    }
+
     #[inline(always)]
     pub(crate) fn slot(&self, index: u32) -> Slot {
         Slot {
@@ -179,7 +184,7 @@ pub struct Synapses {
 
 /// The highest bit of a word: of a time, whether a signal has come since the receiver's last spike. (Times are far below
 /// 2⁶³ ns: 292 years.) Of a weight, whether it is inhibitory.
-const TOP: u32 = 1 << 31;
+pub(crate) const TOP: u32 = 1 << 31;
 
 impl Synapses {
     /// The synapses in this order. `table` has their parameters (indexed by [`Synapse::params`]). `gated`: whether the
@@ -324,6 +329,22 @@ impl Synapses {
     pub(crate) fn numbers(&self, r: usize) -> Range<u32> {
         let runs = self.runs();
         runs[r].first..runs.get(r + 1).map_or(self.len, |next| next.first)
+    }
+
+    /// Whether the synapses in a run learn and keep no more than most that do: [`Self::at_spike`] is for these. (So their
+    /// weights have no decay, noise or normalization, and no modulator turns their traces into changes.) A run of only a few
+    /// is faster done one by one.
+    pub(crate) fn has_common(&self, r: usize) -> bool {
+        let kept = self.runs()[r].kept;
+        (kept == Kept::LEARNS || kept == Kept::RELEASES_AND_LEARNS) && self.numbers(r).len() >= 4
+    }
+
+    /// The memory of a run's synapses, `W` words each.
+    pub(crate) fn run_words<const W: usize>(&mut self, r: usize) -> &mut [[u32; W]] {
+        let run = self.runs()[r];
+        debug_assert_eq!(usize::from(run.words), W);
+        let words = self.numbers(r).len() * W;
+        self.words[run.start as usize..][..words].as_chunks_mut().0
     }
 
     /// Which run this synapse is in.
