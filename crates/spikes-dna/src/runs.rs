@@ -192,7 +192,8 @@ mod tests {
         runs.push(30);
         runs.push_range(5..5);
         assert_eq!(runs, NeuronRuns::from(10..31));
-        assert_eq!(runs.ranges().collect::<Vec<_>>(), [10..31]);
+        assert_eq!(runs.ranges().len(), 1);
+        assert_eq!(runs.ranges().next(), Some(10..31));
         // Not the same as the run before the last.
         runs.push_range(0..3);
         runs.push_range(31..33);

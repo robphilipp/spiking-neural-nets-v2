@@ -996,6 +996,11 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
     }
 }
 
+/// Whether a quantity is above 0. (One that isn't a number isn't.)
+fn positive(x: f64) -> bool {
+    x > 0.0
+}
+
 fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRule, Span)> {
     let rec = Rec::of(node, "learning rule", errors)?;
     let rule = rec.word("rule", None, schema::RULES, errors);
@@ -1016,7 +1021,7 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
         )),
         "stdp_mu" => {
             let mu = rec.quantity("mu", Quantity::Dimensionless, None, errors);
-            if !(mu >= 0.0) {
+            if mu.is_nan() || mu < 0.0 {
                 errors.add(rec.span, "'mu' must be 0 or more");
             }
             LearningRule::Mu(exponential(errors), mu)
@@ -1540,7 +1545,7 @@ fn synapse_spec(
                 return None;
             }
             let mg = c.quantity("magnesium", Quantity::Dimensionless, None, errors);
-            if !(mg > 0.0) {
+            if !positive(mg) {
                 errors.add(c.span, "'magnesium' must be above 0 (mM)");
                 return None;
             }
@@ -1559,7 +1564,7 @@ fn synapse_spec(
             .get("ratio")
             .is_some()
             .then(|| c.quantity("ratio", Quantity::Dimensionless, None, errors));
-        if ratio.is_some_and(|r| !(r > 0.0)) {
+        if ratio.is_some_and(|r| !positive(r)) {
             errors.add(c.span, "a synaptic current's 'ratio' must be above 0");
             return None;
         }
@@ -1607,7 +1612,7 @@ fn synapse_spec(
             .get("target")
             .map(|_| n.quantity("target", Quantity::Dimensionless, None, errors));
         let time_ms = n.get("time").map(|_| n.quantity("time", Quantity::Time, None, errors));
-        if time_ms.is_some_and(|t| !(t > 0.0)) {
+        if time_ms.is_some_and(|t| !positive(t)) {
             errors.add(n.span, "normalization's 'time' must be above 0");
         }
         Normalization {
@@ -1623,7 +1628,7 @@ fn synapse_spec(
             time_ms: s.quantity("time", Quantity::Time, None, errors),
         };
         for (key, x) in [("target_rate", scaling.target_hz), ("time", scaling.time_ms)] {
-            if s.get(key).is_some() && !(x > 0.0) {
+            if s.get(key).is_some() && !positive(x) {
                 errors.add(s.span, format!("scaling's '{key}' must be above 0"));
             }
         }

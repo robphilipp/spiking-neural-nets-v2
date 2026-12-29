@@ -36,7 +36,7 @@ enum Command {
         files: Vec<PathBuf>,
     },
     /// Builds and runs a network.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// Converts a recorded run to Parquet (sorted by time, zstd-compressed).
     Parquet {
         /// The run directory.
@@ -190,10 +190,7 @@ fn parse_schedule(s: &str) -> std::result::Result<Vec<(SimDuration, f64)>, Strin
             let (time, gain) = step
                 .split_once(':')
                 .ok_or_else(|| format!("'{step}' isn't TIME:GAIN, like 60s:0"))?;
-            let gain: f64 = gain
-                .trim()
-                .parse()
-                .map_err(|_| format!("'{gain}' isn't a gain"))?;
+            let gain: f64 = gain.trim().parse().map_err(|_| format!("'{gain}' isn't a gain"))?;
             Ok((parse_duration(time)?, gain))
         })
         .collect()
