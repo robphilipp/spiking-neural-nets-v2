@@ -17,11 +17,12 @@ use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, Si
 
 use crate::cluster::{
     ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
-    WeightReports, WeightsWanted, node_entries,
+    node_entries,
 };
 use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
-use crate::viewer::{Hub, ViewSettings, Viewer, WeightSwitch};
+use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
+use crate::watching::{NodeViews, Wanted, Wishes};
 use crate::{SessionError, SessionId};
 
 /// How long a query waits for a running simulation to answer.
@@ -656,7 +657,7 @@ impl Session {
         let cluster = match cluster {
             Some((coordinator, setup)) => {
                 // Events from the other nodes may arrive as soon as the mesh is up.
-                coordinator.listen(&rt);
+                coordinator.listen(&rt, &self.shared.hub);
                 if let Err(e) = (setup.connect)(&setup.link) {
                     coordinator.close();
                     inner.phase = Stage::Loaded;
@@ -715,8 +716,8 @@ impl Session {
         }
         inner.cluster = cluster.map(|(c, _)| c);
         inner.built_on.get_or_insert_default();
-        let weight_events = WeightSwitch::new(Arc::clone(&net.params.weight_events), inner.cluster.as_ref());
-        self.shared.hub.connect(&rt, Arc::clone(&network), Some(weight_events));
+        let reports = Reports::new(Arc::clone(&net.params.weight_events), inner.cluster.as_ref());
+        self.shared.hub.connect(&rt, Arc::clone(&network), Some(reports));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
         let _ = self.observe(&self.shared.hub.membrane_neurons(), true);
@@ -1021,15 +1022,19 @@ impl Session {
     /// Builds as node `setup.placement.node` of another session's cluster (for the node agent).
     pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<(), SessionError> {
         let mut inner = self.inner();
-        let (rt, net, _) = self.build_network(&mut inner, settings, Some(&setup))?;
-        let weights = Arc::new(WeightReports::new(Arc::clone(&net.params.weight_events)));
+        let (rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
+        let wishes = Arc::new(Wishes::new(Arc::clone(&net.params.weight_events)));
+        let here = (0..network.neurons.len() as u32)
+            .map(|i| network.id(i).and_then(|id| rt.node_of(id)) == Some(setup.placement.node))
+            .collect();
         let clock = Follower::new(rt.clock());
-        crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&weights));
+        crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&wishes));
         let forwarder = Forwarder::start(
             rt.subscribe_lossless(),
             rt.system_events(),
             setup.link.clone(),
-            weights,
+            Arc::clone(&wishes),
+            NodeViews::new(network, here, wishes),
             rt.activity(),
             clock,
         );
@@ -1045,7 +1050,7 @@ impl Session {
         end: SimTime,
         lockstep: bool,
         order: &ClockOrder,
-        weights: WeightsWanted,
+        wanted: Wanted,
     ) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let built = match std::mem::replace(&mut inner.phase, Stage::Loaded) {
@@ -1061,7 +1066,7 @@ impl Session {
         let stop_token = clock.stop_token();
         if let Some(forwarder) = &inner.member {
             forwarder.link().set_lockstep(lockstep);
-            forwarder.weights().set(weights);
+            forwarder.wishes().set(wanted);
             // Best effort: the coordinator's clock (its changes arrive over the mesh). Lockstep: none, that clock paces
             // the cluster, and this node just follows its windows.
             forwarder.clock().follow(order);
@@ -1921,10 +1926,8 @@ impl Session {
         info.synapse_count = count;
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
-        let weight_events = WeightSwitch::new(Arc::clone(&net.params.weight_events), None);
-        self.shared
-            .hub
-            .connect(&built.rt, Arc::clone(&network), Some(weight_events));
+        let reports = Reports::new(Arc::clone(&net.params.weight_events), None);
+        self.shared.hub.connect(&built.rt, Arc::clone(&network), Some(reports));
         let now = built.rt.now();
         drop(guard);
         self.shared.hub.advance(now);

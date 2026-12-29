@@ -20,6 +20,7 @@ mod sensors;
 mod session;
 mod test_run;
 mod viewer;
+mod watching;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

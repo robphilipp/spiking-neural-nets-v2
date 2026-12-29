@@ -1238,7 +1238,26 @@ fn a_run_says_how_it_went() {
     });
 }
 
-/// Nodes report weight changes only while something uses them, and then all of them.
+/// Runs for `ms` (recorded, if there's a place for it) and collects what the viewer sees meanwhile.
+fn watched_run(
+    session: &Session,
+    viewer: &Viewer,
+    ms: u64,
+    record: Option<PathBuf>,
+) -> (Seen, Option<spikes_record::Summary>) {
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let running = s.spawn(|| {
+            let summary = run(session, ms, record);
+            done.store(true, std::sync::atomic::Ordering::Release);
+            summary
+        });
+        let seen = collect(viewer, &done);
+        (seen, running.join().unwrap())
+    })
+}
+
+/// Nodes report weight changes only while something uses them, and then every synapse's latest.
 #[test]
 fn nodes_report_weight_changes_only_when_used() {
     tempo_testkit::with_timeout(
@@ -1259,20 +1278,20 @@ fn nodes_report_weight_changes_only_when_used() {
                         duration: None,
                     })
                     .unwrap();
-                // A viewer without weights: the events that reach it are spikes only.
+                // A viewer without weights: it sees spikes only, and only those are reported.
                 let viewer = session.attach(ViewSettings {
                     weights: Selection::Nothing,
                     ..ViewSettings::default()
                 });
                 let events = |ms: u64| {
                     let before = session.frame_stats().events;
-                    run(&session, ms, None);
-                    std::thread::sleep(Duration::from_millis(200)); // (counted by the frames' thread)
-                    session.frame_stats().events - before
+                    let (seen, _) = watched_run(&session, &viewer, ms, None);
+                    (seen, session.frame_stats().events - before)
                 };
                 let unused = events(100);
                 // Recorded: every change, from the first event on.
-                let summary = run(&session, 100, Some(tmp.join(name))).expect("recorded");
+                let (recorded, summary) = watched_run(&session, &viewer, 100, Some(tmp.join(name)));
+                let summary = summary.expect("recorded");
                 let after_recording = events(100);
                 // Shown (or not): again.
                 if show {
@@ -1287,18 +1306,26 @@ fn nodes_report_weight_changes_only_when_used() {
                 let shown = events(100);
                 let states = neuron_states(&session);
                 engine.close(session.id()).unwrap();
-                (
-                    [unused, after_recording, shown],
-                    format!("{:?} {}", summary.rows, summary.synapses),
-                    states,
-                )
+                let (seen, counts): (Vec<Seen>, Vec<u64>) = [unused, after_recording, shown].into_iter().unzip();
+                let rows = format!("{:?} {}", summary.rows, summary.synapses);
+                ((seen, recorded, rows, states), counts)
             };
-            let hidden = run_on(Vec::new(), false, "weights-hidden");
-            let shown = run_on(Vec::new(), true, "weights-shown");
-            assert_eq!(shown.0[..2], hidden.0[..2]);
-            assert!(shown.0[2] > hidden.0[2] + 100, "{:?} {:?}", shown.0, hidden.0);
-            assert_eq!(run_on(agents(2), false, "weights-cluster-hidden"), hidden);
-            assert_eq!(run_on(agents(2), true, "weights-cluster-shown"), shown);
+            let (hidden, hidden_counts) = run_on(Vec::new(), false, "weights-hidden");
+            let (shown, shown_counts) = run_on(Vec::new(), true, "weights-shown");
+            assert_eq!(shown_counts[..2], hidden_counts[..2]);
+            assert!(
+                shown_counts[2] > hidden_counts[2] + 100,
+                "{shown_counts:?} {hidden_counts:?}"
+            );
+            assert!(
+                hidden
+                    .0
+                    .iter()
+                    .all(|seen| seen.weights.is_empty() && !seen.spikes.is_empty())
+            );
+            assert!(shown.0[2].weights.len() > 100);
+            assert_eq!(run_on(agents(2), false, "weights-cluster-hidden").0, hidden);
+            assert_eq!(run_on(agents(2), true, "weights-cluster-shown").0, shown);
         },
     );
 }
@@ -1392,4 +1419,96 @@ fn a_node_of_another_version_is_refused() {
     session.set_nodes(vec![address]).unwrap();
     let error = session.build(BuildSettings::default()).unwrap_err().to_string();
     assert!(error.contains("another version of spikes"), "{error}");
+}
+
+/// Runs `n` neurons at about 20 Hz on this process and `nodes` in real time for 400 ms, watched on a budget (or not
+/// at all). Returns how many spikes the viewer was told of, whether it got each of them by itself, and the bytes per
+/// second that the nodes sent the coordinator.
+fn watched_on_a_budget(engine: &Engine, nodes: Vec<String>, n: u32, budget: Option<usize>) -> (u64, bool, f64) {
+    let text = format!(
+        "(synapse_types=[(name=fixed, decay=(time=1500 ms), release=())],
+        populations=[(name=cells, count={n}, random=(box=(corner=[0, 0, 0], size=[2 mm, 2 mm, 1 µm])))],
+        connections=[(from=cells, to=cells, pattern=fan_in, count=1, type=fixed, weight=0.1)])"
+    );
+    let session = engine.create("driven", text).unwrap();
+    session.set_nodes(nodes).unwrap();
+    session.build(BuildSettings::default()).unwrap();
+    session
+        .add_input(InputSpec::Poisson {
+            targets: (0..n).collect(),
+            rate_hz: 20.0 * f64::from(n),
+            mv: 100.0,
+            duration: None,
+        })
+        .unwrap();
+    let viewer = budget.map(|budget_bytes_per_s| {
+        session.attach(ViewSettings {
+            budget_bytes_per_s,
+            ..ViewSettings::default()
+        })
+    });
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let began = Instant::now();
+    let (mut spikes, mut exact, mut took) = (0, true, Duration::ZERO);
+    std::thread::scope(|s| {
+        let running = s.spawn(|| {
+            session
+                .start(RunSettings {
+                    speed: Speed::Factor(1.0),
+                    duration: Some(SimDuration::from_millis(400)),
+                    record: None,
+                })
+                .unwrap();
+            assert!(session.wait_for_run(Duration::from_secs(60)));
+            assert_eq!(session.failure(), None);
+            done.store(true, std::sync::atomic::Ordering::Release);
+            began.elapsed()
+        });
+        while let Some(viewer) = &viewer {
+            let Some(bytes) = viewer.recv_timeout(Duration::from_millis(200)) else {
+                if done.load(std::sync::atomic::Ordering::Acquire) {
+                    break;
+                }
+                continue;
+            };
+            let f = decode(&bytes).unwrap();
+            exact &= f.header.lod == spikes_api::frame::Lod::Exact;
+            spikes += f.spikes.len() as u64
+                + f.spike_counts.iter().map(|&(_, c)| u64::from(c)).sum::<u64>()
+                + f.spike_bins.iter().map(|&(_, c)| u64::from(c)).sum::<u64>();
+        }
+        took = running.join().unwrap();
+    });
+    let received = session.cluster_status().map_or(0, |c| c.link.app_received);
+    engine.close(session.id()).unwrap();
+    (spikes, exact, received as f64 / took.as_secs_f64())
+}
+
+/// What reaches the coordinator depends on what is looked at, not on how much happens. With ten times the spikes, the
+/// nodes still send no more than the viewer's budget allows, in less detail, and leave no spike uncounted. Without a
+/// viewer they send next to nothing.
+#[test]
+fn a_larger_network_doesnt_send_the_coordinator_more() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_larger_network_doesnt_send_the_coordinator_more",
+        || {
+            let engine = Engine::new();
+            let budget = 64 << 10;
+            let mut rates = Vec::new();
+            for n in [2_000, 20_000] {
+                let (all, exact, _) = watched_on_a_budget(&engine, Vec::new(), n, Some(1 << 30));
+                assert!(exact && all > u64::from(n) * 4, "{n} neurons: {all} spikes");
+                let (seen, exact, rate) = watched_on_a_budget(&engine, agents(2), n, Some(budget));
+                assert_eq!(seen, all, "{n} neurons");
+                assert!(!exact, "too many for the budget");
+                rates.push(rate);
+            }
+            let most = 2.0 * budget as f64;
+            assert!(rates.iter().all(|&r| r < most), "{rates:?} bytes per s");
+            let (_, _, unwatched) = watched_on_a_budget(&engine, agents(2), 20_000, None);
+            assert!(unwatched < 8_000.0, "{unwatched} bytes per s");
+            println!("{rates:?} bytes per s, unwatched {unwatched}");
+        },
+    );
 }

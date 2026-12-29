@@ -26,6 +26,8 @@ use tempo_runtime::{
 };
 
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
+use crate::viewer::Hub;
+use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
 
 /// How long nodes have to connect to each other (building a large network on a slow node counts too).
@@ -80,7 +82,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 12;
+const PROTOCOL: u32 = 13;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -127,14 +129,6 @@ impl Follower {
     }
 }
 
-/// Whether a node reports its neurons' weight changes. Numbered: the coordinator says it both when a run starts and,
-/// over the mesh, whenever it changes, and the two can overtake each other.
-#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
-pub(crate) struct WeightsWanted {
-    seq: u64,
-    on: bool,
-}
-
 #[derive(Serialize, Deserialize, Debug)]
 enum Request {
     /// Open a listener for the node mesh; reply with its address. The coordinator's [`PROTOCOL`].
@@ -173,7 +167,7 @@ enum Request {
         /// Every window waits for every node (exact); otherwise follow `clock` (best effort).
         lockstep: bool,
         clock: ClockOrder,
-        weights: WeightsWanted,
+        wanted: Wanted,
     },
     Observe {
         neurons: Vec<u32>,
@@ -266,8 +260,10 @@ fn what_happened(e: &io::Error) -> String {
 /// What nodes send the coordinator over the mesh, after (and in order with) their spikes.
 #[derive(Serialize, Deserialize, Debug)]
 enum AppMsg {
-    /// Emitted events (`tempo_cluster::encode_events`).
+    /// Emitted events (`tempo_cluster::encode_events`), if all are wanted.
     Events(Vec<u8>),
+    /// What the node's neurons add to a viewer's next frame.
+    View(u64, Part),
     /// The node's run ended at this time; every event it emitted has been sent before this.
     RunEnded { now_ns: u64 },
     /// A system event (a warning or notice about the runtime) at this simulation time.
@@ -297,8 +293,8 @@ enum ToNode {
     Clock(ClockOrder),
     /// The run is stopped.
     Stop,
-    /// Weight changes are wanted, or no longer (in any mode).
-    Weights(WeightsWanted),
+    /// This is wanted of its events now (in any mode).
+    Wanted(Wanted),
 }
 
 // ----- the coordinator's side -----
@@ -572,8 +568,8 @@ pub(crate) struct Coordinator {
     /// How many partitions each node runs, and how much of the expected work is pinned to it.
     partitions: Vec<u32>,
     pinned: Vec<f64>,
-    /// Whether the nodes report weight changes: only while a viewer shows weights or the run is recorded.
-    weights: Mutex<WeightsWanted>,
+    /// What is wanted of the nodes' events.
+    wanted: Mutex<Wanted>,
     ended_changed: Condvar,
     closed: AtomicBool,
 }
@@ -728,7 +724,7 @@ impl Coordinator {
                 .map(|(first, end)| end - first)
                 .collect(),
             pinned: spikes_network::pinned_work(description, &node_names, n as usize),
-            weights: Mutex::default(),
+            wanted: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
@@ -792,16 +788,21 @@ impl Coordinator {
     }
 
     /// Takes in the other nodes' events and run ends. Call once the runtime exists.
-    pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime) {
+    pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime, hub: &Arc<Hub>) {
         let (publisher, system) = (rt.event_publisher(), rt.system_publisher());
         let _ = self.here.set(rt.activity());
-        let weak = Arc::downgrade(self);
+        let (weak, hub) = (Arc::downgrade(self), Arc::downgrade(hub));
         self.link.on_app(Arc::new(move |from, bytes| {
             let Some(me) = weak.upgrade() else { return };
             match postcard::from_bytes::<AppMsg>(bytes) {
                 Ok(AppMsg::Events(events)) => {
                     if let Some(batch) = tempo_cluster::decode_events::<Event>(&events) {
                         publisher.publish(batch);
+                    }
+                }
+                Ok(AppMsg::View(viewer, part)) => {
+                    if let Some(hub) = hub.upgrade() {
+                        hub.part(viewer, part);
                     }
                 }
                 Ok(AppMsg::System { at_ns, event }) => system.publish(SimTime::from_nanos(at_ns), event),
@@ -896,7 +897,7 @@ impl Coordinator {
             end_ns: end.as_nanos(),
             lockstep,
             clock: order,
-            weights: *lock(&self.weights),
+            wanted: lock(&self.wanted).clone(),
         })?;
         match clock {
             Some(clock) => self.keep_together(clock.clone()),
@@ -966,15 +967,13 @@ impl Coordinator {
         all.into_iter().map(|h| h.map(|h| h.behind)).collect()
     }
 
-    /// Has every node report its weight changes, or stop reporting them.
-    pub(crate) fn want_weights(&self, on: bool) {
-        let mut weights = lock(&self.weights);
-        if weights.on != on {
-            *weights = WeightsWanted {
-                seq: weights.seq + 1,
-                on,
-            };
-            self.to_nodes(&ToNode::Weights(*weights));
+    /// Tells every node what is wanted of its events (but for its number), if that has changed.
+    pub(crate) fn want(&self, new: Wanted) {
+        let mut wanted = lock(&self.wanted);
+        let seq = wanted.seq;
+        if (Wanted { seq, ..new.clone() }) != *wanted {
+            *wanted = Wanted { seq: seq + 1, ..new };
+            self.to_nodes(&ToNode::Wanted(wanted.clone()));
         }
     }
 
@@ -1231,39 +1230,13 @@ impl Drop for Coordinator {
 
 // ----- a node's side -----
 
-/// A node's switch for its neurons' weight-change events, as the coordinator last set it.
-#[derive(Debug)]
-pub(crate) struct WeightReports {
-    switch: Arc<AtomicBool>,
-    latest: Mutex<WeightsWanted>,
-}
-
-impl WeightReports {
-    /// Off until the coordinator wants them.
-    pub(crate) fn new(switch: Arc<AtomicBool>) -> Self {
-        switch.store(false, Ordering::Relaxed);
-        Self {
-            switch,
-            latest: Mutex::default(),
-        }
-    }
-
-    pub(crate) fn set(&self, wanted: WeightsWanted) {
-        let mut latest = lock(&self.latest);
-        if wanted.seq > latest.seq {
-            *latest = wanted;
-            self.switch.store(wanted.on, Ordering::Relaxed);
-        }
-    }
-}
-
-/// Forwards a node's emitted events to the coordinator, in order with its run-end reports. Its thread owns the
-/// event stream and is the only sender of either, so a run's end always follows the run's events.
+/// Sends the coordinator what it wants of a node's events (see [`crate::watching`]), in order with its run-end reports.
+/// Its thread owns the event stream and is the only sender of either, so a run's end always follows the run's events.
 pub(crate) struct Forwarder {
     ends: Mutex<std::sync::mpsc::Sender<SimTime>>,
     link: StrictLink<SimMsg>,
     stop: Arc<AtomicBool>,
-    weights: Arc<WeightReports>,
+    wishes: Arc<Wishes>,
     clock: Arc<Follower>,
 }
 
@@ -1272,7 +1245,8 @@ impl Forwarder {
         stream: EventStream<Event>,
         system: tempo_runtime::SystemEvents,
         link: StrictLink<SimMsg>,
-        weights: Arc<WeightReports>,
+        wishes: Arc<Wishes>,
+        mut views: NodeViews,
         activity: Activity,
         clock: Arc<Follower>,
     ) -> Arc<Self> {
@@ -1287,10 +1261,11 @@ impl Forwarder {
                 let (mut told, mut running) = (Instant::now(), false);
                 while !s.load(Ordering::Acquire) {
                     match stream.recv_timeout(Duration::from_millis(2)) {
-                        Ok(Some(batch)) => send_events(&l, &batch),
+                        Ok(Some(batch)) => take_events(&l, &mut views, &batch),
                         Ok(None) => {}
                         Err(_) => break,
                     }
+                    send_views(&l, &mut views, false);
                     send_system(&l, &system);
                     if told.elapsed() >= PACE_EVERY {
                         told = Instant::now();
@@ -1309,7 +1284,8 @@ impl Forwarder {
                     }
                     while let Ok(now) = ends.try_recv() {
                         // Everything the run emitted is in the stream by now: send it, then the end.
-                        send_events(&l, &stream.drain());
+                        take_events(&l, &mut views, &stream.drain());
+                        send_views(&l, &mut views, true);
                         send_system(&l, &system);
                         send_arrivals(&l);
                         send_activity(&l, &activity);
@@ -1323,7 +1299,7 @@ impl Forwarder {
             ends: Mutex::new(ends_tx),
             link,
             stop,
-            weights,
+            wishes,
             clock: follower,
         })
     }
@@ -1341,8 +1317,8 @@ impl Forwarder {
         &self.link
     }
 
-    pub(crate) fn weights(&self) -> &WeightReports {
-        &self.weights
+    pub(crate) fn wishes(&self) -> &Wishes {
+        &self.wishes
     }
 
     pub(crate) fn clock(&self) -> &Follower {
@@ -1373,12 +1349,12 @@ fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
     link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
 }
 
-/// Has a node's clock follow the coordinator's during best-effort runs, and its weight reports what is wanted.
-pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: Arc<Follower>, weights: Arc<WeightReports>) {
+/// Has a node's clock follow the coordinator's during best-effort runs, and its reports what is wanted.
+pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: Arc<Follower>, wishes: Arc<Wishes>) {
     link.on_app(Arc::new(move |_, bytes| match postcard::from_bytes::<ToNode>(bytes) {
         Ok(ToNode::Clock(order)) => clock.follow(&order),
         Ok(ToNode::Stop) => clock.clock.stop(),
-        Ok(ToNode::Weights(wanted)) => weights.set(wanted),
+        Ok(ToNode::Wanted(wanted)) => wishes.set(wanted),
         Err(_) => {}
     }));
 }
@@ -1393,7 +1369,19 @@ fn send_system(link: &StrictLink<SimMsg>, system: &tempo_runtime::SystemEvents) 
     }
 }
 
-fn send_events(link: &StrictLink<SimMsg>, batch: &[tempo_runtime::Emitted<Event>]) {
+fn send_views(link: &StrictLink<SimMsg>, views: &mut NodeViews, ended: bool) {
+    views.send(ended, |viewer, part| {
+        let msg = AppMsg::View(viewer, part);
+        link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+    });
+}
+
+/// Sends events the node emitted, if all are wanted, or sorts them for the viewers.
+fn take_events(link: &StrictLink<SimMsg>, views: &mut NodeViews, batch: &[tempo_runtime::Emitted<Event>]) {
+    if !views.follow() {
+        views.add(batch);
+        return;
+    }
     if batch.is_empty() {
         return;
     }
@@ -1548,9 +1536,9 @@ fn handle(
             end_ns,
             lockstep,
             clock,
-            weights,
+            wanted,
         } => {
-            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, weights)?;
+            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, wanted)?;
             Response::Ok
         }
         Request::Observe { neurons, on } => {
