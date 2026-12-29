@@ -55,6 +55,9 @@ wall clock.
 Unpaced (as fast as possible), idle stretches are skipped: the next window starts at the next pending event. Paced,
 windows follow the clock through idle stretches, so input injected meanwhile is handled promptly.
 
+A stop takes effect at the barrier. If it comes while the shards wait for the clock, the first one that knows whether it
+goes through the window decides that for all, so they have all come to the same time when the run goes on.
+
 ## Event by event, or by actor
 
 Within its window a shard can handle events in either of two ways, with the same results:
