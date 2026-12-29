@@ -630,13 +630,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 _ => {}
             }
         }
-        placed.sort_by_key(|&(shard, _)| shard); // stable: each slice keeps the edges' order
+        placed.sort_by_key(|&(shard, _)| shard); // stable: each slice keeps the edges' order, but for their delays
         for chunk in placed.chunk_by(|a, b| a.0 == b.0) {
             let shard = chunk[0].0;
             self.world.reach.add_slice(route, shard);
             let slice = self.shards[usize::from(shard)].routes.entry(route).or_default();
-            chunk.iter().for_each(|&(_, e)| slice.push(e));
-            slice.shrink_to_fit();
+            slice.add(chunk.iter().map(|&(_, e)| e));
         }
     }
 
