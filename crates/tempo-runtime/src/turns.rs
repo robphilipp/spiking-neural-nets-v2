@@ -442,6 +442,9 @@ fn group_bits(actors: u32) -> u32 {
     actors.div_ceil(GROUPS).max(GROUP).next_power_of_two().ilog2()
 }
 
+/// The events between two changes to what the actors share: signals, with whom they are for, and mail.
+type Piece<M> = (Vec<(Place, Signal)>, Vec<Mail<M>>);
+
 /// A round's events, sorted by actor, and room for sorting them that is kept for the next round.
 #[derive(Debug)]
 pub(crate) struct Round<M> {
@@ -462,7 +465,7 @@ pub(crate) struct Round<M> {
     counts: Vec<u32>,
     keys: Vec<u64>,
     /// See [`Self::split`].
-    pieces: VecDeque<(Vec<(Place, Signal)>, Vec<Mail<M>>)>,
+    pieces: VecDeque<Piece<M>>,
 }
 
 impl<M> Default for Round<M> {
