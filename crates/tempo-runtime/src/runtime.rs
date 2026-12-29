@@ -641,34 +641,25 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         }
     }
 
-    /// The actors on other nodes whose routes reach actors here, by their node, each with its shortest edge here: for a
-    /// build where each node only knows the edges to its own actors, tell each of those nodes (with
+    /// For each node, the actors there whose routes reach actors here, in order, each with its shortest edge here (none for
+    /// this one): for a build where each node only knows the edges to its own actors, tell each of the others (with
     /// [`Self::add_route_nodes`]).
-    pub fn reached_from_elsewhere(&self) -> Vec<(u32, Vec<(ActorId, SimDuration)>)> {
-        let me = self.placement.node;
-        let mut shortest: HashMap<ActorId, (u32, SimDuration)> = HashMap::new();
+    pub fn reached_from_elsewhere(&self) -> Vec<Vec<(ActorId, SimDuration)>> {
+        let mut by_node = vec![Vec::new(); self.placement.nodes() as usize];
         for (&owner, edges) in self.shards.iter().flat_map(|s| &s.routes.slices) {
             if let Some((node, _)) = self.world.dir.home(owner)
-                && node != me
-                && let Some((d, _)) = edges.delays()
+                && node != self.placement.node
+                && let Some((shortest, _)) = edges.delays()
             {
-                let s = shortest.entry(owner).or_insert((node, d));
-                s.1 = s.1.min(d);
+                by_node[node as usize].push((owner, shortest));
             }
         }
-        let mut by_node: Vec<Vec<(ActorId, SimDuration)>> = vec![Vec::new(); self.placement.nodes() as usize];
-        for (owner, (node, d)) in shortest {
-            by_node[node as usize].push((owner, d));
-        }
         for routes in &mut by_node {
-            routes.sort_unstable_by_key(|r| r.0);
+            // (An actor with edges to several shards here is in it several times.)
+            routes.sort_unstable();
+            routes.dedup_by_key(|&mut (owner, _)| owner);
         }
         by_node
-            .into_iter()
-            .enumerate()
-            .filter(|(_, routes)| !routes.is_empty())
-            .map(|(node, routes)| (node as u32, routes))
-            .collect()
     }
 
     /// Notes that `node` holds edges of the routes of these actors here, the shortest of them with this delay: sends along

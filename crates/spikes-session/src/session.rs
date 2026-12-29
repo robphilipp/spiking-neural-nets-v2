@@ -713,74 +713,53 @@ impl Session {
             )?),
             None => None,
         };
-        let (rt, net, network) = match self.build_network(&mut inner, settings, cluster.as_ref().map(|(_, s)| s)) {
-            Ok(built) => built,
-            Err(e) => {
-                if let Some((coordinator, _)) = cluster {
-                    coordinator.close();
-                }
-                inner.phase = Stage::Loaded;
-                return Err(e);
-            }
-        };
-        let cluster = match cluster {
-            Some((coordinator, setup)) => {
-                // Events from the other nodes may arrive as soon as the mesh is up.
-                coordinator.listen(&rt, &self.shared.hub);
-                if let Err(e) = (setup.connect)(&setup.link) {
-                    coordinator.close();
-                    inner.phase = Stage::Loaded;
-                    return Err(e);
-                }
-                Some((coordinator, ()))
-            }
-            None => None,
-        };
-        let (mut rt, mut net) = (rt, net);
-        let mut network = network;
-        if let Some((coordinator, _)) = &cluster {
-            // Each node made the connections onto its own neurons: the senders' nodes learn where their routes
-            // reach, and the counts add up.
-            match coordinator.exchange_reach(&mut rt) {
-                Ok(others) => {
-                    let mut per_node = vec![net.synapse_count];
-                    per_node.extend(&others);
-                    net.synapse_count += others.iter().sum::<u64>();
-                    inner.built_on = Some(BuiltOn {
-                        nodes: inner.nodes.clone(),
-                        split: inner.split.clone(),
-                        node_delay: inner.node_delay,
-                        synapses: per_node,
-                    });
-                }
+        let (mut rt, mut net, mut network) =
+            match self.build_network(&mut inner, settings, cluster.as_ref().map(|(_, s)| s)) {
+                Ok(built) => built,
                 Err(e) => {
-                    coordinator.close();
+                    if let Some((coordinator, _)) = cluster {
+                        coordinator.close();
+                    }
                     inner.phase = Stage::Loaded;
                     return Err(e);
                 }
-            }
-            // The other nodes' neurons have their synapses there (listed only for networks of listable size).
-            let rows = if net.synapse_count <= crate::network::SYNAPSE_LIST_LIMIT {
-                coordinator
-                    .synapses()
-                    .map(|remote| [spikes_record::synapse_rows(&rt, &net), remote].concat())
-            } else {
-                Ok(Vec::new())
             };
-            match rows {
-                Ok(rows) => {
-                    network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
-                    inner.network = Arc::clone(&network);
-                }
+        if let Some((coordinator, setup)) = cluster {
+            // Events from the other nodes may arrive as soon as the mesh is up.
+            coordinator.listen(&rt, &self.shared.hub);
+            // Each node made the connections onto its own neurons: the senders' nodes learn where their routes lead, and the
+            // counts add up. The other nodes' synapses are there (listed only for networks of listable size).
+            let connected = (setup.connect)(&setup.link, &rt).and_then(|others| {
+                setup.reaches.note(&setup.link, &mut rt)?;
+                let mut per_node = vec![net.synapse_count];
+                per_node.extend(&others);
+                net.synapse_count = per_node.iter().sum();
+                let rows = if net.synapse_count <= crate::network::SYNAPSE_LIST_LIMIT {
+                    [spikes_record::synapse_rows(&rt, &net), coordinator.synapses()?].concat()
+                } else {
+                    Vec::new()
+                };
+                Ok((per_node, rows))
+            });
+            let (synapses, rows) = match connected {
+                Ok(connected) => connected,
                 Err(e) => {
                     coordinator.close();
                     inner.phase = Stage::Loaded;
                     return Err(e);
                 }
-            }
+            };
+            inner.built_on = Some(BuiltOn {
+                nodes: inner.nodes.clone(),
+                split: inner.split.clone(),
+                node_delay: inner.node_delay,
+                synapses,
+            });
+            network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
+            inner.network = Arc::clone(&network);
             coordinator.set_owners(network.ids().clone(), rt.homes());
+            inner.cluster = Some(coordinator);
         }
-        inner.cluster = cluster.map(|(c, _)| c);
         inner.built_on.get_or_insert_default();
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let reports = Reports::new(weights, inner.cluster.as_ref());
@@ -1093,14 +1072,20 @@ impl Session {
         })
     }
 
-    /// Builds as node `setup.placement.node` of another session's cluster (for the node agent).
-    pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<(), SessionError> {
+    /// Builds as node `setup.placement.node` of another session's cluster (for the node agent). Returns how many synapses
+    /// it made: those onto its neurons.
+    pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<u64, SessionError> {
         let mut inner = self.inner();
-        let (rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
+        let (mut rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let wishes = Arc::new(Wishes::new(weights));
         let clock = Follower::new(rt.clock());
-        crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&wishes));
+        crate::cluster::follow_coordinator(
+            &setup.link,
+            Arc::clone(&clock),
+            Arc::clone(&wishes),
+            Arc::clone(&setup.reaches),
+        );
         let forwarder = Forwarder::start(
             rt.subscribe_lossless(),
             rt.system_events(),
@@ -1110,10 +1095,12 @@ impl Session {
             rt.activity(),
             clock,
         );
-        (setup.connect)(&setup.link)?;
+        (setup.connect)(&setup.link, &rt)?;
+        setup.reaches.note(&setup.link, &mut rt)?;
+        let synapses = net.synapse_count;
         inner.member = Some(forwarder);
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
-        Ok(())
+        Ok(synapses)
     }
 
     /// As a node of a cluster: runs until `end`, in step with the coordinator, and records its neurons' events in the
@@ -2452,37 +2439,6 @@ impl Session {
         self.change_route(owner, op)
     }
 
-    /// On a node of a cluster, once built: how many synapses this node made (the ones onto its neurons), and the
-    /// neurons on other nodes whose routes reach its neurons, by their node, each with its shortest edge.
-    pub(crate) fn reach_here(&self) -> Result<(u64, Vec<(u32, RouteReach)>), SessionError> {
-        let inner = self.inner();
-        match &inner.phase {
-            Stage::Ready(built) => Ok((
-                built.net.as_ref().map_or(0, |n| n.synapse_count),
-                built.rt.reached_from_elsewhere(),
-            )),
-            other => Err(SessionError::State {
-                state: state_of_phase(other),
-                action: "exchange the routes of",
-            }),
-        }
-    }
-
-    /// On a node of a cluster: node `from` holds edges of the routes of these neurons, which are here.
-    pub(crate) fn add_route_nodes_here(&self, from: u32, routes: &RouteReach) -> Result<(), SessionError> {
-        let mut inner = self.inner();
-        match &mut inner.phase {
-            Stage::Ready(built) => {
-                built.rt.add_route_nodes(from, routes);
-                Ok(())
-            }
-            other => Err(SessionError::State {
-                state: state_of_phase(other),
-                action: "exchange the routes of",
-            }),
-        }
-    }
-
     /// The synapses of the neurons stored here (on a node of a cluster: its own).
     pub(crate) fn synapses_here(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
         let control = {
@@ -3371,6 +3327,3 @@ fn expect_not_running(inner: &Inner) -> Result<(), SessionError> {
         _ => Ok(()),
     }
 }
-
-/// Neurons whose routes reach a node, each with its shortest edge there, as sent between nodes.
-pub(crate) type RouteReach = Vec<(tempo_runtime::ActorId, SimDuration)>;
