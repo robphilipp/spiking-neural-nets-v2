@@ -2,7 +2,7 @@
 // each stretch of time, from the run's start. The engine counts always; the page asks for as many columns and rows as it
 // can draw, and while the run goes on, only for what is new.
 
-import type { Overview, ProtocolClient } from "@spikes/client";
+import type { Overview, ProtocolClient, Spikes } from "@spikes/client";
 import { useEffect, useRef, useState } from "react";
 
 /** A stretch of simulated time, ms. */
@@ -17,6 +17,21 @@ export function columnMs(spanMs: number, columns: number): number {
   for (let power = 10; ; power *= 10) {
     for (const width of [power, 2 * power, 5 * power]) if (spanMs / width <= columns) return width;
   }
+}
+
+/** Up to so many spikes are shown one by one. */
+export const MOST_SPIKES = 50_000;
+
+/** The spikes in an overview (those of its first and last column may partly be from outside of what was asked for). */
+export const spikesIn = (o: Overview) => o.counts.reduce((sum, c) => sum + c, 0);
+
+/** What a drag from `a` to `b` (ms) chooses: in whole steps, and at least `least` long. */
+export function chosen(a: number, b: number, { step, least }: { step: number; least: number }): Range {
+  const middle = (a + b) / 2;
+  const half = Math.max(Math.abs(b - a), least) / 2;
+  // (Rounded, as steps below 1 ms aren't exact.)
+  const at = (ms: number) => Math.round(ms * 1e6) / 1e6;
+  return { fromMs: at(Math.max(0, Math.floor((middle - half) / step + 1e-6) * step)), toMs: at(Math.ceil((middle + half) / step - 1e-6) * step) };
 }
 
 /** The columns in an overview. */
@@ -118,6 +133,55 @@ export async function ask(client: Client, session: number, { range, columns, row
   // A saved run that goes on didn't begin at 0: there may be room for more detail.
   const better = range ? binMs : columnMs(whole.untilMs - whole.beganMs, columns);
   return better < binMs ? get(whole.beganMs, better) : whole;
+}
+
+/** The spikes of `range` one by one, once there are few enough of them in its overview; null while there are more, and if
+ *  they aren't all kept any more (then `keptFromMs` says from when on they are). Those of the range before stay until
+ *  these are there. While the run is within the range they are asked for again with each new overview. */
+export function useSpikes(client: Pick<ProtocolClient, "getSpikes">, session: number, range: Range | null, overview: Overview | null): { spikes: Spikes | null; keptFromMs: number | null } {
+  const [got, setGot] = useState<{ range: Range; spikes: Spikes } | null>(null);
+  const few = range !== null && overview !== null && overview.fromMs <= range.fromMs && spikesIn(overview) <= MOST_SPIKES;
+  const latest = useRef(got);
+  latest.current = got;
+  useEffect(() => {
+    if (!few || !range) return setGot(null);
+    const known = latest.current;
+    if (known?.range === range && known.spikes.untilMs >= range.toMs) return;
+    let gone = false;
+    client.getSpikes(session, { ...range, most: MOST_SPIKES }).then(
+      (spikes) => !gone && setGot({ range, spikes }),
+      // (Being built again, or a node doesn't answer: the counts are still there.)
+      () => !gone && setGot(null),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, session, range, few, overview]);
+  if (!few || !got || got.spikes.count !== got.spikes.timesMs.length) return { spikes: null, keptFromMs: null };
+  // Part of them isn't the whole picture.
+  if (got.spikes.fromMs > Math.max(got.range.fromMs, overview.beganMs) + 0.001) return { spikes: null, keptFromMs: got.spikes.fromMs };
+  return { spikes: got.spikes, keptFromMs: null };
+}
+
+/** The time that is shown: of the spikes one by one, if there are any; else of the overview, without what is in its first
+ *  column from before the run or before what was asked for. */
+export function timeOf(overview: Overview, spikes: Spikes | null, range: Range | null): Range {
+  if (spikes) return { fromMs: spikes.fromMs, toMs: spikes.untilMs };
+  // (Just after a part was chosen the overview is still that of before.)
+  const asked = range && range.fromMs < overview.fromMs + overview.binMs ? range.fromMs : 0;
+  return { fromMs: Math.max(overview.fromMs, overview.beganMs, asked), toMs: overview.untilMs };
+}
+
+/** The spike nearest to a point, if one is within `reach` of it: `at` is where each spike is. */
+export function nearestSpike(spikes: Spikes, at: (i: number) => { x: number; y: number }, point: { x: number; y: number }, reach: number): number | null {
+  let nearest: number | null = null;
+  let closest = reach * reach;
+  for (let i = 0; i < spikes.timesMs.length; i++) {
+    const { x, y } = at(i);
+    const distance = (x - point.x) ** 2 + (y - point.y) ** 2;
+    if (distance <= closest) [nearest, closest] = [i, distance];
+  }
+  return nearest;
 }
 
 /** The overview of a session's run, kept up to date once a second while it runs. */

@@ -20,7 +20,7 @@ export function SessionPicker() {
       client.getDescription(id),
       summary.state === "loaded" ? Promise.resolve(null) : client.getNetwork(id),
     ]);
-    opened({ id, name: summary.name, description, state: summary.state, simMs: summary.simMs, network, replayEndMs: summary.replayEndMs });
+    opened({ id, name: summary.name, description, state: summary.state, simMs: summary.simMs, network, replayEndMs: summary.replayEndMs, replayStartMs: summary.replayStartMs });
   };
 
   const value = current.id === null ? "new" : String(current.id);

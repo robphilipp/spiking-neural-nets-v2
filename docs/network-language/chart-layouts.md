@@ -545,12 +545,36 @@ row per few neighboring neurons, colored by their mean rate (Hz per neuron) in e
 - **The colors** end at the rate that 99% of the cells above 0 stay below, so a short burst doesn't leave the rest dark.
 - **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. **Whole run**, or a double
   click, goes back.
+- **Single spikes** take the place of the cells once a part has no more than 50,000 of them: a dot for each, at its exact
+  time. Point at one to see which neuron it is. Drag again for less than 10 ms, down to 1 ms.
+- **Save this part** keeps the part shown as a recording of its spikes, though the run wasn't recorded. It's then on the
+  Recordings page, to replay or export.
 - **In a replay** it shows the whole recording at once, with a line where the replay is. A click goes there (stop it
   first).
 
 The engine always counts every spike for it, whatever the other charts show and however fast the run is; that costs
 next to nothing. The counts stay until the network is built again or reset. To keep a run for longer, record it. After
 hours of a run the oldest detail goes: then it is 100 ms at best that long ago.
+
+The single spikes are the last 30 million or so (on a cluster, of each machine). In a network of 5,000 neurons that fire
+10 times a second that is 10 minutes. The chart says so if you look at a time that is too long ago.
+
+### Saving bursts
+
+You don't have to watch for a seizure, or record everything, to have it in detail. With **Save bursts** on (in the run
+panel) a run saves a recording of the spikes around each burst by itself:
+
+| Setting | In `project.toml`, under `[run.moments]` | Usual |
+| --- | --- | --- |
+| Save bursts | `on` | `false` |
+| Above (Hz): a burst begins when the mean rate per neuron, over 100 ms, gets this high | `above_hz` | 50 |
+| Rate of: the whole network, any population (whichever fires fastest), or one | `population` (none, `"*"`, or a name) | whole network |
+| From before it (s), To after it (s): what is saved | `before_s`, `after_s` | 2, 2 |
+
+After a burst the rate has to stay below for a second before the next one counts, and a run saves 20 at most. You can
+change the settings during a run. The recordings are on the Recordings page, named after the network and the time of the
+burst. They have the spikes, and up to 5 million connections with the weights they had when it was saved, but no
+membrane potentials and no weights over time.
 
 ## The default layout
 

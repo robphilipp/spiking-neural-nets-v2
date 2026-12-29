@@ -57,6 +57,17 @@ the length of the run. The narrowest counts may take 256 MB on each node, which 
 neurons; then the oldest go, and that long ago 100 ms is the finest there is. A replay's counts are made from its
 recording.
 
+**The latest spikes** also stay one by one, on the node that made them: 8 bytes each, up to 256 MB, then the oldest go.
+Nothing of them crosses the network until somebody asks. `getSpikes` has those of a part of the run, or only how many
+there are if they are more than asked for. `saveMoment` writes them into a recording, in pieces, while the run goes on. A
+recording made so has the spikes, the trials, and the synapses with their weights at that time (up to 5 million); its
+`run.arrow` says from when until when it lasts, and its replay begins there.
+
+**A trigger** (`setTrigger`) has a run save such moments by itself. A thread beside the run looks at the counts five times
+a second, 100 ms by 100 ms, so it misses nothing however fast the run is. When the rate gets too high it says so
+(`momentDue`), waits until the run is past the end of the moment, and saves it (`momentSaved`). At the end of a run it
+saves what is still due before the run counts as over. None of this changes the run: it only reads.
+
 ## Code map
 
 | Concern | Where |
@@ -69,5 +80,7 @@ recording.
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
 | Weights for viewers, without an event per change | `crates/spikes-session/src/weights.rs` |
 | The whole run at a glance, counted as it goes | `crates/spikes-session/src/overview.rs` |
+| The latest spikes, one by one | `crates/spikes-session/src/recent.rs` |
+| Moments saved after they happened, and triggers | `crates/spikes-session/src/moments.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
-| UI side | `apps/spikes-ui/src/{live,overview,runGate,chartSettings}.ts` |
+| UI side | `apps/spikes-ui/src/{live,overview,moments,runGate,chartSettings}.ts` |
