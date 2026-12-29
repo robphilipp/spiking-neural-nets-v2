@@ -154,10 +154,9 @@ goes as in the test, instead of 4 minutes or more. (Calculated, too. The connect
 - **Wiring from anywhere stays expensive.** With 1,000 connections from the whole network, a machine hears of nearly every
   neuron, whatever the tables look like. A billion neurons need mostly local wiring, as the cortex has.
 
-## Decisions needed
+## Decisions
 
-1. **For `random=` only: evenly spread, or purely at random?** Suggested: evenly. It is simple and exact, and all shares are
-   equally large. Purely random is possible, but needs random numbers that all machines must agree on for every tile.
-2. **Up to where?** Decided: phase 2 is started, with steps 1 to 4 first. Then decide about 5 to 7. They pay off once a
-   network has 10 million neurons, which needs large machines anyway: 200 to 380 GB for its connections, with 1,000 for each
-   neuron.
+1. **For `random=` only: evenly spread, or purely at random?** Decided: evenly. It is simple and exact, and all shares are
+   equally large. (Purely random would need random numbers that all machines must agree on for every tile.)
+2. **Up to where?** Decided: steps 1 to 4 now. Then decide about 5 to 7. They pay off once a network has 10 million neurons,
+   which needs large machines anyway: 200 to 380 GB for its connections, with 1,000 for each neuron.
