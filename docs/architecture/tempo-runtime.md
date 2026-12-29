@@ -66,6 +66,7 @@ Within its window a shard can handle events in either of two ways, with the same
   longer than the shortest delay of anything between two actors. What one actor does in a round can't reach another
   before the next, so the order in which *different* actors go doesn't matter. Each gets one **turn** with all its events
   of the round, in the order of their `OrderKey`s (`Actor::on_turn`). Its memory is fetched once per turn, ahead of time.
+  A neuron goes through a turn's signals in a row (`Model::on_signals`), which is most of all work in a large network.
 
 By actor, most events never enter the queue: they wait in a **calendar**, lists by the stretch of time they arrive in,
 which are sorted by actor when their time comes. What concerns no single actor (broadcasts, field updates, changes to

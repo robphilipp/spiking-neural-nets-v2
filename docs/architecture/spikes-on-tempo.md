@@ -47,6 +47,7 @@ the end, frames carry the lag the run last had.
 | Building actors from a description | `crates/spikes-network/src/build.rs` |
 | Neuron and input actors, messages, events | `crates/spikes-network/src/{neuron,inputs,messages}.rs` |
 | Synapses in memory, and what happens at a spike | `crates/spikes-model/src/{synapses,synapse,neuron}.rs` |
+| Signals at a neuron, many in a row | `crates/spikes-model/src/signals.rs` |
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
