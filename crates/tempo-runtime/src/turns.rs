@@ -272,7 +272,7 @@ impl<M> Calendar<M> {
 
     /// Takes the events before `limit` out of the day `from` is in, in no order: passes the signals to `put`, and adds
     /// the others to `mail`. Returns when that day began.
-    #[inline(always)]
+    #[inline(never)] // (The loop over the edges needs the registers.)
     fn take(
         &mut self,
         from: SimTime,
@@ -439,7 +439,8 @@ pub(crate) struct Round<M> {
     mail: Vec<Mail<M>>,
     /// The mail's numbers, sorted by actor.
     order: Vec<u32>,
-    groups: Vec<Vec<(Place, Signal)>>,
+    /// The signals of the actors in each group, with their numbers.
+    groups: Vec<Vec<(u32, Signal)>>,
     counts: Vec<u32>,
     keys: Vec<u64>,
     /// See [`Self::split`].
@@ -476,14 +477,14 @@ fn begin_counts(counts: &mut Vec<u32>, homes: &[Home], actors: u32, places: impl
     }
 }
 
-/// Appends the item for each of the at most `N` keys to `sorted`, in the order of the keys' higher halves. Returns whether
-/// that is an order, with no two alike.
+/// Puts the signals in `group` with these at most `N` keys (see [`Round::sort`]) into `sorted`, in the order of their
+/// times. Returns whether that is an order, with no two at the same time.
 ///
 /// It counts for each how many come before it. That takes more comparisons than sorting them, but the processor makes
 /// several at once and none sends it the wrong way, as half of them would do otherwise.
 #[inline(always)]
-fn put_in_order<const N: usize, T: Copy + Default>(keys: &[u64], item: impl Fn(u64) -> T, sorted: &mut Vec<T>) -> bool {
-    let mut at = [u32::MAX; N];
+fn put_in_order<const N: usize>(keys: &[u64], group: &[(u32, Signal)], sorted: &mut [Signal]) -> bool {
+    let mut at = [0; N];
     for (at, key) in at.iter_mut().zip(keys) {
         *at = (key >> 32) as u32;
     }
@@ -493,12 +494,9 @@ fn put_in_order<const N: usize, T: Copy + Default>(keys: &[u64], item: impl Fn(u
             *n += u32::from(other < at);
         }
     }
-    let first = sorted.len();
-    sorted.resize(first + keys.len(), T::default());
-    let sorted = &mut sorted[first..];
     let mut sum = 0;
     for (&key, n) in keys.iter().zip(before) {
-        sorted[n as usize] = item(key);
+        sorted[n as usize] = group[key as u32 as usize].1;
         sum += n as usize;
     }
     sum == keys.len() * (keys.len() - 1) / 2
@@ -527,90 +525,121 @@ impl<M: Clone> Round<M> {
         actors: u32,
     ) {
         let bits = actors.div_ceil(GROUPS).max(GROUP).next_power_of_two().ilog2();
-        let groups = &mut self.groups;
-        groups.resize_with((actors >> bits) as usize + 1, Vec::new);
-        let mut put = |to, s| groups[number(homes, to) >> bits].push((to, s));
-        self.day = calendar.take(from, limit, &mut put, &mut self.mail);
+        self.groups.resize_with((actors >> bits) as usize + 1, Vec::new);
+        let groups = &mut self.groups[..];
+        self.day = calendar.take(
+            from,
+            limit,
+            move |to, s| {
+                let number = number(homes, to);
+                groups[number >> bits].push((number as u32, s));
+            },
+            &mut self.mail,
+        );
         if let Some((signals, mut mail)) = self.pieces.pop_front() {
-            signals.into_iter().for_each(|(to, s)| put(to, s));
+            for (to, s) in signals {
+                let number = number(homes, to);
+                self.groups[number >> bits].push((number as u32, s));
+            }
             self.mail.append(&mut mail);
         }
-        self.signals.clear();
         self.runs.clear();
+        self.signals
+            .resize(self.groups.iter().map(Vec::len).sum(), Signal::default());
+        let mut first = 0;
+        let mut store = 0;
         for group in 0..self.groups.len() {
-            if !self.groups[group].is_empty() {
-                self.sort(group, calendar, |to| number(homes, to) & ((1 << bits) - 1), 1 << bits);
+            let len = self.groups[group].len();
+            if len > 0 {
+                self.sort(group, 1 << bits, first, calendar);
+                first += len;
             }
+        }
+        // (The runs have the actors' numbers yet.)
+        for run in &mut self.runs {
+            let number = run.to.raw();
+            while homes.get(store + 1).is_some_and(|h| h.before <= number) {
+                store += 1;
+            }
+            run.to = Place::new(store as u32, number - homes[store].before);
         }
         self.sort_mail(homes, actors);
     }
 
-    /// Adds the signals in a group to the others, sorted by actor and in the order of events. `number` numbers the
-    /// `actors` it is for.
-    #[inline(always)]
-    fn sort(&mut self, group: usize, calendar: &Calendar<M>, number: impl Fn(Place) -> usize, actors: usize) {
+    /// Puts the signals of a group of `actors` in order: by actor, and each actor's in the order of events. They go to
+    /// `first` and on.
+    #[inline(never)]
+    fn sort(&mut self, group: usize, actors: usize, first: usize, calendar: &Calendar<M>) {
         let group = &mut self.groups[group];
+        let sorted = &mut self.signals[first..first + group.len()];
         let place = |s: &Signal| {
             let sent = calendar.sent(s.send);
             (s.at, sent.src, sent.seq, s.edge)
         };
+        let run = |actor, start| Run {
+            to: Place::from_raw(actor),
+            first: (first + start) as u32,
+        };
         // Counting takes a look at every actor; with few signals, comparing them is faster.
         if group.len() * 8 < actors {
             group.sort_unstable_by(|(a, s), (b, t)| a.cmp(b).then_with(|| place(s).cmp(&place(t))));
-            for (to, s) in group.drain(..) {
-                if self.runs.last().is_none_or(|r| r.to != to) {
-                    let first = self.signals.len() as u32;
-                    self.runs.push(Run { to, first });
+            let mut last = u32::MAX;
+            for (i, (actor, s)) in group.drain(..).enumerate() {
+                if actor != last {
+                    self.runs.push(run(actor, i));
+                    last = actor;
                 }
-                self.signals.push(s);
+                sorted[i] = s;
             }
             return;
         }
+        let mask = actors - 1;
         self.counts.clear();
         self.counts.resize(actors, 0);
-        for (to, _) in group.iter() {
-            self.counts[number(*to)] += 1;
+        let counts = &mut self.counts[..=mask];
+        for (actor, _) in group.iter() {
+            counts[*actor as usize & mask] += 1;
         }
         let mut sum = 0;
-        for c in &mut self.counts {
+        for c in counts.iter_mut() {
             sum += std::mem::replace(c, sum);
         }
-        // (Those at the same time are rare.)
-        self.keys.clear();
+        // Of each signal its time and its number in the group.
         self.keys.resize(group.len(), 0);
-        for (i, (to, s)) in group.iter().enumerate() {
-            let next = &mut self.counts[number(*to)];
-            self.keys[*next as usize] = u64::from(s.at) << 32 | i as u64;
+        let keys = &mut self.keys[..group.len()];
+        for (i, (actor, s)) in group.iter().enumerate() {
+            let next = &mut counts[*actor as usize & mask];
+            keys[*next as usize] = u64::from(s.at) << 32 | i as u64;
             *next += 1;
         }
         let mut start = 0;
-        for &end in &self.counts {
-            let own = &mut self.keys[start..end as usize];
-            start = end as usize;
+        for &mut end in counts {
+            let range = start..end as usize;
+            let own = &mut keys[range.clone()];
             let Some(&one) = own.first() else { continue };
-            let first = self.signals.len();
-            self.runs.push(Run {
-                to: group[one as u32 as usize].0,
-                first: first as u32,
-            });
-            let signal = |key: u64| group[key as u32 as usize].1;
-            let sorted = match own.len() {
+            let one = group[one as u32 as usize];
+            self.runs.push(run(one.0, start));
+            start = end as usize;
+            let sorted = &mut sorted[range];
+            let done = match own.len() {
                 1 => {
-                    self.signals.push(signal(one));
+                    sorted[0] = one.1;
                     true
                 }
-                2..=8 => put_in_order::<8, _>(own, signal, &mut self.signals),
-                9..=16 => put_in_order::<16, _>(own, signal, &mut self.signals),
-                17..=32 => put_in_order::<32, _>(own, signal, &mut self.signals),
+                2..=8 => put_in_order::<8>(own, group, sorted),
+                9..=16 => put_in_order::<16>(own, group, sorted),
+                17..=32 => put_in_order::<32>(own, group, sorted),
                 _ => false,
             };
-            if !sorted {
+            if !done {
                 own.sort_unstable();
+                let signal = |key: u64| group[key as u32 as usize].1;
                 if own.windows(2).any(|w| w[0] >> 32 == w[1] >> 32) {
                     own.sort_unstable_by_key(|&key| place(&signal(key)));
                 }
-                self.signals.truncate(first);
-                self.signals.extend(own.iter().map(|&key| signal(key)));
+                for (s, &key) in sorted.iter_mut().zip(&*own) {
+                    *s = signal(key);
+                }
             }
         }
         group.clear();
