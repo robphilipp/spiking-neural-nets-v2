@@ -1,0 +1,145 @@
+# Phase 2: a machine holds only its own share
+
+Status: **proposed**, 2026-12-29. Part of [the plan for a billion neurons](README.md). Nothing of it is built. The numbers
+are measured on a 4-core machine unless marked otherwise.
+
+## In short
+
+- **Today every machine knows every neuron**, about 250 bytes for each, whatever its own share is. That is nothing for 5,000
+  neurons, 250 MB for a million and 250 GB for a billion.
+- **The idea:** a neuron's place, its type and its machine are computed from its number, so nobody needs a list.
+- **It works in a test:** 40,000 neurons with 1,000 connections each take 1.2 s to connect, both as part of a million neurons
+  and as part of a billion.
+- **At today's sizes you wouldn't notice it.** From about 100,000 neurons building gets faster. From about 10 million it is
+  needed.
+- **Existing networks stay exactly as they are.** A large network asks for the new placement in its file.
+
+## What grows with the whole network today
+
+For each neuron of the network, on every machine:
+
+| | Bytes | |
+| --- | --- | --- |
+| The network's description | 24 for the place, 4 each time a connection entry names the neuron | 32 in a simple network, 115 in t10 |
+| Tables from building: who is who, types, places again, routes and where they lead | 143 | 122 more while building |
+| Tables for the app: numbers, places once more, regions of space, the overview's rows | about 72 | counted from the code |
+
+A neuron's own state takes about 570 bytes, but only on its own machine. That is fine: 4.5 GB on each of 128 machines.
+
+Other things that grow:
+
+- **Time to build.** Each machine goes through all neurons, at 0.4 µs each (1.1 with 1,000 machines). Then it makes its own
+  connections on a single core, at 0.23 to 1.1 µs each. With a billion neurons on 128 machines, that is about 7 minutes, and
+  then half an hour to over two hours.
+- **Looking for neighbors is the slowest part when a neuron has few connections.** Each neuron looks up the place of every
+  candidate in reach, in a list of the whole network, on one core. A million neurons with only 10 connections each, from
+  within 500 µm, take 49 s. Without connections they are ready in
+  the app after 14 s (its test build).
+- **What the coordinator sends to build:** every neuron's place, 24 to 71 bytes each, to every machine.
+- **What the app gets:** about 205 bytes per neuron in one message. That is 20 MB for 100,000 neurons, which is fine. For a
+  million it is 204 MB: the page takes 580 MB of memory and stops for up to 2 s at a time.
+- **Connections from anywhere** cost 78 bytes each if hardly any two on a machine have the same sender, instead of 17 (the
+  simplest kind) if they come from nearby. Each sender has its own entry in a table.
+- **Fixed limits:** 64 machines, 64 shards on each, and 64 partitions in all.
+
+## The idea: places by number
+
+```
+ a population's box, cut in halves           numbers run tile by tile
+ until a tile has at most 64 neurons
+
+ ┌─────┬─────┬─────┬─────┐                   tile 5 of 16, 1,000 neurons:
+ │  0  │  1  │  4  │  5  │                   numbers 313 to 374
+ ├─────┼─────┼─────┼─────┤
+ │  2  │  3  │  6  │  7  │                   neuron 340 ─► tile 5 ─► its place in the tile,
+ ├─────┼─────┼─────┼─────┤                                          drawn from the number 340
+ │  8  │  9  │ 12  │ 13  │
+ ├─────┼─────┼─────┼─────┤                   who is near here? ─► the tiles in reach
+ │ 10  │ 11  │ 14  │ 15  │                                     ─► their numbers ─► their places
+ └─────┴─────┴─────┴─────┘
+```
+
+- **From number to place:** a division gives the tile. The place inside it is drawn at random from the number alone. That takes
+  0.1 µs, so places needn't be kept.
+- **From place to number:** a neuron that looks for partners goes through the tiles in reach. It never looks at the rest of the
+  network.
+- **From number to machine:** neighboring numbers are neighbors in space, so a machine gets a few ranges of numbers. A table of
+  a few MB says which.
+- **Every machine must come to the same places.** So they are computed only with operations that give the same bits on Intel and
+  Apple processors: no logarithms or sines.
+- **The number of partitions follows from the network's size,** about one per 16,000 neurons and at least 64. So it doesn't
+  depend on the machines, and neither do the results.
+
+### The test
+
+One machine's share of a sheet, 1,000 connections per neuron from within 500 µm, on 4 threads. The program is separate from the
+engine and its connections are simpler:
+
+| | 1 million neurons | 1 billion |
+| --- | --- | --- |
+| Making the 40 million connections of 40,000 neurons | 1.3 s | 1.2 s |
+| Per connection and core | 0.13 µs | 0.12 µs (today 0.23 at best) |
+| Memory for them | 643 MB | 643 MB |
+
+It is as fast per core on 1, 2 and 4 threads.
+
+And against today's engine, for 100,000 neurons with 100 connections each from within 500 µm:
+
+| | Time |
+| --- | --- |
+| Today, one core (the whole build) | 5.3 s |
+| The test, one core (only the connections) | 1.5 s |
+| The test, 4 cores (only the connections) | 0.4 s |
+
+## The steps
+
+The order puts first what also helps networks of 100,000 to a million neurons. **Steps 1 to 4 change no results.**
+
+| Step | What changes | Test |
+| --- | --- | --- |
+| **1. Ranges instead of lists** | "From `exc` to `inh`" is kept, and sent, as two ranges of numbers | Same spikes and weights in all sample networks. t10's description takes 24 bytes per neuron instead of 115 |
+| **2. Build only the own share, on all cores** | Other machines' neurons are only counted. A route is found by its neuron, not in a list. Machines tell each other directly where routes lead. No limit of 64 machines | Same results on 1 and 2 machines. A share takes the same memory whatever the network's size, except for places. 4 cores build at least 3 times as fast as one. A million neurons with 10 connections each take under 15 s here instead of 49 |
+| **3. The app asks for what it shows** | Above 50,000 neurons the app gets the populations, and single neurons when it needs them. The 3D view shows a sample | A million neurons without connections open in under 5 s instead of 14, and the page doesn't stop |
+| **4. Senders with few connections** | A sorted list instead of a table | Under 30 bytes per connection from anywhere, instead of 78. Not slower |
+| **5. Places by number** | The new placement, for boxes and grids | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB |
+| **6. The rest goes by share, too** | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app |
+| **7. The whole phase's test** | | 100 million neurons on 8 machines: each uses memory only for its share |
+
+Step 5 is large, and is only needed from about 10 million neurons. After step 4 is a good place to stop and look.
+
+**What it gives,** for a billion neurons with 1,000 connections each, on 128 machines with 64 cores (calculated):
+
+| On each machine | Today | After |
+| --- | --- | --- |
+| Memory | About 250 GB | About 5 GB |
+| Its connections, in addition | 160 to 300 GB, by their kind | The same |
+| Building | 40 minutes to over 2 hours | Under a minute, if it goes as in the test |
+
+And for a million neurons with 1,000 connections each on one machine with 8 cores: building takes about half a minute, if it
+goes as in the test, instead of 4 minutes or more. (Calculated, too. The connections take 20 to 38 GB.)
+
+## What would be different for you
+
+- **A large network's file says so,** for example `placement=by_area`, as `wiring=by_name` does today. Without it everything
+  stays as it is. The app suggests it above a million neurons.
+- **The same network with and without it is two different networks**: the neurons are in other places. Both are as good a
+  sample of the same description.
+- **Neurons are spread a little more evenly.** Each tile has the same number of them, and they are at random within it. How
+  many others a neuron has within 500 µm varies by 3.1% instead of 3.6% in a sheet like t10's, and by 1.6% instead of 3.7%
+  if all of its neurons are one population.
+- **Neighboring numbers are neighbors in space.** So a chart ordered by number also shows how activity travels.
+- **Pinning with `node=` doesn't go together with it.** Giving machines different shares does.
+
+## Not in this phase
+
+- Check-ins through a tree, and connections only between machines that exchange spikes: phase 5.
+- Saved states that each machine writes by itself: phase 6.
+- **Wiring from anywhere stays expensive.** With 1,000 connections from the whole network, a machine hears of nearly every
+  neuron, whatever the tables look like. A billion neurons need mostly local wiring, as the cortex has.
+
+## Decisions needed
+
+1. **Evenly spread, or purely at random?** Suggested: evenly. It is simple and exact, and all shares are equally large. Purely
+   random is possible, but needs random numbers that all machines must agree on for every tile.
+2. **Up to where?** Suggested: steps 1 to 4 now, then decide about 5 to 7. They pay off once a network has 10 million neurons,
+   which needs large machines anyway: 200 to 380 GB for its connections, with 1,000 for each neuron.
