@@ -2,8 +2,8 @@
 
 Status: **reviewed, first decisions made** ([below](#decisions)), 2026-12-28. Built so far: the outside input without
 messages, as an option, [cheap events](#cheap-events-are-built), after [a prototype](#what-the-prototype-showed),
-[small connections](#connections-are-small), a command that measures all this, and
-[several signals at once](#several-signals-at-once). Next is phase 1. The plan builds on the early
+[small connections](#connections-are-small), a command that measures all this,
+[several signals at once](#several-signals-at-once), and [half of phase 1](#nodes-keep-their-events). The plan builds on the early
 design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
 today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
 
@@ -75,7 +75,7 @@ et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5820465/)).
 
 | | Today | At 10⁹ neurons | Where |
 | --- | --- | --- | --- |
-| 1. Events | All spikes go to the coordinator, which shows and records them | 80 GB per simulated second into one machine | `Forwarder` in `spikes-session/src/cluster.rs`, `spikes-record` |
+| 1. Events ([solved](#nodes-keep-their-events)) | All spikes go to the coordinator, which shows and records them | 80 GB per simulated second into one machine | `Forwarder` in `spikes-session/src/cluster.rs`, `spikes-record` |
 | 2. Building | Every node goes through all neurons, whatever its share | About 260 GB on every node (measured: 270 MB on a node with 1.6% of a million neurons) | `spikes-network/src/build.rs`, positions in `spikes-dna` |
 | 3. Connections ([smaller now](#connections-are-small)) | 72 bytes each: 48 of state, 8 for the sender, 16 for the route | 72 TB | `spikes-model/src/synapse.rs`, routes in `tempo-runtime` |
 | 4. Computing | One event at a time in time order, so nearly each one waits for memory | 2.5 million core-seconds | `tempo-runtime/src/shard.rs`, `spikes-model/src/neuron.rs` |
@@ -246,6 +246,30 @@ On the branch `claude/several-at-once`. Again every spike and every change of a 
 
 `cargo run --release -p spikes-cli -- measure` gives bytes per connection and time per signal on any machine.
 
+## Nodes keep their events
+
+On the branch `claude/observation-path`: the first two of four steps of phase 1. Views, recordings and results are the
+same as before.
+
+1. **Built: a node sends only what is looked at,** already in the detail the view can show, within the view's budget.
+2. **Built: each node records its own neurons** on its own disk. The coordinator collects these parts after the run. If one
+   doesn't come, the recording says what it lacks and where that is.
+3. Next: **summaries** of the whole network for the whole run.
+4. Then: **recent spikes on the nodes**, detail on request, and triggers.
+
+What the nodes send to the coordinator, 2026-12-29:
+
+| | Before | Now |
+| --- | --- | --- |
+| A network with 10 times the spikes, watched within a budget of 64 KB/s | 10 times as much | 55 KB/s instead of 35 |
+| t10, 0.3 s of its seizure, two nodes, with the weights shown | 267 MB | 12 MB |
+| The same, recorded, without the weights shown | 267 MB during the run | 0.3 MB during the run, 166 MB after it |
+
+- **The run doesn't wait for the recording anymore.** On the network of a real cluster that matters most: 267 MB in 0.3
+  simulated seconds take over 2 s at 1 Gbit/s. On one machine it gains nothing.
+- **Collecting is only for sizes that fit on one machine.** A recording of a billion neurons has to stay on the nodes, and
+  chosen detail has to be asked for there. That is step 4.
+
 ## Phases
 
 Each phase is useful by itself, and stops if its test fails.
@@ -253,7 +277,7 @@ Each phase is useful by itself, and stops if its test fails.
 | Phase | What changes | Test |
 | --- | --- | --- |
 | **0. Prune and measure** (measuring is [built](#several-signals-at-once)) | [pruning.md](pruning.md). Time per event, bytes per neuron and per connection | The numbers above come out of one command |
-| **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
+| **1. Observation path** ([half built](#nodes-keep-their-events)) | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
 | **3. Small connections** ([built](#connections-are-small), without rounding) | State that a network doesn't use isn't stored: 20 bytes for a fixed one, 32-40 for a learning one. Which ones learn is set for each type of connection, as now. Rounded numbers could make it 8 and 12-16 | Same spikes and weights as before for all example networks |
 | **4. Cheap events** ([built](#cheap-events-are-built)) | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
@@ -263,7 +287,7 @@ Each phase is useful by itself, and stops if its test fails.
 
 **Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
 outside input. The prototype of 4 came early because speed is what matters most. 3 and 4 are built together, as the way
-connections are stored decides how fast events are. Both are done, so 1 is next. 2 is needed from about 10⁷ neurons, 5
+connections are stored decides how fast events are. Both are done, so 1 is being built. 2 is needed from about 10⁷ neurons, 5
 from about 16 nodes, 6 before the first long run on many machines.
 
 **Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
