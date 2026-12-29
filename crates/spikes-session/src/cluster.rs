@@ -11,14 +11,17 @@
 //! The control protocol between coordinator and agents is a request/response exchange of length-prefixed
 //! `postcard` frames over TCP, one connection per coordinator session.
 
-use std::io::{self, Read, Write};
+use std::cell::Cell;
+use std::io::{self, Read, Seek, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use spikes_network::{Event, SimMsg};
+use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
@@ -168,6 +171,8 @@ enum Request {
         lockstep: bool,
         clock: ClockOrder,
         wanted: Wanted,
+        /// The run is recorded: the node writes its neurons' events to its own disk.
+        record: bool,
     },
     Observe {
         neurons: Vec<u32>,
@@ -205,6 +210,17 @@ enum Request {
         from: u32,
         routes: Vec<(u32, u64)>,
     },
+    /// After a recorded run: the size of each table of the node's part of the recording ([`Response::Recorded`]; just
+    /// [`Response::Ok`] while the node is still writing them).
+    Recorded,
+    /// The next bytes of one of them, at most so many.
+    Read {
+        table: EventTable,
+        from: u64,
+        most: u32,
+    },
+    /// The coordinator has the node's part of the recording: delete it.
+    Collected,
     /// The node's part of a snapshot of the run (see `tempo_runtime::Snapshot::merge`).
     SaveState,
     /// Restore a whole run's snapshot (the node takes its part).
@@ -227,6 +243,11 @@ enum Response {
     Snapshot(NeuronSnapshot),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
+    /// The recorded run started: where the node writes its part.
+    Recording(String),
+    /// The recorded tables, and their sizes in bytes.
+    Recorded(Vec<(EventTable, u64)>),
+    Bytes(Vec<u8>),
     /// The node's synapse count, and the routes owned on other nodes that reach it, by owner node.
     Reach {
         synapses: u64,
@@ -260,8 +281,6 @@ fn what_happened(e: &io::Error) -> String {
 /// What nodes send the coordinator over the mesh, after (and in order with) their spikes.
 #[derive(Serialize, Deserialize, Debug)]
 enum AppMsg {
-    /// Emitted events (`tempo_cluster::encode_events`), if all are wanted.
-    Events(Vec<u8>),
     /// What the node's neurons add to a viewer's next frame.
     View(u64, Part),
     /// The node's run ended at this time; every event it emitted has been sent before this.
@@ -454,11 +473,26 @@ impl NodeClient {
     }
 
     fn call(&self, request: &Request) -> Result<Response, SessionError> {
-        let failed = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {}: {e}", self.address));
+        self.exchange(&mut lock(&self.stream), request)
+    }
+
+    /// Like [`Self::call`], with a time limit of its own for the answer. (After one that didn't come in time, the node
+    /// can't be asked anything else.)
+    fn call_within(&self, request: &Request, answer: Duration) -> Result<Response, SessionError> {
+        let failed = |e: io::Error| SessionError::Invalid(format!("node {}: {e}", self.address));
         let mut stream = lock(&self.stream);
+        let usual = stream.read_timeout().map_err(failed)?;
+        stream.set_read_timeout(Some(answer)).map_err(failed)?;
+        let response = self.exchange(&mut stream, request)?;
+        stream.set_read_timeout(usual).map_err(failed)?;
+        Ok(response)
+    }
+
+    fn exchange(&self, stream: &mut TcpStream, request: &Request) -> Result<Response, SessionError> {
+        let failed = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {}: {e}", self.address));
         let bytes = postcard::to_stdvec(request).map_err(|e| failed(&e))?;
-        write_frame(&mut stream, &bytes).map_err(|e| failed(&e))?;
-        let reply = read_frame(&mut stream).map_err(|e| failed(&what_happened(&e)))?;
+        write_frame(stream, &bytes).map_err(|e| failed(&e))?;
+        let reply = read_frame(stream).map_err(|e| failed(&what_happened(&e)))?;
         match postcard::from_bytes(&reply).map_err(|e| failed(&e))? {
             Response::Err(message) => Err(failed(&message)),
             response => Ok(response),
@@ -570,6 +604,8 @@ pub(crate) struct Coordinator {
     pinned: Vec<f64>,
     /// What is wanted of the nodes' events.
     wanted: Mutex<Wanted>,
+    /// Where each node writes its part of the recording, during a recorded run.
+    parts: Mutex<Vec<String>>,
     ended_changed: Condvar,
     closed: AtomicBool,
 }
@@ -725,6 +761,7 @@ impl Coordinator {
                 .collect(),
             pinned: spikes_network::pinned_work(description, &node_names, n as usize),
             wanted: Mutex::default(),
+            parts: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
@@ -789,17 +826,12 @@ impl Coordinator {
 
     /// Takes in the other nodes' events and run ends. Call once the runtime exists.
     pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime, hub: &Arc<Hub>) {
-        let (publisher, system) = (rt.event_publisher(), rt.system_publisher());
+        let system = rt.system_publisher();
         let _ = self.here.set(rt.activity());
         let (weak, hub) = (Arc::downgrade(self), Arc::downgrade(hub));
         self.link.on_app(Arc::new(move |from, bytes| {
             let Some(me) = weak.upgrade() else { return };
             match postcard::from_bytes::<AppMsg>(bytes) {
-                Ok(AppMsg::Events(events)) => {
-                    if let Some(batch) = tempo_cluster::decode_events::<Event>(&events) {
-                        publisher.publish(batch);
-                    }
-                }
                 Ok(AppMsg::View(viewer, part)) => {
                     if let Some(hub) = hub.upgrade() {
                         hub.part(viewer, part);
@@ -871,12 +903,13 @@ impl Coordinator {
     }
 
     /// Every node runs until `end`: in lockstep with the coordinator's windows, or (best effort) following
-    /// `clock`, the coordinator's.
+    /// `clock`, the coordinator's. If the run is recorded (in the directory `record`), every node records its part.
     pub(crate) fn run(
         self: &Arc<Self>,
         end: SimTime,
         lockstep: bool,
         clock: Option<&ClockHandle>,
+        record: Option<&Path>,
     ) -> Result<(), SessionError> {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
         lock(&self.activity).fill(ActivityReading::default());
@@ -893,12 +926,23 @@ impl Coordinator {
                 auto_slowdown: clock.is_some_and(ClockHandle::auto_slowdown),
             }
         };
-        self.each(&Request::Run {
+        let request = Request::Run {
             end_ns: end.as_nanos(),
             lockstep,
             clock: order,
             wanted: lock(&self.wanted).clone(),
-        })?;
+            record: record.is_some(),
+        };
+        let mut parts = Vec::new();
+        for client in &self.clients {
+            if let Response::Recording(place) = client.call(&request)? {
+                parts.push(format!("{place} on {}", client.address));
+            }
+        }
+        if let Some(dir) = record {
+            note_missing(dir, &parts).map_err(|e| SessionError::Record(e.to_string()))?;
+        }
+        *lock(&self.parts) = parts;
         match clock {
             Some(clock) => self.keep_together(clock.clone()),
             None => Ok(()),
@@ -1090,6 +1134,65 @@ impl Coordinator {
         }
     }
 
+    /// Adds the nodes' parts to the recording of the run that has just ended (or `failed`), and tells `progress` how many
+    /// bytes of how many have come (none of none while the nodes finish writing them). A node whose part doesn't come,
+    /// because it's lost or `leave` is set, keeps it; the recording then says where it is ([`note_missing`]).
+    pub(crate) fn collect(
+        &self,
+        recording: &mut spikes_record::Stopped,
+        failed: bool,
+        leave: &AtomicBool,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<(), String> {
+        let parts = std::mem::take(&mut *lock(&self.parts));
+        let give_up = failed.then(|| Instant::now() + FAILED_RUN_PATIENCE);
+        let sizes: Vec<_> = self
+            .clients
+            .iter()
+            .map(|client| recorded_tables(client, give_up, leave, progress))
+            .collect();
+        let total = sizes.iter().flatten().flatten().map(|(_, bytes)| bytes).sum();
+        let done = Cell::new(0);
+        progress(0, total);
+        let (mut missing, mut reasons) = (Vec::new(), Vec::new());
+        for ((client, sizes), part) in self.clients.iter().zip(sizes).zip(parts) {
+            let collected = sizes.and_then(|sizes| {
+                recording
+                    .add_part(|table| RemoteTable {
+                        client,
+                        table,
+                        size: sizes.iter().find(|(t, _)| *t == table).map_or(0, |(_, bytes)| *bytes),
+                        from: 0,
+                        buffer: Vec::new(),
+                        read: 0,
+                        leave,
+                        progress: |bytes| {
+                            done.set(done.get() + bytes);
+                            progress(done.get(), total);
+                        },
+                    })
+                    .map_err(|e| SessionError::Record(e.to_string()))
+            });
+            match collected {
+                // (If it can't be deleted, it only takes space there.)
+                Ok(()) => drop(client.ok(&Request::Collected)),
+                Err(e) => {
+                    missing.push(part);
+                    reasons.push(e.to_string());
+                }
+            }
+        }
+        note_missing(recording.dir(), &missing).map_err(|e| e.to_string())?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "it lacks what these machines recorded, which is still there: {} ({})",
+            missing.join(", "),
+            reasons.join("; ")
+        ))
+    }
+
     pub(crate) fn add_input(&self, input: &InputSpec, start: SimTime) -> Result<(), SessionError> {
         self.each(&Request::AddInput {
             input: input.clone(),
@@ -1228,6 +1331,108 @@ impl Drop for Coordinator {
     }
 }
 
+/// The most bytes of a recording to ask a node for at once. (Other requests to the node wait that long.)
+const READ_AT_ONCE: u32 = 4 << 20;
+
+/// Why a part wasn't collected when it was to be left.
+const LEFT: &str = "collecting it was stopped";
+
+/// After a run that failed: how long to wait for a node to end it too, and for its answers.
+const FAILED_RUN_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Asks a node for the sizes of the tables it recorded, once it has finished writing them. After a run that failed, it's
+/// given until `give_up` to end.
+fn recorded_tables(
+    client: &NodeClient,
+    give_up: Option<Instant>,
+    leave: &AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<Vec<(EventTable, u64)>, SessionError> {
+    loop {
+        match client.call_within(
+            &Request::Recorded,
+            give_up.map_or(REQUEST_TIMEOUT, |_| FAILED_RUN_PATIENCE),
+        )? {
+            Response::Recorded(tables) => return Ok(tables),
+            Response::Ok if leave.load(Ordering::Acquire) => return Err(SessionError::Invalid(LEFT.into())),
+            Response::Ok if give_up.is_some_and(|t| Instant::now() >= t) => {
+                return Err(SessionError::Invalid(format!(
+                    "node {}: its run hasn't ended",
+                    client.address
+                )));
+            }
+            Response::Ok => progress(0, 0), // not yet
+            _ => return Err(client.other_version()),
+        }
+    }
+}
+
+/// The file in a recording's directory that says which parts of it are still on other machines.
+const MISSING: &str = "incomplete.txt";
+
+/// Says in the recording in `dir` that these parts of it are missing: during the run too, so a recording can tell even if
+/// this process doesn't get to collect them. If none are missing, there's no such file.
+fn note_missing(dir: &Path, parts: &[String]) -> io::Result<()> {
+    let file = dir.join(MISSING);
+    if parts.is_empty() {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let text = format!(
+        "This recording lacks what other machines of the cluster recorded. Their parts have the same event tables\n\
+         (spikes.arrows, weights.arrows, ...), and are collected after the run. If that didn't happen, they are still in:\n\n\
+         {}\n",
+        parts.join("\n")
+    );
+    std::fs::write(file, text)
+}
+
+/// A table of a node's part of a recording, read over the network.
+struct RemoteTable<'a, P> {
+    client: &'a NodeClient,
+    table: EventTable,
+    size: u64,
+    /// Breaks off when it's set.
+    leave: &'a AtomicBool,
+    /// Where the bytes after `buffer` begin.
+    from: u64,
+    buffer: Vec<u8>,
+    /// How much of the buffer has been read.
+    read: usize,
+    /// Told how many bytes came.
+    progress: P,
+}
+
+impl<P: Fn(u64)> io::Read for RemoteTable<'_, P> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.read == self.buffer.len() && self.from < self.size {
+            if self.leave.load(Ordering::Acquire) {
+                return Err(io::Error::other(LEFT));
+            }
+            let request = Request::Read {
+                table: self.table,
+                from: self.from,
+                most: READ_AT_ONCE,
+            };
+            let Response::Bytes(bytes) = self.client.call(&request).map_err(io::Error::other)? else {
+                return Err(io::Error::other(self.client.other_version()));
+            };
+            if bytes.is_empty() {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.from += bytes.len() as u64;
+            (self.progress)(bytes.len() as u64);
+            (self.buffer, self.read) = (bytes, 0);
+        }
+        let n = out.len().min(self.buffer.len() - self.read);
+        out[..n].copy_from_slice(&self.buffer[self.read..self.read + n]);
+        self.read += n;
+        Ok(n)
+    }
+}
+
 // ----- a node's side -----
 
 /// Sends the coordinator what it wants of a node's events (see [`crate::watching`]), in order with its run-end reports.
@@ -1261,7 +1466,7 @@ impl Forwarder {
                 let (mut told, mut running) = (Instant::now(), false);
                 while !s.load(Ordering::Acquire) {
                     match stream.recv_timeout(Duration::from_millis(2)) {
-                        Ok(Some(batch)) => take_events(&l, &mut views, &batch),
+                        Ok(Some(batch)) => views.add(&batch),
                         Ok(None) => {}
                         Err(_) => break,
                     }
@@ -1284,7 +1489,7 @@ impl Forwarder {
                     }
                     while let Ok(now) = ends.try_recv() {
                         // Everything the run emitted is in the stream by now: send it, then the end.
-                        take_events(&l, &mut views, &stream.drain());
+                        views.add(&stream.drain());
                         send_views(&l, &mut views, true);
                         send_system(&l, &system);
                         send_arrivals(&l);
@@ -1376,42 +1581,46 @@ fn send_views(link: &StrictLink<SimMsg>, views: &mut NodeViews, ended: bool) {
     });
 }
 
-/// Sends events the node emitted, if all are wanted, or sorts them for the viewers.
-fn take_events(link: &StrictLink<SimMsg>, views: &mut NodeViews, batch: &[tempo_runtime::Emitted<Event>]) {
-    if !views.follow() {
-        views.add(batch);
-        return;
-    }
-    if batch.is_empty() {
-        return;
-    }
-    let msg = AppMsg::Events(tempo_cluster::encode_events(batch));
-    link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
-}
-
 /// Serves as a node agent: each connection is one coordinator session, for which this process builds and runs its
-/// share of the network. Runs until the listener fails.
-pub fn serve_node(listener: TcpListener) -> io::Result<()> {
+/// share of the network. While a run is recorded, its part of the recording is in a directory of its own in `parts`,
+/// until the coordinator has collected it. Runs until the listener fails.
+pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
+    let parts = std::path::absolute(parts)?; // as others are told where they are
     let mut next = 0u32;
     loop {
         let (stream, peer) = listener.accept()?;
         next += 1;
-        let id = SessionId(u32::MAX - next);
+        let agent = NodeAgent {
+            id: SessionId(u32::MAX - next),
+            mesh: None,
+            session: None,
+            parts: parts.clone(),
+            part: None,
+        };
         std::thread::Builder::new()
             .name(format!("node-{next}"))
             .spawn(move || {
-                if let Err(e) = serve_coordinator(stream, id) {
+                if let Err(e) = serve_coordinator(stream, agent) {
                     eprintln!("spikes node: coordinator {peer}: {e}");
                 }
             })?;
     }
 }
 
+/// What a node agent has for one coordinator.
+struct NodeAgent {
+    id: SessionId,
+    /// Where the other nodes will connect.
+    mesh: Option<TcpListener>,
+    session: Option<crate::Session>,
+    /// Where parts of recordings go, and the last recorded run's until it's collected.
+    parts: PathBuf,
+    part: Option<PathBuf>,
+}
+
 /// The node's session for one coordinator.
-fn serve_coordinator(mut stream: TcpStream, id: SessionId) -> io::Result<()> {
+fn serve_coordinator(mut stream: TcpStream, mut agent: NodeAgent) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    let mut mesh: Option<TcpListener> = None;
-    let mut session: Option<crate::Session> = None;
     let result = loop {
         let bytes = match read_frame(&mut stream) {
             Ok(b) => b,
@@ -1423,26 +1632,27 @@ fn serve_coordinator(mut stream: TcpStream, id: SessionId) -> io::Result<()> {
             Err(e) => break Err(io::Error::new(io::ErrorKind::InvalidData, e)),
         };
         let close = matches!(request, Request::Close);
-        let response =
-            handle(request, &stream, &mut mesh, &mut session, id).unwrap_or_else(|e| Response::Err(e.to_string()));
+        let response = handle(request, &stream, &mut agent).unwrap_or_else(|e| Response::Err(e.to_string()));
         write_frame(&mut stream, &postcard::to_stdvec(&response).expect("encodes"))?;
         if close {
             break Ok(());
         }
     };
-    if let Some(session) = session {
+    if let Some(session) = agent.session {
         session.leave_cluster();
     }
     result
 }
 
-fn handle(
-    request: Request,
-    control: &TcpStream,
-    mesh: &mut Option<TcpListener>,
-    session: &mut Option<crate::Session>,
-    id: SessionId,
-) -> Result<Response, SessionError> {
+fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Result<Response, SessionError> {
+    let NodeAgent {
+        id,
+        mesh,
+        session,
+        parts,
+        part,
+    } = agent;
+    let record_error = |e: io::Error| SessionError::Record(e.to_string());
     let built = |s: &Option<crate::Session>| {
         s.clone()
             .ok_or_else(|| SessionError::Invalid("this node has no network yet".into()))
@@ -1495,7 +1705,7 @@ fn handle(
             };
             check_placement(&placement, addresses.len())?;
             let shards = placement.shards_per_node[node as usize];
-            let s = crate::Session::described(id, format!("node {node}"), text, *description);
+            let s = crate::Session::described(*id, format!("node {node}"), text, *description);
             let link = StrictLink::new(
                 node,
                 addresses.len() as u32,
@@ -1537,8 +1747,45 @@ fn handle(
             lockstep,
             clock,
             wanted,
+            record,
         } => {
-            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, wanted)?;
+            let session = built(session)?;
+            // (Another recording's part that wasn't collected stays where it is.)
+            *part = record.then(|| parts.join(part_name(*id)));
+            session.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, wanted, part.as_deref())?;
+            match part {
+                Some(place) => Response::Recording(place.display().to_string()),
+                None => Response::Ok,
+            }
+        }
+        Request::Recorded => {
+            // Its files are complete once the run has ended here. If that takes long, as with a slow disk: not yet.
+            if !built(session)?.wait_for_run(Duration::from_secs(1)) {
+                return Ok(Response::Ok);
+            }
+            built(session)?.recorded_part()?;
+            let place = recorded(part)?;
+            let sizes: io::Result<Vec<_>> = EventTable::ALL
+                .iter()
+                .map(|&table| Ok((table, std::fs::metadata(place.join(table.file()))?.len())))
+                .collect();
+            Response::Recorded(sizes.map_err(record_error)?)
+        }
+        Request::Read { table, from, most } => {
+            let read = || {
+                let mut file = std::fs::File::open(recorded(part)?.join(table.file())).map_err(record_error)?;
+                file.seek(io::SeekFrom::Start(from)).map_err(record_error)?;
+                let mut bytes = Vec::new();
+                file.take(u64::from(most))
+                    .read_to_end(&mut bytes)
+                    .map_err(record_error)?;
+                Ok(bytes)
+            };
+            Response::Bytes(read()?)
+        }
+        Request::Collected => {
+            std::fs::remove_dir_all(recorded(part)?).map_err(record_error)?;
+            *part = None;
             Response::Ok
         }
         Request::Observe { neurons, on } => {
@@ -1593,6 +1840,19 @@ fn handle(
             Response::Ok
         }
     })
+}
+
+fn recorded(part: &Option<PathBuf>) -> Result<&Path, SessionError> {
+    part.as_deref()
+        .ok_or_else(|| SessionError::Invalid("the last run wasn't recorded".into()))
+}
+
+/// A name that no other part of a recording has.
+fn part_name(id: SessionId) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("part-{}-{}-{}", now.as_micros(), std::process::id(), id.0)
 }
 
 /// A node agent: its name, if it has one, and its address.

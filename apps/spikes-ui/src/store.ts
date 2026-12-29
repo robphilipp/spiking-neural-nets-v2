@@ -417,6 +417,9 @@ export interface CurrentSession {
   applied: string | null;
   errors: SourceError[];
   state: SessionState | null;
+  /** The run is over and its recording is being collected from the cluster's other machines (of 0 bytes: while they
+   *  finish writing it). */
+  collecting: { doneBytes: number; totalBytes: number } | null;
   simMs: number;
   network: Network | null;
   /** A replay: the recording's last event time; null for a live session. */
@@ -439,6 +442,7 @@ const initialSession: CurrentSession = {
   applied: null,
   errors: [],
   state: null,
+  collecting: null,
   simMs: 0,
   network: null,
   replayEndMs: null,
@@ -496,7 +500,11 @@ export function parseFailed(errors: SourceError[]) {
 }
 
 export function stateChanged(state: SessionState) {
-  useSession.setState({ state });
+  useSession.setState({ state, collecting: null });
+}
+
+export function collecting(doneBytes: number, totalBytes: number) {
+  useSession.setState({ collecting: { doneBytes, totalBytes } });
 }
 
 export function simTime(simMs: number) {

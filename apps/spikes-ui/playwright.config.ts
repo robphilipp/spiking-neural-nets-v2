@@ -73,6 +73,6 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     // Two node agents, for the cluster test (separate processes, as on separate machines).
-    ...NODE_PORTS.map((port) => ({ command: `${SERVER} --node --listen 127.0.0.1:${port}`, port, reuseExistingServer: false })),
+    ...NODE_PORTS.map((port) => ({ command: `${SERVER} --node --listen 127.0.0.1:${port} --recordings ../../target/e2e-recordings-${port}`, port, reuseExistingServer: false })),
   ],
 });

@@ -353,14 +353,6 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.system.recent()
     }
 
-    /// A handle for publishing events from elsewhere (another node of a cluster) to this runtime's subscribers, as
-    /// if its own actors had emitted them.
-    pub fn event_publisher(&self) -> EventPublisher<E> {
-        EventPublisher {
-            subscribers: Arc::clone(&self.subscribers),
-        }
-    }
-
     /// A handle for publishing system events from elsewhere (another node of a cluster) as this runtime's own.
     pub fn system_publisher(&self) -> SystemPublisher {
         SystemPublisher {
@@ -1150,32 +1142,6 @@ impl SystemPublisher {
     /// Publishes `event`, at simulation time `at`.
     pub fn publish(&self, at: SimTime, event: crate::SystemEvent) {
         self.bus.publish(at, event);
-    }
-}
-
-/// Publishes events to a runtime's subscribers from outside it (see [`Runtime::event_publisher`]).
-pub struct EventPublisher<E> {
-    subscribers: Arc<Subscribers<E>>,
-}
-
-impl<E> Clone for EventPublisher<E> {
-    fn clone(&self) -> Self {
-        Self {
-            subscribers: Arc::clone(&self.subscribers),
-        }
-    }
-}
-
-impl<E: Clone> EventPublisher<E> {
-    /// Hands a batch of events to every subscriber, without blocking.
-    pub fn publish(&self, batch: Vec<Emitted<E>>) {
-        self.subscribers.publish(batch);
-    }
-}
-
-impl<E> fmt::Debug for EventPublisher<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EventPublisher").finish_non_exhaustive()
     }
 }
 

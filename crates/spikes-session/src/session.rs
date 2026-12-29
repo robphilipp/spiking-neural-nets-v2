@@ -1,10 +1,12 @@
 //! One network: its description, the built runtime, and the run thread.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spikes_dna::NetworkDescription;
 use spikes_model::Phase;
@@ -323,7 +325,14 @@ pub enum SessionNotice {
         /// The recording, if the run was recorded.
         recording: Option<Summary>,
     },
-    /// Recording failed; the run itself was not affected.
+    /// The run is over, and its recording is being collected from the cluster's other nodes.
+    Collecting {
+        /// How many bytes have come.
+        done: u64,
+        /// Of so many.
+        total: u64,
+    },
+    /// Recording failed, or a part of it is missing; the run itself was not affected.
     RecordingFailed(String),
     /// The run thread panicked.
     Failed(String),
@@ -388,6 +397,8 @@ struct Inner {
     cluster: Option<Arc<Coordinator>>,
     /// This session is a node of another session's cluster.
     member: Option<Arc<Forwarder>>,
+    /// As a node: why its part of the last run's recording failed, if it did.
+    part_failed: Option<String>,
     /// A cluster's paced runs wait for every node at every window (exact), rather than each node following its copy
     /// of the clock (best effort).
     lockstep: bool,
@@ -418,8 +429,9 @@ struct Shared {
     id: SessionId,
     name: String,
     inner: Mutex<Inner>,
-    /// Signaled when a run ends.
+    /// Signaled when a run ends, and when its recording is about to be collected.
     changed: Condvar,
+    collecting: Collecting,
     listeners: Mutex<Vec<Sender<SessionNotice>>>,
     hub: Arc<Hub>,
     /// Sensor data of the current recorded run.
@@ -428,6 +440,14 @@ struct Shared {
     sensors: Mutex<Vec<crate::sensors::SensorEntry>>,
     next_sensor_key: std::sync::atomic::AtomicU64,
     next_sensor: std::sync::atomic::AtomicU32,
+}
+
+/// Collecting a recording from the other nodes of a cluster, after its run.
+#[derive(Default)]
+struct Collecting {
+    now: AtomicBool,
+    /// Whatever hasn't come yet is to stay on the nodes.
+    leave: AtomicBool,
 }
 
 /// A handle to a session. Cheap to clone; every method can be called from any thread.
@@ -476,6 +496,7 @@ impl Session {
                     node_delay: SimDuration::ZERO,
                     cluster: None,
                     member: None,
+                    part_failed: None,
                     lockstep: true,
                     auto_slowdown: false,
                     inputs: Vec::new(),
@@ -484,6 +505,7 @@ impl Session {
                     homes: None,
                 }),
                 changed: Condvar::new(),
+                collecting: Collecting::default(),
                 listeners: Mutex::new(Vec::new()),
                 hub: Hub::start(id.0),
                 sensor_log: Mutex::new(None),
@@ -1044,13 +1066,15 @@ impl Session {
         Ok(())
     }
 
-    /// As a node of a cluster: runs until `end`, in step with the coordinator.
+    /// As a node of a cluster: runs until `end`, in step with the coordinator, and records its neurons' events in the
+    /// directory `record`, if any.
     pub(crate) fn run_member(
         &self,
         end: SimTime,
         lockstep: bool,
         order: &ClockOrder,
         wanted: Wanted,
+        record: Option<&Path>,
     ) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let built = match std::mem::replace(&mut inner.phase, Stage::Loaded) {
@@ -1062,6 +1086,13 @@ impl Session {
             }
         };
         let Built { rt, net } = *built;
+        let recorder = match record.map(|dir| Recorder::start_part(dir, &rt, RecordOptions::default())) {
+            Some(Err(e)) => {
+                inner.phase = Stage::Ready(Box::new(Built { rt, net }));
+                return Err(SessionError::Record(e.to_string()));
+            }
+            recorder => recorder.transpose().expect("no error"),
+        };
         let clock = rt.clock();
         let stop_token = clock.stop_token();
         if let Some(forwarder) = &inner.member {
@@ -1079,9 +1110,17 @@ impl Session {
         let session = self.clone();
         std::thread::Builder::new()
             .name(format!("node-run-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, None, end, stop_token))
+            .spawn(move || session.run_thread(rt, net, recorder, end, stop_token))
             .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
         Ok(())
+    }
+
+    /// As a node of a cluster: fails if the last run's part of a recording did.
+    pub(crate) fn recorded_part(&self) -> Result<(), SessionError> {
+        match &self.inner().part_failed {
+            Some(e) => Err(SessionError::Record(e.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Leaves the cluster: a node drops its network; a coordinator releases its nodes.
@@ -1207,7 +1246,7 @@ impl Session {
             cluster.set_flat_out(matches!(speed, Speed::AsFastAsPossible));
         }
         if let Some(cluster) = &inner.cluster
-            && let Err(e) = cluster.run(end, lockstep, paced)
+            && let Err(e) = cluster.run(end, lockstep, paced, run.record.as_deref())
         {
             cluster.close();
             inner.cluster = None;
@@ -1230,6 +1269,29 @@ impl Session {
             .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
         self.notify(SessionNotice::StateChanged(State::Running));
         Ok(())
+    }
+
+    /// Collects the other nodes' parts of a recording. If it takes a while, says how far it is.
+    fn collect(
+        &self,
+        cluster: &Coordinator,
+        recording: &mut spikes_record::Stopped,
+        failed: bool,
+    ) -> Result<(), String> {
+        let collecting = &self.shared.collecting;
+        collecting.leave.store(false, Ordering::Release);
+        collecting.now.store(true, Ordering::Release);
+        drop(self.inner()); // whoever is about to wait for the change waits by now
+        self.shared.changed.notify_all();
+        let said = Cell::new(Instant::now());
+        let result = cluster.collect(recording, failed, &collecting.leave, &|done, total| {
+            if said.get().elapsed() >= Duration::from_millis(300) {
+                said.set(Instant::now());
+                self.notify(SessionNotice::Collecting { done, total });
+            }
+        });
+        collecting.now.store(false, Ordering::Release);
+        result
     }
 
     fn run_thread(
@@ -1261,14 +1323,28 @@ impl Session {
                 outcome = Err(Box::new(e.to_string()));
             }
         }
-        if let Some(cluster) = cluster {
+        if let Some(cluster) = &cluster {
             cluster.run_ended();
         }
-        let recording = recorder.map(Recorder::finish);
+        let mut incomplete = None;
+        let recording = recorder.map(|recorder| {
+            let mut recording = recorder.stop()?;
+            if let Some(cluster) = &cluster {
+                incomplete = self.collect(cluster, &mut recording, outcome.is_err()).err();
+            }
+            recording.finish()
+        });
         self.shared.hub.set_recording(false);
         let sensor_log = lock(&self.shared.sensor_log).take().map(SensorLog::finish);
         let mut inner = self.inner();
-        let notices = match outcome {
+        if inner.member.is_some() {
+            inner.part_failed = recording
+                .as_ref()
+                .and_then(|r| r.as_ref().err())
+                .map(ToString::to_string);
+        }
+        let mut notices: Vec<SessionNotice> = incomplete.map(SessionNotice::RecordingFailed).into_iter().collect();
+        notices.extend(match outcome {
             Ok(_) => {
                 // Commands that arrived as the run ended are answered now, not at the next run.
                 rt.apply_control();
@@ -1303,7 +1379,7 @@ impl Session {
                     SessionNotice::StateChanged(State::Failed),
                 ]
             }
-        };
+        });
         // Notices go out before anyone can see the session as no longer running, so a caller woken by
         // `wait_for_run` (or reading the state) always finds the run's notices already sent.
         for notice in notices {
@@ -1383,7 +1459,7 @@ impl Session {
                 };
                 if let Some(cluster) = &cluster {
                     cluster.set_flat_out(true);
-                    cluster.run(end, true, None)?;
+                    cluster.run(end, true, None, None)?;
                 }
                 built.rt.run_until(end);
                 if let Some(cluster) = &cluster {
@@ -1427,6 +1503,25 @@ impl Session {
 
     /// Stops a run and waits for it to end (recording included). Does nothing unless running.
     pub fn stop(&self) -> Result<(), SessionError> {
+        self.stop_until(|| false);
+        Ok(())
+    }
+
+    /// Stops a run and waits for it to end, but not for its recording to be collected from the cluster's other nodes
+    /// (see [`SessionNotice::Collecting`]). If the run has ended and that is going on, what hasn't come yet stays on the
+    /// nodes. Does nothing unless running.
+    pub fn stop_or_leave(&self) -> Result<(), SessionError> {
+        let collecting = &self.shared.collecting;
+        if collecting.now.load(Ordering::Acquire) {
+            collecting.leave.store(true, Ordering::Release);
+            self.stop_until(|| false);
+        } else {
+            self.stop_until(|| collecting.now.load(Ordering::Acquire));
+        }
+        Ok(())
+    }
+
+    fn stop_until(&self, enough: impl Fn() -> bool) {
         let mut inner = self.inner();
         if let Stage::Running { clock, .. } = &inner.phase {
             clock.stop();
@@ -1434,10 +1529,9 @@ impl Session {
                 cluster.stop_nodes();
             }
         }
-        while matches!(inner.phase, Stage::Running { .. }) {
+        while matches!(inner.phase, Stage::Running { .. }) && !enough() {
             inner = self.shared.changed.wait(inner).unwrap_or_else(|p| p.into_inner());
         }
-        Ok(())
     }
 
     /// Waits until the current run ends (by itself), or `timeout` passes. Returns whether it ended.

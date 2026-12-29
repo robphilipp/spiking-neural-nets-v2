@@ -70,7 +70,7 @@ pub use metrics::{LatencyHistogram, PacingStats, Stats};
 pub use placement::Partition;
 pub use reply::{Cancelled, Reply};
 pub use route::{Jitter, MAX_ROUTE_DELAY, RouteEdge};
-pub use runtime::{EventPublisher, QueueKind, Runtime, RuntimeConfig, SystemPublisher};
+pub use runtime::{QueueKind, Runtime, RuntimeConfig, SystemPublisher};
 pub use shard::{DeliveryKind, TraceEntry};
 #[cfg(feature = "serde")]
 pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};

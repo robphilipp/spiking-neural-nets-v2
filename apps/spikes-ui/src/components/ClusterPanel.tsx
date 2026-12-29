@@ -7,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { inUse, mainShards, PARTITIONS, partitionsOf, shardsOf, suggestSplit, withPartitions } from "@/machines";
 import { updateSettings, useEngine, useProject, useSession, useSettings } from "@/store";
 
-function bytes(n: number): string {
+export function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;

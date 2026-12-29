@@ -7,7 +7,8 @@
 //! share of the viewer's budget: with more to send, the node sends less often. So what reaches the coordinator
 //! depends on what is looked at, not on the network's size.
 //!
-//! Only a recording needs every event ([`Wanted::events`]).
+//! A recording needs every event: each node records its own, and the coordinator collects them after the run
+//! ([`Coordinator::collect`](crate::cluster::Coordinator::collect)).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,9 +263,7 @@ pub(crate) struct Wanted {
     /// Goes up with every change. (The coordinator says it both when a run starts and, over the mesh, whenever it
     /// changes, and the two can overtake each other.)
     pub(crate) seq: u64,
-    /// Every event, as it is: the run is recorded. The coordinator makes the viewers' frames from them itself.
-    pub(crate) events: bool,
-    /// Weight changes, for a viewer or the recording.
+    /// Weight changes, for a viewer or a recording.
     pub(crate) weights: bool,
     /// What each viewer wants.
     pub(crate) views: Vec<(u64, ViewSettings)>,
@@ -327,7 +326,6 @@ pub(crate) struct NodeViews {
     wishes: Arc<Wishes>,
     /// The number of the wishes it follows.
     seq: u64,
-    events: bool,
     views: Vec<NodeView>,
 }
 
@@ -338,20 +336,19 @@ impl NodeViews {
             here,
             wishes,
             seq: 0,
-            events: false,
             views: Vec::new(),
         }
     }
 
-    /// Follows the coordinator's latest wishes. Returns whether it wants every event.
-    pub(crate) fn follow(&mut self) -> bool {
+    /// Follows the coordinator's latest wishes.
+    fn follow(&mut self) {
         let latest = lock(&self.wishes.latest);
         if latest.seq == self.seq {
-            return self.events;
+            return;
         }
-        let Wanted { seq, events, views, .. } = latest.clone();
+        let Wanted { seq, views, .. } = latest.clone();
         drop(latest);
-        (self.seq, self.events) = (seq, events);
+        self.seq = seq;
         let mut old = std::mem::take(&mut self.views);
         for (id, settings) in views {
             // One that stays as it is goes on.
@@ -376,11 +373,11 @@ impl NodeViews {
                 }
             });
         }
-        self.events
     }
 
     /// Sorts the node's events into the viewers' next parts.
     pub(crate) fn add(&mut self, batch: &[Emitted<Event>]) {
+        self.follow();
         if self.views.is_empty() {
             return;
         }

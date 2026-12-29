@@ -197,7 +197,6 @@ impl Hub {
             reports.weight_events.store(weights, Ordering::Relaxed);
             if let Some(cluster) = reports.cluster.upgrade() {
                 cluster.want(Wanted {
-                    events: recording,
                     weights,
                     views: slots.iter().map(|s| (s.id, s.settings.clone())).collect(),
                     seq: 0, // the coordinator's to give

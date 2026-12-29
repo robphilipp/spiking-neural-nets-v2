@@ -6,7 +6,7 @@ use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::datatypes::{Float32Type, UInt32Type, UInt64Type};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use spikes_network::{BuildOptions, Event, PoissonInput, Runtime, build};
-use spikes_record::{RecordOptions, Recorder, RunInfo, read_table, to_parquet, to_parquet_in_parts};
+use spikes_record::{EventTable, RecordOptions, Recorder, RunInfo, read_table, to_parquet, to_parquet_in_parts};
 use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime};
 
 const SEED: u64 = 7;
@@ -227,4 +227,57 @@ fn large_tables_become_partitioned_datasets_with_the_same_rows() {
     assert!(dir.join("neurons.parquet").exists());
     to_parquet(&dir).unwrap();
     assert!(dir.join("spikes.parquet").exists() && !dir.join("spikes").exists());
+}
+
+/// A node's part of a recording adds its rows to the coordinator's tables; one that breaks off, none.
+#[test]
+fn a_nodes_part_adds_to_a_recording() {
+    let start = |dir: &Path, rt: &Runtime| Recorder::start_part(dir, rt, RecordOptions { batch_rows: 10 }).unwrap();
+    let mut rt = Runtime::new(RuntimeConfig {
+        seed: SEED,
+        ..RuntimeConfig::default()
+    });
+    let net = build(
+        &mut rt,
+        &spikes_dna::parse(&source()).unwrap(),
+        &BuildOptions::default(),
+    );
+    rt.spawn(PoissonInput {
+        rate_hz: 400.0,
+        targets: net.matching(|n| n.starts_with("input")),
+        mv: 30.0,
+        delay: SimDuration::from_millis(1),
+        start: SimTime::ZERO,
+        until: SimTime::MAX,
+    });
+    let (ours, theirs) = (out_dir("part-ours"), out_dir("part-theirs"));
+    let recorder = start(&theirs, &rt);
+    rt.run_until(SimTime::from_start(SimDuration::from_millis(300)));
+    let there = recorder.finish().unwrap().rows.spikes;
+    let recorder = start(&ours, &rt);
+    rt.run_until(SimTime::from_start(SimDuration::from_millis(500)));
+    let mut stopped = recorder.stop().unwrap();
+    let read = |table: EventTable| std::fs::read(theirs.join(table.file())).unwrap();
+    // A part that breaks off in its last table, or in its first; then the whole.
+    for broken in [EventTable::Transitions, EventTable::Spikes] {
+        let added = stopped.add_part(|table| {
+            let bytes = read(table);
+            let end = if table == broken { bytes.len() / 2 } else { bytes.len() };
+            std::io::Cursor::new(bytes[..end].to_vec())
+        });
+        assert!(added.is_err());
+    }
+    stopped.add_part(|table| std::io::Cursor::new(read(table))).unwrap();
+    let rows = stopped.finish().unwrap().rows;
+    let times = |dir: &Path| u64s(&read_table(&dir.join(EventTable::Spikes.file())).unwrap(), "t_ns");
+    let (all, first) = (times(&ours), times(&theirs));
+    assert_eq!((all.len() as u64, first.len() as u64), (rows.spikes, there));
+    let own = all.len() - first.len();
+    // (Enough for several batches of each.)
+    assert!(own > 20 && there > 30, "{own} {there}");
+    assert_eq!(all[own..], first[..]);
+    assert!(all[..own].iter().all(|t| *t >= 300_000_000));
+    for table in EventTable::ALL {
+        read_table(&ours.join(table.file())).unwrap();
+    }
 }
