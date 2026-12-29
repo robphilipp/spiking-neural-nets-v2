@@ -10,7 +10,7 @@ it was built and tuned, how to drive it, and what it can't do.
 | Neurons | 302 (all of the hermaphrodite's, including its sensory neurons) |
 | Synapses | 5,811: 3,638 chemical connections and 1,086 gap junction pairs (both directions) |
 | Sets | 17, by sense and role (below) |
-| File | 6,193 lines, generated (each neuron's and connection's line carries its source data as a comment) |
+| File | 6,217 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
 
 ## Sources
 
@@ -42,8 +42,8 @@ All public, through the OpenWorm project:
   them in both directions (2,168 directed edges); the 5 listed one way only were mirrored: 2,173 directed
   connections, 1,086 pairs.
 - **Signs**: the GABAergic neurons (DD1–6, VD1–13, RMED/L/R/V, RIS, AVL, DVB) use the `gabaergic` neuron type
-  (`inhibitory=true`), so their chemical synapses inhibit. All others excite. (Gap junctions excite whatever the
-  sender.)
+  (`inhibitory=true`), so their chemical synapses inhibit. All others excite, except for 31 connections whose synapse
+  type inhibits (see Signs that depend on the receiver). (Gap junctions excite whatever the sender.)
 - **Autapses**: 47 neurons connect to themselves in the data; those connections have `self=true`.
 - **Unconnected**: CANL and CANR have no connections in this dataset; they're included all the same.
 - **Positions**: the morphologies' long axis is y. To lay the worm across the 3D view, the file uses **x = along
@@ -92,24 +92,56 @@ set at 20 Hz per neuron, 12 mV per event; 5 s of simulated time):
 | 0.2 / 0.6 to 1.0 | Touch got through, but strong gap junctions made the whole worm fire together: forward and backward alike. |
 | **0.2 / 0.3** | **Chosen**: specific, senses reach the command interneurons, never self-sustaining (below). |
 
+These runs came before the signs and tuning of the next section.
+
 Touch is the hard case: the touch receptor neurons reach their command interneurons mostly through a few gap
 junctions (PLMR→PVCR 8 junctions, PLML→PVCL 4), which matter in the worm but carry little weight here.
 
+## Signs that depend on the receiver
+
+A transmitter excites or inhibits depending on the receiving neuron's receptors, which the connectome doesn't give.
+With all but the GABA synapses excitatory, the command interneurons excited each other so strongly that they fired as
+one group, and any touch drove backward and forward movement alike. These connections now inhibit, each group with a
+synapse type of its own; their weights are the same as before:
+
+| Connections | Synapse type | Evidence |
+|---|---|---|
+| ALM, AVM onto PVC, AVB (7) | `glutamate_inhibitory` | Presumed from behavior: touching the head stops forward movement. Not measured. |
+| RIM onto AVB (4) | `tyramine_inhibitory` | Good: tyramine opens the chloride channel LGC-55 in AVB (Pirri et al. 2009, *Neuron* 62:526–538). |
+| AVB onto AVA (4) | `acetylcholine_inhibitory` | Fair: proposed in 2023 (*Nature Communications*, s41467-023-40286-x), but a 2025 study (s41467-025-59668-4) finds the two not strictly reciprocal. |
+| AVA onto PVC (4); PVC onto AVA, AVD, AVE (12) | `assumed_inhibitory` | **An assumption**, so that the two groups compete. Gene expression predicts inhibition only for PVC onto AVE (Fenyves et al. 2020, *PLoS Computational Biology* 16:e1007974). |
+
+The evidence was read in abstracts and search extracts, not in the full papers.
+
+Two groups of gap junctions were tuned as well, marked `tuned` on their lines. Neither change comes from the
+connectome:
+
+- **Anterior touch neurons and AVD: doubled.** Without the wrong excitation of PVC and AVB, head touch hardly reached
+  the command interneurons.
+- **PVC and AVA: halved.** As excitation both ways, they tie the two groups together. Weakening them further changes
+  little.
+
+**What this doesn't fix: the tail.** PVC now answers tail touch more than AVA does, but the backward motor neurons
+still fire more than the forward ones, mostly because PLM also excites LUA (gap junctions), which excites AVA and AVD.
+In trials, tail touch favored forward movement only with LUA inhibiting them, AVA inhibiting AVB, and PVC's gap
+junctions onto the backward motor neurons halved. There's no evidence for LUA inhibiting, so that was left out.
+
 ## What the chosen network does
 
-Same method as the tuning (input to a whole set, 20 Hz per neuron, 12 mV; mean firing rate per group over 5 s):
+Same method as the tuning (input to a whole set, 20 Hz per neuron, 12 mV; mean firing rate per group over 5 s,
+averaged over 20 seeds), with the signs and tuning above:
 
 | Input | All neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|---|
 | none | 0.0 Hz | — | — | — |
-| a 50 ms kick into every neuron (2 kHz) | dies away: 1 Hz averaged over 5 s (≈ 5 spikes each, all during the kick) | | | |
-| `nociceptive` (ASH, ADL, FLP, PVD) | 13.2 Hz | 45.4 Hz | 26.2 Hz | 13.8 Hz |
-| `olfactory` (AWA, AWB, AWC) | 7.4 Hz | 24.1 Hz | 13.0 Hz | 6.2 Hz |
-| `thermosensory` (AFD) | 1.9 Hz | 7.5 Hz | 3.5 Hz | 1.3 Hz |
-| `touch_anterior` at 50 Hz | 2.3 Hz | 10.9 Hz | 5.0 Hz | 1.9 Hz |
-| `touch_anterior` at 100 Hz | 5.5 Hz | 22.3 Hz | 11.9 Hz | 5.0 Hz |
-| `touch_posterior` at 50 Hz | 1.3 Hz | 4.7 Hz | 2.3 Hz | 1.3 Hz |
-| `touch_posterior` at 100 Hz | 4.0 Hz | 15.3 Hz | 7.8 Hz | 4.1 Hz |
+| one 30 mV pulse into every neuron | dies away: one spike each, all within 2 ms | | | |
+| `nociceptive` (ASH, ADL, FLP, PVD) | 10.4 Hz | 36.5 Hz | 22.8 Hz | 9.3 Hz |
+| `olfactory` (AWA, AWB, AWC) | 3.2 Hz | 10.0 Hz | 5.3 Hz | 0.8 Hz |
+| `thermosensory` (AFD) | 1.0 Hz | 3.3 Hz | 1.3 Hz | 0.1 Hz |
+| `touch_anterior` at 50 Hz | 0.9 Hz | 4.4 Hz | 1.7 Hz | 0.2 Hz |
+| `touch_anterior` at 100 Hz | 2.3 Hz | 10.3 Hz | 5.8 Hz | 0.9 Hz |
+| `touch_posterior` at 50 Hz | 0.7 Hz | 2.1 Hz | 0.6 Hz | 0.5 Hz |
+| `touch_posterior` at 100 Hz | 2.2 Hz | 8.8 Hz | 3.1 Hz | 2.4 Hz |
 
 So: silent without input; noxious input drives the command interneurons and mostly the backward motor neurons, the
 worm's escape reversal; odours and temperature reach the command interneurons too; touch needs 50–100 Hz.
@@ -151,17 +183,17 @@ To single out a neuron, use **Stimulate neurons starting with** (e.g. `ASHL`, 10
 The tail's gentle-touch neurons are PLML, PLMR and PVM (the `touch_posterior` set); the head's are ALML, ALMR and
 AVM (`touch_anterior`).
 
-**How it was tested.** Not in the app, but with a small benchmark program (since deleted) that built the network
-in the engine, gave steady Poisson input to every neuron of the set (12 mV per event, at 20, 50 and 100 Hz per
-neuron), ran 5 s of simulated time as fast as possible, and counted each group's spikes:
+**How it was tested.** Not in the app, but with the `spikes run` command and an input file for each set: it built the
+network, gave steady Poisson input to every neuron of the set (12 mV per event, at 20, 50 and 100 Hz per
+neuron), ran 5 s of simulated time as fast as possible with each of 20 seeds, and recorded the spikes of each group:
 
 | Input to the touch neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|
 | tail (`touch_posterior`), 20 Hz | nothing gets past the touch neurons | — | — |
-| tail, 50 Hz | 4.7 Hz | 2.3 Hz | 1.3 Hz |
-| tail, 100 Hz | 15.3 Hz | 7.8 Hz | 4.1 Hz |
-| head (`touch_anterior`), 50 Hz | 10.9 Hz | 5.0 Hz | 1.9 Hz |
-| head, 100 Hz | 22.3 Hz | 11.9 Hz | 5.0 Hz |
+| tail, 50 Hz | 2.1 Hz | 0.6 Hz | 0.5 Hz |
+| tail, 100 Hz | 8.8 Hz | 3.1 Hz | 2.4 Hz |
+| head (`touch_anterior`), 50 Hz | 4.4 Hz | 1.7 Hz | 0.2 Hz |
+| head, 100 Hz | 10.3 Hz | 5.8 Hz | 0.9 Hz |
 
 **Repeating it in the app.** Background input, set before **Build**:
 
@@ -181,8 +213,8 @@ reach the next neuron: their gap junctions onto PVC carry 1.2 mV (PLML, 4 juncti
 a 10 mV threshold. It takes sustained input for those to add up.
 
 **"Reacts" means the command interneurons and motor neurons fire, not that the direction is right.** A real worm
-crawls forward when its tail is touched (and backward when its head is). Here, with all but the GABA synapses
-excitatory, both drive the backward motor neurons more than the forward ones (see Limits).
+crawls forward when its tail is touched (and backward when its head is). Here, touching the head drives the backward
+motor neurons, as it should, but so does touching the tail, if less (see Signs that depend on the receiver).
 
 ### Watching the response
 
@@ -410,10 +442,10 @@ give the same, more accurately and at a fraction of the traffic, for about the s
 
 - **Spikes, not graded potentials.** Most C. elegans neurons signal with graded potentials; few spike (see Spikes
   and graded potentials). This is a spiking abstraction of the real wiring, not a model of the worm's physiology.
-- **Signs.** Only the GABAergic neurons inhibit. In the worm, many glutamatergic (and some cholinergic) synapses
-  inhibit through chloride channels, depending on the receiving neuron's receptors, which the connectome doesn't
-  give. So direction choices that depend on inhibition aren't reproduced: touching the tail doesn't favor forward
-  movement the way it does in the worm, and noxious input drives forward motor neurons too, if less.
+- **Signs.** Apart from the GABAergic neurons, only 31 connections inhibit, 16 of them by assumption (see Signs that
+  depend on the receiver). In the worm, many more glutamatergic (and some cholinergic) synapses do. Touching the tail
+  still doesn't favor forward movement the way it does in the worm, and noxious input drives forward motor neurons
+  too, if less.
 - **Gap junctions** are approximated as fast excitatory synapses both ways: no electrical coupling, no
   rectification.
 - **No neuromodulation** (dopamine, serotonin, neuropeptides) and **no muscles or body**: motor neuron activity is
@@ -435,6 +467,7 @@ it:
    a `gap` connection weighing 0.3 mV × count (≤ 6); mirror gap junctions listed one way only; `self=true` for
    autapses.
 4. Neurons with GABA among their transmitters get the `gabaergic` type.
+5. Apply the inhibitory synapse types and the tuned gap junctions by hand (see Signs that depend on the receiver).
 
 Changing the two weights (0.2, 0.3) is the main knob: higher spreads activity further, until it runs away (see the
 tuning table).

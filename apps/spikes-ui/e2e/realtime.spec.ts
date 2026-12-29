@@ -133,7 +133,7 @@ test("speed = refuse is refused at ×0.5 and runs at ×1", async ({ page }) => {
   await addRealtime(page, "microphone", { name: "voice2", neurons: "input-2" });
   await build(page);
   // ×1/2: the slider's one step left of ×1.
-  await page.getByRole("slider").press("ArrowLeft");
+  await page.getByTestId("run-panel").getByRole("slider").press("ArrowLeft");
   await expect(page.getByText("Speed ×1/2")).toBeVisible();
   await page.getByTestId("start").click();
   await expect(state(page, "voice")).toHaveText("refused", { timeout: 10_000 });
@@ -142,7 +142,7 @@ test("speed = refuse is refused at ×0.5 and runs at ×1", async ({ page }) => {
   await page.getByTestId("stop").click();
 
   // At ×1 it runs.
-  await page.getByRole("slider").press("ArrowRight");
+  await page.getByTestId("run-panel").getByRole("slider").press("ArrowRight");
   await expect(page.getByText("Speed ×1", { exact: true })).toBeVisible();
   await page.getByTestId("start").click();
   await expect(state(page, "voice")).toHaveText("streaming", { timeout: 15_000 });

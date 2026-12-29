@@ -46,6 +46,8 @@ interface Drawable {
   commit(): void;
   /** The neuron a raycast hit, if any. */
   hit(ray: THREE.Raycaster): number | undefined;
+  /** Draws the neurons `size` times as large as usual. */
+  setSize(size: number): void;
   /** Before each draw (rings turn to face the camera). */
   beforeRender?(camera: THREE.Camera): void;
   dispose(): void;
@@ -70,6 +72,7 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
   const matrix = new THREE.Matrix4();
   const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   const scale = new Float32Array(n).fill(1);
+  let size = 1;
   const facing = new THREE.Quaternion();
   const at = new THREE.Vector3();
   const k3 = new THREE.Vector3();
@@ -90,6 +93,13 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
       mesh.setColorAt(i, base[i]!);
     }
   });
+  const place = (i: number) => {
+    if (ringOf[i]! >= 0) return placeRing(i);
+    const [x, y, z] = neurons[i]!.position;
+    const k = scale[i]!;
+    matrix.makeScale(k, k, k).setPosition(x, y, z);
+    mesh.setMatrixAt(i, matrix);
+  };
   mesh.count = n;
   const group = new THREE.Group();
   group.add(mesh);
@@ -97,17 +107,20 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
   return {
     object: group,
     setColor: (i, c, lit) => {
-      scale[i] = 1 + 0.6 * lit;
-      if (ringOf[i]! >= 0) {
-        ringMesh.setColorAt(ringOf[i]!, c);
-        placeRing(i);
-        return;
-      }
-      mesh.setColorAt(i, c);
-      const [x, y, z] = neurons[i]!.position;
-      const k = scale[i]!;
-      matrix.makeScale(k, k, k).setPosition(x, y, z);
-      mesh.setMatrixAt(i, matrix);
+      scale[i] = size * (1 + 0.6 * lit);
+      if (ringOf[i]! >= 0) ringMesh.setColorAt(ringOf[i]!, c);
+      else mesh.setColorAt(i, c);
+      place(i);
+    },
+    setSize: (s) => {
+      size = s;
+      // (A lit one is a bit larger again with the next frame.)
+      scale.fill(s);
+      for (let i = 0; i < n; i++) place(i);
+      mesh.instanceMatrix.needsUpdate = true;
+      ringMesh.instanceMatrix.needsUpdate = true;
+      // (What's in view is told by these: computed anew.)
+      mesh.boundingSphere = ringMesh.boundingSphere = null;
     },
     commit: () => {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -124,7 +137,7 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
     },
     // The neuron nearest the viewer whose center passes within the pick radius (the spheres are small to click).
     hit: (ray) => {
-      const limit = pickRadius * pickRadius;
+      const limit = Math.max(pickRadius, radius * size) ** 2;
       const p = new THREE.Vector3();
       let best: number | undefined;
       let bestDistance = Infinity;
@@ -197,6 +210,7 @@ function points(neurons: ListedNeuron[], radius: number, pickRadius: number, bas
   });
   const group = new THREE.Group();
   for (const c of clouds) if (c.list.length) group.add(c.cloud);
+  let reach = pickRadius;
   return {
     object: group,
     setColor: (i, col) => {
@@ -209,8 +223,12 @@ function points(neurons: ListedNeuron[], radius: number, pickRadius: number, bas
     commit: () => {
       for (const c of clouds) c.color.needsUpdate = true;
     },
+    setSize: (s) => {
+      for (const c of clouds) c.material.size = radius * 2 * s;
+      reach = Math.max(pickRadius, radius * s);
+    },
     hit: (ray) => {
-      ray.params.Points = { threshold: pickRadius };
+      ray.params.Points = { threshold: reach };
       const found = ray.intersectObjects(clouds.filter((c) => c.list.length).map((c) => c.cloud))[0];
       if (!found || found.index === undefined) return undefined;
       return clouds.find((c) => c.cloud === found.object)?.list[found.index];
@@ -318,6 +336,11 @@ interface Props {
   inhibitoryRings?: boolean;
   /** Neurons to pick out (e.g. a hovered legend entry's): the others fade into the background. */
   emphasis?: ReadonlySet<number> | null;
+  /** How large to draw the neurons, times their usual size (which goes by how far apart they are). */
+  neuronSize?: number;
+  /** Draw the connections: all of them faintly, and the selected neurons' (default on). The hovered neuron's are drawn
+   *  either way. */
+  connections?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -345,7 +368,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -693,6 +716,22 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
   }, [selected, network, built]);
 
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    s.neurons.setSize(neuronSize);
+    s.halo.scale.setScalar(neuronSize);
+    s.invalidate();
+  }, [neuronSize, built]);
+
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    s.faint.visible = connections;
+    s.lines.visible = connections;
+    s.invalidate();
+  }, [connections, built]);
+
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
   const shape = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
@@ -783,6 +822,13 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         highlightColors: () => {
           const v = signColors("highlight");
           return { excitatory: `#${v.excitatory.getHexString()}`, inhibitory: `#${v.inhibitory.getHexString()}` };
+        },
+        // How large the neurons are drawn, times their usual size.
+        neuronSize: () => scene.current?.halo.scale.x,
+        // Whether they're drawn at all: [all, the selection's].
+        connectionsShown: () => {
+          const s = scene.current;
+          return s && [s.faint.visible, s.lines.visible];
         },
         // The other connections' opacity: [all, the selection's].
         dimmed: () => {

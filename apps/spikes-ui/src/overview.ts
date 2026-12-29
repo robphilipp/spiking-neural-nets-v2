@@ -4,6 +4,7 @@
 
 import type { Overview, ProtocolClient, Spikes } from "@spikes/client";
 import { useEffect, useRef, useState } from "react";
+import { simClock } from "./simClock";
 
 /** A stretch of simulated time, ms. */
 export interface Range {
@@ -137,6 +138,8 @@ export interface Asked {
   range: Range | null;
   /** Without a part: its last so long; null: all of it. */
   windowMs: number | null;
+  /** With a time window: so much more from before it (for a chart that shows the run a little late), ms. */
+  spareMs?: number;
   /** The most there is room for. */
   columns: number;
   rows: number;
@@ -147,13 +150,13 @@ export interface Asked {
 }
 
 /** Asks the engine for an overview; if what was known goes on in the same columns, only for the rest. */
-export async function ask(client: Client, session: number, { range, windowMs, columns, rows, before, simMs }: Asked): Promise<Overview> {
+export async function ask(client: Client, session: number, { range, windowMs, spareMs = 0, columns, rows, before, simMs }: Asked): Promise<Overview> {
   const get = (fromMs: number, binMs: number) => client.getOverview(session, { fromMs, toMs: range?.toMs ?? null, binMs, rows });
   // (Its last column may not have been full.)
   const lastOf = (o: Overview) => o.fromMs + Math.max(columnsOf(o) - 1, 0) * o.binMs;
   if (!range && windowMs !== null) {
     const binMs = columnMs(windowMs, columns);
-    const start = (untilMs: number) => Math.max(0, Math.floor((untilMs - windowMs) / binMs) * binMs);
+    const start = (untilMs: number) => Math.max(0, Math.floor((untilMs - windowMs - spareMs) / binMs) * binMs);
     // (The run may be further than the page knows: then there is more than the window, to be cut off.)
     const from = start(Math.max(simMs, before?.untilMs ?? 0));
     const next = await get(before?.binMs === binMs ? Math.max(from, lastOf(before)) : from, binMs);
@@ -203,11 +206,11 @@ export function useSpikes(client: Pick<ProtocolClient, "getSpikes">, session: nu
 
 /** The time that is shown: of the spikes one by one, if there are any; the time window, as long as the time charts', also
  *  if the run is shorter; else that of the overview, without what is in its first column from before the run or before what
- *  was asked for. */
-export function timeOf(overview: Overview, spikes: Spikes | null, range: Range | null, windowMs: number | null = null): Range {
+ *  was asked for. A time window ends at `untilMs`, if given. */
+export function timeOf(overview: Overview, spikes: Spikes | null, range: Range | null, windowMs: number | null = null, untilMs = overview.untilMs): Range {
   if (spikes) return { fromMs: spikes.fromMs, toMs: spikes.untilMs };
   if (windowMs !== null) {
-    const toMs = Math.max(overview.untilMs, windowMs);
+    const toMs = Math.max(untilMs, windowMs);
     return { fromMs: toMs - windowMs, toMs };
   }
   // (Just after a part was chosen the overview is still that of before.)
@@ -244,6 +247,7 @@ export function useOverview(
   {
     range,
     windowMs,
+    spareMs = 0,
     columns,
     rows,
     running,
@@ -251,7 +255,7 @@ export function useOverview(
     periodMs,
     simMs,
     network,
-  }: { range: Range | null; windowMs: number | null; columns: number; rows: number; running: boolean; frozen: boolean; periodMs: number; simMs: number; network: unknown },
+  }: { range: Range | null; windowMs: number | null; spareMs?: number; columns: number; rows: number; running: boolean; frozen: boolean; periodMs: number; simMs: number; network: unknown },
 ): Shown | null {
   const [shown, setShown] = useState<(Shown & { of: unknown }) | null>(null);
   const now = useRef(simMs);
@@ -259,7 +263,7 @@ export function useOverview(
   // While nothing runs, a step still moves the time.
   const at = running ? null : simMs;
   const latest = useRef<{ key: string; of: unknown; overview: Overview } | null>(null);
-  const key = JSON.stringify([session, range, windowMs, columns, rows]);
+  const key = JSON.stringify([session, range, windowMs, spareMs, columns, rows]);
   useEffect(() => {
     if (!network || columns < 1 || rows < 1) return;
     let gone = false;
@@ -272,7 +276,7 @@ export function useOverview(
       if (range && before && before.untilMs >= range.toMs) return;
       asking = true;
       try {
-        const overview = await ask(client, session, { range, windowMs, columns, rows, before, simMs: now.current });
+        const overview = await ask(client, session, { range, windowMs, spareMs, columns, rows, before, simMs: now.current });
         if (gone) return;
         latest.current = { key, of: network, overview };
         setShown({ of: network, overview, windowMs: range ? null : windowMs });
@@ -290,4 +294,43 @@ export function useOverview(
     };
   }, [client, session, key, running, frozen, periodMs, at, network]);
   return shown && shown.of === network ? shown : null;
+}
+
+/** Where a smoothly scrolling time window ends next: `elapsedMs` further than `end`, and a bit nearer to `lagMs` behind the
+ *  run, so that the updates' uneven arrival doesn't show. The run was at `untilMs` when last heard of, `ageMs` ago. It
+ *  never goes back, nor past what is known; far off (the page was hidden, say), it goes there at once. (All in simulated
+ *  time.) */
+export function scrolled(end: number | null, elapsedMs: number, { untilMs, ageMs, lagMs }: { untilMs: number; ageMs: number; lagMs: number }): number {
+  const aim = untilMs + ageMs - lagMs;
+  const next = end === null ? aim : end + elapsedMs;
+  const off = aim - next;
+  if (end === null || Math.abs(off) > 10 * lagMs) return Math.min(aim, untilMs);
+  return Math.min(Math.max(next + off * (1 - Math.exp(-elapsedMs / (4 * lagMs))), end), untilMs);
+}
+
+/** With cadence: the end of the time window, moved on every display frame by the simulation's clock, as the other charts'
+ *  time axes. Null while it's off. While held, it stays where it is. */
+export function useScroll({ on, held, untilMs, lagMs }: { on: boolean; held: boolean; untilMs: number | null; lagMs: number }): number | null {
+  const [end, setEnd] = useState<number | null>(null);
+  const heard = useRef<{ untilMs: number; at: number } | null>(null);
+  useEffect(() => {
+    heard.current = untilMs === null ? null : { untilMs, at: simClock(performance.now()) };
+  }, [untilMs]);
+  useEffect(() => {
+    if (!on) return setEnd(null);
+    if (held) return;
+    let last = simClock(performance.now());
+    const move = (at: number) => {
+      frame = requestAnimationFrame(move);
+      const now = simClock(at);
+      // (A frame's time may be a little before the last one's end.)
+      const elapsedMs = Math.max(0, now - last);
+      last = now;
+      const run = heard.current;
+      if (run) setEnd((e) => scrolled(e, elapsedMs, { untilMs: run.untilMs, ageMs: now - run.at, lagMs }));
+    };
+    let frame = requestAnimationFrame(move);
+    return () => cancelAnimationFrame(frame);
+  }, [on, held, lagMs]);
+  return on ? end : null;
 }

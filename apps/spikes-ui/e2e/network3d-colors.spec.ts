@@ -2,8 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { FOLDER, openAndBuild, written } from "./viewFixtures";
 
 // The 3D view's colors (viewFixtures' project: exc 16, inh 4). "Color" in its header: Type (excitatory and
-// inhibitory in their own colors), Layout (the layout's color rules, the first that matches; others gray) or
-// Population; in the last two, inhibitory neurons are rings. It starts from the layout's network3d color_by, counts
+// inhibitory in their own colors), Layout (the layout's color rules, the first that matches; others gray),
+// Population or Sets (the network's); in all but the first, inhibitory neurons are rings. It starts from the layout's network3d color_by, counts
 // towards "modified", and Save layout writes it back.
 
 test.setTimeout(90_000);
@@ -80,4 +80,40 @@ test("the full-window 3D view has the same Color choice and key", async ({ page 
   await expect(full.getByTestId("color-key-full")).toHaveCount(0);
   await page.getByTestId("exit-full-window").click();
   await expect(colorBy(page)).toHaveText("Type");
+});
+
+test("the 3D view can be colored by the network's sets", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "nemotode", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await expect(page.getByTestId("network-status")).toHaveText("Applied");
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByTestId("state")).toHaveText("ready");
+  await pick(page, "Sets");
+  // Its sets overlap (nociceptive neurons are sensory, too): every set colors some neuron, and is in the key.
+  const items = page.getByTestId("color-key").getByTestId("view-legend-item");
+  for (const name of ["sensory", "nociceptive", "command_interneurons", "forward_motor", "backward_motor", "pharynx"]) await expect(items.getByText(name, { exact: true })).toHaveCount(1);
+  await expect(items.last()).toHaveText("inhibitory");
+  await items.getByText("motor", { exact: true }).hover();
+  await expect(items.getByText("motor", { exact: true })).toHaveAttribute("data-hovered", "true");
+  await page.mouse.move(0, 0);
+
+  // In the full window, the key has room, though it takes several lines.
+  await page.getByTestId("show-connections").click();
+  await page.getByTestId("full-window").click();
+  const key = page.getByTestId("color-key-full");
+  await expect(key).toBeVisible();
+  const box = (await key.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await page.screenshot({ path: "test-results/sets-full.png" });
+});
+
+test("without sets, Sets can't be chosen", async ({ page }) => {
+  await openAndBuild(page, "other");
+  await colorBy(page).click();
+  await expect(page.getByRole("option", { name: "Sets", exact: true })).toBeDisabled();
 });
