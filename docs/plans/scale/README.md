@@ -1,7 +1,7 @@
 # Plan: a billion neurons, a trillion connections
 
 Status: **reviewed, first decisions made** ([below](#decisions)), 2026-12-28. Built so far: the outside input without
-messages, as an option, and [a prototype of cheap events](#what-the-prototype-showed). The plan builds on the early
+messages, as an option, and [cheap events](#cheap-events-are-built), after [a prototype](#what-the-prototype-showed). The plan builds on the early
 design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
 today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
 
@@ -137,7 +137,7 @@ The rate of the whole network over 6 s took 3 ms from the summaries. All spikes 
 
 ## What the prototype showed
 
-On the branch `claude/events-by-neuron`, a network runs neuron by neuron (phase 4). No spike reaches another cell
+The prototype ran a network neuron by neuron (phase 4). No spike reaches another cell
 sooner than the shortest delay. So at the start of a window of that length, everything that arrives in it is known, and
 each cell goes through all its events of the window at their exact times.
 
@@ -163,8 +163,27 @@ reached with fixed connections (67 s). With cells and connections like those of 
 The connections still have their present size here. Making them small (phase 3) is the next step for speed too, because
 less has to come from memory.
 
-**Still missing** before it can replace today's engine: several threads, input files, modulators, recording, and the
-exchange between machines, which fits well, as machines already check in once per shortest delay.
+## Cheap events are built
+
+On the branch `claude/events-by-neuron`, the engine itself now works like the prototype, which it replaces, with several
+threads, input files, modulators, recording, saved states and clusters. Every spike and every change of a weight is the
+same as before, in all recordings compared. Time needed (2026-12-29):
+
+| | Before | Now | |
+| --- | --- | --- | --- |
+| t10 in its seizure, 4 threads, 1 s | 29.4 s | 7.2 s | 4.1 times as fast |
+| t10 in normal activity, 4 threads, 1.5 s | 3.8 s | 2.5 s | 1.5 times |
+| Fixed connections (1,000 per cell), 1 thread, 0.2 s | 5.6 s | 1.8 s | 3.1 times: 0.36 to 0.115 µs per signal |
+| The same, 4 threads | 1.29 s | 0.52 s | 2.5 times |
+| `h6-a` with its outside input drawn in the cells, 1 thread, 1 s | 2.29 s | 1.36 s | 1.7 times |
+| `h6-a` with input as messages, 1 thread, 0.3 s | 1.74 s | 1.14 s | 1.5 times |
+| All cells releasing a modulator, 200 times per ms, 50 ms | 1.07 s | 0.92 s | 1.2 times |
+
+- **The more signals a cell gets, the more it gains**: its state is fetched once for all of them.
+- **Short delays gain less.** With a shortest delay of 50 µs instead of 0.5 ms, `h6-a` is 1.2 times as fast. Under 20 µs,
+  the engine works as before.
+- **One thing looks different**: a watched cell that draws its own outside input shows its potential at each of these
+  events, not only when it checks on itself. That gives more points on the chart, on the same curve.
 
 ## Phases
 
@@ -176,7 +195,7 @@ Each phase is useful by itself, and stops if its test fails.
 | **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
 | **3. Small connections** | Fixed ones 8 bytes, learning ones 12-16. Which ones learn is set for each type of connection, as now. State that a network doesn't use isn't stored | Same spikes and weights as before for all example networks, or the differences listed (smaller numbers round differently) |
-| **4. Cheap events** | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
+| **4. Cheap events** ([built](#cheap-events-are-built)) | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
 | **5. Communication** | Check-ins through a tree. Connections only between nodes that exchange spikes | 128 simulated nodes: check-ins take less than 5% of the time |
 | **6. Checkpoints** | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
 | **7. Faster still** | GPUs for the cells and connections. Perhaps fixed connections computed again at each spike instead of stored | A prototype of one node's share: at least 5 times faster than the same node without it |
