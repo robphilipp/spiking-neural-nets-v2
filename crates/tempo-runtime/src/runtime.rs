@@ -25,13 +25,14 @@ use crate::field::Field;
 use crate::metrics::{PacingStats, Stats};
 use crate::placement::Partition;
 use crate::route::splitmix;
+use crate::route::{Edge, Edges};
 use crate::shard::{
     Arena, BlockEntry, Directory, Item, Queue, Reach, RouteHome, RunPlan, RunShared, Shard, ShardOutcome,
     ShardSettings, TraceEntry, World,
 };
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
-use crate::turns::SHORTEST_ROUND;
+use crate::turns::{Place, SHORTEST_ROUND};
 use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId};
 
 /// Which [`TimeQueue`] implementation holds each shard's pending events.
@@ -473,7 +474,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 let block = BlockId::new(dir.blocks.len() as u64);
                 assert!(!block.is_reserved(), "actor IDs exhausted");
                 let store = if local {
-                    let stores = &mut self.shards[usize::from(shard)].stores;
+                    let Shard { stores, core, .. } = &mut self.shards[usize::from(shard)];
+                    core.blocks.push(block);
                     stores.push(Box::new(Arena::<A> {
                         actors: Vec::new(),
                         meta: Vec::new(),
@@ -606,7 +608,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let me = self.placement.node;
         let owner = self.world.dir.routes[route.0 as usize];
         let owned_here = owner.node == me;
-        let mut placed: Vec<(u16, crate::route::Edge)> = Vec::with_capacity(edges.len());
+        let mut placed: Vec<(u16, Edge)> = Vec::with_capacity(edges.len());
         for mut e in edges {
             let home = self.world.dir.home(e.target);
             if home.is_some_and(|(node, _)| node != owner.node) {
@@ -617,7 +619,9 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     if owned_here && shard != owner.shard {
                         self.world.reach.add_elsewhere(route, e.delay);
                     }
-                    placed.push((shard, crate::route::Edge::new(e)));
+                    if let Some(slot) = self.world.dir.locate(e.target) {
+                        placed.push((shard, Edge::new(e, Place::new(slot.store, slot.index))));
+                    }
                 }
                 Some((node, _)) if owned_here => {
                     self.world.reach.add_node(route, node);
@@ -631,7 +635,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             let shard = chunk[0].0;
             self.world.reach.add_slice(route, shard);
             let slice = self.shards[usize::from(shard)].routes.entry(route).or_default();
-            slice.extend(chunk.iter().map(|&(_, e)| e));
+            chunk.iter().for_each(|&(_, e)| slice.push(e));
             slice.shrink_to_fit();
         }
     }
@@ -645,7 +649,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         for shard in &self.shards {
             for (&route, edges) in &shard.routes {
                 if self.world.dir.routes[route.0 as usize].node != me
-                    && let Some(d) = edges.iter().map(|e| e.delay()).min()
+                    && let Some((d, _)) = edges.delays()
                 {
                     let s = shortest.entry(route).or_insert(d);
                     *s = (*s).min(d);
@@ -798,12 +802,11 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         for (route, edges) in self.shards.iter().flat_map(|s| &s.routes) {
             let home = &self.world.dir.routes[route.0 as usize];
             let reduction = home.jitter.max_reduction();
-            for edge in edges {
-                longest = longest.max(edge.delay().saturating_add(reduction));
-                // (What comes from another node arrives in a window of its own.)
-                if home.node == self.placement.node {
-                    shortest = shortest.min(edge.delay().saturating_sub(reduction));
-                }
+            let Some((min, max)) = edges.delays() else { continue };
+            longest = longest.max(max.saturating_add(reduction));
+            // (What comes from another node arrives in a window of its own.)
+            if home.node == self.placement.node {
+                shortest = shortest.min(min.saturating_sub(reduction));
             }
         }
         (shortest >= SHORTEST_ROUND).then_some((shortest, longest))
@@ -843,9 +846,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 if (home.node == node) != here || (here && home.shard == index as u16) {
                     continue;
                 }
-                let reduction = home.jitter.max_reduction();
-                for edge in edges {
-                    shortest = shortest.min(edge.delay().saturating_sub(reduction));
+                if let Some((min, _)) = edges.delays() {
+                    shortest = shortest.min(min.saturating_sub(home.jitter.max_reduction()));
                 }
             }
         }
@@ -937,9 +939,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .shards
             .iter()
             .flat_map(|s| s.routes.values())
-            .map(|edges| {
-                size_of::<(RouteId, Vec<crate::route::Edge>)>() + edges.capacity() * size_of::<crate::route::Edge>()
-            })
+            .map(|edges| size_of::<(RouteId, Edges)>() + edges.memory_bytes())
             .sum();
         let route_homes = self.world.dir.routes.capacity() * size_of::<RouteHome>() + self.world.dir.routes.len() * 16;
         actors + directory + routes + route_homes

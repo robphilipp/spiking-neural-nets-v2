@@ -2,6 +2,7 @@
 //!
 //! - [`messages`]: the message enum [`SimMsg`], events [`Event`], and typed handles ([`NeuronRef`], [`Tell`]).
 //! - [`neuron`]: the neuron actor, a thin adapter between messages and `spikes-model`.
+//! - [`senders`]: which neuron each synapse comes from.
 //! - [`inputs`]: Poisson and periodic input actors.
 //! - [`modulators`]: neuromodulator releases and concentrations.
 //! - [`build`]: builds a runtime network from a parsed `.boo` description.
@@ -22,6 +23,7 @@ pub mod inputs;
 pub mod messages;
 pub mod modulators;
 pub mod neuron;
+pub mod senders;
 pub mod snapshot;
 
 pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
@@ -34,6 +36,7 @@ pub use messages::{
 };
 pub use modulators::{ModulatorField, ModulatorKind, ModulatorRelease, ReleaseEvent};
 pub use neuron::{NetworkParams, NeuronActor};
+pub use senders::Senders;
 pub use snapshot::snapshot_codec;
 
 /// A runtime for spiking networks.

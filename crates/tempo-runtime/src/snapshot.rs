@@ -24,6 +24,7 @@ use tempo_queue::TimeQueue;
 
 use crate::broadcast::Target;
 use crate::field::Field;
+use crate::route::Edges;
 use crate::shard::{Arena, Item, Shard, World};
 use crate::{Actor, ActorRng, EdgeIdx, RouteEdge, RouteId, Runtime, TopologyOp};
 
@@ -350,7 +351,7 @@ where
                 route.0,
                 edges
                     .iter()
-                    .map(|e| (e.target.raw(), e.delay().as_nanos(), e.edge.0))
+                    .map(|e| (self.core.actor_at(e.to).raw(), e.delay().as_nanos(), e.edge.0))
                     .collect(),
             ));
         }
@@ -402,15 +403,16 @@ where
                         .routes
                         .get(route.0 as usize)
                         .map_or(crate::Jitter::None, |h| h.jitter);
-                    for e in self.routes.get(route).into_iter().flatten() {
-                        let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, e.target, e.edge.0);
+                    for e in self.routes.get(route).into_iter().flat_map(Edges::iter) {
+                        let dst = self.core.actor_at(e.to);
+                        let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, dst, e.edge.0);
                         part.events.push(EventRecord {
                             at: (*base + delay).max(key.at).as_nanos(),
                             src: key.src.raw(),
                             seq: key.seq,
                             sub: e.edge.0,
                             item: EventItem::Routed {
-                                dst: e.target.raw(),
+                                dst: dst.raw(),
                                 edge: e.edge.0,
                                 msg: encode(msg),
                             },

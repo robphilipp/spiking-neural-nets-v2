@@ -183,7 +183,7 @@ fn outcome(rt: &mut Runtime, net: &Network) -> Outcome {
     Outcome {
         events,
         neurons: neurons.collect(),
-        synapses: actors.iter().map(|a| a.synapses.clone()).collect(),
+        synapses: actors.iter().map(|a| a.synapses.iter().collect()).collect(),
     }
 }
 

@@ -14,7 +14,7 @@
 
 use std::collections::VecDeque;
 
-use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
+use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
 use crate::shard::DeliveryKind;
 use crate::{Actor, Ctx, EdgeIdx, Reserved, TraceEntry};
@@ -39,6 +39,14 @@ impl Place {
         debug_assert!(index < 1 << 16);
         assert!(store < 1 << 16, "too many blocks of actors on one shard");
         Self(store << 16 | index)
+    }
+
+    pub(crate) fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    pub(crate) fn raw(self) -> u32 {
+        self.0
     }
 
     pub(crate) fn store(self) -> usize {
@@ -182,6 +190,34 @@ impl<M> Calendar<M> {
             sent.until = sent.until.max(at);
         }
         self.len += 1;
+        true
+    }
+
+    /// Adds signals of the send noted last that all arrive at `at`. Returns whether that day is in the calendar.
+    #[inline]
+    pub(crate) fn add_signals(
+        &mut self,
+        at: SimTime,
+        to: impl ExactSizeIterator<Item = (Place, EdgeIdx)>,
+        send: u32,
+    ) -> bool {
+        let number = at.as_nanos() / self.day_ns;
+        if !self.holds(number) || to.len() == 0 {
+            return false;
+        }
+        let since = (at.as_nanos() - number * self.day_ns) as u32;
+        self.len += to.len();
+        let day = self.day(number);
+        day.first = day.first.min(at);
+        day.signals.extend(to.map(|(to, edge)| Signal {
+            at: since,
+            to,
+            edge: edge.0,
+            send,
+        }));
+        if let Some(sent) = self.sent.back_mut() {
+            sent.until = sent.until.max(at);
+        }
         true
     }
 
@@ -332,19 +368,12 @@ impl<M> Calendar<M> {
     }
 }
 
-/// A store of actors on this shard: its block of IDs, and where its events are counted.
+/// A store of actors on this shard: where its events are counted.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct Home {
-    pub(crate) block: BlockId,
     pub(crate) counted: u32,
     /// How many actors the shard has in the stores before it.
     pub(crate) before: u32,
-}
-
-impl Home {
-    pub(crate) fn id(&self, place: Place) -> ActorId {
-        ActorId::from_parts(self.block, place.index() as u16)
-    }
 }
 
 /// A round's events, sorted by actor, and room for sorting them that is kept for the next round.
@@ -993,9 +1022,9 @@ impl<M, E> std::fmt::Debug for Turn<'_, M, E> {
 /// Has the processor fetch `item` from memory while it goes on: for data that is needed soon, in no order the processor
 /// could foresee (see [`Actor::prefetch`]).
 #[inline(always)]
-pub fn fetch_ahead<T>(item: &T) {
+pub fn fetch_ahead<T: ?Sized>(item: &T) {
     let start = std::ptr::from_ref(item).cast::<i8>();
-    let last = size_of::<T>().saturating_sub(1);
+    let last = size_of_val(item).saturating_sub(1);
     for line in (0..last).step_by(LINE) {
         fetch_line(start.wrapping_add(line));
     }

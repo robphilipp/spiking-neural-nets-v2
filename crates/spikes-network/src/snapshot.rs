@@ -2,7 +2,7 @@
 //! modulator field. Everything else (parameters, positions, routes' owners) is rebuilt from the description.
 
 use serde::{Deserialize, Serialize};
-use spikes_model::{Background, NeuronState, Synapse};
+use spikes_model::{Background, NeuronState, Synapse, Synapses};
 use tempo_runtime::{ActorId, Persist, PersistField, RouteId, SnapshotCodec, Timer};
 
 use crate::messages::{Event, SimMsg};
@@ -37,8 +37,8 @@ impl Persist<SimMsg, Event> for NeuronActor {
     fn save(&self) -> NeuronSnapshot {
         NeuronSnapshot {
             state: self.state.clone(),
-            synapses: self.synapses.clone(),
-            pre: self.pre.clone(),
+            synapses: self.synapses.iter().collect(),
+            pre: self.pre.iter().collect(),
             out: self.out,
             timer: self.timer.clone(),
             background: Own(self.state.background.clone()),
@@ -48,8 +48,8 @@ impl Persist<SimMsg, Event> for NeuronActor {
     fn restore(&mut self, s: NeuronSnapshot) {
         self.state = s.state;
         self.state.background = s.background.0;
-        self.synapses = s.synapses;
-        self.pre = s.pre;
+        self.synapses = Synapses::new(&self.params.synapses, self.params.is_gated(self.population), s.synapses);
+        *self.pre = s.pre.into_iter().collect();
         self.out = s.out;
         self.timer = s.timer;
     }
@@ -148,7 +148,10 @@ mod tests {
         loaded.restore(postcard::from_bytes(&postcard::to_stdvec(&before).unwrap()).unwrap());
         assert_eq!(loaded.state, neuron.state);
 
-        neuron.state.background.start(2_000.0, 0.3, tempo_runtime::SimTime::ZERO, 7);
+        neuron
+            .state
+            .background
+            .start(2_000.0, 0.3, tempo_runtime::SimTime::ZERO, 7);
         let mut loaded = NeuronActor::new(params, 0, [0.0; 3]);
         loaded.restore(postcard::from_bytes(&postcard::to_stdvec(&neuron.save()).unwrap()).unwrap());
         assert_eq!(loaded.state, neuron.state);

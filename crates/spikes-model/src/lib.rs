@@ -25,6 +25,7 @@ pub mod modulation;
 pub mod neuron;
 pub mod stdp;
 pub mod synapse;
+pub mod synapses;
 pub mod units;
 
 pub use background::Background;
@@ -38,3 +39,4 @@ pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule, PostTra
 pub use synapse::{
     Normalization, Release, Scaling, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit,
 };
+pub use synapses::Synapses;

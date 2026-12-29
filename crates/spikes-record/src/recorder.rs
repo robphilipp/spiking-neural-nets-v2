@@ -293,7 +293,7 @@ pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
         let Some(actor) = rt.actor::<NeuronActor>(neuron.id()) else {
             continue;
         };
-        for (i, (syn, from)) in actor.synapses.iter().zip(&actor.pre).enumerate() {
+        for (i, (syn, from)) in actor.synapses.iter().zip(actor.pre.iter()).enumerate() {
             rows.push(SynapseRow {
                 post: neuron.id().raw(),
                 synapse: i as u32,
