@@ -219,6 +219,7 @@ impl Works<'_> {
         };
         let model = Model {
             wakes,
+            reports: self.reports(),
             ..Model::new(&params.neurons[self.population], &params.synapses)
         }
         .with_modulation(&params.receptors[self.population], modulators)
@@ -253,7 +254,11 @@ impl Works<'_> {
             Some(v) => v,
             None => &NoModulators,
         };
-        Model::new(&params.neurons[self.population], &params.synapses)
+        let model = Model {
+            reports: self.reports(),
+            ..Model::new(&params.neurons[self.population], &params.synapses)
+        };
+        model
             .with_modulation(&params.receptors[self.population], modulators)
             .with_schedule(&params.plasticity_schedule)
             .run_background(state, self.synapses, limit, rng, &mut self.changes)
@@ -298,8 +303,13 @@ impl Works<'_> {
         }
     }
 
+    /// Whether anyone wants the changes of weights now.
+    fn reports(&self) -> bool {
+        self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed)
+    }
+
     fn report_weights(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
-        if self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed) {
+        if self.reports() {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
                     synapse: change.synapse,
