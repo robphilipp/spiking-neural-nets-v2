@@ -30,8 +30,7 @@ use crate::metrics::{PacingStats, Stats};
 use crate::route::{Edge, Edges, Jitter};
 use crate::system::{SystemBus, SystemEvent};
 use crate::turns::{
-    Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn,
-    fetch_ahead,
+    Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn, fetch_ahead,
 };
 use crate::{Actor, Ctx, EdgeIdx, RouteId};
 
@@ -567,7 +566,9 @@ impl<M, E> Core<M, E> {
         M: Clone,
     {
         self.stats.routed_sends += edges.len() as u64;
-        let Some((shortest, longest)) = edges.delays() else { return };
+        let Some((shortest, longest)) = edges.delays() else {
+            return;
+        };
         let earliest = earliest.max(self.round_end);
         let reach = if self.by_actor {
             self.calendar.reach()
@@ -575,10 +576,7 @@ impl<M, E> Core<M, E> {
             SimTime::ZERO..SimTime::ZERO
         };
         // (By far the most common.)
-        if jitter == Jitter::None
-            && base + shortest >= earliest.max(reach.start)
-            && base + longest < reach.end
-        {
+        if jitter == Jitter::None && base + shortest >= earliest.max(reach.start) && base + longest < reach.end {
             self.calendar.add_send((src, seq), base, edges.clone(), msg.clone());
             return;
         }
@@ -666,8 +664,8 @@ pub(crate) trait KindStore<M, E>: Send {
         item: Item<M>,
     );
     fn start(&mut self, index: u32, core: &mut Core<M, E>, routes: &Routes, world: &World, now: SimTime, me: ActorId);
-    /// The turn of the actor at `place`, with its events in `round`, which the cursor is at. Returns when it does something
-    /// by itself next (see [`Actor::restless`]).
+    /// The turn of the actor at `place`, with its events in `round`, which the cursor is at. Returns when it does
+    /// something by itself next (see [`Actor::restless`]).
     #[allow(clippy::too_many_arguments)]
     fn turn(
         &mut self,
@@ -742,7 +740,13 @@ fn caught(isolate: bool, handler: impl FnOnce()) -> std::thread::Result<()> {
 
 /// Disables an actor whose handler panicked.
 #[cold]
-fn note_failure<M, E>(core: &mut Core<M, E>, meta: &mut ActorMeta, me: ActorId, now: SimTime, panic: &(dyn Any + Send)) {
+fn note_failure<M, E>(
+    core: &mut Core<M, E>,
+    meta: &mut ActorMeta,
+    me: ActorId,
+    now: SimTime,
+    panic: &(dyn Any + Send),
+) {
     meta.failed = true;
     let message = panic
         .downcast_ref::<&str>()

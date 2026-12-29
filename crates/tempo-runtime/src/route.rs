@@ -89,8 +89,9 @@ impl Edge {
 /// along the old one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Edges {
-    /// For each edge where its target is, and in one number its index there (the lower `bits`) and how much longer it takes
-    /// than the edge before, in ns. If that is too much for the bits left, all of it is in a pair before, to [`NOWHERE`].
+    /// For each edge where its target is, and in one number its index there (the lower `bits`) and how much longer it
+    /// takes than the edge before, in ns. If that is too much for the bits left, all of it is in a pair before, to
+    /// [`NOWHERE`].
     pairs: Arc<[[u32; 2]]>,
     bits: u32,
     len: u32,
@@ -181,8 +182,8 @@ impl Edges {
         }
     }
 
-    /// Goes on along the edges whose delay is under `before` ns, passing each to `each`. Returns how many those are, and
-    /// the delay of the next one after them.
+    /// Goes on along the edges whose delay is under `before` ns, passing each to `each`. Returns how many those are,
+    /// and the delay of the next one after them.
     #[inline(always)]
     pub(crate) fn pass(
         &self,

@@ -68,8 +68,11 @@ Within its window a shard can handle events in either of two ways, with the same
   of the round, in the order of their `OrderKey`s (`Actor::on_turn`). Its memory is fetched once per turn, ahead of time.
 
 By actor, most events never enter the queue: they wait in a **calendar**, lists by the stretch of time they arrive in,
-which are sorted by actor when their time comes. What concerns no single actor (broadcasts, field updates, changes to
-routes) still waits in the queue. A change to what actors share cuts its round in two at exactly its place in the order.
+which are sorted by actor when their time comes. A message sent along a route is one entry there, not one for each
+receiver: a route's connections are sorted by their delays, so the message goes along them as time passes. Until the
+last one has it, it holds on to the route as it was when the message was sent. What concerns no single actor
+(broadcasts, field updates, changes to routes) still waits in the queue. A change to what actors share cuts its round
+in two at exactly its place in the order.
 
 An actor that does things by itself, such as a neuron that draws its own random input, says when it next might
 (`Actor::restless`) instead of sending itself a message for each.

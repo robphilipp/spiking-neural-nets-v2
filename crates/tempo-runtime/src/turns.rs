@@ -7,10 +7,14 @@
 //! are the same. But its memory is fetched once per round rather than once per event, and what the next actors need is
 //! fetched ahead of time.
 //!
-//! Events wait in a [`Calendar`]: lists by the *day* (a fixed stretch of time) they arrive in, sorted by actor only when
-//! their day comes. What belongs to no single actor, or lies far ahead, waits in the shard's queue. A change to what
-//! actors share (a field, a route) cuts a round in two: everything before it in the order of events, then the change,
-//! then the rest.
+//! Events wait in a [`Calendar`]: lists by the *day* (a fixed stretch of time) they arrive in, sorted by actor only
+//! when their day comes. What went out along a route waits there as one entry, however many receivers it has: it goes
+//! along the route day by day. What belongs to no single actor, or lies far ahead, waits in the shard's queue. A
+//! change to what actors share (a field, a route) cuts a round in two: everything before it in the order of events,
+//! then the change, then the rest.
+//!
+//! A [`Round`] sorts its signals (events that came along routes) a group of actors at a time, just before their turns,
+//! so that they are still in the processor's nearest memory then.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -189,7 +193,9 @@ impl<M> Calendar<M> {
     /// Adds a send along `edges`: each receiver gets it at `base` plus the edge's delay, which has to be within
     /// [`Self::reach`].
     pub(crate) fn add_send(&mut self, (src, seq): (ActorId, u64), base: SimTime, edges: Edges, msg: M) {
-        let Some((shortest, longest)) = edges.delays() else { return };
+        let Some((shortest, longest)) = edges.delays() else {
+            return;
+        };
         self.len += edges.len();
         self.sent.push_back(Sent {
             src,
@@ -491,8 +497,8 @@ fn begin_counts(counts: &mut Vec<u32>, homes: &[Home], actors: u32, places: impl
     }
 }
 
-/// Puts the signals in `group` with these at most `N` keys (see [`Round::sort_group`]) into `sorted`, in the order of their
-/// times. Returns whether that is an order, with no two at the same time.
+/// Puts the signals in `group` with these at most `N` keys (see [`Round::sort_group`]) into `sorted`, in the order of
+/// their times. Returns whether that is an order, with no two at the same time.
 ///
 /// It counts for each how many come before it. That takes more comparisons than sorting them, but the processor makes
 /// several at once and none sends it the wrong way, as half of them would do otherwise.
@@ -528,8 +534,8 @@ impl<M: Clone> Round<M> {
         self.mail.push(mail);
     }
 
-    /// Takes the calendar's events before `limit` from the day `from` is in, and sorts them by actor (there are `actors`):
-    /// the signals only roughly, for [`Self::sort_more`].
+    /// Takes the calendar's events before `limit` from the day `from` is in, and sorts them by actor (there are
+    /// `actors`): the signals only roughly, for [`Self::sort_more`].
     pub(crate) fn gather(
         &mut self,
         calendar: &mut Calendar<M>,
@@ -580,7 +586,8 @@ impl<M: Clone> Round<M> {
         true
     }
 
-    /// Adds the signals of the next group, of `actors`, to those sorted: by actor, and each actor's in the order of events.
+    /// Adds the signals of the next group, of `actors`, to those sorted: by actor, and each actor's in the order of
+    /// events.
     #[inline(never)]
     fn sort_group(&mut self, cursor: &mut Cursor, calendar: &Calendar<M>, homes: &[Home], actors: usize) {
         let group = &mut self.groups[self.sorted];
@@ -589,7 +596,10 @@ impl<M: Clone> Round<M> {
             return;
         }
         // Those whose turns are over make room.
-        let over = self.runs.get(cursor.run).map_or(self.signals.len(), |r| r.first as usize);
+        let over = self
+            .runs
+            .get(cursor.run)
+            .map_or(self.signals.len(), |r| r.first as usize);
         if 2 * over > self.signals.len() {
             self.signals.drain(..over);
             self.runs.drain(..cursor.run);
@@ -1318,7 +1328,10 @@ mod tests {
                     }
                 }
                 let Some(place) = round.next_place(&cursor) else { break };
-                assert!(last.is_none_or(|last| last < place), "one turn each, in the order of places");
+                assert!(
+                    last.is_none_or(|last| last < place),
+                    "one turn each, in the order of places"
+                );
                 last = Some(place);
                 let part = round.part(&mut cursor, place);
                 assert!(part.len() > 0);
@@ -1377,7 +1390,10 @@ mod tests {
                     all.push((e.to, key, Some(e.edge), msg));
                 }
                 calendar.add_send((src, i), base, Edges::new(&edges), msg);
-                let (at, to) = (base + SimDuration::from_nanos(random(9 * DAY) / step * step), place(random(actors)));
+                let (at, to) = (
+                    base + SimDuration::from_nanos(random(9 * DAY) / step * step),
+                    place(random(actors)),
+                );
                 let (seq, sub) = (sends + i, 0);
                 let key = OrderKey { at, src, seq, sub };
                 let mail = Mail {
