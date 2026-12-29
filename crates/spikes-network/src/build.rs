@@ -4,18 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use rand::{RngExt, SeedableRng};
-use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{NetworkDescription, NeuronRuns, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
-use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, Synapse, SynapseParams, Synapses};
+use spikes_dna::{NetworkDescription, Pattern, SynapseSpec};
+use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
+use tempo_runtime::parallel::cores;
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
-use tempo_runtime::{ActorId, EdgeIdx, Jitter, MAX_ROUTE_DELAY, RouteEdge, RouteId, SimDuration};
+use tempo_runtime::{ActorId, Jitter, RouteId, SimDuration};
 
 use crate::Runtime;
+use crate::connect::Connecting;
 use crate::messages::{ModulatorRef, NeuronRef};
 use crate::modulators::{ModulatorField, ModulatorKind, ModulatorRelease};
 use crate::neuron::{NetworkParams, NeuronActor};
-use crate::senders::Senders;
 
 /// How to build a network.
 #[derive(Clone, Debug)]
@@ -36,6 +35,9 @@ pub struct BuildOptions {
     /// On a cluster: which node each node name of the description is (`main` is 0). Neurons pinned to a node
     /// (`node=`) run there; without names (or on one node) pins are ignored.
     pub nodes: HashMap<String, u32>,
+    /// How many threads build a large network, at most (0: as many as the machine has cores). The network is the same with
+    /// any number.
+    pub threads: usize,
 }
 
 impl Default for BuildOptions {
@@ -47,6 +49,7 @@ impl Default for BuildOptions {
             record_weights: true,
             freeze_plasticity: false,
             nodes: HashMap::new(),
+            threads: 0,
         }
     }
 }
@@ -64,9 +67,9 @@ pub struct NewConnection {
 
 /// What a kind of neuron (a population, or a neuron listed on its own) gives the connections it makes.
 #[derive(Clone, Debug)]
-struct Wire {
-    conduction_m_per_s: f64,
-    inhibitory: bool,
+pub(crate) struct Wire {
+    pub(crate) conduction_m_per_s: f64,
+    pub(crate) inhibitory: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +83,7 @@ struct Wiring {
 }
 
 /// A neuron's synapses as runs of (connection index, how many).
-type SynapseRuns = Box<[(u32, u32)]>;
+pub(crate) type SynapseRuns = Box<[(u32, u32)]>;
 
 /// A built network: its neurons, findable by the names in the description.
 #[derive(Clone, Debug)]
@@ -284,115 +287,6 @@ pub fn pinned_work(description: &NetworkDescription, names: &HashMap<String, u32
     pinned
 }
 
-/// A weight is a magnitude (the sign comes from the synapse), so a draw below zero is zero.
-fn draw(spec: WeightSpec, rng: &mut Xoshiro256PlusPlus) -> f64 {
-    let w = match spec {
-        WeightSpec::Fixed(w) => w,
-        WeightSpec::Uniform { low, high } => low + (high - low) * rng.random::<f64>(),
-        WeightSpec::Normal { mean, sd } => {
-            // Box–Muller.
-            let u1: f64 = 1.0 - rng.random::<f64>();
-            let u2: f64 = rng.random();
-            mean + sd * (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
-        }
-    };
-    w.max(0.0)
-}
-
-/// A seed for one connection's synapses onto one receiving neuron.
-fn mix(seed: u64, connection: u64, post: u64) -> u64 {
-    let mut z = seed ^ connection.rotate_left(40) ^ post.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-/// How many senders a receiver picks at random.
-#[derive(Copy, Clone)]
-enum Pick {
-    /// This many different ones.
-    Count(u32),
-    /// Each with this probability.
-    Probability(f64),
-}
-
-/// Whom a receiver picks from: neuron indices, ascending.
-#[derive(Copy, Clone)]
-enum Pool<'a> {
-    /// All of a connection's senders.
-    All(&'a NeuronRuns),
-    /// Those near enough.
-    Near(&'a [u32]),
-}
-
-impl Pool<'_> {
-    fn len(self) -> usize {
-        match self {
-            Self::All(runs) => runs.len(),
-            Self::Near(list) => list.len(),
-        }
-    }
-
-    fn at(self, i: usize) -> u32 {
-        match self {
-            Self::All(runs) => runs.get(i).expect("in the pool"),
-            Self::Near(list) => list[i],
-        }
-    }
-
-    fn position(self, neuron: u32) -> Option<usize> {
-        match self {
-            Self::All(runs) => runs.position(neuron),
-            Self::Near(list) => list.binary_search(&neuron).ok(),
-        }
-    }
-}
-
-/// Picks senders from `pool` for receiver `post`: `k` different ones at random, or each
-/// with probability `p`; `post` itself only with autapses. The result is ascending.
-fn choose(pool: Pool<'_>, post: u32, autapses: bool, pick: Pick, rng: &mut Xoshiro256PlusPlus, out: &mut Vec<u32>) {
-    out.clear();
-    // Skip the receiver by index arithmetic, without copying the pool.
-    let own = if autapses { None } else { pool.position(post) };
-    let len = pool.len() - usize::from(own.is_some());
-    let at = |i: usize| match own {
-        Some(o) if i >= o => pool.at(i + 1),
-        _ => pool.at(i),
-    };
-    match pick {
-        Pick::Count(k) if k as usize >= len => out.extend((0..len).map(at)),
-        Pick::Count(k) => {
-            // Floyd's algorithm: k distinct indices in O(k).
-            let mut picked = std::collections::HashSet::with_capacity(k as usize);
-            for j in len - k as usize..len {
-                let t = rng.random_range(0..=j);
-                if !picked.insert(t) {
-                    picked.insert(j);
-                }
-            }
-            out.extend(picked.into_iter().map(at));
-            out.sort_unstable();
-        }
-        Pick::Probability(p) if p >= 1.0 => out.extend((0..len).map(at)),
-        // `ln(1 − 0)` is 0: the skips below would all be 0 and pick everyone.
-        Pick::Probability(p) if p <= 0.0 => {}
-        Pick::Probability(p) => {
-            // Geometric skips: O(chosen), not O(pool).
-            let log_q = (1.0 - p).ln();
-            let mut i = 0usize;
-            loop {
-                let u: f64 = 1.0 - rng.random::<f64>(); // (0, 1]
-                i += (u.ln() / log_q).floor() as usize;
-                if i >= len {
-                    break;
-                }
-                out.push(at(i));
-                i += 1;
-            }
-        }
-    }
-}
-
 /// The model's synapse parameters for a synapse spec.
 fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: bool) -> SynapseParams {
     let params = SynapseParams {
@@ -439,52 +333,6 @@ fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams,
         }
     }
     (params, receptors, d.release())
-}
-
-/// A uniform grid over some neurons' positions, for finding those within a radius.
-struct Grid {
-    cell: f64,
-    cells: HashMap<[i64; 3], Vec<u32>>,
-    radius: f64,
-}
-
-impl Grid {
-    fn new(members: &NeuronRuns, locations: &[[f64; 3]], radius: f64) -> Self {
-        let mut cells: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
-        for m in members.iter() {
-            cells
-                .entry(Self::key(locations[m as usize], radius))
-                .or_default()
-                .push(m);
-        }
-        Self {
-            cell: radius,
-            cells,
-            radius,
-        }
-    }
-
-    fn key(p: [f64; 3], cell: f64) -> [i64; 3] {
-        p.map(|v| (v / cell).floor() as i64)
-    }
-
-    /// Appends the members within the radius of `p`, ascending.
-    fn within(&self, p: [f64; 3], locations: &[[f64; 3]], out: &mut Vec<u32>) {
-        let c = Self::key(p, self.cell);
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(list) = self.cells.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
-                        out.extend(list.iter().copied().filter(|&m| {
-                            let q = locations[m as usize];
-                            (0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>() <= self.radius * self.radius
-                        }));
-                    }
-                }
-            }
-        }
-        out.sort_unstable();
-    }
 }
 
 /// Builds `description` into `rt`: one actor per neuron, placed by location; one route per neuron with
@@ -619,154 +467,53 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         })
         .collect();
 
-    // Connections: synapses on the receiver, route edges with them (the runtime keeps a route's edges with their
-    // targets). On a node of a cluster only the connections onto this node's neurons are made: each receiver's
-    // come from its own random stream, so they're the same whichever node makes them, and the work is shared out.
-    // The senders' nodes learn where their routes reach afterwards (`Runtime::reached_from_elsewhere`).
-    let local: Vec<bool> = ids.iter().map(|&id| rt.is_local(id)).collect();
-    let mut synapses: Vec<Synapses> = vec![Synapses::default(); n];
-    let mut pre: Vec<Senders> = vec![Senders::default(); n];
-    // (Connections are most of a large network's memory, so here they are small as well: receiver, index, delay in ns.)
-    let mut edges: Vec<Vec<(u32, EdgeIdx, u32)>> = vec![Vec::new(); n];
-    let gated: Vec<bool> = populations.iter().map(|&p| params.is_gated(p)).collect();
-    let mut incoming: Vec<u32> = vec![0; n];
-    let distance = |a: usize, b: usize| {
-        locations[a]
-            .iter()
-            .zip(&locations[b])
-            .map(|(x, y)| (x - y).powi(2))
-            .sum::<f64>()
-            .sqrt()
-    };
-    let mut add = |from: usize, to: usize, synapse: Synapse, synaptic_delay_ms: f64| {
-        let edge = EdgeIdx(incoming[to]);
-        incoming[to] = incoming[to].checked_add(1).expect("fewer than 2³² synapses per neuron");
-        synapses[to].push(&params.synapses, gated[to], &synapse);
-        pre[to].push(ids[from]);
-        // Synaptic delay plus conduction along the axon.
-        let neuron = &kinds[neuron_kinds[from] as usize];
-        let synaptic = SimDuration::from_millis_f64(synaptic_delay_ms);
-        let conduction = SimDuration::from_micros_f64(distance(from, to) / neuron.conduction_m_per_s); // µm/µs
-        let delay = (synaptic + conduction).max(options.min_delay);
-        let delay_ns = u32::try_from(delay.as_nanos())
-            .unwrap_or_else(|_| panic!("a delay of {delay} is longer than the longest possible ({MAX_ROUTE_DELAY})"));
-        edges[from].push((to as u32, edge, delay_ns));
-    };
+    // Every neuron has a route. On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its
+    // route (an empty one costs a lookup per spike). Alone, only the neurons with targets do: it's switched on when a neuron
+    // gains a connection.
+    let routes: Vec<RouteId> = (ids.iter())
+        .map(|&id| rt.add_route(id, Vec::new(), options.jitter))
+        .collect();
+    let clustered = rt.placement().nodes() > 1;
 
-    // Each connection receiving neuron by receiving neuron, each with its own random stream (for weights and
-    // random patterns): the same connections whichever node makes them.
-    let mut chosen: Vec<u32> = Vec::new();
-    let mut candidates: Vec<u32> = Vec::new();
+    // Connections: synapses on the receiver, route edges with them (the runtime keeps a route's edges with their
+    // targets). On a node of a cluster only the connections onto this node's neurons are made. The senders' nodes learn
+    // where their routes reach afterwards (`Runtime::reached_from_elsewhere`).
+    let local: Vec<bool> = ids.iter().map(|&id| rt.is_local(id)).collect();
     let connection_keys: Arc<[u64]> = description.connection_keys().into();
-    // `wiring=by_name`: seeded by the connection's key and the receiver's name, not by their places in the lists.
-    let name_seeds: Vec<u64> = match description.wiring {
-        WiringSeed::ByPosition => Vec::new(),
-        WiringSeed::ByName => description.neurons.iter().map(|d| StableHash::of(&d.id())).collect(),
-    };
-    let mut synapse_runs: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
-    for (c, (connection, &params)) in description.connections.iter().zip(&connection_params).enumerate() {
-        let spec = &connection.synapse;
-        // Random patterns pick from an ascending pool; the others take the senders in the order written.
-        let pool = match connection.pattern {
-            Pattern::FanIn(_) | Pattern::Random(_) => connection.from.ascending(),
-            Pattern::AllToAll | Pattern::OneToOne => NeuronRuns::new(),
-        };
-        let grid = match (connection.pattern, connection.within_um) {
-            (Pattern::FanIn(_) | Pattern::Random(_), Some(radius)) => Some(Grid::new(&pool, &locations, radius)),
-            _ => None,
-        };
-        for (k, post) in connection.to.iter().enumerate() {
-            let to = post as usize;
-            if !local[to] {
-                continue; // made by its own node
-            }
-            let stream = match description.wiring {
-                WiringSeed::ByPosition => mix(options.seed, c as u64, u64::from(post)),
-                WiringSeed::ByName => mix(options.seed, connection_keys[c], name_seeds[to]),
-            };
-            let mut rng = Xoshiro256PlusPlus::seed_from_u64(stream);
-            chosen.clear();
-            match connection.pattern {
-                Pattern::AllToAll => chosen.extend(connection.from.iter().filter(|&f| {
-                    (connection.autapses || f != post)
-                        && connection.within_um.is_none_or(|r| distance(f as usize, to) <= r)
-                })),
-                Pattern::OneToOne => {
-                    let f = connection.from.get(k).expect("as many senders as receivers");
-                    if (connection.autapses || f != post)
-                        && connection.within_um.is_none_or(|r| distance(f as usize, to) <= r)
-                    {
-                        chosen.push(f);
-                    }
-                }
-                Pattern::FanIn(_) | Pattern::Random(_) => {
-                    let pick = match connection.pattern {
-                        Pattern::FanIn(count) => Pick::Count(count),
-                        Pattern::Random(p) => Pick::Probability(p),
-                        _ => unreachable!(),
-                    };
-                    let from = match &grid {
-                        Some(grid) => {
-                            candidates.clear();
-                            grid.within(locations[to], &locations, &mut candidates);
-                            Pool::Near(&candidates)
-                        }
-                        None => Pool::All(&pool),
-                    };
-                    let mut picked = Vec::new();
-                    choose(from, post, connection.autapses, pick, &mut rng, &mut picked);
-                    chosen.extend(picked);
-                }
-            }
-            if !chosen.is_empty() {
-                synapse_runs[to].push((c as u32, chosen.len() as u32));
-            }
-            for &from in &chosen {
-                let from = from as usize;
-                let weight = draw(spec.weight, &mut rng);
-                let equilibrium = match spec.equilibrium {
-                    None => weight,
-                    Some(e) => draw(e, &mut rng),
-                };
-                let sign = spec.sign.unwrap_or(if kinds[neuron_kinds[from] as usize].inhibitory {
-                    Sign::Inhibitory
-                } else {
-                    Sign::Excitatory
-                });
-                add(from, to, Synapse::new(weight, equilibrium, sign, params), spec.delay_ms);
-            }
+    let threads = if options.threads == 0 { cores() } else { options.threads };
+    let made = Connecting {
+        description,
+        params: &params,
+        ids: &ids,
+        locations: &locations,
+        populations: &populations,
+        neuron_kinds: &neuron_kinds,
+        kinds: &kinds,
+        synapse_params: &connection_params,
+        keys: &connection_keys,
+        seed: options.seed,
+        min_delay: options.min_delay,
+    }
+    .make(&local, &work, threads);
+    let mut synapse_count = 0;
+    let mut synapse_runs: Vec<SynapseRuns> = vec![SynapseRuns::default(); n];
+    let mut edges = Vec::with_capacity(made.len());
+    for made in made {
+        synapse_count += made.edges.edges.len() as u64;
+        edges.push(made.edges);
+        for receiver in made.receivers {
+            let i = receiver.index as usize;
+            let actor = (rt.actor_mut::<NeuronActor>(ids[i])).expect("receivers are on this node");
+            actor.synapses = receiver.synapses;
+            *actor.pre = receiver.senders;
+            actor.out = clustered.then_some(routes[i]);
+            synapse_runs[i] = receiver.runs;
         }
     }
-    let synapse_count: u64 = incoming.iter().map(|&k| u64::from(k)).sum();
-    // On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its route (an empty
-    // one costs a lookup per spike). Alone, only the neurons with targets do.
-    let clustered = rt.placement().nodes() > 1;
-    let mut routes = Vec::with_capacity(n);
-    for (i, ((synapses, pre), edges)) in synapses.into_iter().zip(pre).zip(edges).enumerate() {
-        let connected = clustered || !edges.is_empty();
-        let edges = edges
-            .into_iter()
-            .map(|(to, edge, delay_ns)| RouteEdge {
-                target: ids[to as usize],
-                delay: SimDuration::from_nanos(u64::from(delay_ns)),
-                edge,
-            })
-            .collect();
-        let route = rt.add_route(ids[i], edges, options.jitter);
-        routes.push(route);
-        // On a node of a cluster, only this node's neurons are stored here.
-        let Some(actor) = rt.actor_mut::<NeuronActor>(ids[i]) else {
-            continue;
-        };
-        // Built by pushing, so up to half their capacity is spare: trim it (it's most of the network's memory).
-        let (mut synapses, mut pre) = (synapses, pre);
-        synapses.shrink_to_fit();
-        pre.shrink_to_fit();
-        actor.synapses = synapses;
-        *actor.pre = pre;
-        // A neuron without outgoing connections doesn't look its (empty) route up at every spike; it's switched on
-        // when it gains a connection.
-        actor.out = connected.then_some(route);
+    for sender in rt.add_edges(n as u32, |i| routes[i as usize], edges, threads) {
+        if let Some(actor) = rt.actor_mut::<NeuronActor>(ids[sender as usize]) {
+            actor.out = Some(routes[sender as usize]);
+        }
     }
     let wiring = Wiring {
         kinds,
@@ -787,30 +534,6 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         indices: Arc::new(indices),
         neurons,
         connection_keys,
-        synapse_runs: Arc::new(synapse_runs.into_iter().map(Vec::into_boxed_slice).collect()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn probability_zero_picks_no_one_and_one_picks_everyone() {
-        let pool = NeuronRuns::from(0..50);
-        let pool = Pool::All(&pool);
-        let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
-        let mut out = Vec::new();
-        choose(pool, 7, false, Pick::Probability(0.0), &mut rng, &mut out);
-        assert!(out.is_empty(), "p = 0 picked {}", out.len());
-        choose(pool, 7, false, Pick::Probability(1.0), &mut rng, &mut out);
-        assert_eq!(out.len(), 49, "p = 1 picks everyone but the receiver");
-    }
-
-    #[test]
-    fn weights_are_never_negative() {
-        let mut rng = Xoshiro256PlusPlus::seed_from_u64(2);
-        let spec = WeightSpec::Normal { mean: 0.1, sd: 1.0 };
-        assert!((0..1000).all(|_| draw(spec, &mut rng) >= 0.0));
+        synapse_runs: Arc::new(synapse_runs),
     }
 }

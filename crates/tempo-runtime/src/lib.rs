@@ -39,6 +39,7 @@ mod activity;
 mod actor;
 mod barrier;
 mod broadcast;
+mod bulk;
 mod clock;
 pub mod cluster;
 mod control;
@@ -46,6 +47,7 @@ mod ctx;
 mod events;
 mod field;
 mod metrics;
+pub mod parallel;
 pub mod placement;
 mod reply;
 mod route;
@@ -70,16 +72,16 @@ pub use field::Field;
 pub use metrics::{LatencyHistogram, PacingStats, Stats};
 pub use placement::Partition;
 pub use reply::{Cancelled, Reply};
-pub use route::{Jitter, MAX_ROUTE_DELAY, RouteEdge};
+pub use route::{EdgesOnto, Jitter, MAX_ROUTE_DELAY, NumberedEdge, RouteEdge};
 pub use runtime::{QueueKind, Runtime, RuntimeConfig, SystemPublisher};
 pub use shard::{DeliveryKind, TraceEntry};
 #[cfg(feature = "serde")]
 pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};
+pub use tempo_core::{ActorId, SimDuration, SimTime};
 pub use turns::{Arrival, Turn, fetch_ahead};
 pub use visit::{Visit, Visited};
-pub use tempo_core::{ActorId, SimDuration, SimTime};
 
 /// Each actor's random-number generator: Xoshiro256++ (32 bytes), seeded from the runtime seed and the actor's ID.
 pub type ActorRng = rand_xoshiro::Xoshiro256PlusPlus;

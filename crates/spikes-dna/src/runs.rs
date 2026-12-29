@@ -5,12 +5,12 @@ use std::ops::Range;
 
 /// Neurons in order (indices into [`crate::NetworkDescription::neurons`]), possibly with repeats. Two lists with the
 /// same neurons in the same order are equal, however they were put together.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct NeuronRuns {
     runs: Vec<Run>,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 struct Run {
     /// Its first neuron.
     first: u32,

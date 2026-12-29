@@ -18,6 +18,28 @@ pub struct RouteEdge {
     pub edge: EdgeIdx,
 }
 
+/// Edges of many routes at once, all to the same few actors (see [`crate::Runtime::add_edges`]).
+#[derive(Clone, Debug, Default)]
+pub struct EdgesOnto {
+    /// The receiving actors, on this node.
+    pub targets: Vec<ActorId>,
+    /// The edges, in any order.
+    pub edges: Vec<NumberedEdge>,
+}
+
+/// One of [`EdgesOnto`]. A large network has billions of them while it is built, so they are small.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct NumberedEdge {
+    /// The route, as numbered by whoever adds the edges.
+    pub route: u32,
+    /// The receiving actor: its place in [`EdgesOnto::targets`].
+    pub target: u32,
+    /// The receiver's index for this connection.
+    pub edge: EdgeIdx,
+    /// Delay from the send time to delivery, in ns.
+    pub delay_ns: u32,
+}
+
 /// Optional random variation added to every edge delay of a route (intentional timing noise).
 ///
 /// The variation is a deterministic function of `(seed, sender, sequence number, target, the target's edge index)`,
@@ -71,6 +93,10 @@ impl Edge {
         }
     }
 
+    pub(crate) fn from_parts(to: Place, edge: EdgeIdx, delay_ns: u32) -> Self {
+        Self { to, edge, delay_ns }
+    }
+
     pub(crate) fn delay(self) -> SimDuration {
         SimDuration::from_nanos(u64::from(self.delay_ns))
     }
@@ -119,14 +145,20 @@ impl Edges {
             .map(|(i, e)| u64::from(e.delay_ns) << 32 | i as u64)
             .collect();
         order.sort_unstable();
-        let edge = |key: &u64| edges[*key as u32 as usize];
-        let (Some(first), Some(last)) = (order.first().map(edge), order.last().map(edge)) else {
+        let edges = order.iter().map(|key| edges[*key as u32 as usize]);
+        Self::sorted(edges, &mut Vec::with_capacity(order.len()))
+    }
+
+    /// These edges, which come with the shortest delays first. (`pairs` is for using memory again.)
+    pub(crate) fn sorted(edges: impl ExactSizeIterator<Item = Edge> + Clone, pairs: &mut Vec<[u32; 2]>) -> Self {
+        let len = edges.len() as u32;
+        let Some(first) = edges.clone().next() else {
             return Self::default();
         };
-        let bits = u32::BITS - edges.iter().fold(0, |all, e| all | e.edge.0).leading_zeros();
-        let mut pairs = Vec::with_capacity(edges.len());
+        let bits = u32::BITS - edges.clone().fold(0, |all, e| all | e.edge.0).leading_zeros();
+        pairs.clear();
         let mut before = first.delay_ns;
-        for e in order.iter().map(edge) {
+        for e in edges {
             let mut more = u64::from(e.delay_ns - before);
             if more << bits > u64::from(u32::MAX) {
                 pairs.push([NOWHERE, more as u32]);
@@ -136,10 +168,10 @@ impl Edges {
             before = e.delay_ns;
         }
         Self {
-            pairs: pairs.into(),
+            pairs: pairs.as_slice().into(),
             bits,
-            len: edges.len() as u32,
-            delays: [first.delay_ns, last.delay_ns],
+            len,
+            delays: [first.delay_ns, before],
         }
     }
 

@@ -36,11 +36,23 @@ fn key(at: [u32; 2]) -> u64 {
 }
 
 impl Near {
-    /// These neurons (ascending, each once), of a network with these places.
-    pub(crate) fn new(neurons: &NeuronRuns, locations: &[[f64; 3]], radius: f64) -> Self {
+    /// These neurons (each once), of a network with these places: those that can be within the radius of anything in `area`
+    /// (between those two corners).
+    pub(crate) fn new(neurons: &NeuronRuns, locations: &[[f64; 3]], radius: f64, area: ([f64; 3], [f64; 3])) -> Self {
         let place = |i: u32| locations[i as usize];
+        let further = radius.abs() * (1.0 + 1e-9);
+        let needed = |i: &u32| {
+            let p = place(*i);
+            // (Rounding is no more than a billionth of the numbers involved.)
+            (0..3).all(|d| {
+                let slack = (p[d].abs() + area.0[d].abs().max(area.1[d].abs())) * 1e-9 + further;
+                p[d] >= area.0[d] - slack && p[d] <= area.1[d] + slack
+            })
+        };
+        let neurons: Vec<u32> = neurons.iter().filter(needed).collect();
+        let neurons = neurons.iter().copied();
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for p in neurons.iter().map(place) {
+        for p in neurons.clone().map(place) {
             for d in 0..3 {
                 low[d] = low[d].min(p[d]);
                 high[d] = high[d].max(p[d]);
@@ -72,7 +84,7 @@ impl Near {
             near.last = [u32::MAX; 2];
             near.last = [0, 1].map(|s| near.column(s, high[across[s]]));
             sorted.clear();
-            sorted.extend(neurons.iter().map(|i| {
+            sorted.extend(neurons.clone().map(|i| {
                 let p = place(i);
                 (key([0, 1].map(|s| near.column(s, p[across[s]]))), p[along], i)
             }));
@@ -105,8 +117,10 @@ impl Near {
         ((from - v).max(v - from - self.width) - self.slack).max(0.0)
     }
 
-    /// Puts the neurons within the radius of `p` into `out`, in no particular order.
-    pub(crate) fn within(&self, p: [f64; 3], out: &mut Vec<u32>) {
+    /// Puts the neurons within the radius of `p` into `out`, in no particular order, but not `except`.
+    pub(crate) fn within(&self, p: [f64; 3], except: Option<u32>, out: &mut Vec<u32>) {
+        // (No list of neurons has room for the last number.)
+        let except = except.unwrap_or(u32::MAX);
         out.clear();
         let limit = self.radius * self.radius;
         let r = self.radius.abs() * (1.0 + 1e-9) + self.slack;
@@ -142,7 +156,8 @@ impl Near {
                 out.resize(n + range.len(), 0);
                 for (q, &i) in self.places[range.clone()].iter().zip(&self.neurons[range]) {
                     out[n] = i;
-                    n += usize::from((0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>() <= limit);
+                    let near = (0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>() <= limit;
+                    n += usize::from(near & (i != except));
                 }
                 out.truncate(n);
             }
@@ -156,27 +171,36 @@ mod tests {
     use rand::{RngExt, SeedableRng};
     use rand_xoshiro::Xoshiro256PlusPlus;
 
+    const EVERYWHERE: ([f64; 3], [f64; 3]) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+
     /// Compares with looking at every neuron, for some places in and around.
     fn check(what: &str, places: &[[f64; 3]], neurons: &NeuronRuns, radius: f64) {
-        let near = Near::new(neurons, places, radius);
+        let near = Near::new(neurons, places, radius, EVERYWHERE);
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(3);
         let mut found = Vec::new();
         let mut total = 0;
         for k in 0..60 {
-            let mut p = places[rng.random_range(0..places.len())];
+            let own = rng.random_range(0..places.len());
+            let mut p = places[own];
             if k % 3 == 1 {
                 p = p.map(|v| v + rng.random_range(-1.5..1.5) * radius.clamp(-1e3, 1e3).abs());
             }
-            near.within(p, &mut found);
-            found.sort_unstable();
+            let except = (k % 3 == 2).then_some(own as u32);
             let all: Vec<u32> = neurons
                 .iter()
                 .filter(|&i| {
                     let q = places[i as usize];
-                    (0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>() <= radius * radius
+                    (0..3).map(|d| (q[d] - p[d]).powi(2)).sum::<f64>() <= radius * radius && Some(i) != except
                 })
                 .collect();
-            assert_eq!(found, all, "{what}, radius {radius}, at {p:?}");
+            // Of those far from here only the ones needed may be left out.
+            let here = Near::new(neurons, places, radius, (p, p));
+            assert!(here.neurons.len() >= all.len() && here.neurons.len() <= near.neurons.len());
+            for near in [&near, &here] {
+                near.within(p, except, &mut found);
+                found.sort_unstable();
+                assert_eq!(found, all, "{what}, radius {radius}, at {p:?}");
+            }
             total += all.len();
         }
         assert!(total > 0, "{what}, radius {radius}: something is near");
@@ -218,9 +242,9 @@ mod tests {
             let some: NeuronRuns = (0..n).filter(|i| i % 3 != 1).collect();
             check(what, places, &some, 100.0);
         }
-        let near = Near::new(&NeuronRuns::new(), &[], 10.0);
+        let near = Near::new(&NeuronRuns::new(), &[], 10.0, EVERYWHERE);
         let mut found = vec![1];
-        near.within([0.0; 3], &mut found);
+        near.within([0.0; 3], None, &mut found);
         assert_eq!(found, []);
     }
 }

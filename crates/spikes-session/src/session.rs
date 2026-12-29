@@ -945,6 +945,7 @@ impl Session {
             record_weights: settings.record_weights,
             freeze_plasticity: settings.freeze_plasticity,
             nodes: node.map(|n| n.node_names.clone()).unwrap_or_default(),
+            threads: 0,
         };
         let net = spikes_network::build(&mut rt, &inner.description, &options);
         // Sensors belong to a built network: numbering them afresh makes a rebuilt network with the same inputs

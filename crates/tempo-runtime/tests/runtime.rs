@@ -1,9 +1,9 @@
 //! Behavioral tests for the single-threaded runtime.
 
-use rand::RngExt;
+use rand::{RngExt, SeedableRng};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, Jitter, QueueKind, RouteEdge, RouteId, Runtime, RuntimeConfig,
-    SimDuration, SimTime, Timer, TimerToken,
+    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, Jitter, NumberedEdge, QueueKind, RouteEdge, RouteId,
+    Runtime, RuntimeConfig, SimDuration, SimTime, Timer, TimerToken,
 };
 
 fn config(queue: QueueKind) -> RuntimeConfig {
@@ -155,6 +155,101 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
         );
         assert_eq!(rt.stats().routed_sends, 3);
         assert_eq!(rt.stats().routed_delivered, 3);
+    }
+}
+
+#[test]
+fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
+    const ACTORS: u32 = 700;
+    let mut rng = tempo_runtime::ActorRng::seed_from_u64(5);
+    // From, to, delay; the later ones added in a second go. Several have the same delay, and some routes have none.
+    let all: Vec<(u32, u32, u32)> = (0..20_000)
+        .map(|_| {
+            let from = rng.random_range(0..ACTORS / 2) * 2;
+            (from, rng.random_range(0..ACTORS), 1_000 * rng.random_range(100..150))
+        })
+        .collect();
+    let mut incoming = [0; ACTORS as usize];
+    let all: Vec<(u32, u32, u32, u32)> = (all.into_iter())
+        .map(|(from, to, delay_ns)| {
+            incoming[to as usize] += 1;
+            (from, to, delay_ns, incoming[to as usize] - 1)
+        })
+        .collect();
+    let (early, late) = all.split_at(15_000);
+
+    // `parts`: how many receivers one part of the edges is for; 0: one route at a time.
+    let run = |shards: usize, parts: u32, threads: usize| {
+        let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
+            shards,
+            trace: false,
+            ..config(QUEUES[1])
+        });
+        let ids: Vec<ActorId> = (0..ACTORS)
+            .map(|i| {
+                if i % 2 == 0 {
+                    rt.spawn(Spiker::default())
+                } else {
+                    rt.spawn(Recorder::default())
+                }
+            })
+            .collect();
+        let edges = |some: &[(u32, u32, u32, u32)], from: u32| -> Vec<RouteEdge> {
+            (some.iter().filter(|e| e.0 == from && e.1 % 2 == 1))
+                .map(|&(_, to, delay_ns, edge)| RouteEdge {
+                    target: ids[to as usize],
+                    delay: SimDuration::from_nanos(u64::from(delay_ns)),
+                    edge: EdgeIdx(edge),
+                })
+                .collect()
+        };
+        let some = |i: u32| if parts == 0 { edges(&all, i) } else { Vec::new() };
+        let routes: Vec<RouteId> = (0..ACTORS)
+            .map(|i| rt.add_route(ids[i as usize], some(i), Jitter::None))
+            .collect();
+        if parts > 0 {
+            for some in [early, late] {
+                let parts: Vec<EdgesOnto> = (0..ACTORS.div_ceil(parts))
+                    .map(|p| {
+                        let own = p * parts..((p + 1) * parts).min(ACTORS);
+                        EdgesOnto {
+                            targets: ids[own.start as usize..own.end as usize].to_vec(),
+                            edges: (some.iter().filter(|e| own.contains(&e.1) && e.1 % 2 == 1))
+                                .map(|&(route, to, delay_ns, edge)| NumberedEdge {
+                                    route,
+                                    target: to - own.start,
+                                    edge: EdgeIdx(edge),
+                                    delay_ns,
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect();
+                let with_edges = rt.add_edges(ACTORS, |i| routes[i as usize], parts, threads);
+                let expected: Vec<u32> = (0..ACTORS).filter(|&i| !edges(some, i).is_empty()).collect();
+                assert_eq!(with_edges, expected);
+            }
+        }
+        for i in (0..ACTORS as usize).step_by(2) {
+            rt.actor_mut::<Spiker>(ids[i]).unwrap().route = Some(routes[i]);
+            rt.inject(ids[i], SimTime::from_nanos(i as u64 * 777), i as u64);
+        }
+        rt.run();
+        let seen: Vec<_> = (1..ACTORS as usize)
+            .step_by(2)
+            .map(|i| rt.actor::<Recorder>(ids[i]).unwrap().routed.clone())
+            .collect();
+        (seen, rt.lookahead())
+    };
+    for shards in [1, 3] {
+        let expected = run(shards, 0, 0);
+        assert!(expected.0.iter().map(Vec::len).sum::<usize>() > 5_000);
+        for (parts, threads) in [(1, 4), (64, 1), (64, 3), (ACTORS, 4)] {
+            assert!(
+                run(shards, parts, threads) == expected,
+                "{shards} shards, {parts} receivers in a part"
+            );
+        }
     }
 }
 

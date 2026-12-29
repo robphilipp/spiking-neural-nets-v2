@@ -64,7 +64,7 @@ pub trait Actor<M, E>: Send + Sized + 'static {
 
 /// Index of a connection on the receiving actor, e.g. into a neuron's incoming-synapse table.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EdgeIdx(pub u32);
 
 /// Identifies a fan-out route.

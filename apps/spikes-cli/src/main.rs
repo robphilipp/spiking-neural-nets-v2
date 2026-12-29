@@ -302,7 +302,7 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
         println!(
             "built {} neurons, {} synapses on {} shard(s) in {:.1?}",
             network.neurons.len(),
-            network.synapses.len(),
+            network.synapse_count,
             args.shards,
             started.elapsed()
         );

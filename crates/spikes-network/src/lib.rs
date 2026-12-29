@@ -19,11 +19,10 @@
 //! ```
 
 pub mod build;
+mod connect;
 pub mod inputs;
 pub mod messages;
 pub mod modulators;
-// (The build doesn't use it yet.)
-#[cfg_attr(not(test), expect(dead_code))]
 mod near;
 pub mod neuron;
 pub mod senders;
