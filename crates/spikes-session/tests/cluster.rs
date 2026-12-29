@@ -1367,6 +1367,49 @@ fn nodes_report_weight_changes_only_when_used() {
     );
 }
 
+/// A saved run opened on a cluster shows all nodes' spikes to viewers that come later.
+#[test]
+fn a_saved_run_on_a_cluster_shows_every_nodes_spikes() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_saved_run_on_a_cluster_shows_every_nodes_spikes",
+        || {
+            let engine = Engine::new();
+            let session = engine
+                .create("line", data("networks", "line-sensor-layers-wta.boo"))
+                .unwrap();
+            session.set_nodes(agents(2)).unwrap();
+            let network = session.build(BuildSettings::default()).unwrap();
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: (0..network.neurons.len() as u32).collect(),
+                    rate_hz: 2_000.0,
+                    mv: 6.0,
+                    duration: None,
+                })
+                .unwrap();
+            run(&session, 50, None);
+            let bytes = session.save().unwrap();
+            engine.close(session.id()).unwrap();
+
+            let opened = engine
+                .open_saved("again", &bytes, 1, agents(2), NodeSplit::default(), SimDuration::ZERO)
+                .unwrap();
+            let nodes = opened.neuron_nodes().unwrap();
+            let viewer = opened.attach(ViewSettings::default());
+            run(&opened, 200, None);
+            let mut seen = [0; 3];
+            while let Some(frame) = viewer.recv_timeout(Duration::from_millis(300)) {
+                for (neuron, _) in decode(&frame).unwrap().spikes {
+                    seen[nodes[neuron as usize] as usize] += 1;
+                }
+            }
+            assert!(seen.iter().all(|&n| n > 0), "spikes by node: {seen:?}");
+            engine.close(opened.id()).unwrap();
+        },
+    );
+}
+
 /// Paused, the nodes' neurons don't move, but their weights are still looked at: the viewer has them as they are.
 #[test]
 fn a_paused_cluster_shows_the_weights_as_they_are() {

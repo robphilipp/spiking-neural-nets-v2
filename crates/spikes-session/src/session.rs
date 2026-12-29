@@ -2028,7 +2028,7 @@ impl Session {
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
         let weights = WeightWatch::new(&built.rt, Arc::clone(&network), &net.params);
-        let reports = Reports::new(weights, None);
+        let reports = Reports::new(weights, inner.cluster.as_ref());
         self.shared.hub.connect(&built.rt, Arc::clone(&network), Some(reports));
         let now = built.rt.now();
         drop(guard);
