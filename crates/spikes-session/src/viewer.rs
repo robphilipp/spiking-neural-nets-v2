@@ -519,7 +519,7 @@ fn emit(
     let made = Made { weights: weights.len() };
     let fixed = p.membrane.len() * 12 + weights.len() * WEIGHT_BYTES + p.transitions.len() * 9;
     let room = slot.room().saturating_sub(fixed);
-    let spikes = p.take_spikes(room, &source.network.cells);
+    let spikes = p.take_spikes(room, |i| source.network.cell(i));
     let lod = match spikes {
         Spikes::Exact(_) => Lod::Exact,
         Spikes::Counts(_) => Lod::Counts,

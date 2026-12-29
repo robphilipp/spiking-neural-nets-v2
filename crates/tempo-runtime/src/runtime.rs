@@ -27,7 +27,7 @@ use crate::placement::Partition;
 use crate::route::splitmix;
 use crate::route::{Edge, Edges};
 use crate::shard::{
-    Arena, Beyond, BlockEntry, Directory, Item, Queue, RunPlan, RunShared, Shard, ShardOutcome, ShardSettings,
+    Arena, Beyond, BlockEntry, Directory, Homes, Item, Queue, RunPlan, RunShared, Shard, ShardOutcome, ShardSettings,
     TraceEntry, World,
 };
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
@@ -388,6 +388,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.world.dir.home(id)
     }
 
+    /// Where every actor added so far lives, to look up without the runtime. (It takes little memory: actors that live
+    /// together are known together.)
+    pub fn homes(&self) -> Homes {
+        Homes(Arc::clone(&self.world.dir))
+    }
+
     // ----- control -----
 
     /// A handle for controlling the simulation from other threads while it runs.
@@ -431,7 +437,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// # Panics
     /// If the partition doesn't exist.
     pub fn spawn_in<A: Actor<M, E>>(&mut self, partition: Partition, actor: A) -> ActorId {
-        self.place(partition, actor, false)
+        self.place(partition, || actor, false)
+    }
+
+    /// Like [`Self::spawn_in`], for an actor that is only made if it lives on this node: elsewhere it's just counted.
+    ///
+    /// # Panics
+    /// If the partition doesn't exist.
+    pub fn spawn_in_with<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A) -> ActorId {
+        self.place(partition, make, false)
     }
 
     /// Adds an actor like [`Self::spawn`], but on a cluster every node runs its own copy of it, which reaches only
@@ -446,10 +460,10 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn spawn_replicated<A: Actor<M, E>>(&mut self, actor: A) -> ActorId {
         let partition = Partition(self.next_partition);
         self.next_partition = (self.next_partition + 1) % self.config.partitions;
-        self.place(partition, actor, true)
+        self.place(partition, || actor, true)
     }
 
-    fn place<A: Actor<M, E>>(&mut self, partition: Partition, actor: A, replicated: bool) -> ActorId {
+    fn place<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A, replicated: bool) -> ActorId {
         assert!(partition.0 < self.config.partitions, "no {partition:?}");
         let kind = self.kind_of::<A>();
         let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
@@ -510,7 +524,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .as_any_mut()
             .downcast_mut::<Arena<A>>()
             .expect("block store matches its kind");
-        arena.actors.push(actor);
+        arena.actors.push(make());
         arena.meta.push(ActorMeta::new(rng, replicated));
         shard.pending_starts.push(id);
         self.needs_shrink = true;

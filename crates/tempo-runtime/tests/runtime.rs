@@ -2,8 +2,8 @@
 
 use rand::{RngExt, SeedableRng};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, NumberedEdge, QueueKind, RouteEdge, Runtime, RuntimeConfig,
-    SimDuration, SimTime, Timer, TimerToken,
+    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, NodePlacement, NumberedEdge, Partition, QueueKind,
+    RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime, Timer, TimerToken,
 };
 
 fn config(queue: QueueKind) -> RuntimeConfig {
@@ -409,4 +409,40 @@ fn injecting_into_processed_time_panics() {
     let rec = rt.spawn(Recorder::default());
     rt.run_until(SimTime::from_nanos(100));
     rt.inject(rec, SimTime::from_nanos(50), 1);
+}
+
+#[test]
+fn actors_that_live_on_another_node_are_only_counted() {
+    let node = |node: u32| {
+        let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
+            shards: 1,
+            partitions: 4,
+            cluster: Some(NodePlacement {
+                node,
+                shards_per_node: vec![1, 1],
+                partitions_per_node: Vec::new(),
+            }),
+            ..RuntimeConfig::default()
+        });
+        let mut made = Vec::new();
+        let ids: Vec<ActorId> = (0..12)
+            .map(|i| {
+                rt.spawn_in_with(Partition(i % 4), || {
+                    made.push(i);
+                    Recorder::default()
+                })
+            })
+            .collect();
+        (rt, ids, made)
+    };
+    let ((one, ids, made), (other, same_ids, others_made)) = (node(0), node(1));
+    assert_eq!(ids, same_ids);
+    assert_eq!(made, [0, 1, 4, 5, 8, 9], "the first two partitions");
+    assert_eq!(others_made, [2, 3, 6, 7, 10, 11]);
+    let homes = one.homes();
+    for (i, &id) in ids.iter().enumerate() {
+        assert_eq!(homes.of(id), Some((i as u32 % 4 / 2, 0)));
+        assert_eq!((one.is_local(id), other.is_local(id)), (i % 4 < 2, i % 4 >= 2));
+    }
+    assert_eq!(homes.of(ActorId::WORLD), None);
 }

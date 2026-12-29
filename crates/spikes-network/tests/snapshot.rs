@@ -41,7 +41,7 @@ fn network(shards: usize) -> (Runtime, Network) {
     rt.buffer_events();
     let description = spikes_dna::parse(NET).expect("parses");
     let net = build(&mut rt, &description, &BuildOptions::default());
-    let targets = net.neurons.iter().take(200).copied().collect();
+    let targets = net.ids.iter().take(200).map(spikes_network::NeuronRef::new).collect();
     rt.spawn(PoissonInput {
         rate_hz: 4000.0,
         targets,
@@ -69,10 +69,10 @@ fn spikes(rt: &mut Runtime) -> Vec<(u64, u64)> {
 
 /// Every weight's bits.
 fn weights(rt: &Runtime, net: &Network) -> Vec<u32> {
-    net.neurons
+    net.ids
         .iter()
-        .flat_map(|n| {
-            rt.actor::<NeuronActor>(n.id())
+        .flat_map(|id| {
+            rt.actor::<NeuronActor>(id)
                 .unwrap()
                 .synapses
                 .iter()

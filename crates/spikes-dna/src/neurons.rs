@@ -1,12 +1,13 @@
 //! A description's neurons, compactly: neurons listed one by one (`neurons`) as they are, and each population
 //! (`populations`) as one template and its neurons' positions. A population of millions costs 24 bytes a neuron, not
-//! a full description each, and every node of a cluster holds a copy.
+//! a full description each. A copy of [`Neurons`] shares them, so whatever needs the neurons' names or places keeps one.
 //!
 //! Neurons are numbered densely: listed ones first, in file order, then each population's in turn. A population's
 //! neurons are named `<population>-<i>`, unless they were named one by one.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use spikes_model::{NeuronParams, Receptor};
 
@@ -15,8 +16,8 @@ use crate::{NeuronDescription, Span};
 /// The neurons of a network (see the module documentation).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Neurons {
-    listed: Vec<NeuronDescription>,
-    populations: Vec<PopulationNeurons>,
+    listed: Arc<Vec<NeuronDescription>>,
+    populations: Arc<Vec<PopulationNeurons>>,
     len: usize,
 }
 
@@ -25,6 +26,8 @@ struct PopulationNeurons {
     name: String,
     /// Everything but the name and position (its `id` and `location_um` are unused).
     template: NeuronDescription,
+    /// The number of its first neuron.
+    first: usize,
     locations: Vec<[f64; 3]>,
     /// The neurons' names, when named one by one (else `<name>-<i>`).
     #[serde(default)]
@@ -114,7 +117,7 @@ impl Neurons {
     /// After a population was added.
     pub fn push(&mut self, neuron: NeuronDescription) {
         assert!(self.populations.is_empty(), "listed neurons come before populations");
-        self.listed.push(neuron);
+        Arc::make_mut(&mut self.listed).push(neuron);
         self.len += 1;
     }
 
@@ -127,10 +130,12 @@ impl Neurons {
         names: Option<Vec<String>>,
     ) {
         debug_assert!(names.as_ref().is_none_or(|n| n.len() == locations.len()));
+        let first = self.len;
         self.len += locations.len();
-        self.populations.push(PopulationNeurons {
+        Arc::make_mut(&mut self.populations).push(PopulationNeurons {
             name,
             template,
+            first,
             locations,
             names,
         });
@@ -156,19 +161,16 @@ impl Neurons {
                 location: n.location_um,
             });
         }
-        let mut i = i - self.listed.len();
-        for p in &self.populations {
-            if let Some(&location) = p.locations.get(i) {
-                return Some(NeuronView {
-                    template: &p.template,
-                    member: Some((&p.name, i as u32)),
-                    own_name: p.names.as_ref().map(|n| n[i].as_str()),
-                    location,
-                });
-            }
-            i -= p.locations.len();
-        }
-        None
+        // (The last one that begins at or before it: any before it that begin there too are empty.)
+        let at = self.populations.partition_point(|p| p.first <= i).checked_sub(1)?;
+        let p = &self.populations[at];
+        let k = i - p.first;
+        Some(NeuronView {
+            template: &p.template,
+            member: Some((&p.name, k as u32)),
+            location: *p.locations.get(k)?,
+            own_name: p.names.as_ref().map(|n| n[k].as_str()),
+        })
     }
 
     /// Every neuron, in order.
@@ -193,6 +195,14 @@ impl Neurons {
         }
     }
 
+    /// Every neuron's position in µm, in order. (Copied, unless they are all of one population.)
+    pub fn locations(&self) -> Cow<'_, [[f64; 3]]> {
+        match (&self.listed[..], &self.populations[..]) {
+            ([], [only]) => Cow::Borrowed(&only.locations),
+            _ => Cow::Owned(self.iter().map(|n| n.location_um()).collect()),
+        }
+    }
+
     /// The neurons listed one by one.
     pub fn listed(&self) -> &[NeuronDescription] {
         &self.listed
@@ -200,24 +210,15 @@ impl Neurons {
 
     /// Finding neurons by name, and naming them, without a string per neuron.
     pub fn names(&self) -> NeuronNames {
-        let mut start = self.listed.len() as u32;
-        let mut index: HashMap<String, u32> = self.listed.iter().zip(0u32..).map(|(n, i)| (n.id.clone(), i)).collect();
-        let populations = self
-            .populations
-            .iter()
-            .map(|p| {
-                let first = start;
-                start += p.locations.len() as u32;
-                if let Some(names) = &p.names {
-                    index.extend(names.iter().cloned().zip(first..));
-                }
-                (p.name.clone(), first, p.locations.len() as u32, p.names.clone())
-            })
-            .collect();
+        let mut listed: HashMap<String, u32> = self.listed.iter().zip(0u32..).map(|(n, i)| (n.id.clone(), i)).collect();
+        for p in self.populations.iter() {
+            if let Some(names) = &p.names {
+                listed.extend(names.iter().cloned().zip(p.first as u32..));
+            }
+        }
         NeuronNames {
-            listed_index: index,
-            listed: self.listed.iter().map(|n| n.id.clone()).collect(),
-            populations,
+            listed,
+            neurons: self.clone(),
         }
     }
 }
@@ -258,31 +259,20 @@ impl<I: Iterator> ExactSizeIterator for Counted<I> {}
 /// others (`<population>-<i>`).
 #[derive(Clone, Debug, Default)]
 pub struct NeuronNames {
-    listed: Vec<String>,
     /// Every neuron named one by one (listed ones, and named population members).
-    listed_index: HashMap<String, u32>,
-    /// (name, first index, count, the members' own names if named one by one).
-    populations: Vec<(String, u32, u32, Option<Vec<String>>)>,
+    listed: HashMap<String, u32>,
+    neurons: Neurons,
 }
 
 impl NeuronNames {
     /// Neuron `i`'s name.
     pub fn name(&self, i: u32) -> Option<Cow<'_, str>> {
-        if let Some(name) = self.listed.get(i as usize) {
-            return Some(Cow::Borrowed(name));
-        }
-        self.populations
-            .iter()
-            .find(|(_, first, count, _)| (*first..first + count).contains(&i))
-            .map(|(name, first, _, names)| match names {
-                Some(names) => Cow::Borrowed(names[(i - first) as usize].as_str()),
-                None => Cow::Owned(format!("{name}-{}", i - first)),
-            })
+        Some(self.neurons.get(i as usize)?.id())
     }
 
     /// The index of the neuron with this name.
     pub fn index(&self, name: &str) -> Option<u32> {
-        if let Some(&i) = self.listed_index.get(name) {
+        if let Some(&i) = self.listed.get(name) {
             return Some(i);
         }
         let (population, k) = name.rsplit_once('-')?;
@@ -290,16 +280,20 @@ impl NeuronNames {
         if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) || (k.len() > 1 && k.starts_with('0')) {
             return None;
         }
-        let k: u32 = k.parse().ok()?;
-        self.populations
-            .iter()
-            .find(|(p, _, count, names)| p == population && k < *count && names.is_none())
-            .map(|(_, first, _, _)| first + k)
+        let k: usize = k.parse().ok()?;
+        (self.neurons.populations.iter())
+            .find(|p| p.name == population && k < p.locations.len() && p.names.is_none())
+            .map(|p| (p.first + k) as u32)
     }
 
     /// How many neurons.
     pub fn len(&self) -> usize {
-        self.listed.len() + self.populations.iter().map(|p| p.2 as usize).sum::<usize>()
+        self.neurons.len()
+    }
+
+    /// The neurons they are the names of.
+    pub fn neurons(&self) -> &Neurons {
+        &self.neurons
     }
 
     /// Whether there are none.

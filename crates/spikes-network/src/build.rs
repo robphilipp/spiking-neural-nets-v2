@@ -12,6 +12,7 @@ use tempo_runtime::{ActorId, Jitter, SimDuration};
 
 use crate::Runtime;
 use crate::connect::Connecting;
+use crate::ids::NeuronIds;
 use crate::messages::{ModulatorRef, NeuronRef};
 use crate::modulators::{ModulatorField, ModulatorKind, ModulatorRelease};
 use crate::neuron::{NetworkParams, NeuronActor};
@@ -65,57 +66,81 @@ pub struct NewConnection {
     pub params: u16,
 }
 
-/// What a kind of neuron (a population, or a neuron listed on its own) gives the connections it makes.
+/// A kind of neuron (a population, or a neuron listed on its own).
 #[derive(Clone, Debug)]
-pub(crate) struct Wire {
+pub(crate) struct Kind {
+    /// Its parameter set.
+    pub(crate) population: u32,
+    /// What it gives the connections it makes.
     pub(crate) conduction_m_per_s: f64,
     pub(crate) inhibitory: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Wiring {
-    kinds: Vec<Wire>,
-    /// Each neuron's kind and position.
-    neurons: Vec<(u32, [f64; 3])>,
     /// Learning rule name → the parameter set of a plain synapse with it (for connections made during a run).
     params: HashMap<String, u16>,
     min_delay: SimDuration,
 }
 
 /// A neuron's synapses as runs of (connection index, how many).
-pub(crate) type SynapseRuns = Box<[(u32, u32)]>;
+pub(crate) type SynapseRuns = Vec<(u32, u32)>;
+
+/// The synapse runs of this node's neurons.
+#[derive(Clone, Debug, Default)]
+struct BuiltRuns {
+    /// The neurons with any, ascending, and where each one's end in `runs`.
+    neurons: Vec<u32>,
+    ends: Vec<usize>,
+    runs: SynapseRuns,
+}
+
+impl BuiltRuns {
+    /// Adds those of a neuron, which comes after the ones before.
+    fn push(&mut self, neuron: u32, runs: &[(u32, u32)]) {
+        if !runs.is_empty() {
+            self.runs.extend_from_slice(runs);
+            self.neurons.push(neuron);
+            self.ends.push(self.runs.len());
+        }
+    }
+
+    fn of(&self, neuron: u32) -> &[(u32, u32)] {
+        match self.neurons.binary_search(&neuron) {
+            Ok(i) => &self.runs[i.checked_sub(1).map_or(0, |before| self.ends[before])..self.ends[i]],
+            Err(_) => &[],
+        }
+    }
+}
 
 /// A built network: its neurons, findable by the names in the description.
 #[derive(Clone, Debug)]
 pub struct Network {
-    /// Neurons in description order.
-    pub neurons: Vec<NeuronRef>,
+    /// Which actor each neuron is, in description order.
+    pub ids: NeuronIds,
     /// The shared parameter tables.
     pub params: Arc<NetworkParams>,
     /// Connections onto this node's neurons (on a cluster each node builds only those; without one, all of them).
     pub synapse_count: u64,
-    /// What new connections need: positions, delays, signs and synapse parameter sets.
+    /// What new connections need, besides the neurons.
     wiring: Arc<Wiring>,
     names: Arc<spikes_dna::NeuronNames>,
-    /// (actor ID, neuron index), by ID.
-    indices: Arc<Vec<(ActorId, u32)>>,
     /// Each connection's key ([`spikes_dna::NetworkDescription::connection_keys`]).
     connection_keys: Arc<[u64]>,
-    /// Each neuron's synapses (built ones; those added during a run follow) as runs of (connection, how many), in
+    /// The synapses of each neuron here (built ones; those added during a run follow) as runs of (connection, how many), in
     /// the order they are stored.
-    synapse_runs: Arc<Vec<SynapseRuns>>,
+    synapse_runs: Arc<BuiltRuns>,
 }
 
 impl Network {
     /// The neuron with this name.
     pub fn neuron(&self, name: &str) -> Option<NeuronRef> {
-        self.neurons.get(self.names.index(name)? as usize).copied()
+        self.ids.get(self.names.index(name)?).map(NeuronRef::new)
     }
 
     /// The index (in description order) of the neuron with this ID.
     pub fn index(&self, id: ActorId) -> Option<u32> {
-        let i = self.indices.binary_search_by_key(&id, |&(id, _)| id).ok()?;
-        Some(self.indices[i].1)
+        self.ids.index(id)
     }
 
     /// The name of the neuron with this ID.
@@ -125,14 +150,12 @@ impl Network {
 
     /// The key of the connection that made each of neuron `index`'s first `count` synapses
     /// ([`spikes_dna::NetworkDescription::connection_keys`]); [`Self::ADDED_DURING_RUN`] for synapses past the built
-    /// ones.
+    /// ones. (Only for a neuron of this node.)
     pub fn synapse_connections(&self, index: u32, count: usize) -> Vec<u64> {
         let mut keys = Vec::with_capacity(count);
-        if let Some(runs) = self.synapse_runs.get(index as usize) {
-            for &(c, n) in runs.iter() {
-                let key = self.connection_keys[c as usize];
-                keys.extend(std::iter::repeat_n(key, n as usize));
-            }
+        for &(c, n) in self.synapse_runs.of(index) {
+            let key = self.connection_keys[c as usize];
+            keys.extend(std::iter::repeat_n(key, n as usize));
         }
         keys.resize(count, Self::ADDED_DURING_RUN);
         keys.truncate(count);
@@ -176,22 +199,19 @@ impl Network {
     /// release) with `learning` (a rule defined in the description; `None` for `flat`).
     pub fn connection(&self, pre: usize, post: usize, learning: Option<&str>) -> Option<NewConnection> {
         let w = &self.wiring;
-        let (&(from_kind, from_at), &(to_kind, to_at)) = (w.neurons.get(pre)?, w.neurons.get(post)?);
-        let from = &w.kinds[from_kind as usize];
-        let _ = to_kind;
-        let distance_um = from_at
-            .iter()
-            .zip(&to_at)
+        let neurons = self.names.neurons();
+        let (from, to) = (neurons.get(pre)?, neurons.get(post)?);
+        let distance_um = (from.location_um().iter().zip(&to.location_um()))
             .map(|(a, b)| (a - b).powi(2))
             .sum::<f64>()
             .sqrt();
         let delay = (SimDuration::from_millis_f64(SynapseSpec::DEFAULT_DELAY_MS)
-            + SimDuration::from_micros_f64(distance_um / from.conduction_m_per_s))
+            + SimDuration::from_micros_f64(distance_um / from.conduction_m_per_s()))
         .max(w.min_delay);
         let params = *w.params.get(learning.unwrap_or("flat"))?;
         Some(NewConnection {
             delay,
-            sign: if from.inhibitory {
+            sign: if from.inhibitory() {
                 Sign::Inhibitory
             } else {
                 Sign::Excitatory
@@ -209,11 +229,9 @@ impl Network {
 
     /// The neurons whose names satisfy `matches`, in description order.
     pub fn matching(&self, matches: impl Fn(&str) -> bool) -> Vec<NeuronRef> {
-        self.neurons
-            .iter()
-            .zip(0u32..)
+        (self.ids.iter().zip(0u32..))
             .filter(|&(_, i)| self.names.name(i).is_some_and(|name| matches(&name)))
-            .map(|(&n, _)| n)
+            .map(|(id, _)| NeuronRef::new(id))
             .collect()
     }
 }
@@ -340,32 +358,28 @@ fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams,
 /// from [`spikes_dna::parse`] never does).
 pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &BuildOptions) -> Network {
     let n = description.neurons.len();
-    let names = description.neurons.names();
+    let names = Arc::new(description.neurons.names());
 
     // Parameter tables, shared by all neurons. A population is a distinct combination of dynamics, receptors and
     // modulator release. Each neuron of a description population shares its template: tables are filled once per
     // template (by address), not once per neuron.
     let mut population_table: Table<Population> = Table::new();
     let mut synapse_table: Table<SynapseParams> = Table::new();
-    let mut kinds: Vec<Wire> = Vec::new();
-    // Per template: (population, kind).
-    let mut seen: HashMap<*const spikes_dna::NeuronDescription, (u32, u32)> = HashMap::new();
-    let mut populations: Vec<u32> = Vec::with_capacity(n);
-    let mut neuron_kinds: Vec<u32> = Vec::with_capacity(n);
-    for d in description.neurons.iter() {
-        let &mut (population, kind) = seen.entry(std::ptr::from_ref(d.template())).or_insert_with(|| {
-            kinds.push(Wire {
-                conduction_m_per_s: d.conduction_m_per_s(),
-                inhibitory: d.inhibitory(),
-            });
-            (
-                population_table.insert(neuron_params(&d, options.freeze_plasticity)),
-                kinds.len() as u32 - 1,
-            )
-        });
-        populations.push(population);
-        neuron_kinds.push(kind);
-    }
+    let mut kinds: Vec<Kind> = Vec::new();
+    let mut seen: HashMap<*const spikes_dna::NeuronDescription, u32> = HashMap::new();
+    // Each neuron's kind.
+    let neuron_kinds: Vec<u32> = (description.neurons.iter())
+        .map(|d| {
+            *seen.entry(std::ptr::from_ref(d.template())).or_insert_with(|| {
+                kinds.push(Kind {
+                    population: population_table.insert(neuron_params(&d, options.freeze_plasticity)),
+                    conduction_m_per_s: d.conduction_m_per_s(),
+                    inhibitory: d.inhibitory(),
+                });
+                kinds.len() as u32 - 1
+            })
+        })
+        .collect();
     let mut table = |params: SynapseParams| {
         u16::try_from(synapse_table.insert(params)).expect("fewer than 65,536 distinct synapse parameter sets")
     };
@@ -434,7 +448,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
 
     // Neurons, placed so that nearby neurons share a partition, and partitions get equal work: a neuron's work is
     // mostly its incoming connections.
-    let locations: Vec<[f64; 3]> = description.neurons.iter().map(|d| d.location_um()).collect();
+    let locations = description.neurons.locations();
     // Neurons pinned to a node get that node's partitions (on a cluster, when its nodes are named).
     let placement = rt.placement().clone();
     let pins: Vec<Option<(u32, u32)>> = if placement.nodes() > 1 && !options.nodes.is_empty() {
@@ -457,12 +471,16 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     };
     let ids: Vec<ActorId> = (0..n)
         .map(|i| {
-            let actor = NeuronActor::new(Arc::clone(&params), populations[i], locations[i]);
-            let id = rt.spawn_in(partitions[i], actor);
+            let population = kinds[neuron_kinds[i] as usize].population;
+            let id = rt.spawn_in_with(partitions[i], || {
+                NeuronActor::new(Arc::clone(&params), population, locations[i])
+            });
             rt.set_position(id, locations[i]);
             id
         })
         .collect();
+    drop(partitions);
+    let ids = NeuronIds::new(ids.into_iter());
 
     // On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its route (an empty one costs a
     // lookup per spike). Alone, only the neurons with targets do: it's switched on when a neuron gains a connection.
@@ -472,7 +490,10 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     // Connections: synapses on the receiver, route edges with them (the runtime keeps a route's edges with their
     // targets). On a node of a cluster only the connections onto this node's neurons are made. The senders' nodes learn
     // where their routes reach afterwards (`Runtime::reached_from_elsewhere`).
-    let local: Vec<bool> = ids.iter().map(|&id| rt.is_local(id)).collect();
+    let own: Vec<(u32, u64)> = ((0u32..).zip(ids.iter()).zip(work))
+        .filter(|&((_, id), _)| rt.is_local(id))
+        .map(|((i, _), work)| (i, work))
+        .collect();
     let connection_keys: Arc<[u64]> = description.connection_keys().into();
     let threads = if options.threads == 0 { cores() } else { options.threads };
     let made = Connecting {
@@ -480,7 +501,6 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         params: &params,
         ids: &ids,
         locations: &locations,
-        populations: &populations,
         neuron_kinds: &neuron_kinds,
         kinds: &kinds,
         synapse_params: &connection_params,
@@ -488,44 +508,35 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         seed: options.seed,
         min_delay: options.min_delay,
     }
-    .make(&local, &work, threads);
+    .make(&own, threads);
     let mut synapse_count = 0;
-    let mut synapse_runs: Vec<SynapseRuns> = vec![SynapseRuns::default(); n];
+    let mut synapse_runs = BuiltRuns::default();
     let mut edges = Vec::with_capacity(made.len());
     for made in made {
         synapse_count += made.edges.edges.len() as u64;
         edges.push(made.edges);
         for receiver in made.receivers {
-            let i = receiver.index as usize;
-            let actor = (rt.actor_mut::<NeuronActor>(ids[i])).expect("receivers are on this node");
+            let actor = (rt.actor_mut::<NeuronActor>(ids.at(receiver.index))).expect("receivers are on this node");
             actor.synapses = receiver.synapses;
             *actor.pre = receiver.senders;
             actor.sends = clustered;
-            synapse_runs[i] = receiver.runs;
+            synapse_runs.push(receiver.index, &receiver.runs);
         }
     }
-    for sender in rt.add_edges(n as u32, |i| ids[i as usize], edges, threads) {
-        if let Some(actor) = rt.actor_mut::<NeuronActor>(ids[sender as usize]) {
+    for sender in rt.add_edges(n as u32, |i| ids.at(i), edges, threads) {
+        if let Some(actor) = rt.actor_mut::<NeuronActor>(ids.at(sender)) {
             actor.sends = true;
         }
     }
-    let wiring = Wiring {
-        kinds,
-        neurons: neuron_kinds.into_iter().zip(locations).collect(),
-        params: new_params,
-        min_delay: options.min_delay,
-    };
-
-    let neurons: Vec<NeuronRef> = ids.iter().map(|&id| NeuronRef::new(id)).collect();
-    let mut indices: Vec<(ActorId, u32)> = ids.iter().copied().zip(0u32..).collect();
-    indices.sort_unstable();
     Network {
+        ids,
         params,
         synapse_count,
-        wiring: Arc::new(wiring),
-        names: Arc::new(names),
-        indices: Arc::new(indices),
-        neurons,
+        wiring: Arc::new(Wiring {
+            params: new_params,
+            min_delay: options.min_delay,
+        }),
+        names,
         connection_keys,
         synapse_runs: Arc::new(synapse_runs),
     }

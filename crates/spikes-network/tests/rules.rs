@@ -32,11 +32,11 @@ fn runtime(cluster: Option<NodePlacement>) -> Runtime {
 /// Every stored synapse: (post, edge index) → (pre, weight bits, sign).
 fn synapses(rt: &Runtime, net: &Network) -> BTreeMap<(ActorId, u32), (ActorId, u32, bool)> {
     let mut all = BTreeMap::new();
-    for n in &net.neurons {
-        if let Some(a) = rt.actor::<NeuronActor>(n.id()) {
+    for id in net.ids.iter() {
+        if let Some(a) = rt.actor::<NeuronActor>(id) {
             for (i, (s, pre)) in a.synapses.iter().zip(a.pre.iter()).enumerate() {
                 all.insert(
-                    (n.id(), i as u32),
+                    (id, i as u32),
                     (pre, s.weight.to_bits(), s.sign == spikes_model::Sign::Inhibitory),
                 );
             }
@@ -50,10 +50,10 @@ fn rules_give_each_receiver_its_inputs() {
     let d = spikes_dna::parse(NET).unwrap();
     let mut rt = runtime(None);
     let net = build(&mut rt, &d, &BuildOptions::default());
-    let index = |id: ActorId| net.neurons.iter().position(|n| n.id() == id).unwrap();
+    let index = |id: ActorId| net.index(id).unwrap() as usize;
     let mut probability_inputs = 0usize;
-    for (i, n) in net.neurons.iter().enumerate() {
-        let a = rt.actor::<NeuronActor>(n.id()).unwrap();
+    for (i, id) in net.ids.iter().enumerate() {
+        let a = rt.actor::<NeuronActor>(id).unwrap();
         let pres: Vec<usize> = a.pre.iter().map(&index).collect();
         let distinct: BTreeSet<usize> = pres.iter().copied().collect();
         assert_eq!(distinct.len(), pres.len(), "neuron {i}: no repeated sender");

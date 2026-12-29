@@ -11,7 +11,7 @@ publish = false
 
 [workspace.dependencies]
 # Shared third-party versions; crates opt in with `name.workspace = true`.
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 postcard = { version = "1", features = ["use-std"] }
 proptest = "1"
 criterion = "0.8"

@@ -10,9 +10,10 @@ use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{ConnectionDescription, NetworkDescription, NeuronRuns, Pattern, StableHash, WeightSpec, WiringSeed};
 use spikes_model::{Sign, Synapse, Synapses};
-use tempo_runtime::{ActorId, EdgeIdx, EdgesOnto, MAX_ROUTE_DELAY, NumberedEdge, SimDuration, parallel};
+use tempo_runtime::{EdgeIdx, EdgesOnto, MAX_ROUTE_DELAY, NumberedEdge, SimDuration, parallel};
 
-use crate::build::{SynapseRuns, Wire};
+use crate::build::{Kind, SynapseRuns};
+use crate::ids::NeuronIds;
 use crate::near::Near;
 use crate::neuron::NetworkParams;
 use crate::senders::Senders;
@@ -21,12 +22,11 @@ use crate::senders::Senders;
 pub(crate) struct Connecting<'a> {
     pub(crate) description: &'a NetworkDescription,
     pub(crate) params: &'a NetworkParams,
-    /// Each neuron's ID, place, population, and kind (in `kinds`).
-    pub(crate) ids: &'a [ActorId],
+    /// Each neuron's ID, place, and kind (in `kinds`).
+    pub(crate) ids: &'a NeuronIds,
     pub(crate) locations: &'a [[f64; 3]],
-    pub(crate) populations: &'a [u32],
     pub(crate) neuron_kinds: &'a [u32],
-    pub(crate) kinds: &'a [Wire],
+    pub(crate) kinds: &'a [Kind],
     /// For each connection of the description, its synapses' parameter set, and its key.
     pub(crate) synapse_params: &'a [u16],
     pub(crate) keys: &'a [u64],
@@ -66,54 +66,63 @@ struct Ready<'a> {
     params: u16,
 }
 
-/// Some consecutive receivers of a connection: these neurons, the first of which is its `place`-th receiver.
+/// Some consecutive receivers of a connection: these neurons, the first of which is its `place`-th receiver. (Not all of them
+/// need be this node's.)
 struct Onto {
     neurons: Range<u32>,
     connection: u32,
     place: u32,
 }
 
-impl Connecting<'_> {
-    /// The connections onto the neurons for which `local` says so, on up to `threads` threads. `work` is about how many
-    /// each neuron gets.
-    pub(crate) fn make(&self, local: &[bool], work: &[u64], threads: usize) -> Vec<Made> {
-        let total: u64 = work.iter().zip(local).filter(|&(_, &l)| l).map(|(&w, _)| w).sum();
-        let threads = if total < FEW { 1 } else { threads };
-        let (ready, nears) = self.prepare(local, threads);
+/// Some of this node's neurons, whose connections one thread makes at a time.
+struct Part<'a> {
+    /// Each with about how many it gets.
+    neurons: &'a [(u32, u64)],
+    /// The connections that they, or some of them, are receivers of.
+    onto: Vec<Onto>,
+}
 
-        // Some neurons at a time: which, and which connections' receivers are among them.
+impl Connecting<'_> {
+    /// The connections onto the neurons `own` (ascending; each with about how many it gets), on up to `threads` threads.
+    pub(crate) fn make(&self, own: &[(u32, u64)], threads: usize) -> Vec<Made> {
+        let total: u64 = own.iter().map(|&(_, work)| work).sum();
+        let threads = if total < FEW { 1 } else { threads };
+        let (ready, nears) = self.prepare(own, threads);
+
         let at_a_time = AT_A_TIME.max(total / 1024);
-        let mut parts: Vec<(Range<u32>, Vec<Onto>)> = Vec::new();
+        let mut parts: Vec<Part> = Vec::new();
         let (mut first, mut sum) = (0, 0);
-        for (i, (&w, &l)) in (0u32..).zip(work.iter().zip(local)) {
-            sum += if l { w } else { 0 };
-            if sum >= at_a_time || i as usize + 1 == work.len() {
-                parts.push((first..i + 1, Vec::new()));
-                (first, sum) = (i + 1, 0);
+        for (end, &(_, work)) in (1..).zip(own) {
+            sum += work;
+            if sum >= at_a_time || end == own.len() {
+                parts.push(Part {
+                    neurons: &own[first..end],
+                    onto: Vec::new(),
+                });
+                (first, sum) = (end, 0);
             }
         }
         for (c, connection) in (0u32..).zip(&self.description.connections) {
             let mut place = 0;
             for neurons in connection.to.ranges() {
-                let p = parts.partition_point(|(part, _)| part.end <= neurons.start);
-                for (part, own) in parts[p..].iter_mut().take_while(|(part, _)| part.start < neurons.end) {
-                    let both = part.start.max(neurons.start)..part.end.min(neurons.end);
-                    own.push(Onto {
-                        place: place + (both.start - neurons.start),
-                        neurons: both,
+                let p = parts.partition_point(|part| part.neurons[part.neurons.len() - 1].0 < neurons.start);
+                for part in parts[p..].iter_mut().take_while(|part| part.neurons[0].0 < neurons.end) {
+                    part.onto.push(Onto {
+                        place,
+                        neurons: neurons.clone(),
                         connection: c,
                     });
                 }
                 place += neurons.end - neurons.start;
             }
         }
-        parallel::map(threads, parts, |own: &mut Making, (neurons, onto)| {
-            self.receive(own, &ready, &nears, neurons, &onto, local)
+        parallel::map(threads, parts, |making: &mut Making, part| {
+            self.receive(making, &ready, &nears, part)
         })
     }
 
     /// Every connection made ready, and the searches for near senders.
-    fn prepare(&self, local: &[bool], threads: usize) -> (Vec<Ready<'_>>, Vec<Near>) {
+    fn prepare(&self, own: &[(u32, u64)], threads: usize) -> (Vec<Ready<'_>>, Vec<Near>) {
         // Many connections have the same senders within the same distance.
         let mut searches: HashMap<(u64, NeuronRuns), usize> = HashMap::new();
         let ready = (self.description.connections.iter().zip(self.synapse_params))
@@ -149,7 +158,7 @@ impl Connecting<'_> {
         // (On a node of a cluster, the senders far from all of its own neurons aren't needed.)
         let mut area = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         if !searches.is_empty() {
-            for (p, _) in self.locations.iter().zip(local).filter(|&(_, &l)| l) {
+            for p in own.iter().map(|&(i, _)| self.locations[i as usize]) {
                 area.0 = std::array::from_fn(|d| area.0[d].min(p[d]));
                 area.1 = std::array::from_fn(|d| area.1[d].max(p[d]));
             }
@@ -161,28 +170,17 @@ impl Connecting<'_> {
     }
 
     /// Makes the connections onto these neurons.
-    fn receive(
-        &self,
-        own: &mut Making,
-        ready: &[Ready<'_>],
-        nears: &[Near],
-        neurons: Range<u32>,
-        onto: &[Onto],
-        local: &[bool],
-    ) -> Made {
-        own.list(&neurons, onto);
+    fn receive(&self, own: &mut Making, ready: &[Ready<'_>], nears: &[Near], part: Part<'_>) -> Made {
+        own.list(&part);
         let mut made = Made {
-            receivers: Vec::with_capacity(neurons.len()),
+            receivers: Vec::with_capacity(part.neurons.len()),
             edges: EdgesOnto::default(),
         };
         let mut from = 0;
-        for (i, post) in neurons.enumerate() {
+        for (i, &(post, _)) in part.neurons.iter().enumerate() {
             let received = from..own.ends[i];
             from = received.end;
-            if !local[post as usize] {
-                continue; // made by its own node
-            }
-            let gated = self.params.is_gated(self.populations[post as usize]);
+            let gated = self.params.is_gated(self.kind(post).population);
             let name = match self.description.wiring {
                 WiringSeed::ByPosition => 0,
                 WiringSeed::ByName => {
@@ -201,7 +199,6 @@ impl Connecting<'_> {
                 senders: Senders::default(),
                 runs: SynapseRuns::default(),
             };
-            let mut runs = Vec::new();
             for r in received {
                 let (c, place) = own.received[r];
                 let ready = &ready[c as usize];
@@ -211,13 +208,13 @@ impl Connecting<'_> {
                 });
                 self.senders(&mut own.choice, ready, nears, post, place, &mut rng);
                 if !own.choice.chosen.is_empty() {
-                    runs.push((c, own.choice.chosen.len() as u32));
+                    receiver.runs.push((c, own.choice.chosen.len() as u32));
                 }
                 for &from in &own.choice.chosen {
                     let (synapse, delay_ns) = self.synapse(ready, from, post, &mut rng);
                     let edge = u32::try_from(receiver.synapses.len()).expect("fewer than 2³² synapses per neuron");
                     receiver.synapses.push(&self.params.synapses, gated, &synapse);
-                    receiver.senders.push(self.ids[from as usize]);
+                    receiver.senders.push(self.ids.at(from));
                     made.edges.edges.push(NumberedEdge {
                         from,
                         target,
@@ -229,8 +226,7 @@ impl Connecting<'_> {
             // (Built by pushing, so up to half their capacity is spare, and they are most of the network's memory.)
             receiver.synapses.shrink_to_fit();
             receiver.senders.shrink_to_fit();
-            receiver.runs = runs.into();
-            made.edges.targets.push(self.ids[post as usize]);
+            made.edges.targets.push(self.ids.at(post));
             made.receivers.push(receiver);
         }
         made
@@ -286,7 +282,7 @@ impl Connecting<'_> {
             None => weight,
             Some(e) => draw(e, rng),
         };
-        let kind = &self.kinds[self.neuron_kinds[from as usize] as usize];
+        let kind = self.kind(from);
         let sign = spec.sign.unwrap_or(if kind.inhibitory {
             Sign::Inhibitory
         } else {
@@ -299,6 +295,10 @@ impl Connecting<'_> {
         let delay_ns = u32::try_from(delay.as_nanos())
             .unwrap_or_else(|_| panic!("a delay of {delay} is longer than the longest possible ({MAX_ROUTE_DELAY})"));
         (Synapse::new(weight, equilibrium, sign, ready.params), delay_ns)
+    }
+
+    fn kind(&self, neuron: u32) -> &Kind {
+        &self.kinds[self.neuron_kinds[neuron as usize] as usize]
     }
 
     fn distance(&self, a: usize, b: usize) -> f64 {
@@ -320,12 +320,17 @@ struct Making {
 
 impl Making {
     /// Lists what each of these neurons receives.
-    fn list(&mut self, neurons: &Range<u32>, onto: &[Onto]) {
-        let at = |post: u32| (post - neurons.start) as usize;
+    fn list(&mut self, part: &Part<'_>) {
+        let Part { neurons, onto } = part;
+        // (Which of them are receivers of a connection.)
+        let among = |o: &Onto| {
+            let before = |number: u32| neurons.partition_point(|&(i, _)| i < number);
+            before(o.neurons.start)..before(o.neurons.end)
+        };
         self.ends.clear();
         self.ends.resize(neurons.len() + 1, 0);
-        for post in onto.iter().flat_map(|o| o.neurons.clone()) {
-            self.ends[at(post) + 1] += 1;
+        for i in onto.iter().flat_map(among) {
+            self.ends[i + 1] += 1;
         }
         for i in 0..neurons.len() {
             self.ends[i + 1] += self.ends[i];
@@ -334,9 +339,9 @@ impl Making {
         self.received.clear();
         self.received.resize(self.ends[neurons.len()], (0, 0));
         for o in onto {
-            for (post, place) in o.neurons.clone().zip(o.place..) {
-                let next = &mut self.ends[at(post)];
-                self.received[*next] = (o.connection, place);
+            for i in among(o) {
+                let next = &mut self.ends[i];
+                self.received[*next] = (o.connection, o.place + (neurons[i].0 - o.neurons.start));
                 *next += 1;
             }
         }

@@ -74,12 +74,12 @@ pub use placement::Partition;
 pub use reply::{Cancelled, Reply};
 pub use route::{EdgesOnto, Jitter, MAX_ROUTE_DELAY, NumberedEdge, RouteEdge};
 pub use runtime::{QueueKind, Runtime, RuntimeConfig, SystemPublisher};
-pub use shard::{DeliveryKind, TraceEntry};
+pub use shard::{DeliveryKind, Homes, TraceEntry};
 #[cfg(feature = "serde")]
 pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};
-pub use tempo_core::{ActorId, SimDuration, SimTime};
+pub use tempo_core::{ActorId, BlockId, SimDuration, SimTime};
 pub use turns::{Arrival, Turn, fetch_ahead};
 pub use visit::{Visit, Visited};
 

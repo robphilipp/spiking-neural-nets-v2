@@ -20,12 +20,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use spikes_network::{Event, SimMsg};
+use spikes_network::{Event, NeuronIds, SimMsg};
 use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
-    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
+    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
 };
 
 use crate::overview::{Counted, OverviewQuery};
@@ -587,7 +587,7 @@ pub(crate) struct Coordinator {
     clients: Vec<NodeClient>,
     pub(crate) link: StrictLink<SimMsg>,
     /// The node of each neuron (by index).
-    owners: Mutex<Vec<u32>>,
+    owners: Mutex<Option<(NeuronIds, Homes)>>,
     /// Each node's last reported run end (index = node; the coordinator's own entry is unused).
     ended: Mutex<Vec<Option<SimTime>>>,
     /// Each node's latest report of how timely the events it receives are, per sending node.
@@ -755,7 +755,7 @@ impl Coordinator {
         let coordinator = Arc::new(Self {
             clients,
             link: link.clone(),
-            owners: Mutex::new(Vec::new()),
+            owners: Mutex::new(None),
             ended: Mutex::new(vec![None; n as usize]),
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
             here: OnceLock::new(),
@@ -898,16 +898,16 @@ impl Coordinator {
     }
 
     /// Records which node has each neuron.
-    pub(crate) fn set_owners(&self, owners: Vec<u32>) {
-        *lock(&self.owners) = owners;
+    pub(crate) fn set_owners(&self, neurons: NeuronIds, homes: Homes) {
+        *lock(&self.owners) = Some((neurons, homes));
     }
 
     /// The node agent for a neuron, if it lives on another node.
     pub(crate) fn owner(&self, neuron: u32) -> Option<usize> {
-        match lock(&self.owners).get(neuron as usize) {
-            Some(&node) if node > 0 => Some(node as usize - 1),
-            _ => None,
-        }
+        let owners = lock(&self.owners);
+        let (neurons, homes) = owners.as_ref()?;
+        let (node, _) = homes.of(neurons.get(neuron)?)?;
+        (node as usize).checked_sub(1)
     }
 
     fn each(&self, request: &Request) -> Result<(), SessionError> {

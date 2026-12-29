@@ -241,10 +241,10 @@ fn a_parsed_network_gives_identical_results_on_any_number_of_shards() {
 /// Every synapse as (receiver, sender, weight), by name.
 fn synapses_by_name(rt: &Runtime, net: &Network) -> std::collections::BTreeSet<(String, String, u32)> {
     let mut all = std::collections::BTreeSet::new();
-    for n in &net.neurons {
-        let actor = rt.actor::<spikes_network::NeuronActor>(n.id()).unwrap();
+    for id in net.ids.iter() {
+        let actor = rt.actor::<spikes_network::NeuronActor>(id).unwrap();
         for (s, from) in actor.synapses.iter().zip(actor.pre.iter()) {
-            let post = net.name(n.id()).unwrap().to_string();
+            let post = net.name(id).unwrap().to_string();
             all.insert((post, net.name(from).unwrap().to_string(), s.weight.to_bits()));
         }
     }

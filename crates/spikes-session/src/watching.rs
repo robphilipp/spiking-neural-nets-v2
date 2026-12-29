@@ -17,7 +17,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use spikes_model::Transition;
 use spikes_network::Event;
-use tempo_runtime::Emitted;
+use tempo_runtime::{Emitted, Homes};
 
 use crate::network::NetworkInfo;
 use crate::viewer::{Selection, ViewSettings};
@@ -45,13 +45,13 @@ impl Masks {
 
     /// The share of what is wanted that comes from the neurons `here` (0 to 1): the largest of spikes, membrane
     /// potentials and weights.
-    fn share(&self, here: &[bool]) -> f64 {
+    fn share(&self, here: impl Fn(u32) -> bool) -> f64 {
         [self.spikes.as_ref(), self.weights.as_ref(), Some(&self.membrane)]
             .into_iter()
             .flatten()
             .map(|mask| {
                 let all = mask.iter().filter(|&&m| m).count();
-                let ours = mask.iter().zip(here).filter(|&(&m, &h)| m && h).count();
+                let ours = (0..).zip(mask).filter(|&(i, &m)| m && here(i)).count();
                 ours as f64 / all.max(1) as f64
             })
             .fold(0.0, f64::max)
@@ -83,7 +83,7 @@ pub(crate) enum Spikes {
     Exact(Vec<(u32, u64)>),
     /// How many by neuron.
     Counts(BTreeMap<u32, u32>),
-    /// How many by spatial cell ([`NetworkInfo::cells`]).
+    /// How many by spatial cell ([`NetworkInfo::cell`]).
     Cells(BTreeMap<u32, u32>),
 }
 
@@ -157,7 +157,7 @@ impl Pending {
     }
 
     /// Takes out the spikes, in as much detail as `room` bytes of a frame hold and they came with.
-    pub(crate) fn take_spikes(&mut self, room: usize, cells: &[u32]) -> Spikes {
+    pub(crate) fn take_spikes(&mut self, room: usize, cell: impl Fn(u32) -> u32) -> Spikes {
         let spikes = std::mem::take(&mut self.spikes);
         let mut counts = std::mem::take(&mut self.counts);
         let mut binned = std::mem::take(&mut self.cells);
@@ -171,7 +171,7 @@ impl Pending {
             return Spikes::Counts(counts);
         }
         for (n, c) in counts {
-            *binned.entry(cells[n as usize]).or_default() += c;
+            *binned.entry(cell(n)).or_default() += c;
         }
         Spikes::Cells(binned)
     }
@@ -253,7 +253,7 @@ pub(crate) struct Part {
 
 impl Part {
     /// Takes what is pending, with the spikes in as much detail as fits in `room` bytes with the rest.
-    fn take(pending: &mut Pending, room: usize, cells: &[u32]) -> Self {
+    fn take(pending: &mut Pending, room: usize, cell: impl Fn(u32) -> u32) -> Self {
         let weights = pending.take_weights();
         let mut part = Self {
             times: pending.t_min.zip(pending.t_max),
@@ -262,7 +262,7 @@ impl Part {
             weights,
             transitions: std::mem::take(&mut pending.transitions),
         };
-        part.spikes = pending.take_spikes(room.saturating_sub(part.bytes()), cells);
+        part.spikes = pending.take_spikes(room.saturating_sub(part.bytes()), cell);
         *pending = Pending::default();
         part
     }
@@ -346,8 +346,9 @@ struct NodeView {
 /// A node's side of the coordinator's viewers.
 pub(crate) struct NodeViews {
     network: Arc<NetworkInfo>,
-    /// Which neurons are on this node.
-    here: Vec<bool>,
+    /// Where the neurons live, and which node this is.
+    homes: Homes,
+    node: u32,
     wishes: Arc<Wishes>,
     /// The number of the wishes it follows.
     seq: u64,
@@ -355,10 +356,11 @@ pub(crate) struct NodeViews {
 }
 
 impl NodeViews {
-    pub(crate) fn new(network: Arc<NetworkInfo>, here: Vec<bool>, wishes: Arc<Wishes>) -> Self {
+    pub(crate) fn new(network: Arc<NetworkInfo>, homes: Homes, node: u32, wishes: Arc<Wishes>) -> Self {
         Self {
             network,
-            here,
+            homes,
+            node,
             wishes,
             seq: 0,
             views: Vec::new(),
@@ -381,8 +383,10 @@ impl NodeViews {
             self.views.push(match same {
                 Some(i) => old.swap_remove(i),
                 None => {
-                    let masks = Masks::new(&settings, self.here.len());
-                    let rate = HEADROOM * masks.share(&self.here) * settings.budget_bytes_per_s as f64;
+                    let masks = Masks::new(&settings, self.network.neurons.len());
+                    let home = |i| self.homes.of(self.network.id(i)?);
+                    let share = masks.share(|i| home(i).is_some_and(|(node, _)| node == self.node));
+                    let rate = HEADROOM * share * settings.budget_bytes_per_s as f64;
                     let pending = old
                         .iter_mut()
                         .find(|v| v.id == id)
@@ -429,7 +433,7 @@ impl NodeViews {
             if view.pending.is_empty() || !due {
                 continue;
             }
-            let part = Part::take(&mut view.pending, view.room, &self.network.cells);
+            let part = Part::take(&mut view.pending, view.room, |i| self.network.cell(i));
             // One that took the place of several (weights have no lower detail) waits as long as they'd have.
             let frames = part.bytes().div_ceil(view.room.max(1)).max(1);
             view.due = now + view.settings.frame * u32::try_from(frames).unwrap_or(u32::MAX);
@@ -476,7 +480,7 @@ mod tests {
             let mut p = Pending::default();
             parts.into_iter().for_each(|part| p.part(part));
             assert_eq!((p.t_min, p.t_max), (Some(5), Some(9)));
-            p.take_spikes(room, &cells)
+            p.take_spikes(room, |n| cells[n as usize])
         };
         let all = usize::MAX;
         assert_eq!(merged(vec![exact()], all), Spikes::Exact(vec![(0, 5), (2, 9)]));

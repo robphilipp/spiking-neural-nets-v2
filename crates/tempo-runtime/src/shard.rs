@@ -207,6 +207,17 @@ pub(crate) struct Directory {
     pub(crate) blocks: Vec<Option<BlockEntry>>,
 }
 
+/// Where a runtime's actors live: see [`crate::Runtime::homes`].
+#[derive(Clone, Debug)]
+pub struct Homes(pub(crate) Arc<Directory>);
+
+impl Homes {
+    /// The node and shard (on that node) an actor lives on, if it exists.
+    pub fn of(&self, id: ActorId) -> Option<(u32, u16)> {
+        self.0.home(id)
+    }
+}
+
 /// The set bits of `bits`, lowest first.
 pub(crate) fn bits(mut bits: u64) -> impl Iterator<Item = u32> {
     std::iter::from_fn(move || {

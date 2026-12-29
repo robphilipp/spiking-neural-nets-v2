@@ -15,7 +15,7 @@ use spikes_network::{
     PeriodicInput, PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
 };
 use spikes_record::{MomentRecorder, RecordOptions, Recorder, RunInfo, SensorLog, Summary};
-use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime, Visit};
+use tempo_runtime::{ClockHandle, Control, Homes, Jitter, RuntimeConfig, SimDuration, SimTime, Visit};
 
 use crate::cluster::{
     ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
@@ -441,9 +441,8 @@ struct Inner {
     input_set: Option<(Vec<InputSource>, Vec<Trial>)>,
     /// What the network was last built on; none after a build that failed.
     built_on: Option<BuiltOn>,
-    /// Each neuron's node and shard, once asked for or a run starts (a run takes the runtime, but not the neurons'
-    /// homes with it).
-    homes: Option<Arc<Vec<(u32, u16)>>>,
+    /// Where the neurons live, once asked for or a run starts (a run takes the runtime, but not this with it).
+    homes: Option<Homes>,
 }
 
 /// What a network was built on: node agents (none for this process alone), how it's divided between them, and the
@@ -779,10 +778,7 @@ impl Session {
                     return Err(e);
                 }
             }
-            let owners = (0..network.neurons.len() as u32)
-                .map(|i| network.id(i).and_then(|id| rt.node_of(id)).unwrap_or(0))
-                .collect();
-            coordinator.set_owners(owners);
+            coordinator.set_owners(network.ids().clone(), rt.homes());
         }
         inner.cluster = cluster.map(|(c, _)| c);
         inner.built_on.get_or_insert_default();
@@ -993,6 +989,10 @@ impl Session {
         let mut inner = self.inner();
         let homes = homes(&mut inner)?;
         let network = &inner.network;
+        // Each neuron's node and shard.
+        let homes: Vec<(u32, u16)> = (network.ids().iter())
+            .map(|id| homes.of(id).unwrap_or_default())
+            .collect();
         let on = inner.built_on.clone().unwrap_or_default();
         let synapses = if on.synapses.is_empty() {
             vec![network.synapse_count]
@@ -1099,9 +1099,6 @@ impl Session {
         let (rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let wishes = Arc::new(Wishes::new(weights));
-        let here = (0..network.neurons.len() as u32)
-            .map(|i| network.id(i).and_then(|id| rt.node_of(id)) == Some(setup.placement.node))
-            .collect();
         let clock = Follower::new(rt.clock());
         crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&wishes));
         let forwarder = Forwarder::start(
@@ -1109,7 +1106,7 @@ impl Session {
             rt.system_events(),
             setup.link.clone(),
             Arc::clone(&wishes),
-            NodeViews::new(network, here, wishes),
+            NodeViews::new(network, rt.homes(), setup.placement.node, wishes),
             rt.activity(),
             clock,
         );
@@ -1843,15 +1840,15 @@ impl Session {
             });
         };
         let net = built.net.as_ref().expect("a built network");
-        let names: Vec<String> = (0..net.neurons.len() as u32)
+        let names: Vec<String> = (0..net.ids.len() as u32)
             .map(|i| net.name_of(i).map(|n| n.into_owned()).unwrap_or_default())
             .collect();
         let mut rows = Vec::with_capacity(usize::try_from(net.synapse_count).unwrap_or(0));
         let mut connections: Vec<u64> = Vec::new();
         let mut connection_index: HashMap<u64, u32> = HashMap::new();
         let mut intrinsic = Vec::new();
-        for (i, neuron) in (0u32..).zip(&net.neurons) {
-            let Some(actor) = built.rt.actor::<NeuronActor>(neuron.id()) else {
+        for (i, id) in (0u32..).zip(net.ids.iter()) {
+            let Some(actor) = built.rt.actor::<NeuronActor>(id) else {
                 continue;
             };
             let keys = net.synapse_connections(i, actor.synapses.len());
@@ -1962,8 +1959,8 @@ impl Session {
             .filter_map(|&(i, b, h)| Some((here.get(i as usize).copied().flatten()?, (b, h))))
             .collect();
         let mut loaded = WeightsLoaded::default();
-        for (i, neuron) in (0u32..).zip(&net.neurons) {
-            let Some(actor) = built.rt.actor_mut::<NeuronActor>(neuron.id()) else {
+        for (i, id) in (0u32..).zip(net.ids.iter()) {
+            let Some(actor) = built.rt.actor_mut::<NeuronActor>(id) else {
                 continue;
             };
             if let Some(&(b, h)) = intrinsic.get(&i) {
@@ -2042,8 +2039,8 @@ impl Session {
         };
         let net = built.net.as_ref().expect("a built network");
         let mut shared: Option<Arc<spikes_network::NetworkParams>> = None;
-        for neuron in &net.neurons {
-            let Some(actor) = built.rt.actor_mut::<NeuronActor>(neuron.id()) else {
+        for id in net.ids.iter() {
+            let Some(actor) = built.rt.actor_mut::<NeuronActor>(id) else {
                 continue;
             };
             let params = shared.get_or_insert_with(|| {
@@ -2950,16 +2947,12 @@ impl Session {
     }
 }
 
-/// Each neuron's node and shard: remembered, or read from the built runtime (`None` if neither).
-fn homes(inner: &mut Inner) -> Option<Arc<Vec<(u32, u16)>>> {
+/// Where the neurons live: remembered, or read from the built runtime (`None` if neither).
+fn homes(inner: &mut Inner) -> Option<Homes> {
     if inner.homes.is_none()
         && let Stage::Ready(built) = &inner.phase
     {
-        let network = &inner.network;
-        let homes = (0..network.neurons.len() as u32)
-            .map(|i| network.id(i).and_then(|id| built.rt.home_of(id)).unwrap_or((0, 0)))
-            .collect();
-        inner.homes = Some(Arc::new(homes));
+        inner.homes = Some(built.rt.homes());
     }
     inner.homes.clone()
 }

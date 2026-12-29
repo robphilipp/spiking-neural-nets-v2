@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use spikes_dna::{NetworkDescription, NeuronNames};
-use spikes_network::Network;
+use spikes_network::{Network, NeuronIds};
 use tempo_runtime::ActorId;
 
 /// Networks with more synapses than this don't list them (in summaries, over the API, in the UI).
@@ -44,21 +44,13 @@ pub struct SynapseInfo {
     pub inhibitory: bool,
 }
 
-/// A network's neurons, by index: compact (a name table shared with the built network, and per neuron only its
-/// kind and position), with each [`NeuronInfo`] made when asked for.
+/// A network's neurons, by index: those of its description, which this shares, with each [`NeuronInfo`] made when asked for.
 #[derive(Clone, Debug)]
 pub struct NeuronList(List);
 
 #[derive(Clone, Debug)]
 enum List {
-    Described {
-        names: Arc<NeuronNames>,
-        /// (population, dynamics class, inhibitory, spike mV) of each kind of neuron (a population, or a neuron
-        /// listed alone).
-        kinds: Vec<(String, &'static str, bool, f32)>,
-        /// Each neuron's kind and position.
-        neurons: Vec<(u32, [f64; 3])>,
-    },
+    Described(Arc<NeuronNames>),
     /// As recorded (a replay).
     Listed(Vec<NeuronInfo>),
 }
@@ -70,36 +62,10 @@ impl Default for NeuronList {
 }
 
 impl NeuronList {
-    fn described(description: &NetworkDescription, names: Arc<NeuronNames>) -> Self {
-        // Kinds by what they show (neurons listed one by one share them too).
-        let mut kinds: Vec<(String, &'static str, bool, f32)> = Vec::new();
-        let mut index: std::collections::HashMap<(&str, &'static str, bool, u32), u32> =
-            std::collections::HashMap::new();
-        let neurons = description
-            .neurons
-            .iter()
-            .map(|d| {
-                let spike_mv = d.params().spike_mv as f32;
-                let key = (
-                    d.population().unwrap_or_default(),
-                    d.params().kind.name(),
-                    d.inhibitory(),
-                    spike_mv.to_bits(),
-                );
-                let kind = *index.entry(key).or_insert_with(|| {
-                    kinds.push((key.0.to_string(), key.1, key.2, spike_mv));
-                    kinds.len() as u32 - 1
-                });
-                (kind, d.location_um())
-            })
-            .collect();
-        Self(List::Described { names, kinds, neurons })
-    }
-
     /// How many.
     pub fn len(&self) -> usize {
         match &self.0 {
-            List::Described { neurons, .. } => neurons.len(),
+            List::Described(names) => names.len(),
             List::Listed(neurons) => neurons.len(),
         }
     }
@@ -112,17 +78,16 @@ impl NeuronList {
     /// Neuron `index`.
     pub fn get(&self, index: u32) -> Option<NeuronInfo> {
         match &self.0 {
-            List::Described { names, kinds, neurons } => {
-                let &(kind, position) = neurons.get(index as usize)?;
-                let (population, kind, inhibitory, spike_mv) = &kinds[kind as usize];
+            List::Described(names) => {
+                let neuron = names.neurons().get(index as usize)?;
                 Some(NeuronInfo {
                     index,
-                    name: names.name(index)?.into_owned(),
-                    population: population.clone(),
-                    kind,
-                    position,
-                    inhibitory: *inhibitory,
-                    spike_mv: *spike_mv,
+                    name: neuron.id().into_owned(),
+                    population: neuron.population().unwrap_or_default().to_string(),
+                    kind: neuron.params().kind.name(),
+                    position: neuron.location_um(),
+                    inhibitory: neuron.inhibitory(),
+                    spike_mv: neuron.params().spike_mv as f32,
                 })
             }
             List::Listed(neurons) => neurons.get(index as usize).cloned(),
@@ -132,7 +97,7 @@ impl NeuronList {
     /// Neuron `index`'s position in µm.
     pub fn position(&self, index: u32) -> Option<[f64; 3]> {
         match &self.0 {
-            List::Described { neurons, .. } => neurons.get(index as usize).map(|n| n.1),
+            List::Described(names) => names.neurons().get(index as usize).map(|n| n.location_um()),
             List::Listed(neurons) => neurons.get(index as usize).map(|n| n.position),
         }
     }
@@ -145,7 +110,7 @@ impl NeuronList {
     /// The index of the neuron with this name.
     pub fn index(&self, name: &str) -> Option<u32> {
         match &self.0 {
-            List::Described { names, .. } => names.index(name),
+            List::Described(names) => names.index(name),
             List::Listed(neurons) => neurons.iter().position(|n| n.name == name).map(|i| i as u32),
         }
     }
@@ -171,26 +136,16 @@ pub struct NetworkInfo {
     pub learning_rules: Vec<String>,
     /// The description's sets: name and members (neuron indices), in description order.
     pub sets: Vec<(String, spikes_dna::NeuronRuns)>,
-    /// Each neuron's spatial cell (for binned spike frames): a 16 × 16 × 16 grid over the network's bounding box,
-    /// numbered `ix + 16·(iy + 16·iz)`.
-    pub cells: Vec<u32>,
-    ids: Vec<ActorId>,
-    /// (actor, index), by actor.
-    indices: Vec<(ActorId, u32)>,
+    ids: NeuronIds,
+    /// The corners of the box around all neurons.
+    corners: [[f64; 3]; 2],
 }
 
 impl NetworkInfo {
     /// The network's neurons, and its synapses as given (every node's, on a cluster; see `synapse_rows`).
     pub(crate) fn new(net: &Network, description: &NetworkDescription, rows: &[spikes_record::SynapseRow]) -> Self {
-        let ids: Vec<ActorId> = net.neurons.iter().map(|r| r.id()).collect();
-        let indices = sorted_indices(&ids);
-        let neurons = NeuronList::described(description, Arc::clone(net.names()));
-        let index_of = |raw: u64| {
-            let id = ActorId::from_raw(raw);
-            indices
-                .binary_search_by_key(&id, |&(id, _)| id)
-                .map_or(u32::MAX, |i| indices[i].1)
-        };
+        let neurons = NeuronList(List::Described(Arc::clone(net.names())));
+        let index_of = |raw: u64| net.index(ActorId::from_raw(raw)).unwrap_or(u32::MAX);
         let mut synapses: Vec<SynapseInfo> = rows
             .iter()
             .map(|r| SynapseInfo {
@@ -204,7 +159,7 @@ impl NetworkInfo {
         // Grouped by receiving neuron, in synapse order, whichever node each came from.
         synapses.sort_by_key(|s| (s.post, s.synapse));
         Self {
-            cells: cells(&neurons),
+            corners: corners(&neurons),
             neurons,
             synapses,
             synapse_count: net.synapse_count,
@@ -215,23 +170,21 @@ impl NetworkInfo {
                 .iter()
                 .map(|s| (s.name.clone(), s.members.clone()))
                 .collect(),
-            ids,
-            indices,
+            ids: net.ids.clone(),
         }
     }
 
     /// The actor behind neuron `index`.
     pub fn id(&self, index: u32) -> Option<ActorId> {
-        self.ids.get(index as usize).copied()
+        self.ids.get(index)
     }
 
     /// A network for a replayed recording: neurons and synapses as recorded, played by the actors `ids`.
     pub(crate) fn replayed(neurons: Vec<NeuronInfo>, synapses: Vec<SynapseInfo>, ids: Vec<ActorId>) -> Self {
         let neurons = NeuronList(List::Listed(neurons));
         Self {
-            cells: cells(&neurons),
-            indices: sorted_indices(&ids),
-            ids,
+            corners: corners(&neurons),
+            ids: NeuronIds::new(ids.into_iter()),
             neurons,
             synapse_count: synapses.len() as u64,
             synapses,
@@ -248,8 +201,28 @@ impl NetworkInfo {
 
     /// The index of the neuron behind actor `id`.
     pub fn index(&self, id: ActorId) -> Option<u32> {
-        let i = self.indices.binary_search_by_key(&id, |&(id, _)| id).ok()?;
-        Some(self.indices[i].1)
+        self.ids.index(id)
+    }
+
+    /// The actors behind all neurons.
+    pub fn ids(&self) -> &NeuronIds {
+        &self.ids
+    }
+
+    /// Neuron `index`'s spatial cell (for binned spike frames): a 16 × 16 × 16 grid over the network's bounding box,
+    /// numbered `ix + 16·(iy + 16·iz)`.
+    pub fn cell(&self, index: u32) -> u32 {
+        let position = self.neurons.position(index).unwrap_or(self.corners[0]);
+        let [low, high] = &self.corners;
+        (0..3).rev().fold(0, |cell, a| {
+            let extent = high[a] - low[a];
+            let i = if extent > 0.0 {
+                (((position[a] - low[a]) / extent * f64::from(GRID)) as u32).min(GRID - 1)
+            } else {
+                0
+            };
+            cell * GRID + i
+        })
     }
 
     /// The index of the neuron with this name.
@@ -273,35 +246,13 @@ impl NetworkInfo {
 /// Cells per axis of the spatial grid.
 pub const GRID: u32 = 16;
 
-fn sorted_indices(ids: &[ActorId]) -> Vec<(ActorId, u32)> {
-    let mut indices: Vec<(ActorId, u32)> = ids.iter().copied().zip(0u32..).collect();
-    indices.sort_unstable();
-    indices
-}
-
-fn cells(neurons: &NeuronList) -> Vec<u32> {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
+fn corners(neurons: &NeuronList) -> [[f64; 3]; 2] {
+    let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for position in neurons.positions() {
         for a in 0..3 {
-            lo[a] = lo[a].min(position[a]);
-            hi[a] = hi[a].max(position[a]);
+            low[a] = low[a].min(position[a]);
+            high[a] = high[a].max(position[a]);
         }
     }
-    neurons
-        .positions()
-        .map(|position| {
-            let mut cell = 0;
-            for a in (0..3).rev() {
-                let extent = hi[a] - lo[a];
-                let i = if extent > 0.0 {
-                    (((position[a] - lo[a]) / extent * f64::from(GRID)) as u32).min(GRID - 1)
-                } else {
-                    0
-                };
-                cell = cell * GRID + i;
-            }
-            cell
-        })
-        .collect()
+    [low, high]
 }
