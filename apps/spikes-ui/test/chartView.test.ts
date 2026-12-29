@@ -90,7 +90,7 @@ describe("view files", () => {
     expect(v.charts[0]).toEqual({ type: "raster", title: "Excitatory", height: 300, neurons: { match: { mode: "regex", pattern: "^exc-" } }, maxRows: 200, order: "name" });
     expect(v.charts[1]).toMatchObject({ type: "rate", groupBy: "regex", aggregate: "mean", binMs: 50, bands: true, y: { min: 0, max: 30, auto: false } });
     expect(v.charts[2]).toEqual({ type: "membrane", neurons: { names: ["exc-0", "inh-0"] } });
-    expect(v.charts[3]).toEqual({ type: "network3d", colorBy: "style", shown: false });
+    expect(v.charts[3]).toEqual({ type: "network3d", colorBy: "style", shown: false, connections: true, neuronSize: 1 });
   });
 
   it("write what they read", () => {
@@ -285,13 +285,27 @@ file = "views/default.view.toml"
   });
 });
 
+describe("an overview's cadence", () => {
+  const overview = (more: string) => parseView(`name = "a"\n[[chart]]\ntype = "overview"\n${more}`);
+
+  it("is the other charts' unless the layout says", () => {
+    expect(overview("").charts).toEqual([{ type: "overview" }]);
+    for (const cadence of [true, false]) {
+      const v = overview(`cadence = ${cadence}`);
+      expect(v.charts).toEqual([{ type: "overview", cadence }]);
+      expect(parseView(serializeView(v))).toEqual(v);
+    }
+    expect(() => overview('cadence = "on"')).toThrow("chart[1].cadence must be true or false");
+  });
+});
+
 describe("the page's settings, as a view", () => {
-  const page = { windowMs: 1000, filter: { mode: "regex" as const, pattern: "^exc" }, show3d: false, colorBy: "population" as const, stream: { bufferMs: 90, updateMs: 32, keepMs: 30_000, cadence: true } };
+  const page = { windowMs: 1000, filter: { mode: "regex" as const, pattern: "^exc" }, show3d: false, colorBy: "population" as const, connections: false, neuronSize: 2.5, stream: { bufferMs: 90, updateMs: 32, keepMs: 30_000, cadence: true } };
 
   it("go into the view: window, stream, filter and the 3D view, its charts and styles kept", () => {
     const v = withPageSettings(parseView(ASSEMBLIES), page);
     expect(v).toMatchObject({ windowMs: 1000, filter: page.filter, stream: page.stream });
-    expect(v.charts.find((c) => c.type === "network3d")).toMatchObject({ shown: false, colorBy: "population" });
+    expect(v.charts.find((c) => c.type === "network3d")).toMatchObject({ shown: false, colorBy: "population", connections: false, neuronSize: 2.5 });
     expect(v.styles).toEqual(parseView(ASSEMBLIES).styles);
     expect(parseView(serializeView(v))).toEqual(v);
   });

@@ -1,7 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
-import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
-import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
+import type { ChartSpec, ChartView, ColorBy, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
+import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_NEURON_SIZE, MAX_ROWS, MIN_NEURON_SIZE, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
+import { useChartSettings } from "../../chartSettings";
 import type { LayoutWarning, Neurons } from "../../layoutHelpers";
 import { OptionalNumberField, Row, Unlabeled } from "./formRow";
 import { GroupsField } from "./GroupFields";
@@ -39,10 +40,11 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
 
 /** What each 3D coloring does (as the 3D view's Color choice explains it). */
-const COLOR_BY_HELP: Record<"none" | "style" | "population", string> = {
+const COLOR_BY_HELP: Record<ColorBy, string> = {
   none: "Type: excitatory and inhibitory neurons in their own colors.",
   style: "Layout: the layout's color rules, then its groups' colors (the first that matches; others gray), with inhibitory neurons as rings.",
   population: "Population: a color per population, with inhibitory neurons as rings.",
+  set: "Sets: a color per set in the network file, with inhibitory neurons as rings. A neuron in several sets has its smallest one's color; those in none are gray.",
 };
 
 /** The form for one chart: its own settings, and the settings every chart has. */
@@ -60,6 +62,7 @@ export function ChartForm({
   warnings: LayoutWarning[];
 }) {
   const chart = view.charts[index]!;
+  const pageCadence = useChartSettings((s) => s.cadence);
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
   const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview";
@@ -152,13 +155,39 @@ export function ChartForm({
               { value: "none", label: "Type" },
               { value: "style", label: "Layout" },
               { value: "population", label: "Population" },
+              { value: "set", label: "Sets" },
             ]}
             onChange={(colorBy) => set({ colorBy })}
           />
+          <NumberField label="Neuron size" width={110} min={MIN_NEURON_SIZE} max={MAX_NEURON_SIZE} value={chart.neuronSize} onChange={(neuronSize) => set({ neuronSize })} help="times the usual" data-testid="layout-neuron-size" />
           <Unlabeled>
             <Toggle label="Shown at first" checked={chart.shown} onChange={(shown) => set({ shown })} />
           </Unlabeled>
+          <Unlabeled>
+            <Toggle label="Connections" checked={chart.connections} onChange={(connections) => set({ connections })} title="Draw a line for each connection (a hovered neuron's are drawn either way)" testId="layout-connections" />
+          </Unlabeled>
         </Row>
+      )}
+      {chart.type === "overview" && (
+        <Row>
+          <Choice
+            label="Cadence"
+            width={210}
+            value={chart.cadence === undefined ? "charts" : chart.cadence ? "on" : "off"}
+            options={[
+              { value: "charts", label: `As the other charts (${pageCadence ? "on" : "off"})` },
+              { value: "on", label: "On" },
+              { value: "off", label: "Off" },
+            ]}
+            onChange={(v) => set({ cadence: v === "charts" ? undefined : v === "on" })}
+            testId="layout-overview-cadence"
+          />
+        </Row>
+      )}
+      {chart.type === "overview" && (
+        <p className="text-xs text-muted-foreground">
+          With cadence, the time window scrolls smoothly between updates, a moment behind the run. (Not for the whole run, nor as fast as possible.)
+        </p>
       )}
       {chart.type === "network3d" && (
         <p className="text-xs text-muted-foreground" data-testid="layout-color-by-help">

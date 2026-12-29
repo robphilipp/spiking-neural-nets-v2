@@ -1,6 +1,6 @@
 import type { Overview } from "@spikes/client";
 import { describe, expect, it } from "vitest";
-import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, since, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
+import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, scrolled, since, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
 
 /** A run whose rows (two of `a`, one of `b`, 10, 5 and 2 neurons) make 1, 2 and 3 spikes in each 10 ms. */
 const ROWS = [
@@ -184,5 +184,48 @@ describe("asking for it", () => {
     const forgetful = engine(() => 60_000, { least: 100 });
     expect(await ask(forgetful, 0, { ...room, range, before: null, simMs: 60_000 })).toEqual(overview(5_000, 5_500, 100));
     expect(forgetful.asked).toHaveLength(1);
+  });
+});
+
+describe("the time window with cadence", () => {
+  /** A run at real time whose updates arrive at `arrivals` (ms), looked at every 16 ms. */
+  function scroll(arrivals: number[], untilMs: number) {
+    const ends: number[] = [];
+    let end: number | null = null;
+    for (let t = arrivals[0]!; t <= untilMs; t += 16) {
+      const known = arrivals.findLast((a) => a <= t)!;
+      end = scrolled(end, 16, { untilMs: known, ageMs: t - known, lagMs: 100 });
+      expect(end).toBeLessThanOrEqual(known);
+      ends.push(end);
+    }
+    return ends;
+  }
+
+  it("moves evenly, however unevenly the updates arrive", () => {
+    const arrivals = Array.from({ length: 60 }, (_, i) => 1_000 + 50 * i + (i % 3) * 12);
+    const ends = scroll(arrivals, 3_900);
+    const steps = ends.slice(1).map((e, i) => e - ends[i]!);
+    expect(Math.min(...steps)).toBeGreaterThan(14);
+    expect(Math.max(...steps)).toBeLessThan(18);
+    expect(ends.at(-1)! - (1_000 + 16 * (ends.length - 1))).toBeCloseTo(-100, 0);
+  });
+
+  it("waits at the end of what is known, and never goes back", () => {
+    const ends = scroll([1_000, 1_050], 2_000);
+    expect(ends.at(-1)).toBe(1_050);
+    ends.slice(1).forEach((e, i) => expect(e).toBeGreaterThanOrEqual(ends[i]!));
+  });
+
+  it("goes there at once from far off, and starts anew with another run", () => {
+    expect(scrolled(1_000, 16, { untilMs: 60_000, ageMs: 0, lagMs: 100 })).toBe(59_900);
+    expect(scrolled(60_000, 16, { untilMs: 50, ageMs: 0, lagMs: 100 })).toBeLessThanOrEqual(50);
+  });
+
+  it("has what is shown at its start, though it's late", async () => {
+    const client = { getOverview: (_: number, q: { fromMs?: number | null; binMs: number }) => Promise.resolve(overview(q.fromMs ?? 0, 10_000, q.binMs)) } as unknown as Parameters<typeof ask>[0];
+    const o = await ask(client, 0, { range: null, windowMs: 2_000, spareMs: 100, columns: 200, rows: 3, before: null, simMs: 10_000 });
+    const shown = timeOf(o, null, null, 2_000, 9_900);
+    expect(shown).toEqual({ fromMs: 7_900, toMs: 9_900 });
+    expect(o.fromMs).toBeLessThanOrEqual(shown.fromMs);
   });
 });

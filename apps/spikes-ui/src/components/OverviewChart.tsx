@@ -1,12 +1,13 @@
 import type { Network, Overview, ProtocolClient, Spikes } from "@spikes/client";
 import { interpolateMagma, rgb, scaleLinear } from "d3";
 import { Save } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ColorBar } from "stream-charts";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useChartSettings } from "../chartSettings";
-import { type Block, chosen, columnsOf, dotSize, meanRate, nearestSpike, populationsOf, type Range, ratesOf, spanOf, timeOf, topOf, useOverview, useSpikes } from "../overview";
+import { useCadence, useChartSettings } from "../chartSettings";
+import { useProject } from "../store";
+import { type Block, chosen, columnsOf, dotSize, meanRate, nearestSpike, populationsOf, type Range, ratesOf, spanOf, timeOf, topOf, useOverview, useScroll, useSpikes } from "../overview";
 
 /** The room around the cells, px: on the right as the time charts', below for the axis. */
 const RIGHT = 20;
@@ -25,6 +26,8 @@ const BY_COLUMN = { step: 10, least: 20 };
 const BY_SPIKE = { step: 0.1, least: 1 };
 /** A part that the run is still in fills up; its spikes are asked for again so often, ms. */
 const PART_PERIOD = 1000;
+/** With cadence it shows the run this many updates late, so that the next one is there before it's needed. */
+const LATE = 2;
 
 /** The colors of 0 to 1, in 256 steps, as an image's pixels (red in the lowest byte). */
 const COLORS = Uint32Array.from({ length: 256 }, (_, i) => {
@@ -47,6 +50,8 @@ export interface OverviewChartProps {
   windowMs: number;
   whole: boolean;
   onWhole: (whole: boolean) => void;
+  /** Scroll the time window smoothly between updates (absent: as the other charts). */
+  cadence?: boolean;
   /** For a replay: how long the recording is, and what a click does (nothing while it plays). */
   replayEndMs?: number;
   onSeek?: (ms: number) => void;
@@ -65,7 +70,7 @@ export interface OverviewChartProps {
  * at its spikes one by one (of the last while, as they aren't all kept). What is shown can be saved as a recording. In a
  * replay it shows the whole recording, and a click goes there.
  */
-export function OverviewChart({ client, session, network, running, simMs, windowMs, whole, onWhole, replayEndMs, onSeek, onSave, width, height, labelWidth }: OverviewChartProps) {
+export function OverviewChart({ client, session, network, running, simMs, windowMs, whole, onWhole, cadence, replayEndMs, onSeek, onSave, width, height, labelWidth }: OverviewChartProps) {
   const { updateMs, frozen, zoomResets } = useChartSettings();
   const [range, setRange] = useState<Range | null>(null);
   useEffect(() => setRange(null), [network, zoomResets]);
@@ -74,10 +79,16 @@ export function OverviewChart({ client, session, network, running, simMs, window
   const replay = replayEndMs !== undefined;
   const w = Math.max(0, Math.floor(width - labelWidth - RIGHT));
   const h = Math.max(ROW, height - TOP - BOTTOM);
+  const charts = useCadence();
+  const speed = useProject((s) => s.project.run.speed) ?? 1;
+  const scrolls = (cadence ?? charts.cadence) && charts.available && !whole && !replay;
+  const lagMs = LATE * updateMs * speed;
   // (By fifties, so that the engine isn't asked anew at each step of a window's edge being dragged.)
   const shown = useOverview(client, session, {
     range,
     windowMs: whole || replay ? null : windowMs,
+    // (Twice as much as it's late: it may be later for a while, as the updates come unevenly.)
+    spareMs: scrolls ? 2 * lagMs : 0,
     columns: w - (w % 50),
     rows: Math.floor(h / ROW),
     running,
@@ -89,9 +100,10 @@ export function OverviewChart({ client, session, network, running, simMs, window
   const overview = shown?.overview ?? null;
   const { spikes, keptFromMs } = useSpikes(client, session, range, overview);
   const columns = overview ? columnsOf(overview) : 0;
-  const time = overview && timeOf(overview, spikes, range, shown!.windowMs);
+  const end = useScroll({ on: scrolls && running && !range, held: frozen || choosing, untilMs: overview?.untilMs ?? null, lagMs });
+  const time = overview && timeOf(overview, spikes, range, shown!.windowMs, end ?? undefined);
   return (
-    <div className="relative grid gap-1" data-testid="overview" data-columns={columns} data-column-ms={overview?.binMs} data-from-ms={time?.fromMs} data-until-ms={time && Math.min(time.toMs, overview.untilMs)} data-spikes={spikes?.count} style={{ width }}>
+    <div className="relative grid gap-1" data-testid="overview" data-columns={columns} data-column-ms={overview?.binMs} data-from-ms={time?.fromMs} data-until-ms={time && Math.min(time.toMs, overview.untilMs)} data-spikes={spikes?.count} data-cadence={end !== null} data-known-from-ms={overview?.fromMs} style={{ width }}>
       {overview && time && columns > 0 ? (
         <Cells
           overview={overview}
@@ -173,10 +185,8 @@ function Cells({
   const before = useMemo(() => overview.rows.reduce<number[]>((sums, r) => [...sums, sums.at(-1)! + r.neurons], [0]), [overview]);
   const y = (row: number) => (spikes ? before[row]! / neurons : row / n) * height;
 
-  // A pixel per cell, drawn as large as there is room.
-  useEffect(() => {
-    const target = canvas.current;
-    if (!target) return;
+  // A pixel per cell.
+  const cells = useMemo(() => {
     const cells = document.createElement("canvas");
     cells.width = columns;
     cells.height = n;
@@ -186,9 +196,17 @@ function Cells({
       for (let r = 0; r < n; r++) pixels[r * columns + c] = COLORS[Math.min(255, Math.round((rates[c * n + r]! / top) * 255))]!;
     }
     cells.getContext("2d")!.putImageData(image, 0, 0);
+    return cells;
+  }, [rates, top, columns, n]);
+
+  // Drawn as large as there is room. (Before the display's next frame, along with the axis.)
+  useLayoutEffect(() => {
+    const target = canvas.current;
+    if (!target) return;
     const scale = window.devicePixelRatio || 1;
-    target.width = width * scale;
-    target.height = height * scale;
+    const [wide, high] = [Math.floor(width * scale), Math.floor(height * scale)];
+    // (Setting a canvas's size takes time, and it may be drawn on every frame.)
+    if (target.width !== wide || target.height !== high) [target.width, target.height] = [wide, high];
     const ctx = target.getContext("2d")!;
     const perMs = target.width / (until - from);
     if (spikes) {
@@ -202,10 +220,13 @@ function Cells({
       spikes.timesMs.forEach((t, i) => ctx.fillRect((t - from) * perMs - w / 2, (spikes.places[i]! + 0.5) * perNeuron - h / 2, w, h));
       return;
     }
+    ctx.clearRect(0, 0, target.width, target.height);
     ctx.imageSmoothingEnabled = false;
+    // (By whole pixels, counted from the run's start: so a column looks the same wherever it has moved to.)
+    const start = Math.round(from * perMs);
     // (The first column may have begun before the run, and the last may not be full.)
-    ctx.drawImage(cells, (overview.fromMs - from) * perMs, 0, columns * overview.binMs * perMs, target.height);
-  }, [rates, top, columns, n, width, height, overview, from, until, spikes, neurons]);
+    ctx.drawImage(cells, overview.fromMs * perMs - start, 0, columns * overview.binMs * perMs, target.height);
+  }, [cells, columns, width, height, overview, from, until, spikes, neurons]);
 
   const [pointer, setPointer] = useState<{ px: number; py: number } | null>(null);
   // (It starts at a time, as the chart may still move on once.)
