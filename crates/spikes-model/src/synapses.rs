@@ -95,12 +95,6 @@ impl Run {
         usize::from(self.params)
     }
 
-    /// Whether its synapses learn and keep no more than most that do: [`Synapses::at_spike`] is for these. (So their
-    /// weights have no decay, noise or normalization, and no modulator turns their traces into changes.)
-    pub(crate) fn is_common(&self) -> bool {
-        self.kept == Kept::LEARNS || self.kept == Kept::RELEASES_AND_LEARNS
-    }
-
     /// Whether they keep the sums for stochastic release.
     pub(crate) fn releases(&self) -> bool {
         self.kept.has(Kept::FACILITATION)
@@ -335,6 +329,14 @@ impl Synapses {
     pub(crate) fn numbers(&self, r: usize) -> Range<u32> {
         let runs = self.runs();
         runs[r].first..runs.get(r + 1).map_or(self.len, |next| next.first)
+    }
+
+    /// Whether the synapses in a run learn and keep no more than most that do: [`Self::at_spike`] is for these. (So their
+    /// weights have no decay, noise or normalization, and no modulator turns their traces into changes.) A run of only a few
+    /// is faster done one by one.
+    pub(crate) fn has_common(&self, r: usize) -> bool {
+        let kept = self.runs()[r].kept;
+        (kept == Kept::LEARNS || kept == Kept::RELEASES_AND_LEARNS) && self.numbers(r).len() >= 4
     }
 
     /// The memory of a run's synapses, `W` words each.

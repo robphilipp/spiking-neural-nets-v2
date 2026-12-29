@@ -22,7 +22,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use rand_core::Rng;
 use tempo_core::{SimDuration, SimTime};
 
-use crate::at_spike::{AtSpike, NEGLIGIBLE_TRACE};
+use crate::at_spike::{AtSpike, Changes, NEGLIGIBLE_TRACE};
 use crate::background::{self, Background};
 use crate::crossing;
 use crate::currents::{self, Adaptation, Current, SynapticCurrent};
@@ -30,7 +30,7 @@ use crate::intrinsic::IntrinsicParams;
 use crate::modulation::{Effects, Modulators, NoModulators, Receptor, ThreeFactor};
 use crate::stdp::{LearningRule, PostTrace, TripletStdp};
 use crate::synapse::{Factors, Scaling, Synapse, SynapseParams, WeightDecay};
-use crate::synapses::{Run, Slot, Synapses};
+use crate::synapses::{Slot, Synapses};
 use crate::units::{decay, duration_ms, ou_noise, since_ms, wiener};
 
 /// Sub-threshold resonance: a damped oscillation at `frequency_hz` with amplitude time constant `damping_ms`.
@@ -826,22 +826,9 @@ impl Model<'_> {
         if let Some(a) = &self.neuron.threshold_adaptation {
             st.theta += a.amount_mv;
         }
-        // Changes come in this order: those of learning in all runs, then those of scaling. If nobody wants them, a run
-        // that is updated several synapses at once is scaled in the same go: nothing between the two concerns it.
-        let in_one_go = !self.reports;
-        let spike = |run: &Run, trace: PostTrace, learns: bool, scales: bool| {
-            let params = &self.synapses[run.params()];
-            AtSpike {
-                now,
-                previous,
-                params,
-                gain: event.fx.plasticity_for(params.rule),
-                trace,
-                learns,
-                scale: params.scaling.filter(|_| scales).map(Scaling::at_spike),
-                reports: self.reports,
-            }
-        };
+        // A run that is updated several synapses at once is scaled in the same go: nothing between the two concerns it. But
+        // changes come in this order: those of learning in all runs, then those of scaling.
+        let mut scaled = Vec::with_capacity(if self.reports { syns.len() } else { 0 });
         for r in 0..syns.runs().len() {
             let run = syns.runs()[r];
             let params = &self.synapses[run.params()];
@@ -850,8 +837,21 @@ impl Model<'_> {
                 continue;
             }
             let trace = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
-            if self.is_common(&run) {
-                syns.at_spike(r, &spike(&run, trace, true, in_one_go), changes);
+            if self.has_common(syns, r) {
+                let spike = AtSpike {
+                    now,
+                    previous,
+                    params,
+                    gain: event.fx.plasticity_for(params.rule),
+                    trace,
+                    scale: params.scaling.map(Scaling::at_spike),
+                    reports: self.reports,
+                };
+                let changes = Changes {
+                    learning: changes,
+                    scaling: &mut scaled,
+                };
+                syns.at_spike(r, &spike, changes);
                 continue;
             }
             let (lower, upper) = params.limit.bounds();
@@ -900,10 +900,9 @@ impl Model<'_> {
             let Some(scaling) = self.synapses[run.params()].scaling else {
                 continue;
             };
-            if self.is_common(&run) {
-                if !in_one_go {
-                    syns.at_spike(r, &spike(&run, PostTrace::default(), false, true), changes);
-                }
+            if self.has_common(syns, r) {
+                let end = scaled.partition_point(|c: &WeightChange| c.synapse < syns.numbers(r).end);
+                changes.extend(scaled.drain(..end));
                 continue;
             }
             let factor = scaling.at_spike();
@@ -918,9 +917,9 @@ impl Model<'_> {
         }
     }
 
-    /// Whether a run's synapses can be updated several at once when the neuron spikes.
-    fn is_common(&self, run: &Run) -> bool {
-        run.is_common() && self.three_factor(self.synapses[run.params()].rule).is_none()
+    /// Whether the synapses in a run are updated several at once when the neuron spikes ([`Synapses::at_spike`]).
+    fn has_common(&self, syns: &Synapses, r: usize) -> bool {
+        syns.has_common(r) && self.three_factor(self.synapses[syns.runs()[r].params()].rule).is_none()
     }
 
     /// Changes the neuron's postsynaptic trace (by learning-rule index) for each triplet rule of the network.
@@ -955,11 +954,10 @@ impl Model<'_> {
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) {
-        let mut groups: Vec<crate::synapse::Normalization> = Vec::new();
-        let kinds = syns.runs().iter().map(|run| &self.synapses[run.params()]);
-        if !kinds.clone().any(|p| p.normalize) {
+        if !syns.runs().iter().any(|run| self.synapses[run.params()].normalize) {
             return;
         }
+        let mut groups: Vec<crate::synapse::Normalization> = Vec::new();
         for p in self.synapses.iter().filter(|p| p.normalize) {
             if !groups.contains(&p.normalization) {
                 groups.push(p.normalization);

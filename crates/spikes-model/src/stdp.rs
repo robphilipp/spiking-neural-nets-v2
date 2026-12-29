@@ -339,12 +339,8 @@ pub(crate) fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 
 /// How much room a soft-limited weight has before its bound. With an infinite bound (an unbounded weight), the
 /// factor is 1, so soft limits behave like hard limits (v1 multiplied by `f64::MAX` here).
 fn soft_room(distance: f64) -> f64 {
-    // (Asked so that the compiler can do it for several at once.)
-    if distance.abs() < f64::INFINITY {
-        distance.max(0.0)
-    } else {
-        1.0
-    }
+    // (Asked in a way that can be done for several at once.)
+    if distance.abs() < f64::INFINITY { distance.max(0.0) } else { 1.0 }
 }
 
 #[cfg(test)]
@@ -381,20 +377,9 @@ mod tests {
             excitation_amplitude: -0.2,
             excitation_period_ms: 10.0,
         });
-        assert_eq!(
-            anti.potentiation(1.0, 0.0, 1, 3.0, 0.0, 3.0),
-            -0.2,
-            "at the upper bound, it can still fall"
-        );
-        assert_eq!(
-            anti.potentiation(1.0, 0.0, 1, 0.0, 0.0, 3.0),
-            0.0,
-            "at the lower bound, it can't"
-        );
-        assert!(
-            (anti.depression(0.0, 0.0, 0.0, 3.0) - 0.1).abs() < 1e-15,
-            "a negative depression strengthens"
-        );
+        assert_eq!(anti.potentiation(1.0, 0.0, 1, 3.0, 0.0, 3.0), -0.2, "at the upper bound, it can still fall");
+        assert_eq!(anti.potentiation(1.0, 0.0, 1, 0.0, 0.0, 3.0), 0.0, "at the lower bound, it can't");
+        assert!((anti.depression(0.0, 0.0, 0.0, 3.0) - 0.1).abs() < 1e-15, "a negative depression strengthens");
         assert_eq!(anti.depression(0.0, 3.0, 0.0, 3.0), 0.0, "but not past the upper bound");
         let soft = LearningRule::SoftLimit(ExponentialStdp {
             inhibition_amplitude: 0.1,
@@ -402,10 +387,7 @@ mod tests {
             excitation_amplitude: -0.2,
             excitation_period_ms: 10.0,
         });
-        assert!(
-            (soft.potentiation(1.0, 0.0, 1, 2.0, 0.0, 3.0) + 0.4).abs() < 1e-15,
-            "scaled by the room to 0"
-        );
+        assert!((soft.potentiation(1.0, 0.0, 1, 2.0, 0.0, 3.0) + 0.4).abs() < 1e-15, "scaled by the room to 0");
     }
 
     #[test]
@@ -414,10 +396,7 @@ mod tests {
         assert!((rule.potentiation(1.0, 0.0, 1, 4.0, 0.0, 5.0) - 0.015).abs() < 1e-15);
         assert!((rule.potentiation(1.0, 0.0, 1, 3.0, 0.0, 5.0) - 0.03).abs() < 1e-15);
         assert!((rule.depression(0.0, 2.0, 0.0, f64::INFINITY) + 0.07).abs() < 1e-15);
-        assert_eq!(
-            rule.potentiation(1.0, 0.0, 1, 3.0, f64::NEG_INFINITY, f64::INFINITY),
-            0.015
-        );
+        assert_eq!(rule.potentiation(1.0, 0.0, 1, 3.0, f64::NEG_INFINITY, f64::INFINITY), 0.015);
     }
 
     #[test]
@@ -531,14 +510,8 @@ mod tests {
         let up = |mu| rule(mu).potentiation(t0, 0.0, 1, 1.0, 0.0, 4.0);
         let down = |mu| rule(mu).depression(0.0, 1.0, 0.0, 4.0);
         let (a, b) = (exp_rule().excitation_amplitude, exp_rule().inhibition_amplitude);
-        assert!(
-            (up(0.0) - a).abs() < 1e-15 && (down(0.0) + b).abs() < 1e-15,
-            "μ = 0: additive"
-        );
-        assert!(
-            (up(1.0) - a * 0.75).abs() < 1e-15 && (down(1.0) + b * 0.25).abs() < 1e-15,
-            "μ = 1"
-        );
+        assert!((up(0.0) - a).abs() < 1e-15 && (down(0.0) + b).abs() < 1e-15, "μ = 0: additive");
+        assert!((up(1.0) - a * 0.75).abs() < 1e-15 && (down(1.0) + b * 0.25).abs() < 1e-15, "μ = 1");
         assert!((up(0.5) - a * 0.75f64.sqrt()).abs() < 1e-15);
         assert_eq!(rule(0.5).potentiation(t0, 0.0, 1, 4.0, 0.0, 4.0), 0.0, "at the bound");
         // The same weights in other units learn alike: the scale is the range, not millivolts.
@@ -567,15 +540,8 @@ mod tests {
         let o1 = (-5.0f64 / 33.7).exp() + (-55.0f64 / 33.7).exp();
         assert!((t.depression(now, 0.0, 1.0, 0.0, 10.0) + 0.007 * o1).abs() < 1e-15);
         // Sliding depression: at twice the target rate, four times as strong.
-        let s = TripletStdp {
-            sliding: Some((5.0, 1_000.0)),
-            ..t
-        };
-        let fast = PostTrace {
-            o1: 1.0,
-            o2: 0.0,
-            rate_hz: 10.0,
-        };
+        let s = TripletStdp { sliding: Some((5.0, 1_000.0)), ..t };
+        let fast = PostTrace { o1: 1.0, o2: 0.0, rate_hz: 10.0 };
         assert!((s.depression(fast, 0.0, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
     }
 }

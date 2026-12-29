@@ -20,8 +20,8 @@ use crate::synapse::{SynapseParams, WeightLimit};
 use crate::synapses::{Synapses, TOP};
 use crate::units::{decay, since_ms};
 
-/// How many synapses are done at once.
-const SOME: usize = 32;
+/// How many synapses are done at once, at most.
+const SOME: usize = 16;
 
 /// A triplet rule's trace that is smaller is as good as none.
 pub(crate) const NEGLIGIBLE_TRACE: f32 = 1e-6;
@@ -37,9 +37,7 @@ pub(crate) struct AtSpike<'a> {
     pub(crate) gain: f64,
     /// The triplet rule's traces just before the spike.
     pub(crate) trace: PostTrace,
-    /// Whether to strengthen those that carried a signal.
-    pub(crate) learns: bool,
-    /// The factor to scale all of them by after that, if they are scaled now.
+    /// The factor to scale all of them by after that, if they are scaled.
     pub(crate) scale: Option<f64>,
     /// Whether the changes of weights are wanted.
     pub(crate) reports: bool,
@@ -56,15 +54,19 @@ struct Decays {
 }
 
 impl Decays {
-    fn new(spike: &AtSpike<'_>) -> Self {
+    /// `shares`: whether synapses may have been left alone since the previous spike.
+    fn new(spike: &AtSpike<'_>, shares: bool) -> Self {
         let mut decays = Self {
-            since: [spike.previous.as_nanos(); SOME + 2],
+            since: [u64::MAX; SOME + 2],
             growth: [1.0; SOME + 2],
             trace: [1.0; SOME + 2],
             facilitation: [1.0; SOME + 2],
             depletion: [1.0; SOME + 2],
         };
-        decays.compute(spike, 0..1);
+        if shares {
+            decays.since[0] = spike.previous.as_nanos();
+            decays.compute(spike, 0..1);
+        }
         decays
     }
 
@@ -104,10 +106,18 @@ impl Decays {
     }
 }
 
+/// Where changes of weights go: those to report first, and those that come after the ones of all the neuron's synapses.
+#[derive(Debug)]
+pub(crate) struct Changes<'a> {
+    /// By learning, and by growing until then of those that learn.
+    pub(crate) learning: &'a mut Vec<WeightChange>,
+    /// By scaling, and by growing until then of the others.
+    pub(crate) scaling: &'a mut Vec<WeightChange>,
+}
+
 impl Synapses {
-    /// Does all that a spike does to the synapses in a run, if they are of a kind that this is for
-    /// ([`Run::is_common`](crate::synapses::Run::is_common)).
-    pub(crate) fn at_spike(&mut self, r: usize, spike: &AtSpike<'_>, changes: &mut Vec<WeightChange>) {
+    /// Does all that a spike does to the synapses in a run, if this is for them ([`Self::has_common`]).
+    pub(crate) fn at_spike(&mut self, r: usize, spike: &AtSpike<'_>, changes: Changes<'_>) {
         let p = spike.params;
         let (min, max) = p.limit.bounds();
         let hard = |dw, w| hard_gate(dw, w, min, max);
@@ -116,14 +126,12 @@ impl Synapses {
             LearningRule::Inhibitory(i) => self.at_spike_by::<false>(r, spike, i.learning_rate, changes, hard),
             LearningRule::Triplet(t) => self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, hard),
             LearningRule::SoftLimit(e) => {
-                self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, |dw, w| {
-                    soft_gate(dw, w, min, max)
-                });
+                let soft = |dw, w| soft_gate(dw, w, min, max);
+                self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, soft);
             }
             LearningRule::Mu(e, mu) => {
-                self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, |dw, w| {
-                    mu_gate(dw, w, min, max, *mu)
-                });
+                let gate = |dw, w| mu_gate(dw, w, min, max, *mu);
+                self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, gate);
             }
             LearningRule::None | LearningRule::Alpha(_) => unreachable!("not a common kind"),
         }
@@ -136,7 +144,7 @@ impl Synapses {
         r: usize,
         spike: &AtSpike<'_>,
         amplitude: f64,
-        changes: &mut Vec<WeightChange>,
+        changes: Changes<'_>,
         gate: impl Fn(f64, f64) -> f64 + Copy,
     ) {
         let first = self.numbers(r).start;
@@ -155,7 +163,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
     first: u32,
     spike: &AtSpike<'_>,
     amplitude: f64,
-    changes: &mut Vec<WeightChange>,
+    changes: Changes<'_>,
     gate: impl Fn(f64, f64) -> f64,
 ) {
     let now = spike.now.as_nanos();
@@ -165,11 +173,12 @@ fn pass<const W: usize, const TRIPLET: bool>(
         if w < max { w } else { max }
     };
     let within = |w: f64| within32(w as f32);
-    let mut decays = Decays::new(spike);
+    // (Without scaling, most rules only update synapses that carried a signal since the previous spike.)
+    let mut decays = Decays::new(spike, TRIPLET || spike.scale.is_some());
     // Of each synapse, in this order: its place, whether it carried a signal, which of the times it was brought up to date
     // at, whether it has to be again, and what is computed.
     let mut at = [0usize; SOME];
-    let mut marked = [0.0f32; SOME];
+    let mut marked = [0.0f64; SOME];
     let mut time = [0usize; SOME];
     let mut late = [0.0f32; SOME];
     let mut growth = [0.0f64; SOME];
@@ -196,11 +205,12 @@ fn pass<const W: usize, const TRIPLET: bool>(
                 next += 1;
             }
         }
+        let n = n.min(SOME);
         let mut times = 1;
         for l in 0..n {
             let s = &run[at[l]];
             let since = u64::from(s[1]) | u64::from(s[2] & !TOP) << 32;
-            marked[l] = f32::from(u8::from(spike.learns && is_marked::<W, TRIPLET>(s)));
+            marked[l] = f64::from(u8::from(is_marked::<W, TRIPLET>(s)));
             late[l] = f32::from(u8::from(since < now));
             // Many were last updated at the previous spike, or together with the one before.
             decays.since[times] = since;
@@ -233,7 +243,7 @@ fn pass<const W: usize, const TRIPLET: bool>(
         // learn,
         for l in 0..n {
             let old = f64::from(grown[l]);
-            let dw = f64::from(marked[l]) * gate(f64::from(trace[l]) * amplitude, old);
+            let dw = marked[l] * gate(f64::from(trace[l]) * amplitude, old);
             let w = within(old + dw * spike.gain);
             learned[l] = if dw != 0.0 { w } else { grown[l] };
         }
@@ -260,15 +270,21 @@ fn pass<const W: usize, const TRIPLET: bool>(
         }
         if spike.reports {
             for l in 0..n {
-                for (before, after) in [(kept[l], grown[l]), (grown[l], learned[l]), (learned[l], after[l])] {
-                    if before != after {
-                        changes.push(WeightChange {
-                            synapse: first + at[l] as u32,
-                            before,
-                            after,
-                        });
-                    }
+                let change = |before: f32, after: f32| {
+                    (before != after).then_some(WeightChange {
+                        synapse: first + at[l] as u32,
+                        before,
+                        after,
+                    })
+                };
+                let growing = change(kept[l], grown[l]);
+                if marked[l] != 0.0 {
+                    changes.learning.extend(growing);
+                    changes.learning.extend(change(grown[l], learned[l]));
+                } else {
+                    changes.scaling.extend(growing);
                 }
+                changes.scaling.extend(change(learned[l], after[l]));
             }
         }
     }
@@ -394,22 +410,28 @@ mod tests {
                 ..Model::new(&neuron, &table)
             };
             for (kind, p) in (0u16..).zip(&table) {
-                // Some weights begin outside their limits. The second run's type has the same rule.
-                let synapses: Vec<Synapse> = (0..SOME * 2 + 11)
-                    .map(|i| {
+                // Between runs that are updated several at once are two that aren't: of few synapses, and of an unusual
+                // kind (the last, which is scaled). Some weights begin outside their limits.
+                let kinds = table.len() as u16;
+                let runs = [
+                    (kind, SOME + 7),
+                    ((kind + 1) % kinds, 3),
+                    (kinds - 1, 5),
+                    ((kind + 5) % kinds, SOME * 2 + 1),
+                ];
+                let synapses: Vec<Synapse> = runs
+                    .iter()
+                    .flat_map(|&(kind, n)| (0..n).map(move |i| (kind, i)))
+                    .map(|(kind, i)| {
                         let sign = if i % 3 == 0 { Sign::Inhibitory } else { Sign::Excitatory };
-                        let next = usize::from(kind + 1).min(table.len() - 1) as u16;
-                        Synapse::new((i % 16) as f64 * 0.1, 0.5, sign, if i < SOME + 7 { kind } else { next })
+                        Synapse::new((i % 16) as f64 * 0.1, 0.5, sign, kind)
                     })
                     .collect();
                 // With room for three-factor learning they are updated one by one.
                 let mut some = Synapses::new(&table, false, synapses.iter().cloned());
                 let mut single = Synapses::new(&table, true, synapses.iter().cloned());
-                assert_eq!(
-                    some.runs()[0].is_common(),
-                    !matches!(p.learning, LearningRule::Alpha(_))
-                );
-                assert!(!single.runs()[0].is_common());
+                assert_eq!(some.has_common(0), !matches!(p.learning, LearningRule::Alpha(_)));
+                assert!(!single.has_common(0));
 
                 let start = || (NeuronState::at_rest(&neuron), Xoshiro256PlusPlus::seed_from_u64(1));
                 let ((mut a, mut rng_a), (mut b, mut rng_b)) = (start(), start());
