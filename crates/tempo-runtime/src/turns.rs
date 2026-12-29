@@ -17,7 +17,7 @@ use std::ops::Range;
 
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
-use crate::route::Edges;
+use crate::route::{Edges, Passed};
 use crate::shard::DeliveryKind;
 use crate::{Actor, Ctx, EdgeIdx, Reserved, TraceEntry};
 
@@ -35,11 +35,14 @@ const AHEAD: usize = 24;
 pub(crate) struct Place(u32);
 
 impl Place {
+    /// After all others: no actor is there.
+    pub(crate) const END: Self = Self(u32::MAX);
+
     /// # Panics
-    /// If the shard has more than 2¹⁶ stores (of up to 2¹⁶ actors each).
+    /// If the shard has 2¹⁶ stores or more (of up to 2¹⁶ actors each).
     pub(crate) fn new(store: u32, index: u32) -> Self {
         debug_assert!(index < 1 << 16);
-        assert!(store < 1 << 16, "too many blocks of actors on one shard");
+        assert!(store < (1 << 16) - 1, "too many blocks of actors on one shard");
         Self(store << 16 | index)
     }
 
@@ -47,7 +50,7 @@ impl Place {
         Self(raw)
     }
 
-    pub(crate) fn raw(self) -> u32 {
+    pub(crate) const fn raw(self) -> u32 {
         self.0
     }
 
@@ -84,11 +87,10 @@ struct Sent<M> {
 #[derive(Clone, Debug)]
 struct Going {
     send: u32,
-    /// The number of the next edge.
-    next: u32,
     /// The time the edges' delays count from.
     base: SimTime,
     edges: Edges,
+    passed: Passed,
 }
 
 /// Any other event for one actor.
@@ -187,7 +189,7 @@ impl<M> Calendar<M> {
     /// Adds a send along `edges`: each receiver gets it at `base` plus the edge's delay, which has to be within
     /// [`Self::reach`].
     pub(crate) fn add_send(&mut self, (src, seq): (ActorId, u64), base: SimTime, edges: Edges, msg: M) {
-        let Some((_, longest)) = edges.delays() else { return };
+        let Some((shortest, longest)) = edges.delays() else { return };
         self.len += edges.len();
         self.sent.push_back(Sent {
             src,
@@ -195,17 +197,17 @@ impl<M> Calendar<M> {
             until: base + longest,
             msg,
         });
-        self.wait(Going {
+        let going = Going {
             send: self.first_sent.wrapping_add(self.sent.len() as u32 - 1),
-            next: 0,
             base,
+            passed: edges.start(),
             edges,
-        });
+        };
+        self.wait(going, base + shortest);
     }
 
-    /// Has a send wait for the day it reaches its next receiver.
-    fn wait(&mut self, going: Going) {
-        let at = going.base + SimDuration::from_nanos(u64::from(going.edges.delay_ns(going.next as usize)));
+    /// Has a send wait for the day it reaches its next receiver, `at` this time.
+    fn wait(&mut self, going: Going, at: SimTime) {
         let number = at.as_nanos() / self.day_ns;
         debug_assert!(self.holds(number), "{at} is not in the calendar");
         let day = self.day(number);
@@ -324,7 +326,7 @@ impl<M> Calendar<M> {
         let mut all = going.drain(..);
         while let Some(mut g) = all.next() {
             if let Some(later) = all.as_slice().get(2) {
-                later.edges.fetch(later.next as usize);
+                later.edges.fetch(later.passed);
             }
             let sent = self.sent(g.send);
             // (No signal has the limit's own number.)
@@ -337,14 +339,15 @@ impl<M> Calendar<M> {
             // (May be less than 0, but not with the delay added.)
             let since = g.base.as_nanos().wrapping_sub(start.as_nanos()) as u32;
             let send = g.send;
-            let next = g.edges.each_before(g.next as usize, before, |to, edge, delay| {
-                let at = since.wrapping_add(delay);
-                put(to, Signal { at, edge: edge.0, send });
+            let (number, next) = g.edges.pass(&mut g.passed, before, |e| {
+                let at = since.wrapping_add(e.delay().as_nanos() as u32);
+                let edge = e.edge.0;
+                put(e.to, Signal { at, edge, send });
             });
-            taken += next - g.next as usize;
-            if next < g.edges.len() {
-                g.next = next as u32;
-                self.wait(g);
+            taken += number;
+            if let Some(delay) = next {
+                let at = g.base + delay;
+                self.wait(g, at);
             }
         }
         drop(all);
@@ -378,7 +381,7 @@ impl<M> Calendar<M> {
             let i = number as usize & (self.days.len() - 1);
             for g in std::mem::take(&mut self.days[i].going) {
                 let sent = self.sent(g.send);
-                out.extend(g.edges.iter().skip(g.next as usize).map(|e| Mail {
+                out.extend(g.edges.after(g.passed).map(|e| Mail {
                     key: OrderKey {
                         at: g.base + e.delay(),
                         src: sent.src,

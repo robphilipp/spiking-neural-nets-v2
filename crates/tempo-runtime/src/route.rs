@@ -83,99 +83,138 @@ impl Edge {
 }
 
 /// A route's edges to the actors on one shard, those with the shortest delays first. A network has billions of them
-/// across a cluster, so they are small: 8 bytes each if they all have the same delay, otherwise 12.
+/// across a cluster, so they are small: 8 bytes each.
 ///
 /// Sends that are on their way share them. So a change to a route makes a new list, and what was sent before goes on
 /// along the old one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Edges {
-    /// For each edge where its target is, its index there and, unless `same`, its delay in ns.
-    words: Arc<[u32]>,
-    /// The delay of all of them in ns (0 if there are none).
-    same: Option<u32>,
+    /// For each edge where its target is, and in one number its index there (the lower `bits`) and how much longer it takes
+    /// than the edge before, in ns. If that is too much for the bits left, all of it is in a pair before, to [`NOWHERE`].
+    pairs: Arc<[[u32; 2]]>,
+    bits: u32,
+    len: u32,
+    /// The shortest and the longest delay in ns.
+    delays: [u32; 2],
+}
+
+/// No actor is here.
+const NOWHERE: u32 = Place::END.raw();
+
+/// How far a send has got along some [`Edges`].
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct Passed {
+    /// So many pairs.
+    pairs: u32,
+    /// The delay they have led to.
+    delay_ns: u32,
 }
 
 impl Edges {
     /// These edges. (Those with the same delay stay in this order.)
     pub(crate) fn new(mut edges: Vec<Edge>) -> Self {
-        if !edges.is_sorted_by_key(|e| e.delay_ns) {
+        let (Some(first), Some(highest)) = (edges.first(), edges.iter().map(|e| e.edge.0).max()) else {
+            return Self::default();
+        };
+        if edges.iter().any(|e| e.delay_ns != first.delay_ns) {
             edges.sort_by_key(|e| e.delay_ns);
         }
-        let ends = edges.first().zip(edges.last());
-        let same = ends.and_then(|(a, b)| (a.delay_ns == b.delay_ns).then_some(a.delay_ns));
-        let mut words = Vec::with_capacity(edges.len() * if same.is_some() { 2 } else { 3 });
-        for e in edges {
-            words.extend([e.to.raw(), e.edge.0]);
-            if same.is_none() {
-                words.push(e.delay_ns);
+        let bits = u32::BITS - highest.leading_zeros();
+        let delays = [edges[0].delay_ns, edges[edges.len() - 1].delay_ns];
+        let mut pairs = Vec::with_capacity(edges.len());
+        let mut before = delays[0];
+        for e in &edges {
+            let mut more = u64::from(e.delay_ns - before);
+            if more << bits > u64::from(u32::MAX) {
+                pairs.push([NOWHERE, more as u32]);
+                more = 0;
             }
+            pairs.push([e.to.raw(), e.edge.0 | (more << bits) as u32]);
+            before = e.delay_ns;
         }
         Self {
-            words: words.into(),
-            same,
+            pairs: pairs.into(),
+            bits,
+            len: edges.len() as u32,
+            delays,
         }
-    }
-
-    fn stride(&self) -> usize {
-        if self.same.is_some() { 2 } else { 3 }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.words.len() / self.stride()
+        self.len as usize
     }
 
+    /// Where every send begins.
     #[inline]
-    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = Edge> + '_ {
-        let same = self.same;
-        self.words.chunks_exact(self.stride()).map(move |w| Edge {
-            to: Place::from_raw(w[0]),
-            edge: EdgeIdx(w[1]),
-            delay_ns: same.unwrap_or_else(|| w[2]),
+    pub(crate) fn start(&self) -> Passed {
+        Passed {
+            pairs: 0,
+            delay_ns: self.delays[0],
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Edge> + '_ {
+        self.after(self.start())
+    }
+
+    /// The edges that haven't been passed.
+    #[inline]
+    pub(crate) fn after(&self, passed: Passed) -> impl Iterator<Item = Edge> + '_ {
+        let mut delay_ns = passed.delay_ns;
+        self.pairs[passed.pairs as usize..].iter().filter_map(move |&pair| {
+            let edge = self.edge(pair, delay_ns);
+            delay_ns = edge.delay_ns;
+            (pair[0] != NOWHERE).then_some(edge)
         })
     }
 
-    /// The delay in ns of the edge with this number.
-    #[inline]
-    pub(crate) fn delay_ns(&self, number: usize) -> u32 {
-        self.same.unwrap_or_else(|| self.words[3 * number + 2])
-    }
-
-    /// Passes the edges from number `from` on whose delay is under `before` ns to `each`, with their delays. Returns the
-    /// number of the first one after them.
+    /// What a pair stands for, after one that has led to a delay of `before` ns.
     #[inline(always)]
-    pub(crate) fn each_before(&self, from: usize, before: u64, mut each: impl FnMut(Place, EdgeIdx, u32)) -> usize {
-        if let Some(same) = self.same {
-            if u64::from(same) >= before {
-                return from;
-            }
-            for w in self.words[2 * from..].chunks_exact(2) {
-                each(Place::from_raw(w[0]), EdgeIdx(w[1]), same);
-            }
-            return self.len();
+    fn edge(&self, [to, more]: [u32; 2], before: u32) -> Edge {
+        let bits = if to == NOWHERE { 0 } else { self.bits };
+        Edge {
+            to: Place::from_raw(to),
+            edge: EdgeIdx(more & ((1u64 << bits) - 1) as u32),
+            delay_ns: before + (u64::from(more) >> bits) as u32,
         }
-        let mut next = from;
-        for w in self.words[3 * from..].chunks_exact(3) {
-            if u64::from(w[2]) >= before {
-                break;
-            }
-            each(Place::from_raw(w[0]), EdgeIdx(w[1]), w[2]);
-            next += 1;
-        }
-        next
     }
 
-    /// Fetches the edges from this number on ahead: the first lines, by which the processor sees that it goes on.
+    /// Goes on along the edges whose delay is under `before` ns, passing each to `each`. Returns how many those are, and
+    /// the delay of the next one after them.
+    #[inline(always)]
+    pub(crate) fn pass(
+        &self,
+        passed: &mut Passed,
+        before: u64,
+        mut each: impl FnMut(Edge),
+    ) -> (usize, Option<SimDuration>) {
+        let mut number = 0;
+        for (i, &pair) in self.pairs[passed.pairs as usize..].iter().enumerate() {
+            let edge = self.edge(pair, passed.delay_ns);
+            if pair[0] != NOWHERE {
+                if u64::from(edge.delay_ns) >= before {
+                    passed.pairs += i as u32;
+                    return (number, Some(edge.delay()));
+                }
+                each(edge);
+                number += 1;
+            }
+            passed.delay_ns = edge.delay_ns;
+        }
+        (number, None)
+    }
+
+    /// Fetches the edges after these ahead: the first lines, by which the processor sees that it goes on.
     #[inline]
-    pub(crate) fn fetch(&self, number: usize) {
-        let words = &self.words[number * self.stride()..];
-        fetch_ahead(&words[..words.len().min(32)]);
+    pub(crate) fn fetch(&self, passed: Passed) {
+        let pairs = &self.pairs[passed.pairs as usize..];
+        fetch_ahead(&pairs[..pairs.len().min(16)]);
     }
 
     /// The shortest and the longest delay, if there are any edges.
     pub(crate) fn delays(&self) -> Option<(SimDuration, SimDuration)> {
-        let last = self.len().checked_sub(1)?;
-        let delay = |number| SimDuration::from_nanos(u64::from(self.delay_ns(number)));
-        Some((delay(0), delay(last)))
+        let [shortest, longest] = self.delays.map(|ns| SimDuration::from_nanos(u64::from(ns)));
+        (self.len > 0).then_some((shortest, longest))
     }
 
     pub(crate) fn add(&mut self, more: impl IntoIterator<Item = Edge>) {
@@ -194,7 +233,7 @@ impl Edges {
     }
 
     pub(crate) fn memory_bytes(&self) -> usize {
-        size_of_val(&*self.words)
+        size_of_val(&*self.pairs)
     }
 }
 
@@ -295,28 +334,17 @@ mod tests {
         assert_eq!((edges.len(), edges.delays(), edges.iter().count()), (0, None, 0));
         let mut all: Vec<Edge> = (0..5).map(|i| edge(i, 70)).collect();
         edges.add(all.iter().copied());
-        assert_eq!((edges.words.len(), edges.delays()), (10, Some((ns(70), ns(70)))));
+        assert_eq!((edges.len(), edges.memory_bytes()), (5, 40));
+        assert_eq!(edges.delays(), Some((ns(70), ns(70))));
         assert_eq!(edges.iter().collect::<Vec<_>>(), all);
-        // Others with other delays: from then on, each keeps its own, the shortest first.
+        // Others with other delays: the shortest first. (Those with an index up to 107 leave 25 bits for the delay.)
         let sent = edges.clone();
-        edges.add([edge(5, u64::from(u32::MAX)), edge(6, 40)]);
+        edges.add([edge(5, u64::from(u32::MAX)), edge(6, 40), edge(7, 70 + (1 << 25) - 1)]);
         all.insert(0, edge(6, 40));
-        all.push(edge(5, u64::from(u32::MAX)));
-        assert_eq!((edges.len(), edges.words.len(), sent.len()), (7, 21, 5));
+        all.extend([edge(7, 70 + (1 << 25) - 1), edge(5, u64::from(u32::MAX))]);
+        assert_eq!((edges.len(), edges.memory_bytes(), sent.len()), (8, 72, 5));
         assert_eq!(edges.delays(), Some((ns(40), MAX_ROUTE_DELAY)));
         assert_eq!(edges.iter().collect::<Vec<_>>(), all);
-        // Those from one on, before some time.
-        let before = |edges: &Edges, from, before| {
-            let mut found = Vec::new();
-            let next = edges.each_before(from, before, |to, _, delay| found.push((to.index(), delay)));
-            (found, next)
-        };
-        assert_eq!(before(&edges, 0, 70), (vec![(6, 40)], 1));
-        assert_eq!(before(&edges, 1, 70), (vec![], 1));
-        assert_eq!(before(&edges, 4, 71), (vec![(3, 70), (4, 70)], 6));
-        assert_eq!(before(&edges, 6, 1 << 32), (vec![(5, u32::MAX)], 7));
-        assert_eq!(before(&sent, 3, 71), (vec![(3, 70), (4, 70)], 5));
-        assert_eq!(before(&sent, 3, 70), (vec![], 3));
         assert!(!edges.remove(Place::new(3, 2), EdgeIdx(103)));
         assert!(edges.remove(Place::new(3, 2), EdgeIdx(102)));
         all.remove(3);
@@ -327,6 +355,34 @@ mod tests {
         assert_eq!((edges.len(), edges.delays()), (0, None));
         edges.add([edge(1, 5)]);
         assert_eq!(edges.delays(), Some((ns(5), ns(5))));
+    }
+
+    #[test]
+    fn edges_are_passed_a_piece_at_a_time() {
+        // Of each index the bits it needs are kept: none, a few, all.
+        for index in [0, 1, 1_000, u32::MAX] {
+            let delays = [7, 7, 8, 5_000, 5_000_000, 3_000_000_000, u32::MAX];
+            let all: Vec<Edge> = (delays.iter().enumerate())
+                .map(|(i, &delay_ns)| Edge {
+                    to: Place::new(1, i as u32),
+                    edge: EdgeIdx(index),
+                    delay_ns,
+                })
+                .collect();
+            let edges = Edges::new(all.clone());
+            assert_eq!(edges.iter().collect::<Vec<_>>(), all);
+            let (mut passed, mut seen) = (edges.start(), Vec::new());
+            for before in [0, 7, 8, 9, 10, 5_000_000, 5_000_001, 4_000_000_000, 1 << 32] {
+                let (number, next) = edges.pass(&mut passed, before, |e| seen.push(e));
+                let so_far = all.iter().filter(|e| u64::from(e.delay_ns) < before).count();
+                assert_eq!(seen, all[..so_far]);
+                assert_eq!(next, all.get(so_far).map(|e| e.delay()));
+                assert!(number <= so_far);
+                if next.is_some() {
+                    assert_eq!(edges.after(passed).collect::<Vec<_>>(), all[so_far..]);
+                }
+            }
+        }
     }
 
     #[test]

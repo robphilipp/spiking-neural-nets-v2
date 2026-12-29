@@ -20,7 +20,7 @@ results are those of a network that keeps everything.
 | Synapse with STDP | 16 | |
 | Synapse with both | 24 | |
 | Sender | 4 | `Senders` in `crates/spikes-network/src/senders.rs` |
-| Place in the sender's route | 8 if the sender's connections on that shard have the same delay, otherwise 12 | `Edges` in `crates/tempo-runtime/src/route.rs` |
+| Place in the sender's route | 8 | `Edges` in `crates/tempo-runtime/src/route.rs` |
 
 The alpha rule, three-factor learning, and weight decay, noise or normalization add 4 or 8 bytes each. A neuron's
 synapses are numbered in the order they were made, and stored in *runs* with the same parameters: a new kind of synapse
