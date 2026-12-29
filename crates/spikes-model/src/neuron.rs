@@ -343,7 +343,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn quiet(membrane_mv: f64) -> Self {
+    pub(crate) fn quiet(membrane_mv: f64) -> Self {
         Self {
             spike: None,
             transition: None,
@@ -429,7 +429,7 @@ impl<'a> Model<'a> {
     /// Neuromodulator effects at `now`, with the scheduled plasticity gain.
     /// (`room` is for where they are to be; most networks have none.)
     #[inline(always)]
-    fn effects<'e>(&self, now: SimTime, room: &'e mut Option<Effects>) -> &'e Effects {
+    pub(crate) fn effects<'e>(&self, now: SimTime, room: &'e mut Option<Effects>) -> &'e Effects {
         if self.receptors.is_empty() && self.schedule.is_empty() {
             return &Effects::NONE;
         }
@@ -533,17 +533,31 @@ impl Model<'_> {
             synapse,
             fx,
             current: current.map(|c| (c, charge)),
+            depressed: false,
         };
+        self.take_event(st, syns, &event, rng, changes)
+    }
+
+    /// Input reaches the membrane.
+    #[inline(always)]
+    pub(crate) fn take_event<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut Synapses,
+        event: &Event<'_>,
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> Outcome {
         match self.neuron.kind {
-            NeuronKind::MonostableIntegrator => self.integrator(st, syns, &event, rng, changes),
+            NeuronKind::MonostableIntegrator => self.integrator(st, syns, event, rng, changes),
             NeuronKind::BistableIntegrator { tonic_rate_hz, .. } => match st.phase {
-                Phase::Rest => self.integrator(st, syns, &event, rng, changes),
-                Phase::Tonic => self.bistable_integrator_tonic(st, syns, &event, tonic_rate_hz, rng, changes),
+                Phase::Rest => self.integrator(st, syns, event, rng, changes),
+                Phase::Tonic => self.bistable_integrator_tonic(st, syns, event, tonic_rate_hz, rng, changes),
             },
-            NeuronKind::MonostableResonator(_) => self.resonator_rest(st, syns, &event, rng, changes),
+            NeuronKind::MonostableResonator(_) => self.resonator_rest(st, syns, event, rng, changes),
             NeuronKind::BistableResonator { .. } => match st.phase {
-                Phase::Rest => self.resonator_rest(st, syns, &event, rng, changes),
-                Phase::Tonic => self.bistable_resonator_tonic(st, syns, &event, rng, changes),
+                Phase::Rest => self.resonator_rest(st, syns, event, rng, changes),
+                Phase::Tonic => self.bistable_resonator_tonic(st, syns, event, rng, changes),
             },
         }
     }
@@ -564,6 +578,7 @@ impl Model<'_> {
             synapse: None,
             fx: self.effects(now, &mut room),
             current: None,
+            depressed: false,
         };
         match (self.neuron.kind, st.phase) {
             (NeuronKind::BistableIntegrator { tonic_rate_hz, .. }, Phase::Tonic) => {
@@ -639,6 +654,7 @@ impl Model<'_> {
             synapse: None,
             fx: self.effects(now, &mut room),
             current: None,
+            depressed: false,
         };
         match (self.neuron.kind, st.phase) {
             (_, Phase::Tonic) => Outcome::quiet(st.u),
@@ -652,7 +668,7 @@ impl Model<'_> {
     // ----- shared pieces -----
 
     /// Advances intrinsic plasticity to `now` and returns the time since the last update in ms.
-    fn elapse(&self, st: &mut NeuronState, now: SimTime) -> f64 {
+    pub(crate) fn elapse(&self, st: &mut NeuronState, now: SimTime) -> f64 {
         let dt = since_ms(now, st.last_event);
         self.neuron.intrinsic.advance(&mut st.b, &mut st.h, &mut st.rate_hz, dt);
         if st.theta != 0.0
@@ -676,7 +692,7 @@ impl Model<'_> {
     /// Brings a synapse up to `now`: first the three-factor weight change accumulated since its last update
     /// (`rate·e₀·∫ e^(−(s−t₀)/τe)·c(s) ds`, exact), then decay, noise, release sums and traces. `factors` are only for
     /// synapses with the same parameters.
-    fn catch_up<R: Rng + ?Sized>(
+    pub(crate) fn catch_up<R: Rng + ?Sized>(
         &self,
         syn: &mut Synapse,
         index: u32,
@@ -768,7 +784,7 @@ impl Model<'_> {
     }
 
     /// The refractoriness kernel at `now`: `None` during the absolute refractory period, otherwise `η ≤ 0`.
-    fn refractoriness(&self, st: &NeuronState, now: SimTime) -> Option<f64> {
+    pub(crate) fn refractoriness(&self, st: &NeuronState, now: SimTime) -> Option<f64> {
         let Some(fired) = st.last_fire else {
             return Some(0.0);
         };
@@ -1025,30 +1041,41 @@ impl Model<'_> {
     /// STDP depression for a signal that arrived after the last spike, whether or not it causes a new one. Before the
     /// neuron's first spike only inhibitory STDP changes anything (its offset).
     fn depress(&self, st: &NeuronState, syns: &mut Synapses, event: &Event<'_>, changes: &mut Vec<WeightChange>) {
+        if event.depressed {
+            return;
+        }
         let Some(slot) = event.synapse.filter(Slot::learns) else {
             return;
         };
-        let index = slot.index;
         let mut syn = syns.load(slot);
-        let params = &self.synapses[slot.params()];
+        self.depress_synapse(st, &mut syn, slot.index, event.now, event.fx, changes);
+        syns.store(slot, &syn);
+    }
+
+    /// [`Self::depress`] for a synapse that learns.
+    #[inline]
+    pub(crate) fn depress_synapse(
+        &self,
+        st: &NeuronState,
+        syn: &mut Synapse,
+        index: u32,
+        now: SimTime,
+        fx: &Effects,
+        changes: &mut Vec<WeightChange>,
+    ) {
+        let params = &self.synapses[usize::from(syn.params)];
         let (lower, upper) = params.limit.bounds();
         let weight = f64::from(syn.weight);
-        if let LearningRule::Triplet(t) = &params.learning {
-            let stored = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
-            let since = st.last_fire.map_or(0.0, |f| since_ms(event.now, f));
-            let dw = t.depression(stored, since, weight, lower, upper);
-            self.learn(&mut syn, index, dw, event.fx, changes);
-            syns.store(slot, &syn);
-            return;
-        }
-        let dw = match st.last_fire {
-            Some(fired) => params
-                .learning
-                .depression(since_ms(event.now, fired), weight, lower, upper),
-            None => params.learning.depression_before_any_spike(weight, lower),
+        let dw = match (&params.learning, st.last_fire) {
+            (LearningRule::Triplet(t), last) => {
+                let stored = st.post.get(usize::from(params.rule)).copied().unwrap_or_default();
+                let since = last.map_or(0.0, |f| since_ms(now, f));
+                t.depression(stored, since, weight, lower, upper)
+            }
+            (rule, Some(fired)) => rule.depression(since_ms(now, fired), weight, lower, upper),
+            (rule, None) => rule.depression_before_any_spike(weight, lower),
         };
-        self.learn(&mut syn, index, dw, event.fx, changes);
-        syns.store(slot, &syn);
+        self.learn(syn, index, dw, fx, changes);
     }
 
     /// What moves an integrator toward or away from its threshold between events, besides its own potential and
@@ -1157,7 +1184,7 @@ impl Model<'_> {
     // ----- integrators -----
 
     /// The threshold of a neuron that draws its own random input.
-    fn own_threshold(&self, st: &NeuronState) -> background::Threshold {
+    pub(crate) fn own_threshold(&self, st: &NeuronState) -> background::Threshold {
         let adaptation = self.neuron.threshold_adaptation.as_ref();
         let refractoriness = st.last_fire.map_or(0.0, |_| self.neuron.base_refractoriness);
         background::Threshold {
@@ -1197,20 +1224,34 @@ impl Model<'_> {
                     currents::drop_negligible(&mut st.currents);
                 }
                 background::Stop::Threshold { before, after } => {
-                    let now = own.way.at();
-                    own.way.settle(&mut st.currents);
-                    let mut room = None;
-                    let event = Event {
-                        now,
-                        value: None,
-                        synapse: None,
-                        fx: self.effects(now, &mut room),
-                        current: None,
-                    };
-                    return Some((now, self.fire_own(st, syns, &event, (before, after), rng, changes)));
+                    return Some(self.reach_threshold(st, syns, (before, after), rng, changes));
                 }
             }
         }
+    }
+
+    /// A neuron that draws its own random input has got to its threshold with that, or with its currents.
+    pub(crate) fn reach_threshold<R: Rng + ?Sized>(
+        &self,
+        st: &mut NeuronState,
+        syns: &mut Synapses,
+        potentials: (f64, f64),
+        rng: &mut R,
+        changes: &mut Vec<WeightChange>,
+    ) -> (SimTime, Outcome) {
+        let own = st.background.0.as_ref().expect("it draws its own input");
+        let now = own.way.at();
+        own.way.settle(&mut st.currents);
+        let mut room = None;
+        let event = Event {
+            now,
+            value: None,
+            synapse: None,
+            fx: self.effects(now, &mut room),
+            current: None,
+            depressed: false,
+        };
+        (now, self.fire_own(st, syns, &event, potentials, rng, changes))
     }
 
     /// For a neuron that draws its own random input and has been taken through it up to `now` without looking ahead
@@ -1265,7 +1306,8 @@ impl Model<'_> {
             spike = spike.or(fired.spike);
         }
         let mut outcome = if event.value.is_some() {
-            self.take_input(st, syns, event, rng, changes)
+            let threshold = self.own_threshold(st).at(now);
+            self.take_input(st, syns, event, threshold, rng, changes)
         } else {
             let own = st.background.0.as_ref().expect("it draws its own input");
             Outcome::quiet(own.way.potential_at(now, self.neuron))
@@ -1286,18 +1328,20 @@ impl Model<'_> {
         outcome
     }
 
-    /// Input from elsewhere for a neuron that draws its own random input, and has gone through that up to now.
-    fn take_input<R: Rng + ?Sized>(
+    /// Input from elsewhere for a neuron that draws its own random input, and has gone through that up to now, when its
+    /// threshold is this.
+    #[inline(always)]
+    pub(crate) fn take_input<R: Rng + ?Sized>(
         &self,
         st: &mut NeuronState,
         syns: &mut Synapses,
         event: &Event<'_>,
+        threshold: f64,
         rng: &mut R,
         changes: &mut Vec<WeightChange>,
     ) -> Outcome {
         let p = self.neuron;
         let now = event.now;
-        let threshold = self.own_threshold(st).at(now);
         self.depress(st, syns, event, changes);
         let own = st.background.0.as_mut().expect("it draws its own input");
         let met = own.come_to(now);
@@ -1320,13 +1364,14 @@ impl Model<'_> {
         if anew {
             own.way.settle(&mut st.currents);
         }
+        let (mut charge, mut tau_ms) = (0.0, 1.0);
         if let Some((c, q)) = event.current {
             // With a reversal potential, the driving force is taken at arrival and held for the current's course.
-            let q = p.synaptic_jump(q, met);
-            currents::add(&mut st.currents, c.tau_ms, q, c.gate);
-            own.note_input(&st.currents, p.decay_ms, now, jump, q, c.tau_ms);
-        } else {
-            own.note_input(&st.currents, p.decay_ms, now, jump, 0.0, 1.0);
+            (charge, tau_ms) = (p.synaptic_jump(q, met), c.tau_ms);
+            currents::add(&mut st.currents, tau_ms, charge, c.gate);
+        }
+        if self.wakes {
+            own.note_input(&st.currents, p.decay_ms, now, jump, charge, tau_ms);
         }
         if fires {
             return self.fire_own(st, syns, event, (before, after), rng, changes);
@@ -1712,14 +1757,16 @@ impl Model<'_> {
 
 /// One event being processed.
 #[derive(Copy, Clone, Debug)]
-struct Event<'e> {
-    now: SimTime,
+pub(crate) struct Event<'e> {
+    pub(crate) now: SimTime,
     /// The (signed, weighted) input in mV, or `None` for a wake-up.
-    value: Option<f64>,
+    pub(crate) value: Option<f64>,
     /// The synapse it came through, if any.
-    synapse: Option<Slot>,
+    pub(crate) synapse: Option<Slot>,
     /// Neuromodulator effects at this moment.
-    fx: &'e Effects,
+    pub(crate) fx: &'e Effects,
     /// A slow synapse's signal: its current and its charge in mV (`value` is then 0, unless the synapse is also fast).
-    current: Option<(SynapticCurrent, f64)>,
+    pub(crate) current: Option<(SynapticCurrent, f64)>,
+    /// Whether [`Model::depress`] has been seen to already.
+    pub(crate) depressed: bool,
 }

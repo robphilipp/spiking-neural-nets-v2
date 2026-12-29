@@ -847,10 +847,16 @@ impl<'a, M: Clone> Events<'a, M> {
         .min()
     }
 
+    /// Whether the next event is a signal, and nothing else comes at the same time.
+    #[inline(always)]
+    fn signal_is_first(&self, own: &ToSelf<M>) -> bool {
+        self.signal_at < self.letter_at && own.waiting.last().is_none_or(|w| self.signal_at < w.0.at)
+    }
+
     /// Takes the next event.
     #[inline(always)]
     pub(crate) fn take(&mut self, calendar: &Calendar<M>, own: &mut ToSelf<M>) -> Option<(OrderKey, Arrival<M>)> {
-        if self.signal_at < self.letter_at && own.waiting.last().is_none_or(|w| self.signal_at < w.0.at) {
+        if self.signal_is_first(own) {
             // (By far the most common.)
             return self.next_signal(calendar);
         }
@@ -950,6 +956,26 @@ impl<'a, M: Clone + 'static, E: 'static> Turn<'a, M, E> {
             });
         }
         Some(arrival)
+    }
+
+    /// When the next event comes, if it is a message that came along a route and nothing else comes at the same time: for
+    /// an actor that handles many of them one after the other ([`Self::arrive_routed`]). (`None` may also mean that this
+    /// isn't possible now.)
+    #[inline(always)]
+    pub fn routed_at(&self) -> Option<SimTime> {
+        let core = &*self.ctx.core;
+        (self.events.signal_is_first(&core.to_self) && core.trace.is_none()).then_some(self.events.signal_at)
+    }
+
+    /// The next event as [`Self::arrive`] gives it, just after [`Self::routed_at`] has said when: the receiver's index for
+    /// the connection, and the message.
+    #[inline(always)]
+    pub fn arrive_routed(&mut self) -> Option<(EdgeIdx, M)> {
+        let (key, arrival) = self.events.next_signal(&self.ctx.core.calendar)?;
+        self.ctx.now = key.at;
+        self.delivered += 1;
+        self.routed += 1;
+        Some((arrival.edge?, arrival.msg))
     }
 
     /// When the next event comes, or the turn ends.
