@@ -30,8 +30,8 @@ pub struct EdgesOnto {
 /// One of [`EdgesOnto`]. A large network has billions of them while it is built, so they are small.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct NumberedEdge {
-    /// The route, as numbered by whoever adds the edges.
-    pub route: u32,
+    /// The sending actor, as numbered by whoever adds the edges.
+    pub from: u32,
     /// The receiving actor: its place in [`EdgesOnto::targets`].
     pub target: u32,
     /// The receiver's index for this connection.
@@ -40,7 +40,7 @@ pub struct NumberedEdge {
     pub delay_ns: u32,
 }
 
-/// Optional random variation added to every edge delay of a route (intentional timing noise).
+/// Optional random variation added to every edge delay (intentional timing noise): see [`crate::Runtime::set_jitter`].
 ///
 /// The variation is a deterministic function of `(seed, sender, sequence number, target, the target's edge index)`,
 /// so it is reproducible and does not depend on where (on which shard or node) the route is expanded. Delays never

@@ -3,27 +3,27 @@
 use std::collections::hash_map::Entry;
 use std::ops::Range;
 
-use tempo_core::SimDuration;
+use tempo_core::{ActorId, SimDuration};
 
+use crate::Runtime;
 use crate::parallel;
 use crate::route::{Edge, Edges, EdgesOnto, NumberedEdge};
-use crate::shard::{Directory, World};
+use crate::shard::{Beyond, Directory, World};
 use crate::turns::Place;
-use crate::{RouteId, Runtime};
 
 impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
-    /// Adds edges to many routes at once, on up to `threads` threads: for large networks, where one by one takes long. The
-    /// routes must have been added, and are numbered as the caller likes: `routes` says which one a number below `numbers`
-    /// stands for. All receivers must be on this node. Returns the numbers of the routes that got edges, ascending.
+    /// Adds edges to many routes at once, as [`Self::add_route`] does to one, on up to `threads` threads: for large networks.
+    /// The senders are numbered as the caller likes: `owner` says who a number below `numbers` is. All receivers must be
+    /// on this node. Returns the numbers of the senders that got edges, ascending.
     ///
     /// The same edges give the same routes, however they are divided into parts.
     ///
     /// # Panics
-    /// If a receiver isn't on this node, or a route or number doesn't exist.
+    /// If a receiver isn't on this node, or a sender doesn't exist or is replicated.
     pub fn add_edges(
         &mut self,
         numbers: u32,
-        routes: impl Fn(u32) -> RouteId + Sync,
+        owner: impl Fn(u32) -> ActorId + Sync,
         parts: Vec<EdgesOnto>,
         threads: usize,
     ) -> Vec<u32> {
@@ -37,22 +37,26 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let made = parallel::map(threads, (0..groups).collect(), |own: &mut MakingRoutes, g| {
             let first = (g as u32) << shift;
             let numbers = first..numbers.min(first.saturating_add(1 << shift));
-            own.make(world, &parts, g, numbers, &routes, shards)
+            own.make(world, &parts, g, numbers, &owner, shards)
         });
         drop(parts);
-        let mut slices: Vec<Vec<Vec<(RouteId, Edges)>>> = (0..shards).map(|_| Vec::with_capacity(groups)).collect();
+        let mut slices: Vec<Vec<Vec<(ActorId, Edges)>>> = (0..shards).map(|_| Vec::with_capacity(groups)).collect();
         let mut with_edges = Vec::new();
-        for (numbers, by_shard) in made {
-            with_edges.extend(numbers);
-            for (all, own) in slices.iter_mut().zip(by_shard) {
+        for made in made {
+            with_edges.extend(made.numbers);
+            for (all, own) in slices.iter_mut().zip(made.slices) {
                 all.push(own);
+            }
+            for (owner, shard, beyond) in made.beyond {
+                self.note_beyond(owner, shard, &beyond);
             }
         }
         let shards: Vec<_> = self.shards.iter_mut().zip(slices).collect();
         parallel::map(threads, shards, |(), (shard, slices)| {
-            shard.routes.reserve(slices.iter().map(Vec::len).sum());
-            for (route, edges) in slices.into_iter().flatten() {
-                match shard.routes.entry(route) {
+            let own = &mut shard.routes.slices;
+            own.reserve(slices.iter().map(Vec::len).sum());
+            for (owner, edges) in slices.into_iter().flatten() {
+                match own.entry(owner) {
                     Entry::Vacant(empty) => _ = empty.insert(edges),
                     Entry::Occupied(mut slice) => slice.get_mut().add(edges.iter()),
                 }
@@ -62,8 +66,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     }
 }
 
-/// The routes of a group: the numbers of those with edges, and for each shard its slices of them.
-type Made = (Vec<u32>, Vec<Vec<(RouteId, Edges)>>);
+/// The routes of a group.
+struct Made {
+    /// The numbers of the senders with edges.
+    numbers: Vec<u32>,
+    /// For each shard its slices.
+    slices: Vec<Vec<(ActorId, Edges)>>,
+    /// Where they lead beyond their sender's shard, if that is here.
+    beyond: Vec<(ActorId, u16, Beyond)>,
+}
 
 /// Some edges, those of one group of routes after those of another.
 struct ByGroup {
@@ -82,7 +93,7 @@ impl ByGroup {
                 (slot.shard, Place::new(slot.store, slot.index))
             })
             .collect();
-        let group = |e: &NumberedEdge| (e.route >> shift) as usize;
+        let group = |e: &NumberedEdge| (e.from >> shift) as usize;
         let mut starts = vec![0u32; groups + 1];
         for e in &part.edges {
             starts[group(e) + 1] += 1;
@@ -120,14 +131,14 @@ struct MakingRoutes {
 }
 
 impl MakingRoutes {
-    /// Makes the routes with these numbers, which are group `g` of the parts, and notes where they lead.
+    /// Makes the routes of the senders with these numbers, which are group `g` of the parts.
     fn make(
         &mut self,
         world: &World,
         parts: &[ByGroup],
         g: usize,
         numbers: Range<u32>,
-        routes: &impl Fn(u32) -> RouteId,
+        owner: &impl Fn(u32) -> ActorId,
         shards: usize,
     ) -> Made {
         let edges = || {
@@ -136,7 +147,7 @@ impl MakingRoutes {
                 part.edges[own].iter().map(|e| (e, part.targets[e.target as usize]))
             })
         };
-        let place = |e: &NumberedEdge| (e.route - numbers.start) as usize;
+        let place = |e: &NumberedEdge| (e.from - numbers.start) as usize;
         self.starts.clear();
         self.starts.resize(numbers.len() + 1, 0);
         for (e, _) in edges() {
@@ -158,7 +169,11 @@ impl MakingRoutes {
             *next += 1;
         }
         let me = world.dir.node;
-        let mut made: Made = (Vec::new(), (0..shards).map(|_| Vec::new()).collect());
+        let mut made = Made {
+            numbers: Vec::new(),
+            slices: (0..shards).map(|_| Vec::new()).collect(),
+            beyond: Vec::new(),
+        };
         let mut from = 0;
         for (number, &end) in numbers.zip(&self.starts) {
             let edges = &mut self.edges[from..end];
@@ -166,25 +181,28 @@ impl MakingRoutes {
             if edges.is_empty() {
                 continue;
             }
-            made.0.push(number);
-            let route = routes(number);
-            let owner = world.dir.routes[route.0 as usize];
-            if owner.node != me {
+            made.numbers.push(number);
+            let owner = owner(number);
+            let (owner_node, owner_shard) = world.dir.home(owner).expect("route owner exists");
+            assert!(!world.dir.is_replicated(owner), "a replicated actor can't own a route");
+            if owner_node != me {
                 let least = u32::try_from(world.node_delay.as_nanos()).unwrap_or(u32::MAX);
                 for e in &mut *edges {
                     e.order = e.order & !u64::from(u32::MAX) | u64::from((e.order as u32).max(least));
                 }
             }
             edges.sort_unstable_by_key(|e| (e.order, e.to, e.edge));
+            let mut beyond = Beyond::default();
             for slice in edges.chunk_by(|a, b| a.order >> 32 == b.order >> 32) {
                 let shard = (slice[0].order >> 32) as u16;
-                if owner.node == me && shard != owner.shard {
-                    let shortest = SimDuration::from_nanos(u64::from(slice[0].order as u32));
-                    world.reach.add_elsewhere(route, shortest);
+                if owner_node == me && shard != owner_shard {
+                    beyond.add_shard(shard, SimDuration::from_nanos(u64::from(slice[0].order as u32)));
                 }
-                world.reach.add_slice(route, shard);
                 let slice = (slice.iter()).map(|e| Edge::from_parts(e.to, crate::EdgeIdx(e.edge), e.order as u32));
-                made.1[usize::from(shard)].push((route, Edges::sorted(slice, &mut self.pairs)));
+                made.slices[usize::from(shard)].push((owner, Edges::sorted(slice, &mut self.pairs)));
+            }
+            if beyond.shards != 0 {
+                made.beyond.push((owner, owner_shard, beyond));
             }
         }
         made

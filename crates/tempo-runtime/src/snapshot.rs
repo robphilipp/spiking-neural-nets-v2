@@ -25,8 +25,8 @@ use tempo_queue::TimeQueue;
 use crate::broadcast::Target;
 use crate::field::Field;
 use crate::route::Edges;
-use crate::shard::{Arena, Item, Shard, World};
-use crate::{Actor, ActorRng, EdgeIdx, RouteEdge, RouteId, Runtime, TopologyOp};
+use crate::shard::{Arena, Item, Routes, Shard, World};
+use crate::{Actor, ActorRng, EdgeIdx, RouteEdge, Runtime, TopologyOp};
 
 /// An actor whose state can be saved and restored.
 pub trait Persist<M, E>: Actor<M, E> {
@@ -86,7 +86,7 @@ enum EventItem {
     Routed { dst: u64, edge: u32, msg: Vec<u8> },
     Broadcast { target: Vec<u8>, msg: Vec<u8> },
     Field { field: u16, update: Vec<u8> },
-    Topology { route: u32, op: Vec<u8> },
+    Topology { owner: u64, op: Vec<u8> },
 }
 
 /// One pending event, as saved.
@@ -113,8 +113,8 @@ pub struct Snapshot {
     pub actors: Vec<ActorRecord>,
     /// Every pending event.
     pub events: Vec<EventRecord>,
-    /// Every route's edges.
-    routes: Vec<(u32, Vec<SavedEdge>)>,
+    /// Every route's edges, by the actor that sends along it.
+    routes: Vec<(u64, Vec<SavedEdge>)>,
     /// Every field's state, in the order fields were added.
     fields: Vec<Vec<u8>>,
 }
@@ -140,6 +140,25 @@ impl Snapshot {
         all.actors.sort_by_key(|a| a.id);
         all.routes.sort_by_key(|r| r.0);
         all
+    }
+
+    /// For a snapshot that knows routes by numbers, as those of earlier versions do (the first added is 0): `owner` says
+    /// which actor sends along each. Any that nobody sends along are left out.
+    pub fn name_routes(&mut self, owner: impl Fn(u32) -> Option<ActorId>) {
+        let owner = |number: u64| u32::try_from(number).ok().and_then(&owner).map(ActorId::raw);
+        self.routes.retain_mut(|(route, _)| {
+            let id = owner(*route);
+            *route = id.unwrap_or(*route);
+            id.is_some()
+        });
+        self.events.retain_mut(|e| match &mut e.item {
+            EventItem::Topology { owner: route, .. } => {
+                let id = owner(*route);
+                *route = id.unwrap_or(*route);
+                id.is_some()
+            }
+            _ => true,
+        });
     }
 
     /// Events pending, for a summary.
@@ -346,9 +365,9 @@ where
         }
         // This shard's slices (a route's edges are spread over the shards of its targets; restoring puts them back
         // with their targets, however the network is placed then).
-        for (route, edges) in &self.routes {
+        for (owner, edges) in &self.routes.slices {
             part.routes.push((
-                route.0,
+                owner.raw(),
                 edges
                     .iter()
                     .map(|e| (self.core.actor_at(e.to).raw(), e.delay().as_nanos(), e.edge.0))
@@ -391,21 +410,18 @@ where
                     }
                 },
                 // A change to a slice is saved as the change: restoring sends it from the route owner again.
-                Item::Topology { route, op } | Item::Slice { route, op } => Some(EventItem::Topology {
-                    route: route.0,
+                Item::Topology { owner, op } | Item::Slice { owner, op } => Some(EventItem::Topology {
+                    owner: owner.raw(),
                     op: encode_op(op),
                 }),
                 // A send along a route not yet delivered to this shard's slice: saved as the events it becomes (the
                 // slice may be elsewhere after restoring).
-                Item::Fanout { route, base, msg } => {
-                    let jitter = world
-                        .dir
-                        .routes
-                        .get(route.0 as usize)
-                        .map_or(crate::Jitter::None, |h| h.jitter);
-                    for e in self.routes.get(route).into_iter().flat_map(Edges::iter) {
+                Item::Fanout { base, msg } => {
+                    for e in self.routes.slices.get(&key.src).into_iter().flat_map(Edges::iter) {
                         let dst = self.core.actor_at(e.to);
-                        let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, dst, e.edge.0);
+                        let delay = world
+                            .jitter
+                            .apply(e.delay(), world.seed, key.src, key.seq, dst, e.edge.0);
                         part.events.push(EventRecord {
                             at: (*base + delay).max(key.at).as_nanos(),
                             src: key.src.raw(),
@@ -518,11 +534,11 @@ where
         }
         // Routes: the saved slices (every node's, merged) replace the built ones, each edge with its target.
         for shard in &mut self.shards {
-            shard.routes.clear();
+            shard.routes = Routes::default();
         }
-        self.world.reach.clear();
-        for (route, edges) in &snapshot.routes {
-            if (*route as usize) < self.world.dir.routes.len() {
+        for (owner, edges) in &snapshot.routes {
+            let owner = ActorId::from_raw(*owner);
+            if self.world.dir.home(owner).is_some() && !self.world.dir.is_replicated(owner) {
                 let edges = edges
                     .iter()
                     .map(|&(target, delay, edge)| RouteEdge {
@@ -531,7 +547,7 @@ where
                         edge: EdgeIdx(edge),
                     })
                     .collect();
-                self.place_edges(RouteId(*route), edges);
+                self.add_route(owner, edges);
             }
         }
         for shard in &mut self.shards {
@@ -593,13 +609,14 @@ where
                         shard.core.queue.push(key, Item::Field { field: *field, update });
                     }
                 }
-                EventItem::Topology { route, op } => {
-                    if let Some(shard) = self.world.dir.route_shard(RouteId(*route)) {
+                EventItem::Topology { owner, op } => {
+                    let owner = ActorId::from_raw(*owner);
+                    if let Some(shard) = self.world.dir.shard_here(owner) {
                         let op = decode_op(op)?;
                         self.shards[usize::from(shard)].core.queue.push(
                             key,
                             Item::Topology {
-                                route: RouteId(*route),
+                                owner,
                                 op: Box::new(op),
                             },
                         );

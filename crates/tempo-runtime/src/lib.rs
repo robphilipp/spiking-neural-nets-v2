@@ -61,7 +61,7 @@ mod turns;
 mod visit;
 
 pub use activity::{Activity, ActivityReading, fast_cores};
-pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
+pub use actor::{Actor, EdgeIdx, Timer, TimerToken};
 pub use broadcast::{GroupId, SpatialBroadcast};
 pub use clock::{ClockHandle, ClockSchedule, Headway, Pacing, StopToken};
 pub use cluster::{Link, NodePlacement, share_out};

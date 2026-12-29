@@ -10,7 +10,7 @@
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use tempo_runtime::placement::spatial_partitions;
-use tempo_runtime::{Actor, ActorId, Ctx, EdgeIdx, Jitter, RouteEdge, RouteId, Runtime, SimDuration, SimTime};
+use tempo_runtime::{Actor, ActorId, Ctx, EdgeIdx, Jitter, RouteEdge, Runtime, SimDuration, SimTime};
 
 /// Messages in the LIF network.
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -56,8 +56,6 @@ pub struct LifNeuron {
     pub refractory: SimDuration,
     /// Incoming synapses, indexed by [`EdgeIdx`].
     pub synapses: Vec<Synapse>,
-    /// Outgoing route.
-    pub out: Option<RouteId>,
     /// Spikes fired.
     pub spikes: u32,
 }
@@ -78,9 +76,7 @@ impl LifNeuron {
             self.refractory_until = now + self.refractory;
             self.spikes += 1;
             ctx.emit(LifEvent::Spike);
-            if let Some(route) = self.out {
-                ctx.fanout(route, LifMsg::Spike);
-            }
+            ctx.fanout(LifMsg::Spike);
         }
     }
 }
@@ -224,7 +220,6 @@ pub fn build(rt: &mut Runtime<LifMsg, LifEvent>, config: &LifConfig) -> LifNetwo
         threshold_mv: 10.0,
         refractory: SimDuration::from_millis(2),
         synapses: Vec::new(),
-        out: None,
         spikes: 0,
     };
     let positions: Vec<[f64; 3]> = (0..n)
@@ -269,12 +264,12 @@ pub fn build(rt: &mut Runtime<LifMsg, LifEvent>, config: &LifConfig) -> LifNetwo
         }
     }
 
+    rt.set_jitter(config.jitter);
     for (i, (synapses, edges)) in incoming.into_iter().zip(outgoing).enumerate() {
-        let route = rt.add_route(neurons[i], edges, config.jitter);
+        rt.add_route(neurons[i], edges);
         // On a node of a cluster, neurons living on other nodes aren't stored here.
         if let Some(neuron) = rt.actor_mut::<LifNeuron>(neurons[i]) {
             neuron.synapses = synapses;
-            neuron.out = Some(route);
         }
     }
 

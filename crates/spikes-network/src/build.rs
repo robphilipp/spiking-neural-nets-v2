@@ -8,7 +8,7 @@ use spikes_dna::{NetworkDescription, Pattern, SynapseSpec};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
 use tempo_runtime::parallel::cores;
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
-use tempo_runtime::{ActorId, Jitter, RouteId, SimDuration};
+use tempo_runtime::{ActorId, Jitter, SimDuration};
 
 use crate::Runtime;
 use crate::connect::Connecting;
@@ -92,9 +92,6 @@ pub struct Network {
     pub neurons: Vec<NeuronRef>,
     /// The shared parameter tables.
     pub params: Arc<NetworkParams>,
-    /// Each neuron's outgoing route (every neuron has one, possibly empty, so connections can be added during a
-    /// run).
-    pub routes: Vec<RouteId>,
     /// Connections onto this node's neurons (on a cluster each node builds only those; without one, all of them).
     pub synapse_count: u64,
     /// What new connections need: positions, delays, signs and synapse parameter sets.
@@ -467,13 +464,10 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         })
         .collect();
 
-    // Every neuron has a route. On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its
-    // route (an empty one costs a lookup per spike). Alone, only the neurons with targets do: it's switched on when a neuron
-    // gains a connection.
-    let routes: Vec<RouteId> = (ids.iter())
-        .map(|&id| rt.add_route(id, Vec::new(), options.jitter))
-        .collect();
+    // On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its route (an empty one costs a
+    // lookup per spike). Alone, only the neurons with targets do: it's switched on when a neuron gains a connection.
     let clustered = rt.placement().nodes() > 1;
+    rt.set_jitter(options.jitter);
 
     // Connections: synapses on the receiver, route edges with them (the runtime keeps a route's edges with their
     // targets). On a node of a cluster only the connections onto this node's neurons are made. The senders' nodes learn
@@ -506,13 +500,13 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             let actor = (rt.actor_mut::<NeuronActor>(ids[i])).expect("receivers are on this node");
             actor.synapses = receiver.synapses;
             *actor.pre = receiver.senders;
-            actor.out = clustered.then_some(routes[i]);
+            actor.sends = clustered;
             synapse_runs[i] = receiver.runs;
         }
     }
-    for sender in rt.add_edges(n as u32, |i| routes[i as usize], edges, threads) {
+    for sender in rt.add_edges(n as u32, |i| ids[i as usize], edges, threads) {
         if let Some(actor) = rt.actor_mut::<NeuronActor>(ids[sender as usize]) {
-            actor.out = Some(routes[sender as usize]);
+            actor.sends = true;
         }
     }
     let wiring = Wiring {
@@ -527,7 +521,6 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     indices.sort_unstable();
     Network {
         params,
-        routes,
         synapse_count,
         wiring: Arc::new(wiring),
         names: Arc::new(names),

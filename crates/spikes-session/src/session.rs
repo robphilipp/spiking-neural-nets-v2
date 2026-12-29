@@ -2140,11 +2140,13 @@ impl Session {
     /// If the file isn't a saved run, or is damaged, or can't continue on these nodes; for a replay.
     pub fn load_saved(&self, bytes: &[u8], shards: usize) -> Result<Arc<NetworkInfo>, SessionError> {
         self.not_replay("load a saved run into")?;
-        let body = bytes
-            .strip_prefix(SAVED_MAGIC.as_slice())
-            .ok_or_else(|| SessionError::Invalid("not a saved run".into()))?;
+        let (body, routes_by_number) = match bytes.split_first_chunk() {
+            Some((magic, body)) if magic == SAVED_MAGIC => (body, false),
+            Some((magic, body)) if magic == SAVED_MAGIC_BY_NUMBER => (body, true),
+            _ => return Err(SessionError::Invalid("not a saved run".into())),
+        };
         let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
-        let (saved, rest): (SavedRun, &[u8]) = postcard::take_from_bytes(body).map_err(damaged)?;
+        let (mut saved, rest): (SavedRun, &[u8]) = postcard::take_from_bytes(body).map_err(damaged)?;
         // (Saves of earlier versions end here.)
         let layout: Option<SavedLayout> = match rest {
             [] => None,
@@ -2160,6 +2162,11 @@ impl Session {
             // A saved run continues as it was described: plastic.
             freeze_plasticity: false,
         })?;
+        if routes_by_number {
+            // (Each neuron had a route, in order.)
+            let network = self.network();
+            saved.snapshot.name_routes(|i| network.id(i));
+        }
         self.continue_saved(&saved, layout.as_ref()).inspect_err(|_| {
             // Built, but without the state it was saved with: nothing to go on with.
             let mut inner = self.inner();
@@ -2430,11 +2437,8 @@ impl Session {
 
     /// Changes the route of neuron `pre`, which lives here.
     pub(crate) fn change_route_here(&self, pre: u32, change: RouteChange) -> Result<(), SessionError> {
-        let (network, wiring) = self.wiring()?;
-        let route = *wiring
-            .routes
-            .get(pre as usize)
-            .ok_or_else(|| SessionError::NotFound(format!("neuron {pre}")))?;
+        let (network, _) = self.wiring()?;
+        let owner = self.neuron_id(&network, pre)?;
         let op = match change {
             RouteChange::Connect { post, delay_ns, edge } => {
                 tempo_runtime::TopologyOp::Connect(tempo_runtime::RouteEdge {
@@ -2448,22 +2452,17 @@ impl Session {
                 edge: tempo_runtime::EdgeIdx(edge),
             },
         };
-        self.change_route(route, op)
+        self.change_route(owner, op)
     }
 
     /// On a node of a cluster, once built: how many synapses this node made (the ones onto its neurons), and the
-    /// routes owned on other nodes that reach its neurons, by owner node, each with its shortest edge (ns).
+    /// neurons on other nodes whose routes reach its neurons, by their node, each with its shortest edge.
     pub(crate) fn reach_here(&self) -> Result<(u64, Vec<(u32, RouteReach)>), SessionError> {
         let inner = self.inner();
         match &inner.phase {
             Stage::Ready(built) => Ok((
                 built.net.as_ref().map_or(0, |n| n.synapse_count),
-                built
-                    .rt
-                    .reached_from_elsewhere()
-                    .into_iter()
-                    .map(|(node, routes)| (node, routes.into_iter().map(|(r, d)| (r.0, d.as_nanos())).collect()))
-                    .collect(),
+                built.rt.reached_from_elsewhere(),
             )),
             other => Err(SessionError::State {
                 state: state_of_phase(other),
@@ -2472,12 +2471,12 @@ impl Session {
         }
     }
 
-    /// On a node of a cluster: node `from` holds edges of these routes (owned here).
-    pub(crate) fn add_route_nodes_here(&self, from: u32, routes: &[(u32, u64)]) -> Result<(), SessionError> {
+    /// On a node of a cluster: node `from` holds edges of the routes of these neurons, which are here.
+    pub(crate) fn add_route_nodes_here(&self, from: u32, routes: &RouteReach) -> Result<(), SessionError> {
         let mut inner = self.inner();
         match &mut inner.phase {
             Stage::Ready(built) => {
-                built.rt.add_route_nodes(from, &route_reach(routes));
+                built.rt.add_route_nodes(from, routes);
                 Ok(())
             }
             other => Err(SessionError::State {
@@ -2517,10 +2516,9 @@ impl Session {
     /// Neuron `pre` (here) sends along its route: it may have had no outgoing connections, and so not have been
     /// using it.
     pub(crate) fn set_out_here(&self, pre: u32) -> Result<(), SessionError> {
-        let (network, wiring) = self.wiring()?;
-        let route = wiring.routes[pre as usize];
+        let (network, _) = self.wiring()?;
         let id = self.neuron_id(&network, pre)?;
-        self.on_neuron(id, move |actor| actor.out = Some(route))
+        self.on_neuron(id, |actor| actor.sends = true)
     }
 
     /// Waits for a control-plane reply. If the run ends meanwhile, the command is still waiting in the runtime's
@@ -2610,11 +2608,11 @@ impl Session {
         }
     }
 
-    fn change_route(&self, route: tempo_runtime::RouteId, op: tempo_runtime::TopologyOp) -> Result<(), SessionError> {
+    fn change_route(&self, owner: tempo_runtime::ActorId, op: tempo_runtime::TopologyOp) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let control = match &mut inner.phase {
             Stage::Ready(built) => {
-                built.rt.change_route(route, op);
+                built.rt.change_route(owner, op);
                 return Ok(());
             }
             Stage::Running { control, .. } => control.clone(),
@@ -2626,7 +2624,7 @@ impl Session {
             }
         };
         drop(inner);
-        self.await_reply(control.change_route(route, op)).map(|_| ())
+        self.await_reply(control.change_route(owner, op)).map(|_| ())
     }
 
     /// Connects an external sensor. The network must be built.
@@ -3239,7 +3237,10 @@ fn load_weights_by_id(
 }
 
 /// A saved run's first bytes (with the format's version).
-const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE1";
+const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE2";
+
+/// Those of the version before, in which routes had numbers.
+const SAVED_MAGIC_BY_NUMBER: &[u8; 8] = b"SPKSAVE1";
 
 /// Spawns a synthetic input that starts at `start`. Every node of a cluster has a copy, driving its own neurons with
 /// what a single source would send them: background input to a whole network would otherwise be most of the traffic
@@ -3378,13 +3379,5 @@ fn expect_not_running(inner: &Inner) -> Result<(), SessionError> {
     }
 }
 
-/// Routes with their shortest edges, as sent between nodes: (route id, ns).
-pub(crate) type RouteReach = Vec<(u32, u64)>;
-
-/// Routes and their shortest edges as sent between nodes (route ids, ns).
-pub(crate) fn route_reach(routes: &[(u32, u64)]) -> Vec<(tempo_runtime::RouteId, SimDuration)> {
-    routes
-        .iter()
-        .map(|&(r, d)| (tempo_runtime::RouteId(r), SimDuration::from_nanos(d)))
-        .collect()
-}
+/// Neurons whose routes reach a node, each with its shortest edge there, as sent between nodes.
+pub(crate) type RouteReach = Vec<(tempo_runtime::ActorId, SimDuration)>;

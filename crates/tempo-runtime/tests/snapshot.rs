@@ -6,8 +6,8 @@ use std::sync::Arc;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, EdgeIdx, Field, Jitter, Persist, PersistField, QueueKind, RouteEdge, RouteId, Runtime,
-    RuntimeConfig, SimDuration, SimTime, Snapshot, SnapshotCodec, Timer, TimerToken, TopologyOp,
+    Actor, ActorId, Ctx, EdgeIdx, Field, Persist, PersistField, QueueKind, RouteEdge, Runtime, RuntimeConfig,
+    SimDuration, SimTime, Snapshot, SnapshotCodec, Timer, TimerToken, TopologyOp,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,7 +39,6 @@ impl PersistField for Total {
 
 /// Accumulates what it receives, fans out at random, re-arms a timer, adds edges now and then, and reads the field.
 struct Node {
-    route: Option<RouteId>,
     peers: Arc<Vec<ActorId>>,
     value: u64,
     timer: Timer,
@@ -73,10 +72,9 @@ impl Actor<Msg, (u64, u64)> for Node {
                 ctx.schedule_self(delay, Msg::Tick(token));
             }
         }
-        let route = self.route.expect("route");
         let roll: u32 = ctx.rng().random_range(0..100);
         if roll < 30 {
-            ctx.fanout(route, Msg::Pulse(self.value));
+            ctx.fanout(Msg::Pulse(self.value));
         }
         if roll < 2 {
             let raw = ctx.rng().random_range(0..N);
@@ -85,7 +83,7 @@ impl Actor<Msg, (u64, u64)> for Node {
                 delay: MS * 3,
                 edge: EdgeIdx(raw),
             };
-            ctx.change_route(route, TopologyOp::Connect(edge));
+            ctx.change_route(ctx.me(), TopologyOp::Connect(edge));
         }
         if roll == 99 {
             ctx.update_field::<Total>(MS * 2, self.value & 0xff);
@@ -129,7 +127,6 @@ fn build(shards: usize) -> Runtime<Msg, (u64, u64)> {
     let ids: Vec<ActorId> = (0..N)
         .map(|_| {
             rt.spawn(Node {
-                route: None,
                 peers: Arc::default(),
                 value: 0,
                 timer: Timer::default(),
@@ -148,9 +145,8 @@ fn build(shards: usize) -> Runtime<Msg, (u64, u64)> {
                 }
             })
             .collect();
-        let route = rt.add_route(id, edges, Jitter::None);
+        rt.add_route(id, edges);
         let node = rt.actor_mut::<Node>(id).unwrap();
-        node.route = Some(route);
         node.peers = Arc::clone(&peers);
     }
     rt.buffer_events();

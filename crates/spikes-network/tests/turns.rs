@@ -316,13 +316,13 @@ fn short_connections_added_on_the_way() {
             });
             rt.run_until(ms(100.0));
             let (pre, post) = (net.neurons[0].id(), net.neurons[1].id());
-            let route = rt.actor::<NeuronActor>(pre).and_then(|a| a.out).expect("a route");
+            assert!(rt.actor::<NeuronActor>(pre).is_some_and(|a| a.sends));
             let edge = tempo_runtime::RouteEdge {
                 target: post,
                 delay: SimDuration::from_micros(3),
                 edge: tempo_runtime::EdgeIdx(0),
             };
-            assert!(rt.change_route(route, tempo_runtime::TopologyOp::Connect(edge)));
+            assert!(rt.change_route(pre, tempo_runtime::TopologyOp::Connect(edge)));
             for k in 0..20 {
                 rt.inject(
                     pre,

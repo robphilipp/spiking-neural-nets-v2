@@ -2,8 +2,8 @@
 
 use rand::{RngExt, SeedableRng};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, Jitter, NumberedEdge, QueueKind, RouteEdge, RouteId,
-    Runtime, RuntimeConfig, SimDuration, SimTime, Timer, TimerToken,
+    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, NumberedEdge, QueueKind, RouteEdge, Runtime, RuntimeConfig,
+    SimDuration, SimTime, Timer, TimerToken,
 };
 
 fn config(queue: QueueKind) -> RuntimeConfig {
@@ -105,14 +105,11 @@ fn ties_are_broken_by_sender_then_sequence() {
     }
 }
 
-#[derive(Default)]
-struct Spiker {
-    route: Option<RouteId>,
-}
+struct Spiker;
 
 impl Actor<u64, ()> for Spiker {
     fn on_message(&mut self, ctx: &mut Ctx<'_, u64, ()>, _from: ActorId, msg: u64) {
-        ctx.fanout(self.route.expect("route set"), msg);
+        ctx.fanout(msg);
     }
 }
 
@@ -122,7 +119,7 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
         let mut rt = Runtime::new(config(queue));
         let x = rt.spawn(Recorder::default());
         let y = rt.spawn(Recorder::default());
-        let spiker = rt.spawn(Spiker::default());
+        let spiker = rt.spawn(Spiker);
         let us = SimDuration::from_micros;
         // Two synapses onto x with the same delay: they arrive in the receiver's edge order (whichever order the
         // route lists them in, and wherever its edges are kept).
@@ -143,8 +140,7 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
                 edge: EdgeIdx(3),
             },
         ];
-        let route = rt.add_route(spiker, edges, Jitter::None);
-        rt.actor_mut::<Spiker>(spiker).unwrap().route = Some(route);
+        rt.add_route(spiker, edges);
         rt.inject(spiker, SimTime::ZERO, 42);
         rt.run();
         let t = |us| SimTime::from_start(SimDuration::from_micros(us));
@@ -188,7 +184,7 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
         let ids: Vec<ActorId> = (0..ACTORS)
             .map(|i| {
                 if i % 2 == 0 {
-                    rt.spawn(Spiker::default())
+                    rt.spawn(Spiker)
                 } else {
                     rt.spawn(Recorder::default())
                 }
@@ -203,11 +199,11 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
                 })
                 .collect()
         };
-        let some = |i: u32| if parts == 0 { edges(&all, i) } else { Vec::new() };
-        let routes: Vec<RouteId> = (0..ACTORS)
-            .map(|i| rt.add_route(ids[i as usize], some(i), Jitter::None))
-            .collect();
-        if parts > 0 {
+        if parts == 0 {
+            for i in 0..ACTORS {
+                rt.add_route(ids[i as usize], edges(&all, i));
+            }
+        } else {
             for some in [early, late] {
                 let parts: Vec<EdgesOnto> = (0..ACTORS.div_ceil(parts))
                     .map(|p| {
@@ -215,8 +211,8 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
                         EdgesOnto {
                             targets: ids[own.start as usize..own.end as usize].to_vec(),
                             edges: (some.iter().filter(|e| own.contains(&e.1) && e.1 % 2 == 1))
-                                .map(|&(route, to, delay_ns, edge)| NumberedEdge {
-                                    route,
+                                .map(|&(from, to, delay_ns, edge)| NumberedEdge {
+                                    from,
                                     target: to - own.start,
                                     edge: EdgeIdx(edge),
                                     delay_ns,
@@ -225,13 +221,12 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
                         }
                     })
                     .collect();
-                let with_edges = rt.add_edges(ACTORS, |i| routes[i as usize], parts, threads);
+                let with_edges = rt.add_edges(ACTORS, |i| ids[i as usize], parts, threads);
                 let expected: Vec<u32> = (0..ACTORS).filter(|&i| !edges(some, i).is_empty()).collect();
                 assert_eq!(with_edges, expected);
             }
         }
         for i in (0..ACTORS as usize).step_by(2) {
-            rt.actor_mut::<Spiker>(ids[i]).unwrap().route = Some(routes[i]);
             rt.inject(ids[i], SimTime::from_nanos(i as u64 * 777), i as u64);
         }
         rt.run();
@@ -254,15 +249,11 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
 }
 
 #[test]
-#[should_panic(expected = "belongs to")]
-fn only_the_owner_can_use_a_route() {
+#[should_panic(expected = "a replicated actor can't own a route")]
+fn an_actor_with_a_copy_on_every_node_has_no_route() {
     let mut rt: Runtime<u64, ()> = Runtime::new(config(QUEUES[1]));
-    let owner = rt.spawn(Recorder::default());
-    let thief = rt.spawn(Spiker::default());
-    let route = rt.add_route(owner, vec![], Jitter::None);
-    rt.actor_mut::<Spiker>(thief).unwrap().route = Some(route);
-    rt.inject(thief, SimTime::ZERO, 1);
-    rt.run();
+    let copies = rt.spawn_replicated(Spiker);
+    rt.add_route(copies, vec![]);
 }
 
 #[derive(Clone)]

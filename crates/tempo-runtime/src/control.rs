@@ -16,7 +16,7 @@ use tempo_queue::TimeQueue;
 
 use crate::reply::{Reply, reply};
 use crate::shard::{Directory, Item, Shard, World};
-use crate::{Actor, ClockHandle, EdgeIdx, RouteEdge, RouteId, Visit};
+use crate::{Actor, ClockHandle, EdgeIdx, RouteEdge, Visit};
 
 /// Work for a shard: runs on the shard's thread with the start time of its current window.
 pub(crate) type Command<M, E> = Box<dyn FnOnce(&mut Shard<M, E>, &World, SimTime) + Send>;
@@ -101,10 +101,6 @@ impl<M, E> ControlShared<M, E> {
 
     fn shard_of(&self, id: ActorId) -> Option<u16> {
         lock(&self.directory).locate(id).map(|slot| slot.shard)
-    }
-
-    fn shard_of_route(&self, route: RouteId) -> Option<u16> {
-        lock(&self.directory).route_shard(route)
     }
 
     /// `true` if the actor lives on another node of the cluster.
@@ -360,13 +356,13 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
         self.inject(to, now.saturating_add(self.shared.ingress_delay), msg)
     }
 
-    /// Changes a route: adds or prunes an edge. Noted at the next window boundary on the route owner's shard, and
+    /// Changes the route of `owner`: adds or prunes an edge. Noted at the next window boundary on the owner's shard, and
     /// made where the edge's target lives (at once if that's the owner's shard, else with that window's messages).
-    /// Replies `true` if the route is owned on this node and the target exists (and, when the target is on the
-    /// owner's shard: the change was made; for a prune, the edge was found).
-    pub fn change_route(&self, route: RouteId, op: TopologyOp) -> Reply<bool> {
+    /// Replies `true` if the owner is on this node and the target exists (and, when the target is on the owner's shard:
+    /// the change was made; for a prune, the edge was found).
+    pub fn change_route(&self, owner: ActorId, op: TopologyOp) -> Reply<bool> {
         let (tx, rx) = reply();
-        match self.shared.shard_of_route(route) {
+        match self.shared.shard_of(owner) {
             Some(shard) => self.shared.submit(
                 shard,
                 Box::new(move |shard, world, start| {
@@ -377,7 +373,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
                         seq: 0,
                         sub: 0,
                     };
-                    tx.send(shard.change_route_now(world, key, route, op));
+                    tx.send(shard.change_route_now(world, key, owner, op));
                 }),
             ),
             None => tx.send(false),

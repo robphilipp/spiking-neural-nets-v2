@@ -207,10 +207,10 @@ enum Request {
     Synapses,
     /// After building: how many synapses the node made, and which routes owned elsewhere reach its neurons.
     Reach,
-    /// Node `from` holds edges of these routes (owned on this node), each with its shortest edge: (route, ns).
+    /// Node `from` holds edges of the routes of these neurons, which are on this node.
     AddRouteNodes {
         from: u32,
-        routes: Vec<(u32, u64)>,
+        routes: crate::session::RouteReach,
     },
     /// After a recorded run: the size of each table of the node's part of the recording ([`Response::Recorded`]; just
     /// [`Response::Ok`] while the node is still writing them).
@@ -260,10 +260,10 @@ enum Response {
     /// The recorded tables, and their sizes in bytes.
     Recorded(Vec<(EventTable, u64)>),
     Bytes(Vec<u8>),
-    /// The node's synapse count, and the routes owned on other nodes that reach it, by owner node.
+    /// The node's synapse count, and the neurons on other nodes whose routes reach it, by their node.
     Reach {
         synapses: u64,
-        reached: Vec<(u32, Vec<(u32, u64)>)>,
+        reached: Vec<(u32, crate::session::RouteReach)>,
     },
     State(Box<tempo_runtime::Snapshot>),
     Err(String),
@@ -1319,11 +1319,11 @@ impl Coordinator {
             }
         }
         for (owner, routes) in rt.reached_from_elsewhere() {
-            deliveries.push((0, owner, routes.into_iter().map(|(r, d)| (r.0, d.as_nanos())).collect()));
+            deliveries.push((0, owner, routes));
         }
         for (from, owner, routes) in deliveries {
             if owner == 0 {
-                rt.add_route_nodes(from, &crate::session::route_reach(&routes));
+                rt.add_route_nodes(from, &routes);
             } else {
                 self.clients[owner as usize - 1].ok(&Request::AddRouteNodes { from, routes })?;
             }

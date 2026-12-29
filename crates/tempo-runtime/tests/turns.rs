@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use rand::RngExt;
 use tempo_runtime::{
-    Actor, ActorId, Arrival, Ctx, EdgeIdx, Emitted, Field, GroupId, Jitter, Pacing, RouteEdge, RouteId, Runtime,
-    RuntimeConfig, SimDuration, SimTime, SpatialBroadcast, Stats, TopologyOp, TraceEntry, Turn,
+    Actor, ActorId, Arrival, Ctx, EdgeIdx, Emitted, Field, GroupId, Jitter, Pacing, RouteEdge, Runtime, RuntimeConfig,
+    SimDuration, SimTime, SpatialBroadcast, Stats, TopologyOp, TraceEntry, Turn,
 };
 
 const fn us(n: u64) -> SimDuration {
@@ -34,7 +34,6 @@ enum Msg {
 /// Does a bit of everything, at random, and keeps a running hash of all it sees. (A message leads to a little less than
 /// one other.)
 struct Busy {
-    route: Option<RouteId>,
     all: Vec<ActorId>,
     group: Option<GroupId>,
     seen: u64,
@@ -58,10 +57,8 @@ impl Busy {
         let n = ctx.rng().random_range(0..1_000u32);
         match n {
             0..30 => {
-                if let Some(route) = self.route {
-                    let base = ctx.now() + SimDuration::from_micros(u64::from(n));
-                    ctx.fanout_at(route, base, Msg::Signal(n));
-                }
+                let base = ctx.now() + SimDuration::from_micros(u64::from(n));
+                ctx.fanout_at(base, Msg::Signal(n));
             }
             // To itself, also at once, and soon.
             300..500 => ctx.schedule_self(SimDuration::from_nanos(u64::from(n % 7) * 9_000), Msg::Timer(n)),
@@ -88,9 +85,7 @@ impl Busy {
     fn on_its_own(&mut self, ctx: &mut Ctx<'_, Msg, u64>) {
         self.itself = self.itself.map(|at| at + ITSELF);
         self.note(ctx, 1);
-        if let Some(route) = self.route {
-            ctx.fanout(route, Msg::Signal(1));
-        }
+        ctx.fanout(Msg::Signal(1));
         ctx.emit(self.seen);
     }
 
@@ -181,7 +176,6 @@ fn run(case: Case) -> (Outcome, Stats) {
     let ids: Vec<ActorId> = (0..60)
         .map(|i| {
             rt.spawn(Busy {
-                route: None,
                 all: Vec::new(),
                 group: None,
                 seen: 0,
@@ -191,6 +185,9 @@ fn run(case: Case) -> (Outcome, Stats) {
         })
         .collect();
     let group = rt.add_group(&ids[3..12]);
+    if case.shortest_us > 100 {
+        rt.set_jitter(Jitter::Uniform { half_width: us(20) });
+    }
     let mut routes = Vec::new();
     for (i, &id) in ids.iter().enumerate() {
         rt.set_position(id, [i as f64, 0.0, 0.0]);
@@ -203,14 +200,8 @@ fn run(case: Case) -> (Outcome, Stats) {
             })
             .collect();
         routes.push(edges.iter().map(|e| (e.target, e.edge)).collect::<Vec<_>>());
-        let jitter = if i % 3 == 0 && case.shortest_us > 100 {
-            Jitter::Uniform { half_width: us(20) }
-        } else {
-            Jitter::None
-        };
-        let route = rt.add_route(id, edges, jitter);
+        rt.add_route(id, edges);
         let actor = rt.actor_mut::<Busy>(id).expect("lives here");
-        actor.route = Some(route);
         actor.all.clone_from(&ids);
         actor.group = Some(group);
         if case.restless && i % 4 == 0 {
@@ -231,16 +222,15 @@ fn run(case: Case) -> (Outcome, Stats) {
         if at == HALF {
             // Some connections go, others come (one of them shorter than any before).
             for (i, &id) in ids.iter().enumerate() {
-                let route = rt.actor::<Busy>(id).expect("lives here").route.expect("a route");
                 for (target, edge) in routes[i][..i % 4].iter().copied() {
-                    assert!(rt.change_route(route, TopologyOp::Prune { target, edge }));
+                    assert!(rt.change_route(id, TopologyOp::Prune { target, edge }));
                 }
                 let edge = RouteEdge {
                     target: ids[(i * 7 + 3) % ids.len()],
                     delay: us(100 - i as u64 / 2),
                     edge: EdgeIdx(100),
                 };
-                assert!(rt.change_route(route, TopologyOp::Connect(edge)));
+                assert!(rt.change_route(id, TopologyOp::Connect(edge)));
             }
         }
         at = (at + case.stop_every).min(if at < HALF { HALF } else { END });
@@ -304,7 +294,6 @@ type Heard = Vec<(SimTime, ActorId, u32, u64)>;
 
 /// Sends along its route and updates the field, over and over. In between, it gets a shorter connection than any before.
 struct Beat {
-    route: Option<RouteId>,
     period: SimDuration,
     connects: Option<ActorId>,
     heard: Heard,
@@ -316,8 +305,7 @@ impl Actor<Msg, u64> for Beat {
     fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, u64>, _from: ActorId, msg: Msg) {
         ctx.schedule_self(self.period, msg);
         ctx.update_field::<Tide>(us(100), 1);
-        let Some(route) = self.route else { return };
-        ctx.fanout(route, Msg::Signal(0));
+        ctx.fanout(Msg::Signal(0));
         if ctx.now() > SimTime::ZERO + us(2_000)
             && let Some(target) = self.connects.take()
         {
@@ -326,7 +314,7 @@ impl Actor<Msg, u64> for Beat {
                 delay: SHORTER,
                 edge: EdgeIdx(99),
             };
-            ctx.change_route(route, TopologyOp::Connect(edge));
+            ctx.change_route(ctx.me(), TopologyOp::Connect(edge));
         }
     }
 
@@ -347,7 +335,6 @@ fn beats(config: RuntimeConfig, since: SimTime, run: impl FnOnce(&mut Runtime<Ms
     let ids: Vec<ActorId> = (0..20)
         .map(|i| {
             rt.spawn(Beat {
-                route: None,
                 period: SimDuration::from_nanos(31_000 + 777 * i),
                 connects: None,
                 heard: Vec::new(),
@@ -360,9 +347,8 @@ fn beats(config: RuntimeConfig, since: SimTime, run: impl FnOnce(&mut Runtime<Ms
             delay: us(100 + 30 * k as u64),
             edge: EdgeIdx(k as u32),
         });
-        let route = rt.add_route(id, edges.collect(), Jitter::None);
+        rt.add_route(id, edges.collect());
         let actor = rt.actor_mut::<Beat>(id).expect("lives here");
-        actor.route = Some(route);
         actor.connects = (i % 7 == 3).then(|| ids[(i + 1) % ids.len()]);
         rt.inject(id, SimTime::from_nanos(100 * i as u64), Msg::Timer(0));
     }

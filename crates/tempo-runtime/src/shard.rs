@@ -10,7 +10,7 @@
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ use crate::system::{SystemBus, SystemEvent};
 use crate::turns::{
     Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn, fetch_ahead,
 };
-use crate::{Actor, Ctx, EdgeIdx, RouteId};
+use crate::{Actor, Ctx, EdgeIdx};
 
 /// What kind of delivery a [`TraceEntry`] records.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -56,10 +56,53 @@ pub struct TraceEntry {
     pub kind: DeliveryKind,
 }
 
-/// A shard's slices of routes: for each route that reaches actors on this shard, the edges to them. A route's edges
-/// live with their targets, so a send crosses to another shard or node once, not once per edge (see
-/// [`crate::Ctx::fanout`]).
-pub(crate) type Routes = HashMap<RouteId, Edges>;
+/// What a shard knows of routes. A route is known by the actor that sends along it. Its edges live with their targets, so a
+/// send crosses to another shard or node once, not once per edge (see [`crate::Ctx::fanout`]).
+#[derive(Debug, Default)]
+pub(crate) struct Routes {
+    /// Of each route that reaches actors on this shard, the edges to them.
+    pub(crate) slices: HashMap<ActorId, Edges>,
+    /// Of this shard's own actors, those whose routes lead to other shards or nodes: where to.
+    pub(crate) beyond: HashMap<ActorId, Beyond>,
+}
+
+/// Where a route leads beyond its sender's shard. This only ever grows (or, the delays, shrink).
+#[derive(Clone, Debug)]
+pub(crate) struct Beyond {
+    /// This node's other shards with a slice of it, one bit each (so at most 64).
+    pub(crate) shards: u64,
+    /// The other nodes with one, ascending.
+    pub(crate) nodes: Vec<u32>,
+    /// The shortest delay to one of those shards: no event of a send reaches them sooner. `MAX` without any.
+    pub(crate) to_shards: SimDuration,
+    /// Likewise to one of those nodes.
+    pub(crate) to_nodes: SimDuration,
+}
+
+impl Default for Beyond {
+    fn default() -> Self {
+        Self {
+            shards: 0,
+            nodes: Vec::new(),
+            to_shards: SimDuration::MAX,
+            to_nodes: SimDuration::MAX,
+        }
+    }
+}
+
+impl Beyond {
+    pub(crate) fn add_shard(&mut self, shard: u16, delay: SimDuration) {
+        self.shards |= 1 << shard;
+        self.to_shards = self.to_shards.min(delay);
+    }
+
+    pub(crate) fn add_node(&mut self, node: u32, delay: SimDuration) {
+        if let Err(i) = self.nodes.binary_search(&node) {
+            self.nodes.insert(i, node);
+        }
+        self.to_nodes = self.to_nodes.min(delay);
+    }
+}
 
 /// Deliveries in transit between shards.
 pub(crate) type Batch<M> = Vec<(OrderKey, Item<M>)>;
@@ -74,13 +117,13 @@ pub(crate) enum Item<M> {
     Broadcast { target: Box<Target>, msg: M },
     /// An update to a shard-local field, sent once to every shard.
     Field { field: u16, update: Box<dyn Any + Send> },
-    /// A change to a route, applied on the route owner's shard. (Boxed, like broadcasts.)
-    Topology { route: RouteId, op: Box<TopologyOp> },
-    /// A send along a route, for the slice of it on the receiving shard: each of its edges is delivered at `base`
-    /// plus the edge's delay. The key's sender and sequence number are the send's.
-    Fanout { route: RouteId, base: SimTime, msg: M },
-    /// A change to a route's slice on the receiving shard (forwarded by the route owner's shard).
-    Slice { route: RouteId, op: Box<TopologyOp> },
+    /// A change to the route of `owner`, applied on its shard. (Boxed, like broadcasts.)
+    Topology { owner: ActorId, op: Box<TopologyOp> },
+    /// A send along its sender's route, for the slice of it on the receiving shard: each of its edges is delivered at
+    /// `base` plus the edge's delay. The key's sender and sequence number are the send's.
+    Fanout { base: SimTime, msg: M },
+    /// A change to the receiving shard's slice of the route of `owner` (forwarded by its shard).
+    Slice { owner: ActorId, op: Box<TopologyOp> },
 }
 
 impl<M> Item<M> {
@@ -155,116 +198,13 @@ pub(crate) struct Slot {
     pub(crate) counted: u32,
 }
 
-/// Where actors and routes live. Shared (read-only) by shards during a run and by the control plane. Every node of
+/// Where actors live. Shared (read-only) by shards during a run and by the control plane. Every node of
 /// a cluster has the same directory (except that replicated actors live on each of them).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Directory {
     /// This node.
     pub(crate) node: u32,
     pub(crate) blocks: Vec<Option<BlockEntry>>,
-    /// Each route's owner, where it lives, and the route's jitter.
-    pub(crate) routes: Vec<RouteHome>,
-}
-
-/// A route's owner and where it lives (the same on every node).
-#[derive(Copy, Clone, Debug)]
-pub(crate) struct RouteHome {
-    pub(crate) node: u32,
-    pub(crate) shard: u16,
-    pub(crate) owner: ActorId,
-    pub(crate) jitter: Jitter,
-}
-
-/// Where each route reaches, as this node knows it: the shards here with a slice of it, and (for routes owned here)
-/// the other nodes with one, and the shortest delay of its edges to other shards here and to other nodes. These only ever grow
-/// (or, the delay, shrink) while running, with a new connection, so they're atomics in the otherwise read-only world.
-/// At most 64 shards per node and 64 nodes.
-#[derive(Debug, Default)]
-pub(crate) struct Reach {
-    slices: Vec<AtomicU64>,
-    nodes: Vec<AtomicU64>,
-    /// To this node's other shards, in ns (`u32::MAX`: none, or longer than a route edge can be).
-    elsewhere: Vec<AtomicU32>,
-    /// To other nodes, likewise.
-    away: Vec<AtomicU32>,
-}
-
-impl Reach {
-    pub(crate) fn push(&mut self) {
-        self.slices.push(AtomicU64::new(0));
-        self.nodes.push(AtomicU64::new(0));
-        self.elsewhere.push(AtomicU32::new(u32::MAX));
-        self.away.push(AtomicU32::new(u32::MAX));
-    }
-
-    #[cfg_attr(not(feature = "serde"), allow(dead_code))] // (for restoring snapshots)
-    pub(crate) fn clear(&mut self) {
-        for bits in self.slices.iter_mut().chain(&mut self.nodes) {
-            *bits.get_mut() = 0;
-        }
-        for delay in self.elsewhere.iter_mut().chain(&mut self.away) {
-            *delay.get_mut() = u32::MAX;
-        }
-    }
-
-    /// The shortest delay of the route's edges to this node's other shards: no event of a send reaches them sooner.
-    #[inline(always)]
-    pub(crate) fn elsewhere(&self, route: RouteId) -> SimDuration {
-        Self::shortest(&self.elsewhere, route)
-    }
-
-    /// The shortest delay of the route's edges to other nodes.
-    #[inline(always)]
-    pub(crate) fn away(&self, route: RouteId) -> SimDuration {
-        Self::shortest(&self.away, route)
-    }
-
-    #[inline(always)]
-    fn shortest(delays: &[AtomicU32], route: RouteId) -> SimDuration {
-        SimDuration::from_nanos(u64::from(
-            delays.get(route.0 as usize).map_or(0, |d| d.load(Ordering::Relaxed)),
-        ))
-    }
-
-    pub(crate) fn add_elsewhere(&self, route: RouteId, delay: SimDuration) {
-        Self::shorten(&self.elsewhere, route, delay);
-    }
-
-    pub(crate) fn add_away(&self, route: RouteId, delay: SimDuration) {
-        Self::shorten(&self.away, route, delay);
-    }
-
-    fn shorten(delays: &[AtomicU32], route: RouteId, delay: SimDuration) {
-        if let Some(d) = delays.get(route.0 as usize) {
-            d.fetch_min(u32::try_from(delay.as_nanos()).unwrap_or(u32::MAX), Ordering::Relaxed);
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn slices(&self, route: RouteId) -> u64 {
-        self.slices
-            .get(route.0 as usize)
-            .map_or(0, |b| b.load(Ordering::Relaxed))
-    }
-
-    #[inline(always)]
-    pub(crate) fn nodes(&self, route: RouteId) -> u64 {
-        self.nodes
-            .get(route.0 as usize)
-            .map_or(0, |b| b.load(Ordering::Relaxed))
-    }
-
-    pub(crate) fn add_slice(&self, route: RouteId, shard: u16) {
-        if let Some(b) = self.slices.get(route.0 as usize) {
-            b.fetch_or(1 << shard, Ordering::Relaxed);
-        }
-    }
-
-    pub(crate) fn add_node(&self, route: RouteId, node: u32) {
-        if let Some(b) = self.nodes.get(route.0 as usize) {
-            b.fetch_or(1 << node, Ordering::Relaxed);
-        }
-    }
 }
 
 /// The set bits of `bits`, lowest first.
@@ -312,12 +252,9 @@ impl Directory {
         matches!(self.blocks.get(id.block().raw() as usize), Some(Some(entry)) if entry.replicated)
     }
 
-    /// The shard owning a route, if it's on this node.
-    pub(crate) fn route_shard(&self, route: RouteId) -> Option<u16> {
-        self.routes
-            .get(route.0 as usize)
-            .filter(|home| home.node == self.node)
-            .map(|home| home.shard)
+    /// The shard an actor lives on, if it's on this node.
+    pub(crate) fn shard_here(&self, id: ActorId) -> Option<u16> {
+        self.home(id).filter(|home| home.0 == self.node).map(|home| home.1)
     }
 }
 
@@ -333,8 +270,8 @@ pub(crate) struct World {
     /// The shortest delay of anything between two nodes ([`crate::RuntimeConfig::node_delay`]).
     pub(crate) node_delay: SimDuration,
     pub(crate) seed: u64,
-    /// Where each route reaches.
-    pub(crate) reach: Reach,
+    /// Of the delays of all routes.
+    pub(crate) jitter: Jitter,
 }
 
 impl World {
@@ -402,8 +339,9 @@ impl<M, E> Core<M, E> {
     #[inline(always)]
     pub(crate) fn send(&mut self, world: &World, key: OrderKey, item: Item<M>) {
         let home = match &item {
-            Item::Message { dst, .. } | Item::Routed { dst, .. } => world.dir.home(*dst),
-            Item::Topology { route, .. } => world.dir.routes.get(route.0 as usize).map(|h| (h.node, h.shard)),
+            Item::Message { dst: to, .. } | Item::Routed { dst: to, .. } | Item::Topology { owner: to, .. } => {
+                world.dir.home(*to)
+            }
             Item::Broadcast { .. } | Item::Field { .. } | Item::Fanout { .. } | Item::Slice { .. } => {
                 unreachable!("sent to a chosen shard")
             }
@@ -435,10 +373,9 @@ impl<M, E> Core<M, E> {
         }
     }
 
-    /// Notes a new edge of `route` between nodes: they must check in at least this often from now on.
-    fn propose_between_nodes(&mut self, world: &World, route: RouteId, delay: SimDuration) {
-        let jitter = world.dir.routes.get(route.0 as usize).map(|h| h.jitter);
-        let delay = delay.saturating_sub(jitter.map_or(SimDuration::ZERO, |j| j.max_reduction()));
+    /// Notes a new route edge between nodes: they must check in at least this often from now on.
+    fn propose_between_nodes(&mut self, world: &World, delay: SimDuration) {
+        let delay = delay.saturating_sub(world.jitter.max_reduction());
         self.node_lookahead_proposal = self.node_lookahead_proposal.min(delay.max(SimDuration::NANOSECOND));
     }
 
@@ -466,9 +403,9 @@ impl<M, E> Core<M, E> {
             Item::Routed { dst, edge, msg } => RemoteItem::Routed { dst, edge, msg },
             Item::Broadcast { target, msg } => RemoteItem::Broadcast { target: *target, msg },
             Item::Field { field, update } => RemoteItem::Field { field, update },
-            Item::Topology { route, op } => RemoteItem::Topology { route, op: *op },
-            Item::Fanout { route, base, msg } => RemoteItem::Fanout { route, base, msg },
-            Item::Slice { route, op } => RemoteItem::Slice { route, op: *op },
+            Item::Topology { owner, op } => RemoteItem::Topology { owner, op: *op },
+            Item::Fanout { base, msg } => RemoteItem::Fanout { base, msg },
+            Item::Slice { owner, op } => RemoteItem::Slice { owner, op: *op },
         };
         self.away_min = self.away_min.min(key.at);
         self.stats.remote_sends += 1;
@@ -551,13 +488,11 @@ impl<M, E> Core<M, E> {
     }
 
     /// Sends `msg` on along the `edges` of a route to this shard's actors, each at `base` plus the edge's delay (with
-    /// jitter), but not before `earliest`. The send is `sender`'s with this sequence number, wherever it was made.
-    #[allow(clippy::too_many_arguments)]
+    /// jitter), but not before `earliest`. The send is `src`'s with this sequence number, wherever it was made.
     pub(crate) fn spread(
         &mut self,
         world: &World,
         edges: &Edges,
-        jitter: Jitter,
         (src, seq): (ActorId, u64),
         base: SimTime,
         earliest: SimTime,
@@ -576,14 +511,14 @@ impl<M, E> Core<M, E> {
             SimTime::ZERO..SimTime::ZERO
         };
         // (By far the most common.)
-        if jitter == Jitter::None && base + shortest >= earliest.max(reach.start) && base + longest < reach.end {
+        if world.jitter == Jitter::None && base + shortest >= earliest.max(reach.start) && base + longest < reach.end {
             self.calendar.add_send((src, seq), base, edges.clone(), msg.clone());
             return;
         }
         let mut near = Vec::new();
         for e in edges.iter() {
             let target = self.actor_at(e.to);
-            let mut at = base + jitter.apply(e.delay(), world.seed, src, seq, target, e.edge.0);
+            let mut at = base + world.jitter.apply(e.delay(), world.seed, src, seq, target, e.edge.0);
             if at < earliest {
                 // Shorter than the window (or round) it was sent in: a connection added during a run, or jitter beyond
                 // its allowance. As for any message between shards, delivered as soon as it can be, and counted.
@@ -944,7 +879,6 @@ pub(crate) struct Shard<M, E> {
     pub(crate) core: Core<M, E>,
     pub(crate) stores: Vec<Box<dyn KindStore<M, E>>>,
     pub(crate) pending_starts: Vec<ActorId>,
-    /// Routes owned by actors on this shard.
     pub(crate) routes: Routes,
     /// While running by actor, the actors that do things by themselves.
     restless: Restless,
@@ -1124,7 +1058,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             },
             stores: Vec::new(),
             pending_starts: Vec::new(),
-            routes: HashMap::new(),
+            routes: Routes::default(),
             restless: Restless::default(),
             queued: VecDeque::new(),
             round: Round::default(),
@@ -1166,15 +1100,10 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     pub(crate) fn note_topology(
         &mut self,
         world: &World,
-        route: RouteId,
+        owner: ActorId,
         mut op: TopologyOp,
     ) -> (bool, Option<Forward>) {
-        let me = (world.dir.node, self.core.shard);
-        let owned = world
-            .dir
-            .routes
-            .get(route.0 as usize)
-            .is_some_and(|h| (h.node, h.shard) == me);
+        let owned = world.dir.home(owner) == Some((world.dir.node, self.core.shard));
         let target = match &op {
             TopologyOp::Connect(edge) => edge.target,
             TopologyOp::Prune { target, .. } => *target,
@@ -1185,16 +1114,14 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         if let TopologyOp::Connect(edge) = &mut op {
             if node != world.dir.node {
                 edge.delay = edge.delay.max(world.node_delay);
-                world.reach.add_node(route, node);
-                world.reach.add_away(route, edge.delay);
+                let beyond = self.routes.beyond.entry(owner).or_default();
+                beyond.add_node(node, edge.delay);
                 // The nodes' next epoch must be no longer than this already (the target's node proposes it too, but
                 // only once the change gets there).
-                self.core.propose_between_nodes(world, route, edge.delay);
-            } else {
-                world.reach.add_slice(route, shard);
-                if shard != self.core.shard {
-                    world.reach.add_elsewhere(route, edge.delay);
-                }
+                self.core.propose_between_nodes(world, edge.delay);
+            } else if shard != self.core.shard {
+                let beyond = self.routes.beyond.entry(owner).or_default();
+                beyond.add_shard(shard, edge.delay);
             }
         }
         (true, Some(Forward { node, shard, op }))
@@ -1202,34 +1129,32 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// Applies a route change to this shard's slice of the route. Returns `true` if it was applied (for a prune:
     /// the edge was found).
-    pub(crate) fn apply_slice(&mut self, world: &World, route: RouteId, op: TopologyOp) -> bool {
-        let shard = self.core.shard;
-        let Some(home) = world.dir.routes.get(route.0 as usize) else {
+    pub(crate) fn apply_slice(&mut self, world: &World, owner: ActorId, op: TopologyOp) -> bool {
+        let Some((node, shard)) = world.dir.home(owner) else {
             return false;
         };
         match op {
             TopologyOp::Connect(edge) => {
                 // From another shard or node: the edge may shorten the lookahead between them.
-                if home.node != world.dir.node {
-                    self.core.propose_between_nodes(world, route, edge.delay);
-                } else if home.shard != shard {
-                    let delay = edge.delay.saturating_sub(home.jitter.max_reduction());
+                if node != world.dir.node {
+                    self.core.propose_between_nodes(world, edge.delay);
+                } else if shard != self.core.shard {
+                    let delay = edge.delay.saturating_sub(world.jitter.max_reduction());
                     self.core.lookahead_proposal = self.core.lookahead_proposal.min(delay.max(SimDuration::NANOSECOND));
                 } else {
-                    let delay = edge.delay.saturating_sub(home.jitter.max_reduction());
+                    let delay = edge.delay.saturating_sub(world.jitter.max_reduction());
                     self.core.round = self.core.round.min(delay.max(SimDuration::NANOSECOND));
                 }
-                world.reach.add_slice(route, shard);
                 let Some(slot) = world.locate(edge.target) else {
                     return false;
                 };
                 let edge = Edge::new(edge, Place::new(slot.store, slot.index));
-                self.routes.entry(route).or_default().add([edge]);
+                self.routes.slices.entry(owner).or_default().add([edge]);
                 self.core.topology_added += 1;
                 true
             }
             TopologyOp::Prune { target, edge } => {
-                let (Some(edges), Some(slot)) = (self.routes.get_mut(&route), world.locate(target)) else {
+                let (Some(edges), Some(slot)) = (self.routes.slices.get_mut(&owner), world.locate(target)) else {
                     return false;
                 };
                 let found = edges.remove(Place::new(slot.store, slot.index), edge);
@@ -1242,13 +1167,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     /// A route change on the owner's shard, during a run: noted here, then applied to the target's slice (here, or
     /// sent on to its shard). Returns whether the route is owned here (and, if the slice is here too, whether the
     /// change applied).
-    pub(crate) fn change_route_now(&mut self, world: &World, key: OrderKey, route: RouteId, op: TopologyOp) -> bool {
-        let (owned, forward) = self.note_topology(world, route, op);
+    pub(crate) fn change_route_now(&mut self, world: &World, key: OrderKey, owner: ActorId, op: TopologyOp) -> bool {
+        let (owned, forward) = self.note_topology(world, owner, op);
         match forward {
-            Some(f) if f.node == world.dir.node && f.shard == self.core.shard => self.apply_slice(world, route, f.op),
+            Some(f) if f.node == world.dir.node && f.shard == self.core.shard => self.apply_slice(world, owner, f.op),
             Some(f) => {
                 let item = Item::Slice {
-                    route,
+                    owner,
                     op: Box::new(f.op),
                 };
                 if f.node == world.dir.node {
@@ -1265,17 +1190,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     /// Delivers a send along a route to this shard's slice of it: each edge's event, at `base` plus the edge's
     /// delay (with jitter), keyed by the send's sender and sequence number and the receiver's edge index, exactly as
     /// if the sender had queued them itself.
-    fn expand(&mut self, world: &World, key: OrderKey, route: RouteId, base: SimTime, msg: &M) {
-        let Some(edges) = self.routes.get(&route) else {
-            return; // (sent to every shard of this node: not all have a slice)
-        };
-        let jitter = world
-            .dir
-            .routes
-            .get(route.0 as usize)
-            .map_or(Jitter::None, |h| h.jitter);
-        self.core
-            .spread(world, edges, jitter, (key.src, key.seq), base, key.at, msg);
+    fn expand(&mut self, world: &World, key: OrderKey, base: SimTime, msg: &M) {
+        // (Sent to every shard of this node: not all have a slice.)
+        if let Some(edges) = self.routes.slices.get(&key.src) {
+            self.core.spread(world, edges, (key.src, key.seq), base, key.at, msg);
+        }
     }
 
     pub(crate) fn run_starts(&mut self, world: &World, now: SimTime) {
@@ -1329,12 +1248,12 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 }
             },
             Item::Field { field, update } => self.core.fields[usize::from(field)].apply_any(key.at, update),
-            Item::Topology { route, op } => {
-                self.change_route_now(world, key, route, *op);
+            Item::Topology { owner, op } => {
+                self.change_route_now(world, key, owner, *op);
             }
-            Item::Fanout { route, base, msg } => self.expand(world, key, route, base, &msg),
-            Item::Slice { route, op } => {
-                self.apply_slice(world, route, *op);
+            Item::Fanout { base, msg } => self.expand(world, key, base, &msg),
+            Item::Slice { owner, op } => {
+                self.apply_slice(world, owner, *op);
             }
         }
     }
@@ -1497,9 +1416,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             match item {
                 Item::Message { dst, msg } => self.add_to_round(world, key, dst, None, msg),
                 Item::Routed { dst, edge, msg } => self.add_to_round(world, key, dst, Some(edge), msg),
-                Item::Fanout { route, base, msg } => {
+                Item::Fanout { base, msg } => {
                     let round_end = std::mem::replace(&mut self.core.round_end, SimTime::ZERO);
-                    self.expand(world, key, route, base, &msg);
+                    self.expand(world, key, base, &msg);
                     self.core.round_end = round_end;
                 }
                 Item::Broadcast { target, msg } => match *target {
@@ -1650,13 +1569,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                         msg,
                     },
                     RemoteItem::Field { field, update } => Item::Field { field, update },
-                    RemoteItem::Topology { route, op } => Item::Topology {
-                        route,
+                    RemoteItem::Topology { owner, op } => Item::Topology {
+                        owner,
                         op: Box::new(op),
                     },
-                    RemoteItem::Fanout { route, base, msg } => Item::Fanout { route, base, msg },
-                    RemoteItem::Slice { route, op } => Item::Slice {
-                        route,
+                    RemoteItem::Fanout { base, msg } => Item::Fanout { base, msg },
+                    RemoteItem::Slice { owner, op } => Item::Slice {
+                        owner,
                         op: Box::new(op),
                     },
                 };

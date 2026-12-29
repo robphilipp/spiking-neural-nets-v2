@@ -67,11 +67,6 @@ pub trait Actor<M, E>: Send + Sized + 'static {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EdgeIdx(pub u32);
 
-/// Identifies a fan-out route.
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RouteId(pub u32);
-
 /// A handle for a cancelable, re-armable self-scheduled timer, with no framework cost.
 ///
 /// Cancellation is lazy: the timer message carries a [`TimerToken`], and when it arrives the actor checks it with

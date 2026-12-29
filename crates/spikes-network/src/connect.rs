@@ -219,7 +219,7 @@ impl Connecting<'_> {
                     receiver.synapses.push(&self.params.synapses, gated, &synapse);
                     receiver.senders.push(self.ids[from as usize]);
                     made.edges.edges.push(NumberedEdge {
-                        route: from,
+                        from,
                         target,
                         edge: EdgeIdx(edge),
                         delay_ns,
