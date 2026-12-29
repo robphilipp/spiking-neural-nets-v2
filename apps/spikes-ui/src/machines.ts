@@ -3,7 +3,7 @@ import type { BuildSettings, Cluster, ClusterNode } from "@spikes/client";
 // The machines a network is spread over (Settings › Cluster), and how it's divided between them.
 
 /** How many partitions the engine divides a network into, whatever it runs on, each expected to be about equal work. A
- *  machine's share is a number of them, and its shards get them in equal numbers, as far as they go. */
+ *  machine runs a number of them, and its shards get them in equal numbers, as far as they go. */
 export const PARTITIONS = 64;
 
 /** A node agent on another machine. */
@@ -12,29 +12,25 @@ export interface Machine {
   name: string;
   /** `host:port`. */
   address: string;
-  /** How many shards it runs; null: as many as the Run page says, like this machine. */
+  /** How many shards it runs; null: one per fast core (see `shardsOf`). */
   shards: number | null;
-  /** Its share of the network, relative to the other machines' in use. */
+  /** How many fast cores it has, from when it was last checked; null: not known. */
+  cores: number | null;
+  /** How much of the network it runs, in percent; 0: not set yet (see `withRoom`). This machine runs the rest. */
   share: number;
   /** Used by the next build. */
   on: boolean;
 }
 
-export interface Machines {
-  /** This machine's (the engine's) share. */
-  mainShare: number;
-  machines: Machine[];
-}
-
-/** Node agents from text: `host:port` or `name=host:port`, comma-separated, each with this share. */
-export const parseMachines = (text: string, share = 100): Machine[] =>
+/** Node agents from text: `host:port` or `name=host:port`, comma-separated. */
+export const parseMachines = (text: string): Machine[] =>
   text
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => {
       const at = entry.indexOf("=");
-      return { name: at < 0 ? "" : entry.slice(0, at).trim(), address: entry.slice(at + 1).trim(), shards: null, share, on: true };
+      return { name: at < 0 ? "" : entry.slice(0, at).trim(), address: entry.slice(at + 1).trim(), shards: null, cores: null, share: 0, on: true };
     });
 
 /** Why a machine can't have this name, if it can't. */
@@ -44,63 +40,94 @@ export const nameProblem = (name: string): string | null =>
 /** The machines the next build uses besides this one. */
 export const inUse = (machines: Machine[]): Machine[] => machines.filter((m) => m.on && m.address !== "");
 
-/** How a build is spread over the machines in use, for the engine; `shards`: the Run page's. */
+/** The least this machine keeps, in percent: about one partition. */
+export const LEAST_MAIN = 1.6;
+
+/** How much of the network is left for this machine, in percent. */
+export const mainShare = (machines: Machine[]): number => 100 - sum(inUse(machines).map((m) => m.share));
+
+/** The partitions of the machines in use, this one first. Each of the others gets its share in whole ones, whatever the
+ *  others have, and this one the rest. */
+export function partitionsOf(machines: Machine[]): number[] {
+  const others = inUse(machines).map((m) => Math.max(1, Math.round((m.share / 100) * PARTITIONS)));
+  return [PARTITIONS - sum(others), ...others];
+}
+
+/** The machines, with a share for those in use that have none yet, or (of the ones at `changed`) more than this machine
+ *  has left: they divide what it has evenly with it. The others keep theirs. */
+export function withRoom(machines: Machine[], changed: number[] = []): Machine[] {
+  const used = inUse(machines);
+  const without = new Set(used.filter((m) => !(m.share > 0)));
+  const full = (left: number) => left < LEAST_MAIN - 1e-9;
+  if (full(mainShare(machines))) for (const i of changed) if (used.includes(machines[i]!)) without.add(machines[i]!);
+  const each = (100 - sum(used.filter((m) => !without.has(m)).map((m) => m.share))) / (without.size + 1);
+  // (No room at all: everyone gets as much.)
+  if (full(each)) return withEqual(machines);
+  return machines.map((m) => (without.has(m) ? { ...m, share: each } : m));
+}
+
+/** Divides the network evenly over the machines in use. */
+export const withEqual = (machines: Machine[]): Machine[] => {
+  const used = inUse(machines);
+  return machines.map((m) => (used.includes(m) ? { ...m, share: 100 / (used.length + 1) } : m));
+};
+
+/** Gives the machines in use these partitions (this one's first, which are what's left). */
+export function withPartitions(machines: Machine[], partitions: number[]): Machine[] {
+  const used = inUse(machines);
+  return machines.map((m) => (used.includes(m) ? { ...m, share: (100 * partitions[used.indexOf(m) + 1]!) / PARTITIONS } : m));
+}
+
+/** How many shards this machine (the engine's) runs: the number set for the project, or one per fast core (though no more
+ *  than its partitions). While its cores aren't known (null), 2. */
+export const mainShards = (set: number | null, machines: Machine[], cores: number | null): number =>
+  set ?? (cores === null ? 2 : Math.max(1, Math.min(cores, partitionsOf(machines)[0]!)));
+
+/** How many shards each of the machines in use runs, without this one: the number set, or one per fast core (though no more
+ *  than its partitions). While its cores aren't known, as many as this machine (`shards`). */
+export function shardsOf(machines: Machine[], shards: number): number[] {
+  const partitions = partitionsOf(machines);
+  return inUse(machines).map((m, i) => m.shards ?? (m.cores === null ? shards : Math.min(m.cores, partitions[i + 1]!)));
+}
+
+/** The machines, with the cores found at these addresses. The same array if that's nothing new. */
+export function withCores(machines: Machine[], found: Map<string, number>): Machine[] {
+  const news = (m: Machine) => found.has(m.address) && found.get(m.address) !== m.cores;
+  return machines.some(news) ? machines.map((m) => (news(m) ? { ...m, cores: found.get(m.address)! } : m)) : machines;
+}
+
+/** How a build is spread over the machines in use, for the engine; `shards`: this machine's. */
 export function clusterSettings(
-  { mainShare, machines, nodeDelayMs }: Machines & { nodeDelayMs: number },
+  { machines, nodeDelayMs }: { machines: Machine[]; nodeDelayMs: number },
   shards: number,
 ): Required<Pick<BuildSettings, "nodes" | "nodeShards" | "nodeShares" | "nodeDelayMs">> {
   const used = inUse(machines);
-  // As whole partitions, so that the engine builds just what the Settings page shows. (If one gets none, the engine is to
-  // say so.)
-  const shares = [mainShare, ...used.map((m) => m.share)];
-  const partitions = shareOut(shares);
   return {
     nodes: used.map((m) => (m.name ? `${m.name}=${m.address}` : m.address)),
-    nodeShards: used.map((m) => m.shards ?? shards),
-    nodeShares: used.length === 0 ? [] : partitions.includes(0) ? shares : partitions,
+    nodeShards: shardsOf(machines, shards),
+    nodeShares: used.length === 0 ? [] : partitionsOf(machines),
     nodeDelayMs,
   };
 }
 
-/** The partitions each machine gets, by its share, as the engine divides them (`share_out` in tempo-runtime). */
-export function shareOut(shares: number[]): number[] {
-  const total = shares.reduce((a, b) => a + b, 0);
-  const exact = shares.map((s) => (s / total) * PARTITIONS);
-  const counts = exact.map(Math.floor);
-  const remainder = (i: number) => exact[i]! - Math.floor(exact[i]!);
-  const order = shares.map((_, i) => i).sort((a, b) => remainder(b) - remainder(a));
-  const left = PARTITIONS - counts.reduce((a, b) => a + b, 0);
-  for (let k = 0; k < left; k++) counts[order[k % order.length]!]!++;
-  return counts;
-}
+/** The machines' colors, this one's first. */
+const COLORS = ["#257de0", "#f47230", "#00a888", "#b05cc6", "#b98a00", "#8c8c8c"];
+export const colorOf = (i: number): string => COLORS[i % COLORS.length]!;
 
-/** A machine's share, of the machines in use, in percent. (`machine`: -1 for this one, or an index of `machines`.) */
-export function percentOf({ mainShare, machines }: Machines, machine: number): number {
-  const total = mainShare + inUse(machines).reduce((sum, m) => sum + m.share, 0);
-  return (100 * (machine < 0 ? mainShare : machines[machine]!.share)) / total;
-}
-
-/** Gives a machine (as for `percentOf`) `percent` of the network; the others in use divide the rest as they did. */
-export function withPercent(all: Machines, machine: number, percent: number): Machines {
-  const share = machine < 0 ? all.mainShare : all.machines[machine]!.share;
-  const others = (share * 100) / percentOf(all, machine) - share;
-  if (!(others > 0)) return all; // (The only one: it has everything.)
-  // (The shares then add up to 100, so that they stay percentages. Those of machines not in use keep their proportion.)
-  const scale = (100 - percent) / others;
+/** A logarithmic axis for these times (ms): where each is on it (0–1), and its ticks. Its ends are ticks too. */
+export function pingAxis(times: number[]): { at: (ms: number) => number; ticks: number[] } {
+  if (times.length === 0) return { at: () => 0, ticks: [] };
+  // 1, 2 and 5 of each power of ten; without floating-point dust.
+  const steps = Array.from({ length: 27 }, (_, i) => Number(`${[1, 2, 5][i % 3]}e${Math.floor(i / 3) - 3}`));
+  const from = Math.max(0, steps.findLastIndex((t) => t <= Math.min(...times)));
+  const past = steps.findIndex((t) => t >= Math.max(...times));
+  const to = Math.max(from + 1, past < 0 ? steps.length - 1 : past);
+  const [low, high] = [Math.log(steps[from]!), Math.log(steps[to]!)];
+  const all = steps.slice(from, to + 1);
   return {
-    mainShare: machine < 0 ? percent : all.mainShare * scale,
-    machines: all.machines.map((m, i) => ({ ...m, share: i === machine ? percent : m.share * scale })),
-  };
-}
-
-/** Divides the network over the machines in use (this one first) in these proportions. */
-export function withShares({ mainShare, machines }: Machines, shares: number[]): Machines {
-  const used = inUse(machines);
-  const before = mainShare + used.reduce((sum, m) => sum + m.share, 0);
-  const scale = before / shares.reduce((a, b) => a + b, 0);
-  return {
-    mainShare: shares[0]! * scale,
-    machines: machines.map((m) => (used.includes(m) ? { ...m, share: shares[used.indexOf(m) + 1]! * scale } : m)),
+    at: (t) => Math.min(1, Math.max(0, (Math.log(Math.max(t, 1e-6)) - low) / (high - low))),
+    // (Many: the powers of ten, and the ends unless they'd be on top of one.)
+    ticks: all.length <= 8 ? all : all.filter((t) => Number.isInteger(Math.log10(t)) || t === all[0] || t === all.at(-1)),
   };
 }
 

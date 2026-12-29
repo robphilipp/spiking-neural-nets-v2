@@ -223,8 +223,9 @@ export abstract class ProtocolClient {
 
   /** Checks that these node agents (as in `build`'s `nodes`) answer and run the engine's version, and measures the
    *  network to each, before building on them. Takes up to a few seconds if one doesn't answer. */
-  async checkNodes(nodes: string[]): Promise<NodeCheck[]> {
-    return (await this.expect({ type: "checkNodes", nodes }, "nodeChecks")).checks;
+  async checkNodes(nodes: string[]): Promise<{ checks: NodeCheck[]; cores: number }> {
+    const { checks, cores } = await this.expect({ type: "checkNodes", nodes }, "nodeChecks");
+    return { checks, cores };
   }
 
   /** The sensors connected to a session (from any client), with their counters. */

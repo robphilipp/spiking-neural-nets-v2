@@ -5,7 +5,7 @@ import { type ProtocolClient, SpikesError } from "@spikes/client";
 import { buildNetwork, inputsKey } from "./buildNetwork";
 import { emptyInputFile } from "./inputFile";
 import { clusterSettings } from "./machines";
-import { applied, networkSelected, parseFailed, useProject, useSession, useSettings } from "./store";
+import { applied, networkSelected, parseFailed, shardsNow, useProject, useSession, useSettings } from "./store";
 
 /** The network has errors: nothing was applied (they're marked in the editor). */
 export class NetworkErrors extends Error {}
@@ -33,10 +33,11 @@ export async function applyAndBuild(client: ProtocolClient): Promise<void> {
   const { project, inputFiles, dataFiles } = useProject.getState();
   const name0 = project.selectedInputs;
   const inputs = name0 === null ? null : (inputFiles[name0] ?? emptyInputFile());
+  const shards = shardsNow();
   await buildNetwork(client, session, {
-    shards: project.run.shards,
+    shards,
     seed: project.run.seed,
-    cluster: clusterSettings(useSettings.getState(), project.run.shards),
+    cluster: clusterSettings(useSettings.getState(), shards),
     inputs,
     inputsKey: inputsKey(name0, inputs),
     dataFiles,

@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { defaultServer, useConnection } from "../connection";
 import { clusterSettings, inUse } from "../machines";
-import { opened, useProject, useSettings } from "../store";
+import { opened, useSettings, useShards } from "../store";
 import { inTauri } from "../tauriClient";
 
 const size = (bytes: number) =>
@@ -40,7 +40,7 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
   const server = useSettings((s) => s.server);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [saves, setSaves] = useState<SavedRun[]>([]);
-  const shards = useProject((s) => s.project.run.shards);
+  const shards = useShards();
   const machines = useSettings((s) => inUse(s.machines).length);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 

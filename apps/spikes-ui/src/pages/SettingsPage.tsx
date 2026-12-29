@@ -18,7 +18,7 @@ export function SettingsPage() {
   const themeId = useId();
 
   return (
-    <div className="flex max-w-4xl flex-col gap-3">
+    <div className="mx-auto flex w-[90%] flex-col gap-3">
       <Panel>
         <Heading>Engine</Heading>
         <Field

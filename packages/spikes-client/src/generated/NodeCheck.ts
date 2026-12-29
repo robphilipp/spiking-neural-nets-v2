@@ -14,6 +14,15 @@ roundTripMs: number | null,
  */
 slowestMs: number | null, 
 /**
+ * Each of them, in ms, in order: up to 200, sent one after the other for at most about 2 s.
+ */
+timesMs: Array<number>, 
+/**
+ * How many shards suit its machine: its cores, without the slow (efficiency) cores of a Mac. `null` if it can't be
+ * used.
+ */
+cores: number | null, 
+/**
  * Why it can't be used: it didn't answer, or runs another version.
  */
 error: string | null, };

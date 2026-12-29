@@ -66,6 +66,13 @@ describe("project.toml", () => {
     expect(parseProject('[background]\nrate_hz = 5\nmv = 12\nneurons = "in-"').migrated?.sources[0]?.targets).toEqual({ prefix: "in-" });
   });
 
+  it("needn't say how many shards: then it's up to the machine", () => {
+    const p = parseProject('network = "ring.boo"').project;
+    expect(p.run.shards).toBeNull();
+    expect(serializeProject(p)).not.toContain("shards");
+    expect(parseProject(serializeProject({ ...p, run: { ...p.run, shards: 2 } })).project.run.shards).toBe(2);
+  });
+
   it("rejects bad values and files outside the project", () => {
     expect(() => parseProject("[run]\nshards = 0")).toThrow(ProjectError);
     expect(() => parseProject("[run]\nspeed = -1")).toThrow(ProjectError);

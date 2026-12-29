@@ -38,6 +38,12 @@ const SERVER = process.env.SPIKES_SERVER ?? "../../target/debug/spikes-server";
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
+  // The speed test measures whether the engine and the page keep up, so it has the machine to itself, after the others
+  // (which build with a shard per fast core, several at a time).
+  projects: [
+    { name: "ui", testIgnore: "scale.spec.ts" },
+    { name: "speed", testMatch: "scale.spec.ts", dependencies: ["ui"] },
+  ],
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     viewport: { width: 1400, height: 900 },

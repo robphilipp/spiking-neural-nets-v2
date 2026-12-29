@@ -39,7 +39,11 @@ cluster: Cluster, } | { "type": "nodeChecks",
 /**
  * Each one's, in the order given.
  */
-checks: Array<NodeCheck>, } | { "type": "preview", 
+checks: Array<NodeCheck>, 
+/**
+ * How many shards suit the engine's own machine: its fast cores.
+ */
+cores: number, } | { "type": "preview", 
 /**
  * The network.
  */

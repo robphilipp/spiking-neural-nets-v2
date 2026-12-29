@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, type Machines, nameProblem, networkLimit, PARTITIONS, parseMachines, percentOf, shareOut, suggestSplit as suggest, withPercent, withShares } from "../src/machines";
+import { clusterSettings, type Machine, mainShards, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
-const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, share: 100, on: true, ...change });
-const percents = (all: Machines) => [-1, ...all.machines.keys()].map((i) => Math.round(10 * percentOf(all, i)) / 10);
+const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, cores: null, share: 0, on: true, ...change });
 
 describe("machines", () => {
   it("are read from text", () => {
@@ -15,11 +14,9 @@ describe("machines", () => {
   });
 
   it("become the engine's settings: those in use, with their shards and shares", () => {
-    const machines = [machine({ name: "camera", share: 20, shards: 4 }), machine({ address: "h:2", on: false }), machine({ address: "" }), machine({ address: "h:3", share: 5 })];
-    expect(clusterSettings({ mainShare: 75, machines, nodeDelayMs: 5 }, 8)).toEqual({ nodes: ["camera=h:1", "h:3"], nodeShards: [4, 8], nodeShares: [48, 13, 3], nodeDelayMs: 5 });
-    expect(clusterSettings({ mainShare: 75, machines: [], nodeDelayMs: 0 }, 8)).toEqual({ nodes: [], nodeShards: [], nodeShares: [], nodeDelayMs: 0 });
-    // One that gets nothing: the engine says so.
-    expect(clusterSettings({ mainShare: 99.5, machines: [machine({ share: 0.5 })], nodeDelayMs: 0 }, 8).nodeShares).toEqual([99.5, 0.5]);
+    const machines = [machine({ name: "camera", share: 20, shards: 4 }), machine({ address: "h:2", share: 9, on: false }), machine({ address: "" }), machine({ address: "h:3", share: 5 })];
+    expect(clusterSettings({ machines, nodeDelayMs: 5 }, 8)).toEqual({ nodes: ["camera=h:1", "h:3"], nodeShards: [4, 8], nodeShares: [48, 13, 3], nodeDelayMs: 5 });
+    expect(clusterSettings({ machines: [], nodeDelayMs: 0 }, 8)).toEqual({ nodes: [], nodeShards: [], nodeShares: [], nodeDelayMs: 0 });
   });
 
   it("can't have the engine's own name, or one that reads as part of an address", () => {
@@ -28,40 +25,67 @@ describe("machines", () => {
   });
 });
 
+describe("shards", () => {
+  it("are one per fast core, unless set, or not known", () => {
+    const machines = [machine({ share: 25, cores: 8 }), machine({ share: 25, cores: 8, shards: 3 }), machine({ share: 25 }), machine({ share: 25, cores: 4, on: false })];
+    expect(shardsOf(machines, 2)).toEqual([8, 3, 2]);
+    expect(clusterSettings({ machines, nodeDelayMs: 0 }, 2).nodeShards).toEqual([8, 3, 2]);
+    // No more than it has partitions; but a number that's set stays.
+    expect(shardsOf([machine({ share: 5, cores: 8 }), machine({ share: 5, shards: 8 })], 2)).toEqual([3, 8]);
+  });
+
+  it("of this machine are the project's, or one per fast core", () => {
+    expect(mainShards(3, [], 8)).toBe(3);
+    expect(mainShards(null, [], 8)).toBe(8);
+    expect(mainShards(null, [], null)).toBe(2);
+    // No more than it has partitions.
+    expect(mainShards(null, [machine({ share: 95 })], 8)).toBe(3);
+    expect(mainShards(8, [machine({ share: 95 })], 8)).toBe(8);
+  });
+
+  it("follow the cores found at an address", () => {
+    const machines = [machine({ address: "a:1" }), machine({ address: "b:1", cores: 4 }), machine({ address: "c:1", cores: 2 })];
+    expect(withCores(machines, new Map([["a:1", 8], ["b:1", 6]])).map((m) => m.cores)).toEqual([8, 6, 2]);
+    expect(withCores(machines, new Map([["b:1", 4]]))).toBe(machines);
+    expect(settingsFrom({ machines: [machine({ cores: 8 }), machine({ cores: -1 })] }).machines.map((m) => m.cores)).toEqual([8, null]);
+  });
+});
+
 describe("shares", () => {
-  it("are rounded to whole partitions as the engine does", () => {
-    // (The same cases as in tempo-runtime's placement.rs.)
-    expect(shareOut([75, 25])).toEqual([48, 16]);
-    expect(shareOut([3, 1])).toEqual([48, 16]);
-    expect(shareOut([80, 20])).toEqual([51, 13]);
-    expect(shareOut([1, 1, 1])).toEqual([22, 21, 21]);
-    expect(shareOut([48, 16])).toEqual([48, 16]);
-    expect(shareOut([1])).toEqual([64]);
-    expect(shareOut([99.9, 0.1])).toEqual([64, 0]);
+  it("are the other machines' own, and this one has the rest", () => {
+    const machines = [machine({ share: 12.5 }), machine({ share: 6 })];
+    expect(mainShare(machines)).toBe(81.5);
+    expect(partitionsOf(machines)).toEqual([52, 8, 4]);
+    // Changing one leaves the other as it was, also in whole partitions.
+    const more = withRoom(machines.map((m, i) => (i === 0 ? { ...m, share: 30 } : m)), [0]);
+    expect(more.map((m) => m.share)).toEqual([30, 6]);
+    expect(partitionsOf(more)).toEqual([41, 19, 4]);
+    expect(partitionsOf([])).toEqual([64]);
+    expect(partitionsOf([machine({ share: 0.5 })])).toEqual([63, 1]);
   });
 
-  it("are percentages of the machines in use, and changing one leaves the others the rest", () => {
-    let all: Machines = { mainShare: 100, machines: [machine()] };
-    expect(percents(all)).toEqual([50, 50]);
-    all = withPercent(all, -1, 75);
-    expect(percents(all)).toEqual([75, 25]);
-    // As typed, digit by digit: nothing is lost on the way.
-    all = { ...all, machines: [...all.machines, machine({ share: 100 })] };
-    expect(percents(all)).toEqual([37.5, 12.5, 50]);
-    for (const p of [8, 87, 87.5, 20]) all = withPercent(all, 1, p);
-    expect(percents(all)).toEqual([60, 20, 20]);
-    // One not in use has no part in it, and comes back with its proportion.
-    const off = { ...all, machines: all.machines.map((m, i) => (i === 0 ? { ...m, on: false } : m)) };
-    expect(percents(off)[0]).toBe(75);
-    const later = withPercent(off, -1, 60);
-    expect(percents({ ...later, machines: later.machines.map((m) => ({ ...m, on: true })) })).toEqual([42.9, 28.6, 28.6]);
+  it("of new machines come from this one's, in equal parts", () => {
+    expect(partitionsOf(withRoom([machine(), machine()]))).toEqual([22, 21, 21]);
+    expect(withRoom([machine({ share: 20 }), machine()]).map((m) => m.share)).toEqual([20, 40]);
+    // Without an address yet, it has none.
+    expect(withRoom([machine({ address: "" })])[0]!.share).toBe(0);
   });
 
-  it("can be set for all machines in use at once, exactly", () => {
-    const all = withShares({ mainShare: 50, machines: [machine({ share: 7, on: false }), machine({ share: 50 })] }, [57, 7]);
-    expect(all.mainShare + all.machines[1]!.share).toBeCloseTo(100);
-    expect(all.machines[0]!.share).toBe(7);
-    expect(shareOut([all.mainShare, all.machines[1]!.share])).toEqual([57, 7]);
+  it("go back to this one from a machine turned off, which gets its own again later", () => {
+    const off = [machine({ share: 20, on: false }), machine({ share: 10 })];
+    expect(mainShare(off)).toBe(90);
+    expect(withRoom(off.map((m) => ({ ...m, on: true })), [0]).map((m) => m.share)).toEqual([20, 10]);
+    // There's no room for as much anymore: it divides what's left. The other keeps its own.
+    expect(withRoom([machine({ share: 30 }), machine({ share: 80 })], [0]).map((m) => m.share)).toEqual([10, 80]);
+    // No room at all.
+    expect(partitionsOf(withRoom([machine(), machine({ share: 100 })]))).toEqual([22, 21, 21]);
+  });
+
+  it("can be set for all machines in use at once, in exact partitions", () => {
+    const all = withPartitions([machine({ share: 7, on: false }), machine({ share: 50 }), machine()], [50, 7, 7]);
+    expect(all[0]!.share).toBe(7);
+    expect(partitionsOf(all)).toEqual([50, 7, 7]);
+    expect(withEqual([machine(), machine(), machine()]).map((m) => m.share)).toEqual([25, 25, 25]);
   });
 });
 
@@ -87,6 +111,19 @@ function run(nodes: { shards: number; partitions: number; each: number; pinned?:
     pinned: n.pinned ?? 0,
   }));
 }
+
+describe("pingAxis", () => {
+  it("covers the times on a logarithmic scale", () => {
+    const { at, ticks } = pingAxis([3.6, 12.8, 410]);
+    expect(ticks).toEqual([2, 5, 10, 20, 50, 100, 200, 500]);
+    expect([at(2), at(500)]).toEqual([0, 1]);
+    expect(at(20) - at(10)).toBeCloseTo(at(200) - at(100));
+    expect(pingAxis([0.03, 410]).ticks).toEqual([0.02, 0.1, 1, 10, 100, 500]);
+    // All the same, or none.
+    expect(pingAxis([5]).ticks).toEqual([5, 10]);
+    expect(pingAxis([]).ticks).toEqual([]);
+  });
+});
 
 describe("networkLimit", () => {
   it("is how far a check-in lets them go, in the time it takes", () => {
@@ -218,17 +255,23 @@ describe("remembered settings", () => {
   it("keep node agents given as text, as they used to be", () => {
     const settings = settingsFrom({ nodes: "10.0.0.5:7400, camera=10.0.0.6:7400", nodeDelayMs: 5 });
     expect(settings.machines.map((m) => `${m.name}|${m.address}`)).toEqual(["|10.0.0.5:7400", "camera|10.0.0.6:7400"]);
-    expect(percents(settings)).toEqual([33.3, 33.3, 33.3]);
+    expect(partitionsOf(settings.machines)).toEqual([22, 21, 21]);
     expect(settings).not.toHaveProperty("nodes");
-    expect(settingsFrom({ nodes: "", mainShare: 75, machines: [machine({ share: 25 })] })).toMatchObject({ mainShare: 75, machines: [{ share: 25 }] });
-    expect(settingsFrom({})).toMatchObject({ mainShare: 100, machines: [], nodeDelayMs: 0 });
+    // Shares, as they used to be, of the machines in use.
+    const old = { mainShare: 75, machines: [{ address: "h:1", share: 25 }, { address: "h:2", share: 50, on: false }] };
+    expect(partitionsOf(settingsFrom(old).machines)).toEqual([48, 16]);
+    expect(settingsFrom(old).machines[1]!.share).toBe(50);
+    expect(settingsFrom(old)).not.toHaveProperty("mainShare");
+    const now = { machines: [machine({ share: 9 })] };
+    expect(settingsFrom(now)).toMatchObject(now);
+    expect(settingsFrom({})).toMatchObject({ machines: [], nodeDelayMs: 0 });
   });
 
   it("leave out what isn't as it should be", () => {
     for (const nothing of [null, "x", 3, { machines: null }, { machines: "h:1" }, { nodes: 3, mainShare: 0, nodeDelayMs: -1 }, { mainShare: null }]) {
-      expect(settingsFrom(nothing)).toMatchObject({ mainShare: 100, machines: [], nodeDelayMs: 0 });
+      expect(settingsFrom(nothing)).toMatchObject({ machines: [], nodeDelayMs: 0 });
     }
-    expect(settingsFrom({ machines: [null, { address: "h:1" }, machine({ name: "main", shards: 65, share: 0, on: false })] }).machines).toEqual([machine(), machine({ on: false })]);
+    expect(settingsFrom({ machines: [null, { address: "h:1" }, { ...machine({ name: "main", shards: 65, share: -1, on: false }) }] }).machines).toEqual([machine({ share: 50 }), machine({ on: false })]);
     expect(settingsFrom({ server: "ws://h", tooltips: false, machines: [machine({ name: "camera", shards: 4, share: 25 })] })).toMatchObject({
       server: "ws://h",
       tooltips: false,

@@ -107,14 +107,25 @@ test("a faster machine gets a larger share, with the same results, and the panel
   await setMachines(page, "127.0.0.1:17091, slow=127.0.0.1:17092");
   const share = page.getByTestId("machine-share");
   const partitions = page.getByTestId("machine-partitions");
+  const rest = page.getByTestId("main-share");
+  await expect(rest).toHaveText("33.3 the rest");
+  await expect(share.nth(0)).toHaveValue("33.3");
   await expect(partitions).toHaveText([/^22 /, /^21 /, /^21 /]);
   await expect(page.getByTestId("machine-name").nth(1)).toHaveValue("slow");
-  // One not in use keeps its settings for later.
+  // Changing one changes main's, and nobody else's.
+  await share.nth(0).fill("12.5");
+  await expect(rest).toHaveText("54.2 the rest");
+  await expect(share.nth(1)).toHaveValue("33.3");
+  await expect(page.getByTestId("machines-bar")).toHaveAttribute("aria-label", "main: 54.2%, 127.0.0.1:17091: 12.5%, slow: 33.3%");
+  await expect(partitions.nth(1)).toHaveText("8 · 4 per shard");
+  await expect(partitions.nth(2)).toHaveText("21 · 10–11 per shard (even at 31.3% or 34.4%)");
+  await page.getByTestId("machines").locator("..").locator("..").screenshot({ path: "test-results/machines-table.png" });
+  // One not in use leaves its own to main, and keeps its settings for later.
   await page.getByTestId("machine-use").nth(0).uncheck();
-  await expect(partitions).toHaveText(["32 · 16 per shard", "not used", "32 · 16 per shard"]);
-  // The others' shares follow a change of one.
-  await share.nth(0).fill("75");
-  await expect(share.nth(2)).toHaveValue("25");
+  await expect(rest).toHaveText("66.7 the rest");
+  await expect(partitions.nth(1)).toHaveText("not used");
+  await share.nth(1).fill("25");
+  await expect(rest).toHaveText("75 the rest");
   await page.getByTestId("machine-shards").nth(2).fill("20");
   await page.getByTestId("machine-shards").nth(2).blur();
   await expect(page.getByText("slow gets 16 of the 64 partitions, too few for its 20 shards")).toBeVisible();
@@ -127,13 +138,14 @@ test("a faster machine gets a larger share, with the same results, and the panel
   await page.reload();
   await page.getByTestId("nav-settings").click();
   await expect(partitions).toHaveText([/^48 /, "not used", "16 · 16 per shard"]);
+  await expect(share.nth(0)).toHaveValue("12.5");
 
   expect(await runLineSensor(page, baseURL!, null)).toBe(alone);
   await expect(page.getByTestId("cluster-share")).toHaveText(["75%", "25%"]);
 
   // Nearly everything on the slow one: the panel says how to divide it better after a run, and does it.
   await page.getByTestId("nav-settings").click();
-  await share.nth(2).fill("90");
+  await share.nth(1).fill("90");
   await page.getByTestId("nav-network").click();
   await page.getByLabel("Open an example").click();
   await page.getByRole("option", { name: "populations", exact: true }).click();
@@ -171,7 +183,11 @@ test("the settings say what the network to each machine allows, before anything 
   await expect(page.getByTestId("network-check")).toHaveCount(0);
   await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9");
   const trips = page.getByTestId("round-trip");
-  await expect(trips).toHaveText([/^near [\d.]+ ms \(up to [\d.]+ ms\)$/, "gone —"], { timeout: 10_000 });
+  await expect(trips).toHaveText([/^[\d.]+ ms \(up to [\d.]+ ms\)$/, "—"], { timeout: 10_000 });
+  // Every message is a dot, which says what it was.
+  expect(await page.getByTestId("ping").count()).toBeGreaterThanOrEqual(5);
+  await page.getByTestId("ping").first().hover({ force: true });
+  await expect(page.getByTestId("ping-tooltip")).toHaveText(/^[\d.]+ ms · message \d+ of \d+$/);
   await expect(page.getByTestId("machine-unreachable")).toContainText("gone can't be used now");
   const limit = page.getByTestId("network-limit");
   await expect(limit).toContainText("1,000 times per simulated second");
@@ -189,7 +205,39 @@ test("the settings say what the network to each machine allows, before anything 
   await expect(trips).toHaveCount(1);
   await expect(page.getByTestId("machine-unreachable")).toHaveCount(0);
   await page.getByTestId("check-again").click();
-  await expect(trips).toHaveText(/^near [\d.]+ ms/);
+  await expect(trips).toHaveText(/^[\d.]+ ms/, { timeout: 10_000 });
+});
+
+test("a machine runs a shard per fast core, unless set", async ({ page, baseURL }) => {
+  await page.goto(baseURL!);
+  await page.getByTestId("nav-settings").click();
+  await setMachines(page, "near=127.0.0.1:17091, gone=127.0.0.1:9", "");
+  await expect(page.getByTestId("round-trip")).toHaveCount(2, { timeout: 10_000 });
+  // It's the same machine as the engine's; one that doesn't answer gets the Run page's number.
+  const shards = page.getByTestId("machine-shards");
+  await expect(page.getByTestId("main-cores")).toHaveCount(0);
+  await shards.nth(0).fill("50");
+  await shards.nth(0).blur();
+  const cores = /^(\d+) fast core/.exec(await page.getByTestId("main-cores").innerText())![1]!;
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", cores);
+  await expect(shards.nth(2)).toHaveAttribute("placeholder", "50");
+  await shards.nth(0).fill("");
+  await shards.nth(0).blur();
+  await expect(shards.nth(0)).toHaveAttribute("placeholder", cores);
+  await page.getByTestId("machines").screenshot({ path: "test-results/cores.png" });
+  // Never more than its partitions.
+  await page.getByTestId("machine-share").nth(0).fill("1.6");
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", "1");
+  await shards.nth(1).fill("3");
+  await shards.nth(1).blur();
+  await expect(page.getByText("near gets 1 of the 64 partitions, too few for its 3 shards")).toBeVisible();
+  // Remembered with the machine.
+  await shards.nth(1).fill("");
+  await shards.nth(1).blur();
+  await page.getByTestId("machine-share").nth(0).fill("50");
+  await page.reload();
+  await page.getByTestId("nav-settings").click();
+  await expect(shards.nth(1)).toHaveAttribute("placeholder", cores);
 });
 
 test("a division that can't be built is refused, and the network there was still runs", async ({ page, baseURL }) => {
@@ -198,10 +246,10 @@ test("a division that can't be built is refused, and the network there was still
   await page.getByTestId("nav-settings").click();
   const shards = page.getByTestId("machine-shards").nth(1);
   const name = page.getByTestId("machine-name").nth(0);
-  const share = page.getByTestId("machine-share").nth(1);
+  const share = page.getByTestId("machine-share").nth(0);
   const invalid = page.locator("[aria-invalid=true]");
   // What a field can't take is marked, and gone when it's left.
-  for (const [field, text, before] of [[shards, "100", ""], [name, "main", ""], [name, "a=b", ""]] as const) {
+  for (const [field, text, before] of [[shards, "100", "2"], [share, "66", "33.3"], [share, "x", "33.3"], [name, "main", ""], [name, "a=b", ""]] as const) {
     await field.fill(text);
     await expect(invalid).toHaveCount(1);
     await field.blur();
@@ -215,13 +263,11 @@ test("a division that can't be built is refused, and the network there was still
   await share.blur();
   await expect(share).toHaveValue("12.6");
   await expect(page.getByTestId("machine-partitions").nth(1)).toHaveText("8 · 4 per shard");
-
-  await share.fill("0.5");
-  await share.blur();
-  await expect(page.getByText("127.0.0.1:17091 gets 0 of the 64 partitions, too few for its 2 shards")).toBeVisible();
+  await share.fill("1.5");
+  await expect(page.getByText("127.0.0.1:17091 gets 1 of the 64 partitions, too few for its 2 shards")).toBeVisible();
   await page.getByTestId("nav-run").click();
   await page.getByTestId("build").click();
-  await expect(page.getByText("127.0.0.1:17091 gets 0 of the network's 64 partitions")).toBeVisible();
+  await expect(page.getByText("127.0.0.1:17091 gets 1 of the network's 64 partitions")).toBeVisible();
   await expect(page.getByTestId("cluster-share")).toHaveText(["34.4%", "32.8%", "32.8%"]);
   await page.getByTestId("start").click();
   await expect(page.getByTestId("timing")).toContainText(/Simulated time\s*2\.0/, { timeout: 20_000 });

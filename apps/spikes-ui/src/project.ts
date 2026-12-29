@@ -18,7 +18,7 @@
 //
 //   [run]
 //   seed = 1
-//   shards = 2
+//   shards = 2                  (left out: one per fast core)
 //   speed = 1.0          # simulated s per wall s; "max" for as fast as possible
 //   auto_slowdown = true    # slow down when the run can't keep up (omit for off)
 //   duration_s = 10      # omit to run until stopped
@@ -32,7 +32,8 @@ import type { InputFile } from "./inputFile";
 
 export interface RunSettings {
   seed: number;
-  shards: number;
+  /** Worker threads; null: one per fast core of the engine's machine (see `mainShards`). */
+  shards: number | null;
   /** Simulated seconds per wall second; null: as fast as possible. */
   speed: number | null;
   /** Slow down to what the machine can manage when the run can't keep up with its speed. */
@@ -84,7 +85,7 @@ export function viewFor(project: Pick<Project, "views">, network: string, inputs
 /** A network's name as shown: its file, without `.boo`. */
 export const networkLabel = (file: string): string => file.replace(/\.boo$/i, "");
 
-export const DEFAULT_RUN: RunSettings = { seed: 1, shards: 2, speed: 1, autoSlowdown: false, durationS: null };
+export const DEFAULT_RUN: RunSettings = { seed: 1, shards: null, speed: 1, autoSlowdown: false, durationS: null };
 
 /** A new project's input file. */
 export const DEFAULT_INPUTS = "inputs.inputs.toml";
@@ -225,7 +226,7 @@ export function parseProject(text: string): ParsedProject {
 
 /** Writes `project.toml`. */
 export function serializeProject(p: Project): string {
-  const run: Record<string, unknown> = { seed: p.run.seed, shards: p.run.shards, speed: p.run.speed ?? "max" };
+  const run: Record<string, unknown> = { seed: p.run.seed, ...(p.run.shards === null ? {} : { shards: p.run.shards }), speed: p.run.speed ?? "max" };
   if (p.run.autoSlowdown) run.auto_slowdown = true;
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
   const toml: Record<string, unknown> = { name: p.name };

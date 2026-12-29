@@ -4,14 +4,15 @@ import { useEffect, useState } from "react";
 import { Notice } from "@/components/kit";
 import { Button } from "@/components/ui/button";
 import { useConnection } from "../connection";
-import { inUse, networkLimit } from "../machines";
-import { useSettings } from "../store";
+import { inUse, networkLimit, withCores } from "../machines";
+import { updateSettings, useSettings } from "../store";
+import { PingChart } from "./PingChart";
 
-const ms = (x: number) => `${x < 10 ? x.toFixed(x < 1 ? 2 : 1) : Math.round(x)} ms`;
 const times = (x: number) => `${x < 0.1 ? x.toFixed(3) : x < 10 ? x.toFixed(2) : Math.round(x)}×`;
 
 /** Measures the network to each machine in use, whenever they change, and says how much waiting for it slows a run down:
- *  whether a machine can help at all shows before anything is built on it. */
+ *  whether a machine can help at all shows before anything is built on it. The machines also say how many fast cores they
+ *  have, which is remembered with them. */
 export function NetworkCheck() {
   const { client } = useConnection();
   const machines = useSettings((s) => s.machines);
@@ -30,7 +31,15 @@ export function NetworkCheck() {
     setFailed(null);
     client
       .checkNodes(addresses.split(","))
-      .then((checks) => live && setFound({ addresses, checks }))
+      .then(({ checks }) => {
+        if (!live) return;
+        setFound({ addresses, checks });
+        const at = addresses.split(",");
+        const known = new Map(checks.flatMap((c, i) => (c.cores === null ? [] : [[at[i]!, c.cores] as const])));
+        const { machines } = useSettings.getState();
+        const now = withCores(machines, known);
+        if (now !== machines) updateSettings({ machines: now });
+      })
       .catch((e: unknown) => live && setFailed(e instanceof Error ? e.message : String(e)))
       .finally(() => live && setChecking(false));
     return () => {
@@ -50,18 +59,16 @@ export function NetworkCheck() {
   return (
     <div className="flex flex-col gap-2" data-testid="network-check">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        <span title="How long a message to the machine and its answer take, on average (and the slowest), from the engine's machine">Network round trip:</span>
-        {checks.map((c, i) => (
-          <span key={i} className="text-muted-foreground tabular-nums" data-testid="round-trip">
-            {name(i)} {c.roundTripMs === null ? "—" : `${ms(c.roundTripMs)} (up to ${ms(c.slowestMs ?? c.roundTripMs)})`}
-          </span>
-        ))}
+        <span title="How long a message to the machine and its answer take, on average (and the slowest), from the engine's machine. Each dot is one message, the first at the top; the line is the average">
+          Network round trip
+        </span>
         {checking && <span className="text-muted-foreground">measuring…</span>}
         <Button variant="ghost" size="sm" disabled={checking} onClick={() => setAgain(again + 1)} data-testid="check-again">
           <RefreshCw data-icon="inline-start" />
           Measure again
         </Button>
       </div>
+      {checks.length > 0 && <PingChart nodes={checks.map((check, i) => ({ name: name(i), check }))} />}
       {failed !== null && <Notice tone="warning">The network couldn't be measured: {failed}</Notice>}
       {checks.map(
         (c, i) =>

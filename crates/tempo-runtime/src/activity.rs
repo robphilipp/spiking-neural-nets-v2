@@ -5,6 +5,27 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+/// How many of this machine's cores are fast: on a Mac with performance and efficiency cores, the performance cores;
+/// elsewhere all it can use at once. As many shards suit it: every shard waits for the busiest one, so one on a slow core
+/// would hold the others back.
+pub fn fast_cores() -> usize {
+    let all = std::thread::available_parallelism().map_or(1, |n| n.get());
+    #[cfg(target_os = "macos")]
+    {
+        // (Asked of the program rather than the system call, which would need unsafe code. An Intel Mac has no such
+        // entry.)
+        let asked = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.perflevel0.logicalcpu"])
+            .output();
+        let fast = asked
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<usize>().ok());
+        fast.filter(|n| (1..=all).contains(n)).unwrap_or(all)
+    }
+    #[cfg(not(target_os = "macos"))]
+    all
+}
+
 /// How a runtime's shards spend the wall time of the current (or last) run: working, or waiting for each other, for
 /// other nodes, or for the clock; and how many events each partition's actors handled. Clones read the same runtime;
 /// reading never holds a run up.
