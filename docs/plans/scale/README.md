@@ -1,7 +1,9 @@
 # Plan: a billion neurons, a trillion connections
 
 Status: **reviewed, first decisions made** ([below](#decisions)), 2026-12-28. Built so far: the outside input without
-messages, as an option, and [cheap events](#cheap-events-are-built), after [a prototype](#what-the-prototype-showed). The plan builds on the early
+messages, as an option, [cheap events](#cheap-events-are-built), after [a prototype](#what-the-prototype-showed),
+[small connections](#connections-are-small), a command that measures all this, and
+[several signals at once](#several-signals-at-once). Next is phase 1. The plan builds on the early
 design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
 today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
 
@@ -219,13 +221,36 @@ spike and every change of a weight is the same as before, in the recordings of 4
 - **What is left is mostly arithmetic**: exponentials, sorting signals by receiver, the cell's own equations. So speed now
   depends less on bytes, and more on computing several connections at once (one instruction for 4 to 8 numbers), and GPUs.
 
+## Several signals at once
+
+On the branch `claude/several-at-once`. Again every spike and every change of a weight is the same as before. Release build,
+2026-12-29:
+
+| | Before | Now | |
+| --- | --- | --- | --- |
+| Fixed connections, 1 thread, per signal | 0.080 µs | 0.047 µs | 42% less |
+| Learning by pairs, 1 thread, per signal | 0.125 µs | 0.084 µs | 34% less |
+| Like a cortical sheet, 1 thread, per signal | 0.159 µs | 0.143 µs | 10% less |
+| t10 in its seizure, 4 threads, 1 s | 7.4 s | 5.8 s | 21% less |
+| `h6-a` in calm activity, 1 thread | 0.93 s | 0.93 s | the same |
+
+- **A cell takes the signals of a turn in a row**, without going through everything for each one.
+- **A spike waits as one entry** and goes along its connections day by day. Before, it was copied for each receiver.
+- **A cell's own spike changes its learning connections 16 at a time.**
+- **Exponentials turned out not to matter much.** With ones that cost almost nothing, a seizure takes only 3-5% less time, and calm
+  activity 1-2%. Most of the time was bookkeeping around each signal.
+- **Calm sheets gain nothing**, as a cell there gets few signals at a time. Most of the work is drawing the outside input.
+- **What is left on processors is small steps.** Going further needs calculations whose last digits differ, or GPUs.
+
+`cargo run --release -p spikes-cli -- measure` gives bytes per connection and time per signal on any machine.
+
 ## Phases
 
 Each phase is useful by itself, and stops if its test fails.
 
 | Phase | What changes | Test |
 | --- | --- | --- |
-| **0. Prune and measure** | [pruning.md](pruning.md). Benchmarks for time per event, bytes per neuron and per connection, run with the tests | The numbers above come out of one command |
+| **0. Prune and measure** (measuring is [built](#several-signals-at-once)) | [pruning.md](pruning.md). Time per event, bytes per neuron and per connection | The numbers above come out of one command |
 | **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
 | **3. Small connections** ([built](#connections-are-small), without rounding) | State that a network doesn't use isn't stored: 20 bytes for a fixed one, 32-40 for a learning one. Which ones learn is set for each type of connection, as now. Rounded numbers could make it 8 and 12-16 | Same spikes and weights as before for all example networks |
@@ -236,7 +261,7 @@ Each phase is useful by itself, and stops if its test fails.
 
 **Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
 outside input. The prototype of 4 came early because speed is what matters most. 3 and 4 are built together, as the way
-connections are stored decides how fast events are. 2 is needed from about 10⁷ neurons, 5 from about 16 nodes, 6 before
+connections are stored decides how fast events are. Both are done, so 1 is next. 2 is needed from about 10⁷ neurons, 5 from about 16 nodes, 6 before
 the first long run on many machines.
 
 **Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
@@ -283,8 +308,7 @@ with 8 cores:
 
 **Proposed next goal: half of what the prototype needs.** 0.05 µs per event for fixed connections and 0.09 µs for those
 of `h6-a`, on one core. That is about 30 and 70 s for 10⁶ neurons on one Mac, and the same for 10⁹ on 128 machines. Fixed
-connections are at [0.077 µs](#connections-are-small) now, with small connections. The rest of the way is computing several
-connections at once. Beyond that, GPUs.
+connections are [there](#several-signals-at-once), at 0.047 µs. Those like `h6-a`'s are not, at 0.14 µs. Beyond that, GPUs.
 
 ## Risks
 
@@ -312,7 +336,8 @@ Made on 2026-12-28:
 
 Still open:
 
-5. **The next speed goal:** [half of what the prototype needs](#faster-than-that)?
+5. **The next speed goal:** [half of what the prototype needs](#faster-than-that)? Reached for fixed connections, not for
+   those of `h6-a`.
 6. **ClickHouse as an option for summaries, files as the default:** agreed?
 7. **Rounded numbers for even smaller connections?** They would save about two thirds of the memory again, but spikes would
    no longer come at exactly the same times. Suggested: not now, as time is the tighter limit, not memory.
