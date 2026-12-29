@@ -863,6 +863,7 @@ impl Session {
             min_node_delay: Some(spikes_network::direct_delay_between_nodes(&inner.description)),
             node_delay: node.map_or(SimDuration::ZERO, |n| n.node_delay),
             cluster: node.map(|n| n.placement.clone()),
+            by_actor: true,
             ..RuntimeConfig::default()
         });
         let options = BuildOptions {
@@ -2594,7 +2595,7 @@ impl Session {
                     .rt
                     .actor::<NeuronActor>(id)
                     .ok_or_else(|| SessionError::NotFound(format!("neuron {neuron}")))?;
-                return Ok(snapshot(actor, &network));
+                return Ok(snapshot(actor, built.rt.now(), &network));
             }
             Stage::Running { control, .. } => control.clone(),
             other => {
@@ -2605,9 +2606,9 @@ impl Session {
             }
         };
         drop(inner); // don't hold the session while the shards answer
-        let reply = control.query::<NeuronActor, _>(id, {
+        let reply = control.query_at::<NeuronActor, _>(id, {
             let network = Arc::clone(&network);
-            move |actor| snapshot(actor, &network)
+            move |actor, now| snapshot(actor, now, &network)
         });
         let deadline = std::time::Instant::now() + QUERY_TIMEOUT;
         loop {
@@ -2624,7 +2625,7 @@ impl Session {
                     .rt
                     .actor::<NeuronActor>(id)
                     .ok_or_else(|| SessionError::NotFound(format!("neuron {neuron}")))?;
-                return Ok(snapshot(actor, &network));
+                return Ok(snapshot(actor, built.rt.now(), &network));
             }
             if !matches!(inner.phase, Stage::Running { .. }) {
                 return Err(SessionError::State {
@@ -2661,13 +2662,13 @@ fn sign_of(inhibitory: Option<bool>, default: spikes_model::Sign) -> spikes_mode
     }
 }
 
-fn snapshot(actor: &NeuronActor, network: &NetworkInfo) -> NeuronSnapshot {
-    let st = &actor.state;
+fn snapshot(actor: &NeuronActor, now: SimTime, network: &NetworkInfo) -> NeuronSnapshot {
+    let st = actor.state_at(now);
     NeuronSnapshot {
         membrane_mv: st.u,
         intrinsic_mv: st.b + st.h,
         rate_hz: st.rate_hz,
-        last_event: st.last_event,
+        last_event: if st.background.is_empty() { st.last_event } else { now },
         last_spike: st.last_fire,
         tonic: st.phase == Phase::Tonic,
         spikes: st.spikes,
@@ -2818,7 +2819,11 @@ impl From<SavedWeightsV2> for SavedWeights {
             seed: v2.seed,
             names: v2.names,
             connections: v2.connections,
-            rows: v2.rows.into_iter().map(|(post, pre, c, w)| (post, pre, c, w, f32::NAN)).collect(),
+            rows: v2
+                .rows
+                .into_iter()
+                .map(|(post, pre, c, w)| (post, pre, c, w, f32::NAN))
+                .collect(),
             intrinsic: Vec::new(),
         }
     }

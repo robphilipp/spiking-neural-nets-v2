@@ -3,12 +3,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rand::RngExt;
+use rand::{RngExt, SeedableRng};
 use spikes_model::{
     Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Synapse, SynapseParams,
     Wakeup, WeightChange,
 };
-use tempo_runtime::{Actor, ActorId, Ctx, EdgeIdx, RouteId, Timer};
+use tempo_runtime::{
+    Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, RouteId, SimDuration, SimTime, Timer, Turn, fetch_ahead,
+};
 
 use crate::messages::{Event, NeuronMsg, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorKind, release};
@@ -107,21 +109,101 @@ impl NeuronActor {
         }
     }
 
-    /// Runs one model update with this neuron's receptors and the shard's modulator concentrations.
+    /// The parts of a neuron that events change, and what they need to.
+    #[inline(always)]
+    fn split(&mut self) -> (Works<'_>, &mut NeuronState, &mut Timer) {
+        let works = Works {
+            params: &self.params,
+            population: self.population as usize,
+            position: self.position,
+            out: self.out,
+            pre: &self.pre,
+            synapses: &mut self.synapses,
+            changes: &mut self.changes,
+        };
+        (works, &mut self.state, &mut self.timer)
+    }
+
+    /// The neuron's state at `now`, up to which the network has run. Unlike [`Self::state`], that of a neuron that draws
+    /// its own random input includes all of it up to `now`, and its potential is that at `now`.
+    pub fn state_at(&self, now: SimTime) -> NeuronState {
+        let mut state = self.state.clone();
+        if !state.background.is_empty() {
+            let neuron = &self.params.neurons[self.population as usize];
+            let model = Model::new(neuron, &self.params.synapses);
+            // (It doesn't spike before `now`, or it would have: that takes no random numbers.)
+            let mut rng = ActorRng::seed_from_u64(0);
+            model.run_background(&mut state, &mut [], now, &mut rng, &mut Vec::new());
+            state.u = state.background.potential(now, neuron).unwrap_or(state.u);
+        }
+        state
+    }
+
+    /// Handles an event by itself.
     fn update(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, what: Update) {
+        let (mut works, state, timer) = self.split();
+        let outcome = works.update(ctx, state, what, true);
+        works.report(ctx, &outcome);
+        set_timer(ctx, timer, outcome.wakeup, !state.background.is_empty());
+    }
+}
+
+/// Has the neuron woken after an event, if it asked for that. Wake-ups of a neuron that draws its own input aren't
+/// counted among its messages, because there are none when running by actor.
+fn set_timer(ctx: &mut Ctx<'_, SimMsg, Event>, timer: &mut Timer, wakeup: Wakeup, draws: bool) {
+    match wakeup {
+        Wakeup::Keep => {}
+        Wakeup::Cancel => timer.cancel(),
+        Wakeup::In(delay) => {
+            let token = timer.arm();
+            let msg = SimMsg::Neuron(NeuronMsg::Wake(token));
+            if draws {
+                ctx.schedule_self_apart(delay, token.number(), msg);
+            } else {
+                ctx.schedule_self(delay, msg);
+            }
+        }
+    }
+}
+
+/// All of a neuron but its state and timer.
+struct Works<'a> {
+    params: &'a NetworkParams,
+    population: usize,
+    position: [f64; 3],
+    out: Option<RouteId>,
+    pre: &'a [ActorId],
+    synapses: &'a mut [Synapse],
+    changes: &'a mut Vec<WeightChange>,
+}
+
+impl Works<'_> {
+    /// Runs one model update with this neuron's receptors and the shard's modulator concentrations. `wakes`: whether the
+    /// neuron is to look ahead for when its own random input makes it spike.
+    #[inline(always)]
+    fn update(
+        &mut self,
+        ctx: &mut Ctx<'_, SimMsg, Event>,
+        state: &mut NeuronState,
+        what: Update,
+        wakes: bool,
+    ) -> Outcome {
         let now = ctx.now();
-        let population = self.population as usize;
+        let params = self.params;
         let (field, rng) = ctx.field_and_rng::<ModulatorField>();
         let view = field.map(|f| f.at(self.position));
         let modulators: &dyn Modulators = match &view {
             Some(v) => v,
             None => &NoModulators,
         };
-        let model = Model::new(&self.params.neurons[population], &self.params.synapses)
-            .with_modulation(&self.params.receptors[population], modulators)
-            .with_schedule(&self.params.plasticity_schedule);
-        let (state, synapses, changes) = (&mut self.state, &mut self.synapses, &mut self.changes);
-        let outcome = match what {
+        let model = Model {
+            wakes,
+            ..Model::new(&params.neurons[self.population], &params.synapses)
+        }
+        .with_modulation(&params.receptors[self.population], modulators)
+        .with_schedule(&params.plasticity_schedule);
+        let (synapses, changes) = (&mut *self.synapses, &mut *self.changes);
+        match what {
             Update::Input(input) => model.on_input(state, synapses, now, input, rng, changes),
             Update::Wake => model.on_wakeup(state, synapses, now, rng, changes),
             Update::Modulate => model.on_modulation(state, synapses, now, rng, changes),
@@ -132,33 +214,70 @@ impl NeuronActor {
             Update::EndBackground { hz, mv } => {
                 model.on_background(state, synapses, now, |own| own.end(hz, mv), rng, changes)
             }
-        };
-        self.handle(ctx, outcome);
+        }
     }
 
-    fn handle(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, outcome: Outcome) {
+    /// Takes a neuron that draws its own random input through it up to `limit` (not included), or to its next spike.
+    #[inline]
+    fn run_background(
+        &mut self,
+        ctx: &mut Ctx<'_, SimMsg, Event>,
+        state: &mut NeuronState,
+        limit: SimTime,
+    ) -> Option<(SimTime, Outcome)> {
+        let params = self.params;
+        let (field, rng) = ctx.field_and_rng::<ModulatorField>();
+        let view = field.map(|f| f.at(self.position));
+        let modulators: &dyn Modulators = match &view {
+            Some(v) => v,
+            None => &NoModulators,
+        };
+        Model::new(&params.neurons[self.population], &params.synapses)
+            .with_modulation(&params.receptors[self.population], modulators)
+            .with_schedule(&params.plasticity_schedule)
+            .run_background(state, self.synapses, limit, rng, self.changes)
+    }
+
+    /// Sends and emits what came of an update, except for the wake-up.
+    #[inline(always)]
+    fn report(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, outcome: &Outcome) {
         if let Some(rise) = outcome.spike {
-            let at = ctx.now() + rise;
-            ctx.emit(Event::Spike { at });
-            if let Some(route) = self.out {
-                let mv = self.params.neurons[self.population as usize].spike_mv as f32;
-                ctx.fanout_at(route, at, SimMsg::Neuron(NeuronMsg::Spike { mv }));
-            }
-            if let Some((kind, amount)) = self.params.releases[self.population as usize] {
-                release(ctx, &self.params.modulators, kind, amount, self.position, at);
-            }
+            self.spike(ctx, rise);
         }
         if let Some(transition) = outcome.transition {
             ctx.emit(Event::Transition(transition));
         }
-        match outcome.wakeup {
-            Wakeup::Keep => {}
-            Wakeup::Cancel => self.timer.cancel(),
-            Wakeup::In(delay) => {
-                let token = self.timer.arm();
-                ctx.schedule_self(delay, SimMsg::Neuron(NeuronMsg::Wake(token)));
-            }
+        if !self.changes.is_empty() {
+            self.report_weights(ctx);
         }
+        if ctx.is_observed() && outcome.released {
+            ctx.emit(Event::Membrane {
+                mv: outcome.membrane_mv as f32,
+            });
+        }
+    }
+
+    /// Emits the potential of a neuron that draws its own random input.
+    fn show(&self, ctx: &mut Ctx<'_, SimMsg, Event>, state: &NeuronState) {
+        let neuron = &self.params.neurons[self.population];
+        if let Some(mv) = state.background.potential(ctx.now(), neuron) {
+            ctx.emit(Event::Membrane { mv: mv as f32 });
+        }
+    }
+
+    fn spike(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, rise: SimDuration) {
+        let at = ctx.now() + rise;
+        ctx.emit(Event::Spike { at });
+        if let Some(route) = self.out {
+            let mv = self.params.neurons[self.population].spike_mv as f32;
+            ctx.fanout_at(route, at, SimMsg::Neuron(NeuronMsg::Spike { mv }));
+        }
+        if let Some((kind, amount)) = self.params.releases[self.population] {
+            release(ctx, &self.params.modulators, kind, amount, self.position, at);
+        }
+    }
+
+    fn report_weights(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
         if self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed) {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
@@ -171,56 +290,158 @@ impl NeuronActor {
         } else {
             self.changes.clear();
         }
-        if ctx.is_observed() && outcome.released {
-            ctx.emit(Event::Membrane {
-                mv: outcome.membrane_mv as f32,
-            });
-        }
     }
+}
+
+/// Whether a message is a wake-up that has been replaced or canceled since it was sent.
+#[inline(always)]
+fn is_late(timer: &mut Timer, msg: SimMsg) -> bool {
+    matches!(msg, SimMsg::Neuron(NeuronMsg::Wake(token)) if !timer.fire(token))
+}
+
+/// What a message means for a neuron.
+#[inline(always)]
+fn update_for(edge: Option<EdgeIdx>, msg: SimMsg) -> Option<Update> {
+    let SimMsg::Neuron(msg) = msg else { return None };
+    Some(match (edge, msg) {
+        (Some(edge), NeuronMsg::Spike { mv }) => Update::Input(Input::Synaptic {
+            synapse: edge.0,
+            mv: f64::from(mv),
+        }),
+        (Some(_), _) => return None,
+        // A spike sent directly rather than along a route has no synapse: treat it as external input.
+        (None, NeuronMsg::External { mv } | NeuronMsg::Spike { mv }) => {
+            Update::Input(Input::External { mv: f64::from(mv) })
+        }
+        (None, NeuronMsg::Wake(_)) => Update::Wake,
+        (None, NeuronMsg::Modulate) => Update::Modulate,
+        (None, NeuronMsg::StartBackground { hz, mv }) => Update::StartBackground { hz, mv },
+        (None, NeuronMsg::EndBackground { hz, mv }) => Update::EndBackground { hz, mv },
+    })
 }
 
 impl Actor<SimMsg, Event> for NeuronActor {
     fn on_message(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, _from: ActorId, msg: SimMsg) {
-        match msg {
-            SimMsg::Neuron(NeuronMsg::External { mv }) => {
-                self.update(ctx, Update::Input(Input::External { mv: f64::from(mv) }));
-            }
-            SimMsg::Neuron(NeuronMsg::Wake(token)) => {
-                if self.timer.fire(token) {
-                    self.update(ctx, Update::Wake);
-                }
-            }
-            SimMsg::Neuron(NeuronMsg::Modulate) => self.update(ctx, Update::Modulate),
-            SimMsg::Neuron(NeuronMsg::StartBackground { hz, mv }) => {
-                self.update(ctx, Update::StartBackground { hz, mv });
-            }
-            SimMsg::Neuron(NeuronMsg::EndBackground { hz, mv }) => {
-                self.update(ctx, Update::EndBackground { hz, mv });
-            }
-            // A spike sent directly rather than along a route has no synapse: treat it as external input.
-            SimMsg::Neuron(NeuronMsg::Spike { mv }) => {
-                self.update(ctx, Update::Input(Input::External { mv: f64::from(mv) }));
-            }
-            SimMsg::Input(_) | SimMsg::Modulator(_) | SimMsg::Replay(_) => {}
+        if is_late(&mut self.timer, msg) {
+            return;
+        }
+        if let Some(what) = update_for(None, msg) {
+            self.update(ctx, what);
         }
     }
 
     fn on_route_message(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, _from: ActorId, edge: EdgeIdx, msg: SimMsg) {
-        if let SimMsg::Neuron(NeuronMsg::Spike { mv }) = msg {
-            self.update(
-                ctx,
-                Update::Input(Input::Synaptic {
-                    synapse: edge.0,
-                    mv: f64::from(mv),
-                }),
-            );
+        if let Some(what) = update_for(Some(edge), msg) {
+            self.update(ctx, what);
         }
     }
 
+    /// The same as event by event, except that only the turn's last wake-up is sent, and a neuron that draws its own
+    /// random input goes through it here instead of looking ahead to be woken.
+    fn on_turn(&mut self, turn: &mut Turn<'_, SimMsg, Event>) {
+        let (mut works, state, timer) = self.split();
+        // The wake-up the neuron asked for last, unless a message for it is on its way.
+        let mut wake: Option<Reserved> = None;
+        loop {
+            let draws = !state.background.is_empty();
+            let what = if draws {
+                let (next, point) = (turn.next_at(), state.background.next_point());
+                let mut limit = next;
+                if point == next && turn.comes_first(point) {
+                    limit = limit.saturating_add(SimDuration::NANOSECOND);
+                }
+                // One that is watched stops at each of its own signals, to show its potential.
+                let shows = point < limit && turn.ctx().is_observed();
+                if shows {
+                    limit = point.saturating_add(SimDuration::NANOSECOND);
+                }
+                if let Some((at, outcome)) = works.run_background(turn.ctx(), state, limit) {
+                    turn.go_to(at);
+                    works.report(turn.ctx(), &outcome);
+                    continue;
+                }
+                if shows {
+                    turn.go_to(point);
+                    works.show(turn.ctx(), state);
+                    continue;
+                }
+                None
+            } else {
+                wake.filter(|&at| turn.is_next(at)).map(|reserved| {
+                    turn.go_to(reserved.at());
+                    timer.cancel();
+                    wake = None;
+                    Update::Wake
+                })
+            };
+            let what = match what {
+                Some(what) => what,
+                None => {
+                    let Some(Arrival { edge, msg, .. }) = turn.arrive() else {
+                        break;
+                    };
+                    if is_late(timer, msg) {
+                        continue;
+                    }
+                    let Some(what) = update_for(edge, msg) else { continue };
+                    if draws && matches!(what, Update::Wake) {
+                        continue; // (from when it ran event by event)
+                    }
+                    what
+                }
+            };
+            let outcome = works.update(turn.ctx(), state, what, false);
+            works.report(turn.ctx(), &outcome);
+            match outcome.wakeup {
+                Wakeup::Keep => {}
+                _ if !state.background.is_empty() => {
+                    timer.cancel();
+                    wake = None;
+                }
+                Wakeup::Cancel => {
+                    timer.cancel();
+                    wake = None;
+                }
+                Wakeup::In(delay) => {
+                    timer.cancel(); // (any message on its way)
+                    wake = Some(turn.ctx().reserve(delay));
+                }
+            }
+        }
+        if let Some(reserved) = wake {
+            let token = timer.arm();
+            turn.ctx()
+                .send_reserved(reserved, SimMsg::Neuron(NeuronMsg::Wake(token)));
+        }
+    }
+
+    #[inline]
+    fn restless(&self) -> Option<SimTime> {
+        self.state.background.quiet_until()
+    }
+
+    fn on_turns_end(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
+        let now = ctx.now();
+        let model = Model::new(&self.params.neurons[self.population as usize], &self.params.synapses);
+        let wakeup = model.next_wakeup(&mut self.state, now);
+        set_timer(ctx, &mut self.timer, wakeup, true);
+    }
+
     /// A large network's synapses don't fit in the processor's cache, and spikes arrive at them in no order.
+    #[inline]
     fn prefetch(&self, edge: EdgeIdx) {
         if let Some(synapse) = self.synapses.get(edge.0 as usize) {
-            std::hint::black_box(synapse.last);
+            fetch_ahead(synapse);
+        }
+    }
+
+    #[inline]
+    fn prefetch_turn(&self) {
+        if let Some(own) = self.state.background.boxed() {
+            fetch_ahead(own);
+        }
+        if let Some(current) = self.state.currents.first() {
+            fetch_ahead(current);
         }
     }
 }

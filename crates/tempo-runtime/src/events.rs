@@ -58,9 +58,12 @@ impl<E: Clone> EventOut<E> {
         }
     }
 
-    /// Hands this window's events to the subscribers.
-    pub(crate) fn flush(&mut self) {
+    /// Hands this window's events to the subscribers: `by_actor` if they were emitted actor by actor, to be put in order.
+    pub(crate) fn flush(&mut self, by_actor: bool) {
         if !self.pending.is_empty() {
+            if by_actor {
+                self.pending.sort_by_key(|e| (e.at, e.src));
+            }
             self.subscribers.publish(std::mem::take(&mut self.pending));
         }
     }

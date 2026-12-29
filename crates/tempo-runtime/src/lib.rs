@@ -3,7 +3,8 @@
 //! An actor is a plain struct implementing [`Actor`]. Actors are stored in per-type arenas: there is no task,
 //! thread or mailbox per actor, so millions fit in memory. Pending messages live in one time-ordered queue and are
 //! delivered strictly in `(time, sender, sequence, sub)` order, with [`Ctx::now`] equal to the message's delivery
-//! time.
+//! time. (Or each actor gets all its messages of a short stretch of time at once, with the same results:
+//! [`RuntimeConfig::by_actor`].)
 //!
 //! Actors are spread over **shards**, one thread each, that run in parallel and synchronize at the end of each
 //! time window (see the `shard` module docs). Placement is by **partition** ([`placement`]), so results don't
@@ -54,6 +55,7 @@ mod shard;
 mod snapshot;
 mod subscribe;
 mod system;
+mod turns;
 
 pub use activity::{Activity, ActivityReading, fast_cores};
 pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
@@ -61,7 +63,7 @@ pub use broadcast::{GroupId, SpatialBroadcast};
 pub use clock::{ClockHandle, ClockSchedule, Headway, Pacing, StopToken};
 pub use cluster::{Link, NodePlacement, share_out};
 pub use control::{Control, Injected, TopologyOp};
-pub use ctx::Ctx;
+pub use ctx::{Ctx, Reserved};
 pub use events::{Emitted, EventCallback};
 pub use field::Field;
 pub use metrics::{LatencyHistogram, PacingStats, Stats};
@@ -74,6 +76,7 @@ pub use shard::{DeliveryKind, TraceEntry};
 pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};
+pub use turns::{Arrival, Turn, fetch_ahead};
 pub use tempo_core::{ActorId, SimDuration, SimTime};
 
 /// Each actor's random-number generator: Xoshiro256++ (32 bytes), seeded from the runtime seed and the actor's ID.

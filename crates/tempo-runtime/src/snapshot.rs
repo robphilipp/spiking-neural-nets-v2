@@ -301,9 +301,11 @@ where
     pub(crate) fn snapshot_part(
         &mut self,
         world: &World,
+        now: SimTime,
         codec: &SnapshotCodec<M, E>,
     ) -> Result<Snapshot, SnapshotError> {
         let fields = field_codecs(world, codec)?;
+        self.queue_everything(world, now);
         let node = world.dir.node;
         let me = self.core.shard;
         let first = me == 0;
@@ -453,7 +455,7 @@ where
         let parts = self
             .shards
             .iter_mut()
-            .map(|shard| shard.snapshot_part(&self.world, codec))
+            .map(|shard| shard.snapshot_part(&self.world, self.now, codec))
             .collect::<Result<Vec<_>, _>>()?;
         let mut snapshot = Snapshot::merge(parts);
         snapshot.now = self.now.as_nanos();
@@ -475,6 +477,7 @@ where
         // What the build scheduled is replaced by what the snapshot had pending; nothing starts again.
         for shard in &mut self.shards {
             shard.pending_starts.clear();
+            shard.core.empty_calendar();
             while shard.core.queue.pop().is_some() {}
             shard.core.outbox.iter_mut().for_each(Vec::clear);
             shard.core.remote.iter_mut().for_each(Vec::clear);

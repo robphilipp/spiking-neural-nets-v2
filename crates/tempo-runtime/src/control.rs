@@ -185,6 +185,23 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
         rx
     }
 
+    /// Like [`Self::query`]; `f` also gets the time the shard has come to.
+    pub fn query_at<A, R>(&self, id: ActorId, f: impl FnOnce(&A, SimTime) -> R + Send + 'static) -> Reply<Option<R>>
+    where
+        A: Actor<M, E>,
+        R: Send + 'static,
+    {
+        let (tx, rx) = reply();
+        match self.shared.shard_of(id) {
+            Some(shard) => self.shared.submit(
+                shard,
+                Box::new(move |shard, world, now| tx.send(shard.actor_mut::<A>(world, id).map(|a| f(a, now)))),
+            ),
+            None => tx.send(None),
+        }
+        rx
+    }
+
     /// Changes an actor: runs `f` on it (on its shard's thread, between events). Replies `false` if there is no
     /// actor of type `A` with that ID.
     pub fn update<A>(&self, id: ActorId, f: impl FnOnce(&mut A) + Send + 'static) -> Reply<bool>
@@ -383,7 +400,7 @@ where
                             "a cluster's run can't be saved while it runs or is paused: stop it first".into(),
                         ))
                     } else {
-                        shard.snapshot_part(world, &codec)
+                        shard.snapshot_part(world, window_start, &codec)
                     };
                     let mut all = lock(&parts);
                     all.push((shard.core.shard, window_start, part));

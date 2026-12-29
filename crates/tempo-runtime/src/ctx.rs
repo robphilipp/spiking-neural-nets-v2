@@ -35,6 +35,17 @@ impl ActorMeta {
     }
 }
 
+/// A place in the order of events that an actor has reserved for a message to itself ([`Ctx::reserve`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Reserved(pub(crate) OrderKey);
+
+impl Reserved {
+    /// The time it is at.
+    pub fn at(self) -> SimTime {
+        self.0.at
+    }
+}
+
 /// What an actor can do while handling a message: read the time, send messages, use its random-number stream,
 /// read shared fields, and emit events.
 pub struct Ctx<'a, M, E> {
@@ -91,12 +102,55 @@ impl<M, E> Ctx<'_, M, E> {
             }
             key.at = key.at.max(self.now + self.world.node_delay);
         }
+        if to == self.me && self.core.to_self.limit.is_some_and(|limit| key < limit) {
+            self.core.to_self.add(key, msg); // (within its turn)
+            return;
+        }
         self.core.send(self.world, key, Item::Message { dst: to, msg });
     }
 
     /// Sends `msg` to this actor after `delay`, e.g. for a timer (see [`crate::Timer`]).
     pub fn schedule_self(&mut self, delay: SimDuration, msg: M) {
         self.send_after(self.me, delay, msg);
+    }
+
+    /// Reserves the place in the order of events that a message to this actor itself would have, `delay` from now,
+    /// without sending it. An actor that replaces its timer many times within a turn then sends itself only the last one
+    /// ([`Self::send_reserved`]).
+    pub fn reserve(&mut self, delay: SimDuration) -> Reserved {
+        Reserved(self.next_key(self.now + delay))
+    }
+
+    /// Sends `msg` to this actor, at a place it has reserved.
+    ///
+    /// # Panics
+    /// If that is earlier than [`Self::now`].
+    pub fn send_reserved(&mut self, reserved: Reserved, msg: M) {
+        let key = reserved.0;
+        assert!(
+            key.at >= self.now,
+            "cannot send into the past: {} < {}",
+            key.at,
+            self.now
+        );
+        if self.core.to_self.limit.is_some_and(|limit| key < limit) {
+            self.core.to_self.add(key, msg);
+        } else {
+            self.core.send(self.world, key, Item::Message { dst: self.me, msg });
+        }
+    }
+
+    /// Sends `msg` to this actor after `delay`, apart from its other messages: it isn't counted among them. For wake-ups
+    /// that only running event by event needs, so that the others (and [`crate::Jitter`]) are the same either way.
+    /// Give each a new `number`.
+    pub fn schedule_self_apart(&mut self, delay: SimDuration, number: u32, msg: M) {
+        let key = OrderKey {
+            at: self.now + delay,
+            src: self.me,
+            seq: 1 << 63 | u64::from(number),
+            sub: 0,
+        };
+        self.core.send(self.world, key, Item::Message { dst: self.me, msg });
     }
 
     /// The actor's random-number stream, seeded from the runtime seed and the actor's ID. Use `rand::RngExt` for
@@ -143,7 +197,7 @@ impl<M, E> Ctx<'_, M, E> {
     }
 
     /// Adds an edge to, or prunes an edge from, a route (for example structural plasticity). The change is made on
-    /// the route owner's shard, at the next window boundary.
+    /// the route owner's shard, at the next window boundary (running by actor, at the next round's at the latest).
     pub fn change_route(&mut self, route: RouteId, op: TopologyOp) {
         let key = self.next_key(self.now);
         if self.meta.replicated && self.world.dir.route_shard(route).is_none() {
@@ -228,24 +282,8 @@ impl<M: Clone, E> Ctx<'_, M, E> {
         let shard = self.core.shard;
         // This shard's slice.
         if let Some(edges) = self.routes.get(&route) {
-            for e in edges {
-                let delay = home
-                    .jitter
-                    .apply(e.delay(), world.seed, self.me, seq, e.target, e.edge.0);
-                let key = OrderKey {
-                    at: base + delay,
-                    src: self.me,
-                    seq,
-                    sub: e.edge.0,
-                };
-                let item = Item::Routed {
-                    dst: e.target,
-                    edge: e.edge,
-                    msg: msg.clone(),
-                };
-                self.core.send_to_shard(shard, key, item);
-            }
-            self.core.stats.routed_sends += edges.len() as u64;
+            self.core
+                .spread(world, edges, home.jitter, (self.me, seq), base, SimTime::ZERO, &msg);
         }
         // Every other shard and node with a slice: once each, timed by the route's shortest edge to one of them (the
         // slices' events are all at or after it; arriving no earlier than needed leaves other nodes slack).
@@ -265,6 +303,7 @@ impl<M: Clone, E> Ctx<'_, M, E> {
         let away = key(world.reach.away(route), self.core.epoch_end);
         for to in bits(others) {
             self.core.send_to_shard(
+                world,
                 to as u16,
                 here,
                 Item::Fanout {
