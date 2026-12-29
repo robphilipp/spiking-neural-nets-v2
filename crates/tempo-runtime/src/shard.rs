@@ -30,7 +30,7 @@ use crate::metrics::{PacingStats, Stats};
 use crate::route::{Edge, Edges, Jitter};
 use crate::system::{SystemBus, SystemEvent};
 use crate::turns::{
-    Calendar, Cursor, Home, Limit, Mail, Part, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn,
+    Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn,
     fetch_ahead,
 };
 use crate::{Actor, Ctx, EdgeIdx, RouteId};
@@ -666,17 +666,19 @@ pub(crate) trait KindStore<M, E>: Send {
         item: Item<M>,
     );
     fn start(&mut self, index: u32, core: &mut Core<M, E>, routes: &Routes, world: &World, now: SimTime, me: ActorId);
-    /// One actor's turn; returns when it does something by itself next (see [`Actor::restless`]).
+    /// The turn of the actor at `place`, with its events in `round`, which the cursor is at. Returns when it does something
+    /// by itself next (see [`Actor::restless`]).
     #[allow(clippy::too_many_arguments)]
     fn turn(
         &mut self,
-        index: u32,
+        place: Place,
         core: &mut Core<M, E>,
         routes: &Routes,
         world: &World,
         from: SimTime,
-        me: ActorId,
-        part: Part<'_, M>,
+        round: &Round<M>,
+        cursor: &mut Cursor,
+        limit: &Limit,
     ) -> Option<SimTime>;
     /// The actors here that do something by themselves, and when.
     fn restless(&self) -> Vec<(u32, SimTime)>;
@@ -722,19 +724,32 @@ fn guarded<M, E>(
         core.stats.dropped_failed += 1;
         return;
     }
-    if !core.isolate_panics {
-        handler(core, meta);
-        return;
+    if let Err(panic) = caught(core.isolate_panics, || handler(core, meta)) {
+        note_failure(core, meta, me, now, &*panic);
     }
-    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| handler(core, meta))) {
-        meta.failed = true;
-        let message = panic
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_string())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "non-string panic payload".to_string());
-        core.system.publish(now, SystemEvent::ActorFailed { id: me, message });
+}
+
+/// Runs a handler. If `isolate`, a panic comes back instead of unwinding.
+#[inline(always)]
+fn caught(isolate: bool, handler: impl FnOnce()) -> std::thread::Result<()> {
+    if isolate {
+        catch_unwind(AssertUnwindSafe(handler))
+    } else {
+        handler();
+        Ok(())
     }
+}
+
+/// Disables an actor whose handler panicked.
+#[cold]
+fn note_failure<M, E>(core: &mut Core<M, E>, meta: &mut ActorMeta, me: ActorId, now: SimTime, panic: &(dyn Any + Send)) {
+    meta.failed = true;
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_string());
+    core.system.publish(now, SystemEvent::ActorFailed { id: me, message });
 }
 
 impl<M: Clone + 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A> {
@@ -788,35 +803,42 @@ impl<M: Clone + 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A
 
     fn turn(
         &mut self,
-        index: u32,
+        place: Place,
         core: &mut Core<M, E>,
         routes: &Routes,
         world: &World,
         from: SimTime,
-        me: ActorId,
-        part: Part<'_, M>,
+        round: &Round<M>,
+        cursor: &mut Cursor,
+        limit: &Limit,
     ) -> Option<SimTime> {
-        let i = index as usize;
+        let i = place.index() as usize;
         let actor = &mut self.actors[i];
         let meta = &mut self.meta[i];
+        let part = round.part(cursor, place);
         if meta.failed {
             core.stats.dropped_failed += part.len() as u64;
             return None;
         }
-        guarded(core, meta, me, from, |core, meta| {
-            let ctx = Ctx {
-                now: from,
-                me,
-                meta,
-                core,
-                routes,
-                world,
-            };
-            let mut turn = Turn::new(ctx, part);
+        let (me, isolate) = (core.actor_at(place), core.isolate_panics);
+        let ctx = Ctx {
+            now: from,
+            me,
+            meta,
+            core,
+            routes,
+            world,
+        };
+        // (Made where it stays: it is large enough that moving it would take a good part of a short turn.)
+        let mut turn = Turn::new(ctx, part, limit);
+        let result = caught(isolate, || {
             actor.on_turn(&mut turn);
             turn.deliver_rest(actor);
             turn.finish();
         });
+        if let Err(panic) = result {
+            note_failure(core, meta, me, from, &*panic);
+        }
         core.to_self.clear();
         if meta.failed { None } else { actor.restless() }
     }
@@ -1540,10 +1562,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     stores[soon.store()].prefetch_turn(soon.index());
                 }
             }
-            let part = round.part(&mut cursor, place, limit);
-            let (home, me) = (core.homes[place.store()], core.actor_at(place));
+            let home = core.homes[place.store()];
             let before = core.stats.delivered;
-            let next = stores[place.store()].turn(place.index(), core, routes, world, from, me, part);
+            let next = stores[place.store()].turn(place, core, routes, world, from, round, &mut cursor, &limit);
             // (Only this shard writes it: no need for an atomic addition. What it did by itself counts as an event.)
             let events = core.stats.delivered - before + u64::from(own == Some(place));
             let count = &handled[home.counted as usize];

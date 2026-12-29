@@ -763,7 +763,7 @@ impl<M: Clone> Round<M> {
 
     /// The events for the actor at `place`, if the cursor is there.
     #[inline]
-    pub(crate) fn part(&self, cursor: &mut Cursor, place: Place, limit: Limit) -> Part<'_, M> {
+    pub(crate) fn part(&self, cursor: &mut Cursor, place: Place) -> Part<'_, M> {
         let first = self.first(cursor.run);
         if self.runs.get(cursor.run).is_some_and(|r| r.to == place) {
             cursor.run += 1;
@@ -781,7 +781,6 @@ impl<M: Clone> Round<M> {
             signals: &self.signals[first..self.first(cursor.run)],
             mail: &self.mail,
             order: &self.order[first_letter..cursor.letter],
-            limit,
         }
     }
 
@@ -956,16 +955,11 @@ pub(crate) struct Part<'a, M> {
     signals: &'a [Signal],
     mail: &'a [Mail<M>],
     order: &'a [u32],
-    limit: Limit,
 }
 
 impl<M> Part<'_, M> {
     pub(crate) fn len(&self) -> usize {
         self.signals.len() + self.order.len()
-    }
-
-    pub(crate) fn limit(&self) -> Limit {
-        self.limit
     }
 }
 
@@ -1137,17 +1131,17 @@ impl<'a, M: Clone> Events<'a, M> {
 pub struct Turn<'a, M, E> {
     ctx: Ctx<'a, M, E>,
     events: Events<'a, M>,
-    limit: Limit,
+    limit: &'a Limit,
     delivered: u64,
     routed: u64,
 }
 
 impl<'a, M: Clone + 'static, E: 'static> Turn<'a, M, E> {
     #[inline(always)]
-    pub(crate) fn new(ctx: Ctx<'a, M, E>, part: Part<'a, M>) -> Self {
+    pub(crate) fn new(ctx: Ctx<'a, M, E>, part: Part<'a, M>, limit: &'a Limit) -> Self {
         Self {
             ctx,
-            limit: part.limit(),
+            limit,
             events: Events::new(part),
             delivered: 0,
             routed: 0,
@@ -1190,7 +1184,7 @@ impl<'a, M: Clone + 'static, E: 'static> Turn<'a, M, E> {
         let next = self.next_at();
         at < next
             || at == next
-                && match (self.next_key(), self.limit) {
+                && match (self.next_key(), *self.limit) {
                     (Some(key), _) | (None, Limit::Event(key)) => self.ctx.me <= key.src,
                     (None, Limit::Time(_)) => false,
                 }
@@ -1228,8 +1222,8 @@ impl<'a, M: Clone + 'static, E: 'static> Turn<'a, M, E> {
     }
 
     #[inline(always)]
-    pub(crate) fn finish(self) {
-        let core = self.ctx.core;
+    pub(crate) fn finish(&mut self) {
+        let core = &mut *self.ctx.core;
         core.stats.delivered += self.delivered;
         core.stats.routed_delivered += self.routed;
         core.last_event = core.last_event.max(self.ctx.now);
