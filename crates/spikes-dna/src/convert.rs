@@ -5,11 +5,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
     Adaptation, AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
-    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Normalization, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
-    SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
+    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Normalization, Receptor, Release, Resonance, ShortTerm, Sign,
+    Stickiness, SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
 };
 
-use crate::Neurons;
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
     PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
@@ -17,6 +16,7 @@ use crate::description::{
 use crate::schema;
 use crate::syntax::{Field, Node, ParseError, Span, Value};
 use crate::units::Quantity;
+use crate::{NeuronRuns, Neurons};
 
 /// Collects errors while converting.
 #[derive(Default)]
@@ -628,9 +628,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
                 format!("'{name}' is already the name of a set, population or neuron"),
             );
         }
-        let mut members = resolve(&rec, "members", &names, &populations, &sets, &mut errors);
-        members.sort_unstable();
-        members.dedup();
+        let members = resolve(&rec, "members", &names, &populations, &sets, &mut errors).ascending();
         sets.push(SetDescription {
             name,
             members,
@@ -739,10 +737,10 @@ fn resolve(
     populations: &[PopulationDescription],
     sets: &[SetDescription],
     errors: &mut Errors,
-) -> Vec<u32> {
+) -> NeuronRuns {
     let Some(node) = rec.get(key) else {
         rec.missing(key, errors);
-        return Vec::new();
+        return NeuronRuns::new();
     };
     let items: Vec<&Node> = match &node.value {
         Value::List(items) => items.iter().collect(),
@@ -758,13 +756,13 @@ fn resolve(
             ),
         }
     }
-    let mut out = Vec::new();
+    let mut out = NeuronRuns::new();
     let mut unknown: Vec<&str> = Vec::new();
     for word in words {
         if let Some(p) = populations.iter().find(|p| p.name == *word) {
-            out.extend(p.first..p.first + p.count);
+            out.push_range(p.first..p.first + p.count);
         } else if let Some(s) = sets.iter().find(|s| s.name == *word) {
-            out.extend(&s.members);
+            out.append(&s.members);
         } else if let Some(i) = names.index(word) {
             out.push(i);
         } else {
@@ -1035,7 +1033,10 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
             if !(e.inhibition_period_ms > 0.0 && e.excitation_period_ms > 0.0 && triplet_ms > 0.0)
                 || sliding.is_some_and(|(r, w)| !(r > 0.0 && w > 0.0))
             {
-                errors.add(rec.span, "the triplet rule's times and 'homeostatic_rate' must be above 0");
+                errors.add(
+                    rec.span,
+                    "the triplet rule's times and 'homeostatic_rate' must be above 0",
+                );
             }
             LearningRule::Triplet(TripletStdp {
                 pair_potentiation: e.excitation_amplitude,
@@ -1368,7 +1369,10 @@ fn neuron_settings(rec: &Rec<'_>, refs: &Refs<'_>, errors: &mut Errors) -> Optio
     if let Some(reset) = reset_mv
         && reset < floor_mv
     {
-        errors.add(rec.span, "'reset_potential' can't be below 'resting_potential' (the floor)");
+        errors.add(
+            rec.span,
+            "'reset_potential' can't be below 'resting_potential' (the floor)",
+        );
     }
     let leak = leak_mv.unwrap_or(0.0);
     let excitatory_reversal_mv = opt_mv("excitatory_reversal", errors);
@@ -1551,7 +1555,10 @@ fn synapse_spec(
             errors.add(c.span, "the voltage gate's 'slope' must be above 0 mV");
             return None;
         }
-        let ratio = c.get("ratio").is_some().then(|| c.quantity("ratio", Quantity::Dimensionless, None, errors));
+        let ratio = c
+            .get("ratio")
+            .is_some()
+            .then(|| c.quantity("ratio", Quantity::Dimensionless, None, errors));
         if ratio.is_some_and(|r| !(r > 0.0)) {
             errors.add(c.span, "a synaptic current's 'ratio' must be above 0");
             return None;
@@ -1596,7 +1603,9 @@ fn synapse_spec(
         n.check_keys(&schema::keys("normalization", None), errors);
         let multiplicative =
             n.word("mode", Some("subtractive"), &["subtractive", "multiplicative"], errors) == "multiplicative";
-        let target = n.get("target").map(|_| n.quantity("target", Quantity::Dimensionless, None, errors));
+        let target = n
+            .get("target")
+            .map(|_| n.quantity("target", Quantity::Dimensionless, None, errors));
         let time_ms = n.get("time").map(|_| n.quantity("time", Quantity::Time, None, errors));
         if time_ms.is_some_and(|t| !(t > 0.0)) {
             errors.add(n.span, "normalization's 'time' must be above 0");

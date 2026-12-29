@@ -1298,7 +1298,7 @@ fn api_network(network: &crate::NetworkInfo) -> api::Network {
             .iter()
             .map(|(name, members)| api::NeuronSet {
                 name: name.clone(),
-                members: members.clone(),
+                members: members.iter().collect(),
             })
             .collect(),
     }

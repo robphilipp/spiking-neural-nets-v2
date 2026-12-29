@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{NetworkDescription, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
+use spikes_dna::{NetworkDescription, NeuronRuns, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, Synapse, SynapseParams, Synapses};
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
 use tempo_runtime::{ActorId, EdgeIdx, Jitter, MAX_ROUTE_DELAY, RouteEdge, RouteId, SimDuration};
@@ -259,7 +259,7 @@ fn expected_work(description: &NetworkDescription) -> Vec<u64> {
             Pattern::FanIn(k) => u64::from(k).min(senders),
             Pattern::Random(p) => (p * senders as f64).round() as u64,
         };
-        for &post in &c.to {
+        for post in c.to.iter() {
             work[post as usize] += each;
         }
     }
@@ -316,16 +316,48 @@ enum Pick {
     Probability(f64),
 }
 
-/// Picks senders from `pool` (ascending neuron indices) for receiver `post`: `k` different ones at random, or each
+/// Whom a receiver picks from: neuron indices, ascending.
+#[derive(Copy, Clone)]
+enum Pool<'a> {
+    /// All of a connection's senders.
+    All(&'a NeuronRuns),
+    /// Those near enough.
+    Near(&'a [u32]),
+}
+
+impl Pool<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::All(runs) => runs.len(),
+            Self::Near(list) => list.len(),
+        }
+    }
+
+    fn at(self, i: usize) -> u32 {
+        match self {
+            Self::All(runs) => runs.get(i).expect("in the pool"),
+            Self::Near(list) => list[i],
+        }
+    }
+
+    fn position(self, neuron: u32) -> Option<usize> {
+        match self {
+            Self::All(runs) => runs.position(neuron),
+            Self::Near(list) => list.binary_search(&neuron).ok(),
+        }
+    }
+}
+
+/// Picks senders from `pool` for receiver `post`: `k` different ones at random, or each
 /// with probability `p`; `post` itself only with autapses. The result is ascending.
-fn choose(pool: &[u32], post: u32, autapses: bool, pick: Pick, rng: &mut Xoshiro256PlusPlus, out: &mut Vec<u32>) {
+fn choose(pool: Pool<'_>, post: u32, autapses: bool, pick: Pick, rng: &mut Xoshiro256PlusPlus, out: &mut Vec<u32>) {
     out.clear();
     // Skip the receiver by index arithmetic, without copying the pool.
-    let own = if autapses { None } else { pool.binary_search(&post).ok() };
+    let own = if autapses { None } else { pool.position(post) };
     let len = pool.len() - usize::from(own.is_some());
     let at = |i: usize| match own {
-        Some(o) if i >= o => pool[i + 1],
-        _ => pool[i],
+        Some(o) if i >= o => pool.at(i + 1),
+        _ => pool.at(i),
     };
     match pick {
         Pick::Count(k) if k as usize >= len => out.extend((0..len).map(at)),
@@ -396,10 +428,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: 
 
 /// A neuron's parameters, receptors and release; with plasticity frozen, without intrinsic plasticity,
 /// homeostasis or three-factor learning.
-fn neuron_params(
-    d: &spikes_dna::NeuronView<'_>,
-    frozen: bool,
-) -> (NeuronParams, Vec<Receptor>, Option<(u16, f64)>) {
+fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams, Vec<Receptor>, Option<(u16, f64)>) {
     let mut params = d.params().clone();
     let mut receptors = d.receptors().to_vec();
     if frozen {
@@ -420,9 +449,9 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(members: &[u32], locations: &[[f64; 3]], radius: f64) -> Self {
+    fn new(members: &NeuronRuns, locations: &[[f64; 3]], radius: f64) -> Self {
         let mut cells: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
-        for &m in members {
+        for m in members.iter() {
             cells
                 .entry(Self::key(locations[m as usize], radius))
                 .or_default()
@@ -508,7 +537,10 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         .map(|name| {
             let mut plain = SynapseSpec::plain(1.0);
             plain.learning.clone_from(name);
-            (name.clone(), table(synapse_params(&plain, description, options.freeze_plasticity)))
+            (
+                name.clone(),
+                table(synapse_params(&plain, description, options.freeze_plasticity)),
+            )
         })
         .collect();
     // Each modulator: whether any receptor uses it for a direct potential, and integrates it over time
@@ -635,16 +667,15 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     for (c, (connection, &params)) in description.connections.iter().zip(&connection_params).enumerate() {
         let spec = &connection.synapse;
         // Random patterns pick from an ascending pool; the others take the senders in the order written.
-        let mut pool = connection.from.clone();
-        if matches!(connection.pattern, Pattern::FanIn(_) | Pattern::Random(_)) {
-            pool.sort_unstable();
-            pool.dedup();
-        }
+        let pool = match connection.pattern {
+            Pattern::FanIn(_) | Pattern::Random(_) => connection.from.ascending(),
+            Pattern::AllToAll | Pattern::OneToOne => NeuronRuns::new(),
+        };
         let grid = match (connection.pattern, connection.within_um) {
             (Pattern::FanIn(_) | Pattern::Random(_), Some(radius)) => Some(Grid::new(&pool, &locations, radius)),
             _ => None,
         };
-        for (k, &post) in connection.to.iter().enumerate() {
+        for (k, post) in connection.to.iter().enumerate() {
             let to = post as usize;
             if !local[to] {
                 continue; // made by its own node
@@ -656,12 +687,12 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             let mut rng = Xoshiro256PlusPlus::seed_from_u64(stream);
             chosen.clear();
             match connection.pattern {
-                Pattern::AllToAll => chosen.extend(connection.from.iter().copied().filter(|&f| {
+                Pattern::AllToAll => chosen.extend(connection.from.iter().filter(|&f| {
                     (connection.autapses || f != post)
                         && connection.within_um.is_none_or(|r| distance(f as usize, to) <= r)
                 })),
                 Pattern::OneToOne => {
-                    let f = connection.from[k];
+                    let f = connection.from.get(k).expect("as many senders as receivers");
                     if (connection.autapses || f != post)
                         && connection.within_um.is_none_or(|r| distance(f as usize, to) <= r)
                     {
@@ -674,13 +705,13 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
                         Pattern::Random(p) => Pick::Probability(p),
                         _ => unreachable!(),
                     };
-                    let from: &[u32] = match &grid {
+                    let from = match &grid {
                         Some(grid) => {
                             candidates.clear();
                             grid.within(locations[to], &locations, &mut candidates);
-                            &candidates
+                            Pool::Near(&candidates)
                         }
-                        None => &pool,
+                        None => Pool::All(&pool),
                     };
                     let mut picked = Vec::new();
                     choose(from, post, connection.autapses, pick, &mut rng, &mut picked);
@@ -766,12 +797,13 @@ mod tests {
 
     #[test]
     fn probability_zero_picks_no_one_and_one_picks_everyone() {
-        let pool: Vec<u32> = (0..50).collect();
+        let pool = NeuronRuns::from(0..50);
+        let pool = Pool::All(&pool);
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
         let mut out = Vec::new();
-        choose(&pool, 7, false, Pick::Probability(0.0), &mut rng, &mut out);
+        choose(pool, 7, false, Pick::Probability(0.0), &mut rng, &mut out);
         assert!(out.is_empty(), "p = 0 picked {}", out.len());
-        choose(&pool, 7, false, Pick::Probability(1.0), &mut rng, &mut out);
+        choose(pool, 7, false, Pick::Probability(1.0), &mut rng, &mut out);
         assert_eq!(out.len(), 49, "p = 1 picks everyone but the receiver");
     }
 

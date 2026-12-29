@@ -122,7 +122,7 @@ fn the_sample_projects_resolve_as_recorded() {
         let value = json!({
             "network": {
                 "neurons": net.neurons.iter().map(|n| json!({"index": n.index, "name": n.name, "position": n.position})).collect::<Vec<_>>(),
-                "sets": net.sets.iter().map(|(name, members)| json!({"name": name, "members": members})).collect::<Vec<_>>(),
+                "sets": net.sets.iter().map(|(name, members)| json!({"name": name, "members": members.iter().collect::<Vec<_>>()})).collect::<Vec<_>>(),
             },
             "input": inputs.file_name().unwrap().to_string_lossy(),
             "sources": resolved.sources,

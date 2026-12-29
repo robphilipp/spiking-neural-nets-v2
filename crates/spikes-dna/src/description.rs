@@ -8,7 +8,7 @@ use spikes_model::{
     WeightLimit,
 };
 
-use crate::Span;
+use crate::{NeuronRuns, Span};
 
 /// A whole network.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -196,9 +196,9 @@ pub enum Pattern {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConnectionDescription {
     /// Sending neurons (indices into [`NetworkDescription::neurons`]), in order.
-    pub from: Vec<u32>,
+    pub from: NeuronRuns,
     /// Receiving neurons, in order.
-    pub to: Vec<u32>,
+    pub to: NeuronRuns,
     /// How they're paired.
     pub pattern: Pattern,
     /// Only pairs closer than this, µm.
@@ -234,7 +234,7 @@ pub struct SetDescription {
     /// Name.
     pub name: String,
     /// Its neurons (indices, ascending, without repeats).
-    pub members: Vec<u32>,
+    pub members: NeuronRuns,
     /// The node it's pinned to, if any.
     #[serde(default)]
     pub node: Option<String>,
@@ -255,7 +255,7 @@ impl NetworkDescription {
                 let mut h = StableHash::new();
                 for (list, tag) in [(&c.from, b'f'), (&c.to, b't')] {
                     h.bytes(&[tag]);
-                    for &i in list {
+                    for i in list.iter() {
                         h.bytes(names.name(i).as_deref().unwrap_or("").as_bytes());
                         h.bytes(&[0]);
                     }
@@ -292,9 +292,9 @@ impl NetworkDescription {
     }
 
     /// The neurons (indices, ascending) of a population or set, if one has that name.
-    pub fn members(&self, name: &str) -> Option<Vec<u32>> {
+    pub fn members(&self, name: &str) -> Option<NeuronRuns> {
         if let Some(p) = self.populations.iter().find(|p| p.name == name) {
-            return Some((p.first..p.first + p.count).collect());
+            return Some((p.first..p.first + p.count).into());
         }
         self.sets.iter().find(|s| s.name == name).map(|s| s.members.clone())
     }
@@ -305,7 +305,7 @@ impl NetworkDescription {
         let mut nodes: Vec<Option<String>> = self.neurons.iter().map(|n| n.node().map(str::to_string)).collect();
         for set in &self.sets {
             if let Some(node) = &set.node {
-                for &i in &set.members {
+                for i in set.members.iter() {
                     let slot = &mut nodes[i as usize];
                     if slot.is_none() {
                         *slot = Some(node.clone());

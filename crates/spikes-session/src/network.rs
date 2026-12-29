@@ -170,7 +170,7 @@ pub struct NetworkInfo {
     /// Learning rules new connections can use.
     pub learning_rules: Vec<String>,
     /// The description's sets: name and members (neuron indices), in description order.
-    pub sets: Vec<(String, Vec<u32>)>,
+    pub sets: Vec<(String, spikes_dna::NeuronRuns)>,
     /// Each neuron's spatial cell (for binned spike frames): a 16 × 16 × 16 grid over the network's bounding box,
     /// numbered `ix + 16·(iy + 16·iz)`.
     pub cells: Vec<u32>,

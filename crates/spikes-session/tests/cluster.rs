@@ -1021,7 +1021,10 @@ fn nemotode_with_inputs(engine: &Engine, nodes: Vec<String>) -> Vec<String> {
             ..BuildSettings::default()
         })
         .unwrap();
-    let set = |name: &str| network.sets.iter().find(|(n, _)| n == name).unwrap().1.clone();
+    let set = |name: &str| -> Vec<u32> {
+        let (_, members) = network.sets.iter().find(|(n, _)| n == name).unwrap();
+        members.iter().collect()
+    };
     session
         .set_inputs(
             vec![

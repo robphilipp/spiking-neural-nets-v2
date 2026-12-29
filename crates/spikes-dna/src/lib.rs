@@ -13,6 +13,7 @@ pub mod description;
 mod migrate;
 mod neurons;
 pub mod record_details;
+mod runs;
 pub mod schema;
 mod schema_details;
 mod syntax;
@@ -24,6 +25,7 @@ pub use description::{
 };
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};
+pub use runs::NeuronRuns;
 pub use syntax::{ParseError, Span};
 
 /// Parses a `.boo` network description.

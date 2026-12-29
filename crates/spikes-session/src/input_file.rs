@@ -605,7 +605,12 @@ pub fn parse(source_text: &str, file: &str) -> Result<InputFile> {
                 in_neurons: match r.get("in_neurons") {
                     None => false,
                     Some(toml::Value::Boolean(own)) => *own,
-                    other => return fail(format!("{what}: in_neurons must be true or false (got {})", show(other))),
+                    other => {
+                        return fail(format!(
+                            "{what}: in_neurons must be true or false (got {})",
+                            show(other)
+                        ));
+                    }
                 },
             },
             Some("periodic") => Kind::Periodic {
@@ -1012,9 +1017,7 @@ fn target_neurons(targets: &Targets, network: &NetworkInfo) -> Result<Vec<u32>> 
             let Some((_, members)) = network.sets.iter().find(|(n, _)| n == name) else {
                 return fail(format!("the network has no set '{name}'"));
             };
-            let mut members = members.clone();
-            members.sort_unstable();
-            Ok(members)
+            Ok(members.ascending().iter().collect())
         }
         Targets::Prefix(p) => Ok(network
             .neurons
