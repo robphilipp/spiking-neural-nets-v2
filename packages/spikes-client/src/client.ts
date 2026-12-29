@@ -14,6 +14,8 @@ import type { InputSource } from "./generated/InputSource";
 import type { TestGroup } from "./generated/TestGroup";
 import type { TestRunResult } from "./generated/TestRunResult";
 import type { Trial } from "./generated/Trial";
+import type { Trigger } from "./generated/Trigger";
+import type { Moment } from "./generated/Moment";
 import type { Network } from "./generated/Network";
 import type { NetworkPreview } from "./generated/NetworkPreview";
 import type { NeuronState } from "./generated/NeuronState";
@@ -28,6 +30,7 @@ import type { SensorInfo } from "./generated/SensorInfo";
 import type { SensorSpec } from "./generated/SensorSpec";
 import type { ServerMessage } from "./generated/ServerMessage";
 import type { SessionSummary } from "./generated/SessionSummary";
+import type { Spikes } from "./generated/Spikes";
 import type { View } from "./generated/View";
 
 /** A request the engine refused. */
@@ -320,6 +323,23 @@ export abstract class ProtocolClient {
   async getOverview(session: number, query: { fromMs?: number; toMs?: number | null; binMs: number; rows: number }): Promise<Overview> {
     const { fromMs = 0, toMs = null, binMs, rows } = query;
     return (await this.expect({ type: "getOverview", session, fromMs, toMs, binMs, rows }, "overview")).overview;
+  }
+
+  /** The spikes from `fromMs` to `toMs` one by one, if there are no more than `most` (100,000 at most): the latest are kept,
+   *  some 30 million on each node (a replay has all of its recording). */
+  async getSpikes(session: number, query: { fromMs: number; toMs: number; most: number }): Promise<Spikes> {
+    return (await this.expect({ type: "getSpikes", session, ...query }, "spikes")).spikes;
+  }
+
+  /** Saves what happened from `fromMs` to `toMs` as a recording with its spikes, as long as they are kept. */
+  async saveMoment(session: number, fromMs: number, toMs: number): Promise<Moment> {
+    return (await this.expect({ type: "saveMoment", session, fromMs, toMs }, "moment")).moment;
+  }
+
+  /** Has runs save moments by themselves when neurons fire faster than this, from now on (`null`: no more). The notices
+   *  `momentDue` and `momentSaved` tell of each. */
+  async setTrigger(session: number, trigger: Trigger | null): Promise<void> {
+    await this.expect({ type: "setTrigger", session, trigger }, "done");
   }
 
   /** Runs the session's network with these inputs for `durationMs` of simulated time in a throwaway network of its

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseInputFile } from "../src/inputFile";
+import { DEFAULT_MOMENTS } from "../src/moments";
 import { MIGRATED_INPUTS, newProject, parseProject, ProjectError, serializeProject } from "../src/project";
 
 describe("project.toml", () => {
@@ -23,6 +24,19 @@ describe("project.toml", () => {
     const on = { ...p, run: { ...p.run, autoSlowdown: true } };
     expect(serializeProject(on)).toContain("auto_slowdown = true");
     expect(parseProject(serializeProject(on)).project).toEqual(on);
+  });
+
+  it("saves no bursts unless it says so, and has what it doesn't say as usual", () => {
+    const p = newProject("ring");
+    expect(p.run.moments).toBeUndefined();
+    expect(serializeProject(p)).not.toContain("moments");
+    for (const population of [null, "*", "exc"]) {
+      const on = { ...p, run: { ...p.run, moments: { on: true, aboveHz: 12.5, population, beforeS: 0, afterS: 3 } } };
+      expect(parseProject(serializeProject(on)).project).toEqual(on);
+    }
+    expect(parseProject('network = "a.boo"\n[run.moments]\non = true\nabove_hz = 20').project.run.moments).toEqual({ ...DEFAULT_MOMENTS, on: true, aboveHz: 20 });
+    expect(() => parseProject('network = "a.boo"\n[run.moments]\nabove_hz = 0')).toThrow(ProjectError);
+    expect(() => parseProject('network = "a.boo"\n[run.moments]\nafter_s = "2"')).toThrow("run.moments.after_s isn't valid");
   });
 
   it("round-trips several networks, whichever is in use", () => {

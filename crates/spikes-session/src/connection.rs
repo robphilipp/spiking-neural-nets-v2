@@ -20,6 +20,7 @@ use spikes_api::protocol::{
 use tempo_runtime::{SimDuration, SimTime};
 
 use crate::cluster::NodeSplit;
+use crate::moments::{SavedMoment, Trigger, TriggerOf};
 use crate::overview::OverviewQuery;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
@@ -37,6 +38,9 @@ pub enum Outgoing {
 
 /// How long background forwarders wait before checking whether the connection is gone.
 const POLL: Duration = Duration::from_millis(100);
+
+/// The most spikes listed one by one at once.
+const MOST_SPIKES: u32 = 100_000;
 
 struct Forwarder {
     stop: Arc<AtomicBool>,
@@ -546,6 +550,58 @@ impl Connection {
                     },
                 })
             }
+            Request::GetSpikes {
+                session,
+                from_ms,
+                to_ms,
+                most,
+            } => {
+                let session = self.session(session)?;
+                let (from, to) = stretch(from_ms, to_ms)?;
+                let list = session
+                    .spikes(from, to, u64::from(most.min(MOST_SPIKES)))
+                    .map_err(api_error)?;
+                let places = session.overview_places();
+                let place = |neuron: u32| places.get(neuron as usize).copied().unwrap_or(neuron);
+                Ok(Response::Spikes {
+                    spikes: api::Spikes {
+                        from_ms: ms_of(list.from),
+                        until_ms: ms_of(list.until),
+                        count: list.count,
+                        neurons: list.spikes.iter().map(|s| s.0).collect(),
+                        places: list.spikes.iter().map(|s| place(s.0)).collect(),
+                        times_ms: list.spikes.iter().map(|s| ms_of(s.1)).collect(),
+                    },
+                })
+            }
+            Request::SaveMoment {
+                session,
+                from_ms,
+                to_ms,
+            } => {
+                let (from, to) = stretch(from_ms, to_ms)?;
+                let saved = self.session(session)?.save_moment(&self.recordings, from, to);
+                Ok(Response::Moment {
+                    moment: moment_dto(&saved.map_err(api_error)?),
+                })
+            }
+            Request::SetTrigger { session, trigger } => {
+                let trigger = trigger.map(|t| {
+                    Ok(Trigger {
+                        above_hz: t.above_hz,
+                        of: match t.of {
+                            api::TriggerOf::Network => TriggerOf::Network,
+                            api::TriggerOf::AnyPopulation => TriggerOf::AnyPopulation,
+                            api::TriggerOf::Population { name } => TriggerOf::Population(name),
+                        },
+                        before: duration(t.before_ms)?,
+                        after: duration(t.after_ms)?,
+                        into: self.recordings.clone(),
+                    })
+                });
+                let session = self.session(session)?;
+                session.set_trigger(trigger.transpose()?).map(done).map_err(api_error)
+            }
             Request::Fire { session, source } => self.session(session)?.fire(&source).map(done).map_err(api_error),
             Request::Connect {
                 session,
@@ -773,21 +829,7 @@ impl Connection {
     }
 
     fn recording_dir(&self, session: &Session) -> PathBuf {
-        let name: String = session
-            .name()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        self.recordings.join(format!("{stamp}-{name}-s{}", session.id()))
+        self.recordings.join(session.recording_name(""))
     }
 
     /// Forwards a viewer's frames on a thread of its own, which owns the viewer (updates go through the session by
@@ -875,6 +917,7 @@ fn summary(s: &Session) -> api::SessionSummary {
         },
         neurons: s.network().neurons.len() as u32,
         replay_end_ms: s.replay_end().map(ms_of),
+        replay_start_ms: s.replay_start().map(ms_of),
         nodes: s.cluster_status().map_or(1, |c| c.nodes.len() as u32 + 1),
     }
 }
@@ -886,17 +929,53 @@ fn notice_dto(notice: SessionNotice) -> Notice {
         },
         SessionNotice::RunEnded { at, recording } => Notice::RunEnded {
             sim_ms: ms_of(at),
-            recording: recording.and_then(|r| r.dir.file_name().map(|n| n.to_string_lossy().to_string())),
+            recording: recording.map(|r| recording_id(&r.dir)),
         },
         SessionNotice::Collecting { done, total } => Notice::Collecting {
             done_bytes: done,
             total_bytes: total,
         },
         SessionNotice::RecordingFailed(message) => Notice::RecordingFailed { message },
+        SessionNotice::MomentDue { at, until } => Notice::MomentDue {
+            at_ms: ms_of(at),
+            until_ms: ms_of(until),
+        },
+        SessionNotice::MomentSaved { at, moment, last } => Notice::MomentSaved {
+            at_ms: ms_of(at),
+            moment: moment_dto(&moment),
+            last,
+        },
+        SessionNotice::MomentFailed { at, why } => Notice::MomentFailed {
+            at_ms: ms_of(at),
+            message: why,
+        },
         SessionNotice::Failed(message) => Notice::Failed { message },
         SessionNotice::NetworkChanged => Notice::NetworkChanged,
         SessionNotice::SensorsChanged => Notice::SensorsChanged,
     }
+}
+
+/// The id of the recording in `dir`.
+fn recording_id(dir: &Path) -> String {
+    dir.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().to_string())
+}
+
+fn moment_dto(moment: &SavedMoment) -> api::Moment {
+    api::Moment {
+        recording: recording_id(&moment.recording.dir),
+        from_ms: ms_of(moment.from),
+        until_ms: ms_of(moment.until),
+        spikes: moment.recording.rows.spikes,
+    }
+}
+
+/// A stretch of simulated time.
+fn stretch(from_ms: f64, to_ms: f64) -> Result<(SimTime, SimTime), ApiError> {
+    Ok((
+        SimTime::from_start(duration(from_ms)?),
+        SimTime::from_start(duration(to_ms)?),
+    ))
 }
 
 fn ms_of(t: SimTime) -> f64 {

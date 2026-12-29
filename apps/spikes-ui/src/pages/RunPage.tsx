@@ -26,6 +26,7 @@ import { bytes, ClusterPanel } from "../components/ClusterPanel";
 import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
+import { MomentsRow } from "../components/MomentsRow";
 import { Network3D } from "../components/Network3D";
 import { ViewLegend } from "../components/ViewLegend";
 import { ChartLegend } from "../components/ChartLegend";
@@ -49,6 +50,7 @@ import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { clusterSettings } from "../machines";
+import { DEFAULT_MOMENTS, type MomentSettings, savedText, triggerFrom } from "../moments";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -68,6 +70,7 @@ import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorB
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
 import { OverviewChart } from "../components/OverviewChart";
+import type { Range } from "../overview";
 import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
 import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
@@ -469,6 +472,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const speed = asFastAsPossible ? null : speedOf(speedLog);
 
   const running = state === "running" || state === "paused";
+  const moments = run.moments ?? DEFAULT_MOMENTS;
+  // During a run a change applies at once, or rather when a number has been typed.
+  const applying = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setMoments = (settings: MomentSettings) => {
+    runSettingsChanged({ moments: settings });
+    clearTimeout(applying.current);
+    if (running) applying.current = setTimeout(act(() => client!.setTrigger(id!, triggerFrom(settings))), settings.on === moments.on ? 700 : 0);
+  };
   // No spikes for a (simulated) second: a toast, once per silent stretch, gone when spikes return, the run stops or
   // the page is left. Measured in simulated time, so a slow run waits proportionally longer in wall time.
   const silent = running && stats !== null && stats.quietMs >= QUIET_WARNING_MS;
@@ -1034,7 +1045,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               network={network}
               running={running && state !== "paused"}
               simMs={session.simMs}
-              {...(replay ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) } : {})}
+              {...(replay
+                ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) }
+                : { onSave: (part: Range) => void act(async () => setSavedNote(savedText(await client.saveMoment(id, part.fromMs, part.toMs), part.fromMs)))() })}
               width={width}
               height={chart.height ?? 180}
               labelWidth={labelWidth}
@@ -1145,15 +1158,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               disabled={!network || running || building}
               data-testid="start"
               title="Start a run from the current state and time (with the speed, duration and recording set now)"
-              onClick={act(() =>
-                client!.start(id, {
+              onClick={act(async () => {
+                const trigger = replay ? null : triggerFrom(moments);
+                const set = replay ? null : client!.setTrigger(id, trigger);
+                // (If the bursts can't be saved, the run doesn't start.)
+                if (trigger) await set;
+                const start = client!.start(id, {
                   speed,
                   durationMs: run.durationS === null ? null : run.durationS * 1000,
                   autoSlowdown: run.autoSlowdown,
                   record: record && !replay,
                   ...(builtNodes.length > 0 ? { lockstep } : {}),
-                }),
-              )}
+                });
+                await Promise.all([set, start]);
+              })}
             >
               <Play data-icon="inline-start" />
               Start
@@ -1314,13 +1332,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             />
           )}
         </Row>
+        {!replay && <MomentsRow settings={moments} saved={session.moments} network={network} onChange={setMoments} />}
         {replay && (
           <div className="flex items-center gap-4" data-testid="seek">
             <span className="text-sm whitespace-nowrap">Replay · seek</span>
             <Slider
               className="flex-1"
-              min={0}
-              max={Math.max(session.replayEndMs ?? 0, 1)}
+              min={session.replayStartMs}
+              max={Math.max(session.replayEndMs ?? 0, session.replayStartMs + 1)}
               value={[running ? session.simMs : seekMs]}
               disabled={running || !network}
               aria-label="Seek"

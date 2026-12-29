@@ -6,6 +6,7 @@ import type { InputSource } from "./InputSource";
 import type { SensorSpec } from "./SensorSpec";
 import type { TestGroup } from "./TestGroup";
 import type { Trial } from "./Trial";
+import type { Trigger } from "./Trigger";
 import type { View } from "./View";
 
 /**
@@ -201,7 +202,43 @@ binMs: number,
 /**
  * The most rows, up to 2000 (but each population has one at least).
  */
-rows: number, } | { "type": "testRun", 
+rows: number, } | { "type": "getSpikes", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * From when, simulated ms.
+ */
+fromMs: number, 
+/**
+ * Until when (without it).
+ */
+toMs: number, 
+/**
+ * The most to list, up to 100000. If there are more, the reply says only how many.
+ */
+most: number, } | { "type": "saveMoment", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * From when, simulated ms.
+ */
+fromMs: number, 
+/**
+ * Until when (without it).
+ */
+toMs: number, } | { "type": "setTrigger", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * When to save one.
+ */
+trigger: Trigger | null, } | { "type": "testRun", 
 /**
  * The session whose description is run.
  */

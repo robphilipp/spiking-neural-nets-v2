@@ -29,6 +29,7 @@
 import { docComment, extractDoc } from "./docComment";
 import { parse, stringify } from "smol-toml";
 import type { InputFile } from "./inputFile";
+import { type MomentSettings, momentsFrom, momentsToml } from "./moments";
 
 export interface RunSettings {
   seed: number;
@@ -40,6 +41,8 @@ export interface RunSettings {
   autoSlowdown: boolean;
   /** Seconds; null: until stopped. */
   durationS: number | null;
+  /** Saving moments by themselves (absent: as `DEFAULT_MOMENTS`, off). */
+  moments?: MomentSettings;
 }
 
 export interface Project {
@@ -215,6 +218,7 @@ export function parseProject(text: string): ParsedProject {
         speed,
         autoSlowdown: run.auto_slowdown === true,
         durationS: run.duration_s === undefined ? null : number(run.duration_s, "run.duration_s", (n) => n > 0),
+        ...(run.moments === undefined ? {} : { moments: momentsFrom(run.moments, number) }),
       },
       inputs,
       selectedInputs,
@@ -229,6 +233,7 @@ export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, ...(p.run.shards === null ? {} : { shards: p.run.shards }), speed: p.run.speed ?? "max" };
   if (p.run.autoSlowdown) run.auto_slowdown = true;
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
+  if (p.run.moments) run.moments = momentsToml(p.run.moments);
   const toml: Record<string, unknown> = { name: p.name };
   if (p.networks && p.networks.length > 1) {
     toml.networks = p.networks;

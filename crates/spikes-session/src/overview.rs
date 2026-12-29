@@ -21,6 +21,7 @@ use tempo_runtime::{ActorId, Emitted, SimDuration, SimTime};
 
 use crate::SessionError;
 use crate::network::NetworkInfo;
+use crate::recent::RecentSpikes;
 
 const MS: u64 = 1_000_000;
 /// The widths kept, ns: narrow, middle, and a block of them (which is kept together).
@@ -94,6 +95,8 @@ struct Tiles {
     count: usize,
     /// In order: a population's name, and how many neurons each of its tiles has.
     populations: Vec<(String, Vec<u32>)>,
+    /// Each neuron's place in the order they are in, tile by tile.
+    places: Vec<u32>,
 }
 
 impl Tiles {
@@ -114,13 +117,17 @@ impl Tiles {
         let mut tiles = Self {
             count: 0,
             populations: Vec::with_capacity(members.len()),
+            places: vec![0; n],
         };
+        let mut place = 0;
         for (name, mut neurons) in members {
             along_the_longest_side(network, &mut neurons);
             let mut sizes = Vec::with_capacity(neurons.len().div_ceil(size));
             for tile in neurons.chunks(size) {
                 for &i in tile {
                     of[i as usize] = tiles.count as u32;
+                    tiles.places[i as usize] = place;
+                    place += 1;
                 }
                 tiles.count += 1;
                 sizes.push(tile.len() as u32);
@@ -337,21 +344,31 @@ impl SpikeCounts {
         }
     }
 
-    /// Counts the spikes that `rt`'s neurons make from now on.
-    pub(crate) fn of_run(rt: &mut Runtime, network: &NetworkInfo) -> Arc<Self> {
+    /// Counts the spikes that `rt`'s neurons make from now on, and keeps the latest one by one.
+    pub(crate) fn of_run(rt: &mut Runtime, network: &NetworkInfo) -> (Arc<Self>, Arc<RecentSpikes>) {
         let (tiles, of) = Tiles::new(network);
         let counts = Arc::new(Self::new(tiles, NARROW_LIMIT));
-        let mut tile_of: Vec<(ActorId, u32)> = (0..).zip(of).filter_map(|(i, t)| Some((network.id(i)?, t))).collect();
-        tile_of.sort_unstable();
-        let counting = Arc::clone(&counts);
+        let recent = Arc::new(RecentSpikes::new());
+        let neurons = (0..).zip(of);
+        let mut known: Vec<(ActorId, u32, u32)> = neurons.filter_map(|(i, t)| Some((network.id(i)?, i, t))).collect();
+        known.sort_unstable();
+        let (counting, keeping) = (Arc::clone(&counts), Arc::clone(&recent));
         rt.on_event(move |e: Emitted<Event>| {
             if let Event::Spike { at } = e.event
-                && let Ok(i) = tile_of.binary_search_by_key(&e.src, |&(id, _)| id)
+                && let Ok(i) = known.binary_search_by_key(&e.src, |&(id, ..)| id)
             {
-                lock(&counting.store).add(tile_of[i].1, at.as_nanos());
+                let (_, neuron, tile) = known[i];
+                lock(&counting.store).add(tile, at.as_nanos());
+                keeping.add(neuron, at);
             }
         });
-        counts
+        (counts, recent)
+    }
+
+    /// Each neuron's place in the order that an overview's rows are in: a row's neurons follow those of the rows before
+    /// it.
+    pub(crate) fn places(&self) -> &[u32] {
+        &self.tiles.places
     }
 
     /// Those of a recording, by neuron (index).
@@ -527,6 +544,11 @@ mod tests {
             (of[500], of[503], of[599]),
             (168, 169, 201),
             "in one place: as they are listed"
+        );
+        let place = |i: usize| tiles.places[i];
+        assert_eq!(
+            (place(249), place(248), place(0), place(499), place(599)),
+            (0, 1, 249, 250, 599)
         );
 
         let sizes = |rows: usize| -> Vec<(String, u32)> {

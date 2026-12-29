@@ -29,6 +29,7 @@ use tempo_runtime::{
 };
 
 use crate::overview::{Counted, OverviewQuery};
+use crate::recent::SpikeList;
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
 use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
@@ -86,7 +87,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 15;
+const PROTOCOL: u32 = 16;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -230,6 +231,12 @@ enum Request {
     Close,
     /// What the node's neurons add to an overview of the run.
     Overview(OverviewQuery),
+    /// The node's neurons' spikes of a stretch of time one by one, if there are at most so many.
+    Spikes {
+        from: SimTime,
+        until: SimTime,
+        most: u64,
+    },
     /// Answer at once: measures how long the way there and back takes.
     Ping,
     /// How many shards suit the node's machine (see [`tempo_runtime::fast_cores`]).
@@ -245,6 +252,7 @@ enum Response {
     Cores(u32),
     Snapshot(NeuronSnapshot),
     Counted(Counted),
+    Spikes(SpikeList),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
     /// The recorded run started: where the node writes its part.
@@ -1233,20 +1241,35 @@ impl Coordinator {
 
     /// What every other node adds to an overview of the run, in node order. They are asked at the same time.
     pub(crate) fn counted(&self, query: &OverviewQuery) -> Result<Vec<Counted>, SessionError> {
-        std::thread::scope(|scope| {
+        self.ask_all(&Request::Overview(*query), |answer| match answer {
+            Response::Counted(counted) => Some(counted),
+            _ => None,
+        })
+    }
+
+    /// Every other node's spikes from `from` until `until`, if a node has no more than `most` of them.
+    pub(crate) fn spikes(&self, from: SimTime, until: SimTime, most: u64) -> Result<Vec<SpikeList>, SessionError> {
+        self.ask_all(&Request::Spikes { from, until, most }, |answer| match answer {
+            Response::Spikes(spikes) => Some(spikes),
+            _ => None,
+        })
+    }
+
+    /// Asks every other node the same, all at the same time. Their answers, in node order.
+    fn ask_all<T>(&self, request: &Request, answer: impl Fn(Response) -> Option<T>) -> Result<Vec<T>, SessionError> {
+        let answers: Vec<_> = std::thread::scope(|scope| {
             let asked: Vec<_> = self
                 .clients
                 .iter()
-                .map(|client| scope.spawn(|| client.call(&Request::Overview(*query))))
+                .map(|client| scope.spawn(|| client.call(request)))
                 .collect();
-            asked
-                .into_iter()
-                .map(|answer| match answer.join().expect("no panic")? {
-                    Response::Counted(counted) => Ok(counted),
-                    other => Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
-                })
-                .collect()
-        })
+            asked.into_iter().map(|a| a.join().expect("no panic")).collect()
+        });
+        self.clients
+            .iter()
+            .zip(answers)
+            .map(|(client, got)| answer(got?).ok_or_else(|| client.other_version()))
+            .collect()
     }
 
     /// Adds a synapse on node agent `node` (which has its receiving neuron); returns its index there.
@@ -1854,6 +1877,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             Response::Ok
         }
         Request::Overview(query) => Response::Counted(built(session)?.counted_here(&query)?.1),
+        Request::Spikes { from, until, most } => Response::Spikes(built(session)?.spikes_here(from, until, most)?),
         Request::Ping => Response::Ok,
         Request::Cores => Response::Cores(tempo_runtime::fast_cores() as u32),
         Request::Close => {

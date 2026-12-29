@@ -117,7 +117,7 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
               data-testid="replay"
               onClick={attempt(async () => {
                 const s = await client!.openRecording(r.id);
-                opened({ id: s.id, name: s.name, description: await client!.getDescription(s.id), state: s.state, simMs: s.simMs, network: null, replayEndMs: s.replayEndMs });
+                opened({ id: s.id, name: s.name, description: await client!.getDescription(s.id), state: s.state, simMs: s.simMs, network: null, replayEndMs: s.replayEndMs, replayStartMs: s.replayStartMs });
                 onOpen();
               })}
             >

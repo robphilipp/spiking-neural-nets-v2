@@ -14,15 +14,17 @@ use spikes_network::{
     BackgroundInput, BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef,
     PeriodicInput, PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
 };
-use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
-use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
+use spikes_record::{MomentRecorder, RecordOptions, Recorder, RunInfo, SensorLog, Summary};
+use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime, Visit};
 
 use crate::cluster::{
     ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
     node_entries,
 };
+use crate::moments::{Moments, SavedMoment, Watcher};
 use crate::network::NetworkInfo;
 use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
+use crate::recent::{RecentSpikes, SpikeList};
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
 use crate::watching::{NodeViews, Wanted, Wishes};
@@ -336,6 +338,29 @@ pub enum SessionNotice {
     },
     /// Recording failed, or a part of it is missing; the run itself was not affected.
     RecordingFailed(String),
+    /// A rate got as high as the session's trigger says, at `at`: the moment is saved once the run gets to `until`.
+    MomentDue {
+        /// Since when it's so high.
+        at: SimTime,
+        /// Where the moment ends.
+        until: SimTime,
+    },
+    /// A moment was saved by itself (see [`Session::set_trigger`]).
+    MomentSaved {
+        /// When it was due.
+        at: SimTime,
+        /// The moment.
+        moment: SavedMoment,
+        /// This run saves no more by itself.
+        last: bool,
+    },
+    /// One couldn't be saved.
+    MomentFailed {
+        /// When it was due.
+        at: SimTime,
+        /// Why not.
+        why: String,
+    },
     /// The run thread panicked.
     Failed(String),
 }
@@ -386,6 +411,8 @@ struct Inner {
     network: Arc<NetworkInfo>,
     /// The spikes since the network was built, or of the whole recording.
     counts: Option<Arc<SpikeCounts>>,
+    /// The latest of them one by one (a replay has them all).
+    recent: Option<Arc<RecentSpikes>>,
     /// For a replay: the recording.
     replay: Option<Arc<crate::replay::ReplayData>>,
     /// The built network's wiring (routes, delays, synapse parameter sets), for connections made later.
@@ -436,6 +463,7 @@ struct Shared {
     /// Signaled when a run ends, and when its recording is about to be collected.
     changed: Condvar,
     collecting: Collecting,
+    moments: Moments,
     listeners: Mutex<Vec<Sender<SessionNotice>>>,
     hub: Arc<Hub>,
     /// Sensor data of the current recorded run.
@@ -493,6 +521,7 @@ impl Session {
                     phase: Stage::Loaded,
                     network: Arc::default(),
                     counts: None,
+                    recent: None,
                     wiring: None,
                     replay: None,
                     release_site: None,
@@ -511,6 +540,7 @@ impl Session {
                 }),
                 changed: Condvar::new(),
                 collecting: Collecting::default(),
+                moments: Moments::default(),
                 listeners: Mutex::new(Vec::new()),
                 hub: Hub::start(id.0),
                 sensor_log: Mutex::new(None),
@@ -538,7 +568,7 @@ impl Session {
         rx
     }
 
-    fn notify(&self, notice: SessionNotice) {
+    pub(crate) fn notify(&self, notice: SessionNotice) {
         lock(&self.shared.listeners).retain(|tx| tx.send(notice.clone()).is_ok());
     }
 
@@ -602,6 +632,16 @@ impl Session {
         }
     }
 
+    /// Until when everything that happened is known: a run that can't keep up with its clock may have a while to go to
+    /// where that was paused.
+    pub(crate) fn known_until(&self) -> SimTime {
+        match &self.inner().phase {
+            Stage::Ready(built) => built.rt.now(),
+            Stage::Running { clock, .. } => clock.sim_time(),
+            Stage::Loaded | Stage::Failed(_) => SimTime::ZERO,
+        }
+    }
+
     /// Replaces the description. Allowed unless running; discards the built network.
     pub fn update_description(&self, text: String) -> Result<(), SessionError> {
         let mut inner = self.inner();
@@ -611,6 +651,7 @@ impl Session {
         inner.phase = Stage::Loaded;
         inner.network = Arc::default();
         inner.counts = None;
+        inner.recent = None;
         inner.wiring = None;
         inner.release_site = None;
         drop(inner);
@@ -641,7 +682,7 @@ impl Session {
         let mut inner = self.inner();
         expect_not_running(&inner)?;
         if let Some(data) = inner.replay.clone() {
-            return Ok(self.build_replay(&mut inner, &data, settings, SimTime::ZERO));
+            return Ok(self.build_replay(&mut inner, &data, settings, data.began));
         }
         if settings.freeze_plasticity && !inner.nodes.is_empty() {
             return Err(SessionError::Invalid(
@@ -915,7 +956,8 @@ impl Session {
             Vec::new()
         };
         let network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
-        inner.counts = Some(SpikeCounts::of_run(&mut rt, &network));
+        let (counts, recent) = SpikeCounts::of_run(&mut rt, &network);
+        (inner.counts, inner.recent) = (Some(counts), Some(recent));
         inner.wiring = Some(Arc::new(net.clone()));
         inner.release_site =
             (!network.modulators.is_empty()).then(|| net.add_release_site(&mut rt, network.centroid()));
@@ -1120,7 +1162,7 @@ impl Session {
         let session = self.clone();
         std::thread::Builder::new()
             .name(format!("node-run-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, recorder, end, stop_token))
+            .spawn(move || session.run_thread(rt, net, (recorder, None), end, stop_token))
             .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
         Ok(())
     }
@@ -1200,18 +1242,7 @@ impl Session {
                         )
                     })
                     .and_then(|recorder| {
-                        if let Some((_, trials)) = inner.input_set.as_ref().filter(|(_, t)| !t.is_empty()) {
-                            let rows: Vec<spikes_record::TrialRow> = trials
-                                .iter()
-                                .map(|t| spikes_record::TrialRow {
-                                    trial: t.number,
-                                    condition: t.condition.clone(),
-                                    start_ns: t.start.as_nanos(),
-                                    end_ns: t.end.as_nanos(),
-                                })
-                                .collect();
-                            spikes_record::write_trials(dir, &rows)?;
-                        }
+                        record_trials(&inner, dir)?;
                         Ok((recorder, SensorLog::create(dir, RecordOptions::default().batch_rows)?))
                     });
                 match started {
@@ -1273,10 +1304,15 @@ impl Session {
 
         self.shared.hub.run_started();
         let session = self.clone();
+        // (Not a replay.)
+        let watcher = net.is_some().then(|| self.watch_run(rt.now()).ok()).flatten();
         std::thread::Builder::new()
             .name(format!("session-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, recorder, end, stop_token))
-            .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
+            .spawn(move || session.run_thread(rt, net, (recorder, watcher), end, stop_token))
+            .map_err(|e| {
+                self.run_is_over(true); // (for the watcher)
+                SessionError::Invalid(format!("couldn't start the run thread: {e}"))
+            })?;
         self.notify(SessionNotice::StateChanged(State::Running));
         Ok(())
     }
@@ -1308,7 +1344,7 @@ impl Session {
         self,
         mut rt: Runtime,
         net: Option<Network>,
-        recorder: Option<Recorder>,
+        (recorder, watcher): (Option<Recorder>, Option<Watcher>),
         end: SimTime,
         stop_token: tempo_runtime::StopToken,
     ) {
@@ -1337,6 +1373,16 @@ impl Session {
         }
         if let Some(cluster) = &cluster {
             cluster.run_ended();
+        }
+        if let Some(watcher) = watcher {
+            self.run_is_over(outcome.is_err());
+            // (A moment that is saved lists the synapses, for which it asks the network.)
+            while !watcher.is_done() {
+                if outcome.is_ok() {
+                    rt.apply_control();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         let mut incomplete = None;
         let recording = recorder.map(|recorder| {
@@ -1645,6 +1691,9 @@ impl Session {
         if let Some(counts) = &inner.counts {
             counts.begin_at(now);
         }
+        if let Some(recent) = &inner.recent {
+            recent.begin_at(now);
+        }
         Ok(())
     }
 
@@ -1683,8 +1732,89 @@ impl Session {
                 action: "show the activity of",
             });
         };
-        let counted = counts.read(query, end.unwrap_or_else(|| self.sim_time()))?;
+        let counted = counts.read(query, end.unwrap_or_else(|| self.known_until()))?;
         Ok((counts, counted))
+    }
+
+    /// The spikes from `from` until `until` (without it) one by one, of every node of a cluster, if there are no more than
+    /// `most`. A run keeps its latest spikes, some 30 million on each node, and its answer says from when on it still has
+    /// them; a replay has all of its recording. Allowed once built, also while running.
+    ///
+    /// # Errors
+    /// Before a build; if a node doesn't answer.
+    pub fn spikes(&self, from: SimTime, until: SimTime, most: u64) -> Result<SpikeList, SessionError> {
+        let mut nodes = vec![self.spikes_here(from, until, most)?];
+        if let Some(cluster) = self.coordinator() {
+            nodes.extend(cluster.spikes(from, until, most)?);
+        }
+        Ok(SpikeList::together(nodes, most))
+    }
+
+    /// Those of this process's neurons.
+    pub(crate) fn spikes_here(&self, from: SimTime, until: SimTime, most: u64) -> Result<SpikeList, SessionError> {
+        let (recent, replay, state) = {
+            let inner = self.inner();
+            (inner.recent.clone(), inner.replay.clone(), state_of(&inner))
+        };
+        match (recent, replay) {
+            _ if matches!(state, State::Loaded | State::Failed) => {}
+            (_, Some(replay)) => return Ok(replay.recent(from, until, most)),
+            (Some(recent), _) => return Ok(recent.read(from, until, self.known_until(), most)),
+            _ => {}
+        }
+        Err(SessionError::State {
+            state,
+            action: "show the spikes of",
+        })
+    }
+
+    /// Each neuron's place in the order that an [overview](Self::overview)'s rows are in, by index; empty before a build.
+    pub fn overview_places(&self) -> Vec<u32> {
+        let counts = self.inner().counts.clone();
+        counts.map_or_else(Vec::new, |counts| counts.places().to_vec())
+    }
+
+    pub(crate) fn moments(&self) -> &Moments {
+        &self.shared.moments
+    }
+
+    /// Starts writing a moment of the run into `dir`.
+    pub(crate) fn moment_recorder(&self, dir: &Path) -> Result<MomentRecorder, SessionError> {
+        let inner = self.inner();
+        let Some(wiring) = &inner.wiring else {
+            return Err(SessionError::State {
+                state: state_of(&inner),
+                action: "save a moment of",
+            });
+        };
+        MomentRecorder::create(dir, wiring, &inner.description).map_err(|e| SessionError::Record(e.to_string()))
+    }
+
+    /// Completes it: the moment lasted from the first until the second time of `span`.
+    pub(crate) fn finish_moment(
+        &self,
+        recorder: MomentRecorder,
+        dir: &Path,
+        span: (SimTime, SimTime),
+        synapses: Option<&[spikes_record::SynapseRow]>,
+    ) -> Result<Summary, SessionError> {
+        let inner = self.inner();
+        let run = RunInfo {
+            seed: inner.settings.seed,
+            description: &inner.text,
+        };
+        record_trials(&inner, dir)
+            .and_then(|()| recorder.finish(run, inner.settings.shards, span, synapses))
+            .map_err(|e| SessionError::Record(e.to_string()))
+    }
+
+    /// All synapses as they are now, of every node of a cluster; also while running.
+    pub(crate) fn synapses_now(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
+        let mut all = self.synapses_here()?;
+        if let Some(cluster) = self.coordinator() {
+            all.extend(cluster.synapses()?);
+        }
+        Ok(all)
     }
 
     /// Every synapse's weight, to carry what a run learned into another run of the network
@@ -2109,6 +2239,11 @@ impl Session {
         self.inner().replay.as_ref().map(|r| r.end)
     }
 
+    /// For a replay: when the recording begins.
+    pub fn replay_start(&self) -> Option<SimTime> {
+        self.inner().replay.as_ref().map(|r| r.began)
+    }
+
     fn build_replay(
         &self,
         inner: &mut MutexGuard<'_, Inner>,
@@ -2119,9 +2254,11 @@ impl Session {
         let (mut rt, info) = data.runtime(settings.seed, from);
         let network = Arc::new(info);
         // (The same wherever the replay is: it's of the whole recording.)
-        inner
-            .counts
-            .get_or_insert_with(|| SpikeCounts::of_recording(&network, data.spikes()));
+        inner.counts.get_or_insert_with(|| {
+            let counts = SpikeCounts::of_recording(&network, data.spikes());
+            counts.begin_at(data.began);
+            counts
+        });
         self.shared.hub.connect(&rt, Arc::clone(&network), None);
         self.shared.hub.advance(rt.now());
         for i in self.shared.hub.membrane_neurons() {
@@ -2148,11 +2285,11 @@ impl Session {
             return Err(SessionError::Invalid("only a replay can seek".into()));
         };
         let settings = inner.settings;
-        self.build_replay(&mut inner, &data, settings, to);
+        self.build_replay(&mut inner, &data, settings, to.max(data.began));
         Ok(())
     }
 
-    fn not_replay(&self, action: &str) -> Result<(), SessionError> {
+    pub(crate) fn not_replay(&self, action: &str) -> Result<(), SessionError> {
         if self.is_replay() {
             Err(SessionError::Invalid(format!(
                 "a replay plays back what was recorded: it can't {action}"
@@ -2351,18 +2488,29 @@ impl Session {
 
     /// The synapses of the neurons stored here (on a node of a cluster: its own).
     pub(crate) fn synapses_here(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
-        let inner = self.inner();
-        match &inner.phase {
-            Stage::Ready(built) => Ok(built
-                .net
-                .as_ref()
-                .map(|net| spikes_record::synapse_rows(&built.rt, net))
-                .unwrap_or_default()),
-            other => Err(SessionError::State {
-                state: state_of_phase(other),
-                action: "list the synapses of",
-            }),
-        }
+        let control = {
+            let inner = self.inner();
+            match &inner.phase {
+                Stage::Ready(built) => {
+                    let net = built.net.as_ref();
+                    return Ok(net.map_or_else(Vec::new, |net| spikes_record::synapse_rows(&built.rt, net)));
+                }
+                Stage::Running { control, .. } => control.clone(),
+                other => {
+                    return Err(SessionError::State {
+                        state: state_of_phase(other),
+                        action: "list the synapses of",
+                    });
+                }
+            }
+        };
+        let shards = control.visit(|visit: &mut Visit<'_, NeuronActor, SimMsg, Event>| {
+            let mut rows = Vec::new();
+            visit.each(|neuron, visited| rows.extend(spikes_record::synapse_rows_of(visited.id(), neuron)));
+            rows
+        });
+        let shards: Result<Vec<_>, _> = shards.into_iter().map(|rows| self.await_reply(rows)).collect();
+        Ok(shards?.concat())
     }
 
     /// Neuron `pre` (here) sends along its route: it may have had no outgoing connections, and so not have been
@@ -2990,6 +3138,23 @@ impl From<SavedWeightsV2> for SavedWeights {
             intrinsic: Vec::new(),
         }
     }
+}
+
+/// Writes the run's trials, if it has any, into the recording in `dir`.
+fn record_trials(inner: &Inner, dir: &Path) -> spikes_record::Result<()> {
+    let Some((_, trials)) = inner.input_set.as_ref().filter(|(_, t)| !t.is_empty()) else {
+        return Ok(());
+    };
+    let rows: Vec<spikes_record::TrialRow> = trials
+        .iter()
+        .map(|t| spikes_record::TrialRow {
+            trial: t.number,
+            condition: t.condition.clone(),
+            start_ns: t.start.as_nanos(),
+            end_ns: t.end.as_nanos(),
+        })
+        .collect();
+    spikes_record::write_trials(dir, &rows)
 }
 
 /// Weights saved by actor ID (the first format): `(post, synapse, pre, weight)` per synapse, in the order the

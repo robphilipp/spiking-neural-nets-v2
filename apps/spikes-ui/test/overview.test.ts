@@ -1,6 +1,6 @@
 import type { Overview } from "@spikes/client";
 import { describe, expect, it } from "vitest";
-import { ask, columnMs, columnsOf, extended, meanRate, populationsOf, ratesOf, spanOf, topOf } from "../src/overview";
+import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
 
 /** A run whose rows (two of `a`, one of `b`, 10, 5 and 2 neurons) make 1, 2 and 3 spikes in each 10 ms. */
 const ROWS = [
@@ -51,6 +51,41 @@ describe("the whole run at a glance", () => {
     expect(topOf(rates)).toBe(5);
     expect(topOf(new Float32Array(10))).toBe(1);
     expect(topOf(new Float32Array([0, 3, 4]))).toBe(4);
+  });
+
+  it("chooses whole columns, or any part of what is shown spike by spike", () => {
+    const columns = { step: 10, least: 20 };
+    expect(chosen(1_003, 1_518, columns)).toEqual({ fromMs: 1_000, toMs: 1_520 });
+    expect(chosen(1_518, 1_003, columns)).toEqual({ fromMs: 1_000, toMs: 1_520 });
+    expect(chosen(1_004, 1_005, columns)).toEqual({ fromMs: 990, toMs: 1_020 });
+    expect(chosen(0, 3, columns)).toEqual({ fromMs: 0, toMs: 20 });
+    const spikes = { step: 0.1, least: 1 };
+    expect(chosen(1_003.24, 1_004.56, spikes)).toEqual({ fromMs: 1_003.2, toMs: 1_004.6 });
+    expect(chosen(1_003.2, 1_004.6, spikes)).toEqual({ fromMs: 1_003.2, toMs: 1_004.6 });
+    expect(chosen(1_003.24, 1_003.24, spikes)).toEqual({ fromMs: 1_002.7, toMs: 1_003.8 });
+  });
+
+  it("shows the time that was asked for, or that there are spikes of", () => {
+    expect(timeOf(overview(0, 3_000, 10), null, null)).toEqual({ fromMs: 0, toMs: 3_000 });
+    expect(timeOf(overview(0, 3_000, 1_000, 1_600), null, null)).toEqual({ fromMs: 1_600, toMs: 3_000 });
+    const range = { fromMs: 1_003.2, toMs: 1_004.6 };
+    expect(timeOf(overview(1_003.2, 1_004.6, 10), null, range)).toEqual({ fromMs: 1_003.2, toMs: 1_004.6 });
+    expect(timeOf(overview(0, 3_000, 10), null, range)).toEqual({ fromMs: 0, toMs: 3_000 });
+    const spikes = { fromMs: 1_003.2, untilMs: 1_004, count: 0, neurons: [], places: [], timesMs: [] };
+    expect(timeOf(overview(1_003.2, 1_004.6, 10), spikes, range)).toEqual({ fromMs: 1_003.2, toMs: 1_004 });
+  });
+
+  it("draws few spikes larger than many", () => {
+    expect([0, 10, 1_000, 50_000].map((n) => dotSize(n, 100_000))).toEqual([4, 4, 2, 1.5]);
+  });
+
+  it("finds the spike pointed at", () => {
+    const spikes = { fromMs: 0, untilMs: 10, count: 3, neurons: [7, 8, 9], places: [0, 1, 2], timesMs: [1, 2, 9] };
+    const at = (i: number) => ({ x: spikes.timesMs[i]! * 10, y: spikes.places[i]! * 10 });
+    expect(nearestSpike(spikes, at, { x: 13, y: 4 }, 8)).toBe(0);
+    expect(nearestSpike(spikes, at, { x: 18, y: 9 }, 8)).toBe(1);
+    expect(nearestSpike(spikes, at, { x: 50, y: 10 }, 8)).toBeNull();
+    expect(spikesIn(overview(0, 100, 10))).toBe(60);
   });
 
   it("knows which rows are a population", () => {

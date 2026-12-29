@@ -54,7 +54,8 @@ test("a pulse source's Fire button stays usable when other inputs change, and wa
   await page.getByLabel("Run for (s)").blur();
   await page.getByTestId("start").click();
   await expect(page.getByTestId("state")).toHaveText("ready", { timeout: 20_000 });
-  expect(await spikes(baseURL!, session, "hidden-101")).toBeGreaterThan(0);
+  // (It says "ready" for a moment before the run too.)
+  await expect.poll(() => spikes(baseURL!, session, "hidden-101"), { timeout: 10_000 }).toBeGreaterThan(0);
 
   // Its own pulse changed (here its size): the engine would fire the old one, so Fire waits for a rebuild.
   await page.getByTestId("nav-inputs").click();

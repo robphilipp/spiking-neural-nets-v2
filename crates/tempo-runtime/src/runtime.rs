@@ -1153,6 +1153,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         } else {
             self.now.max(last_event)
         };
+        self.clock.publish_progress(self.now);
         self.stats().delivered - delivered_before
     }
 }

@@ -8,6 +8,7 @@ import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./
 import { emptyInputFile, type InputFile } from "./inputFile";
 import { inUse, type Machine, mainShards, nameProblem, PARTITIONS, parseMachines, withRoom } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
+import { momentsAt, type MomentsSaved, NONE_SAVED } from "./moments";
 import type { ThemeChoice } from "./theme";
 
 export function remember(key: string, value: unknown) {
@@ -422,8 +423,12 @@ export interface CurrentSession {
   collecting: { doneBytes: number; totalBytes: number } | null;
   simMs: number;
   network: Network | null;
-  /** A replay: the recording's last event time; null for a live session. */
+  /** The moments that the network's runs have saved by themselves. */
+  moments: MomentsSaved;
+  /** A replay: when the recording ends; null for a live session. */
   replayEndMs: number | null;
+  /** And when it begins (0, unless it's of a later part of a run). */
+  replayStartMs: number;
   /** The input file (name and contents, as JSON) the network was built with; null for a session opened as it was. */
   builtInputs: string | null;
   /** The node agents the network was built on (none: this engine alone). */
@@ -445,7 +450,9 @@ const initialSession: CurrentSession = {
   collecting: null,
   simMs: 0,
   network: null,
+  moments: NONE_SAVED,
   replayEndMs: null,
+  replayStartMs: 0,
   builtInputs: null,
   builtNodes: [],
   build: 0,
@@ -500,7 +507,7 @@ export function parseFailed(errors: SourceError[]) {
 }
 
 export function stateChanged(state: SessionState) {
-  useSession.setState({ state, collecting: null });
+  useSession.setState((s) => ({ state, collecting: null, moments: momentsAt(s.moments, s.state, state) }));
 }
 
 export function collecting(doneBytes: number, totalBytes: number) {
@@ -511,13 +518,19 @@ export function simTime(simMs: number) {
   useSession.setState({ simMs });
 }
 
+/** The run saved a moment by itself, or is going to, or couldn't. */
+export function momentsChanged(change: (moments: MomentsSaved) => MomentsSaved) {
+  useSession.setState((s) => ({ moments: change(s.moments) }));
+}
+
 /** A network was built (or reset to as built): its run starts at time 0. `inputs`: the input file it was given (a
  *  reset keeps what the build had). */
 export function built(network: Network, inputs?: string | null, nodes?: string[]) {
   useSession.setState((s) => ({
     network,
     state: "ready",
-    simMs: 0,
+    simMs: s.replayStartMs,
+    moments: NONE_SAVED,
     build: ++builds,
     builtInputs: inputs === undefined ? s.builtInputs : inputs,
     builtNodes: nodes === undefined ? s.builtNodes : nodes,
@@ -538,8 +551,9 @@ export function opened(s: {
   simMs: number;
   network: Network | null;
   replayEndMs?: number | null;
+  replayStartMs?: number | null;
 }) {
-  useSession.setState({ ...initialSession, ...s, replayEndMs: s.replayEndMs ?? null, applied: s.description, build: ++builds }, true);
+  useSession.setState({ ...initialSession, ...s, replayEndMs: s.replayEndMs ?? null, replayStartMs: s.replayStartMs ?? 0, applied: s.description, build: ++builds }, true);
   usePreview.setState(noPreview);
 }
 
