@@ -17,7 +17,7 @@
 // A camera's `changes` mode has on and off channels: both sets map onto the same cells' neurons. A channel can drive
 // no neuron (an empty cell or slab, a name nothing has): reported, not an error.
 
-import type { Network } from "@spikes/client";
+import { type Network, unlocated } from "@spikes/client";
 import type { Grid, Source } from "./inputFile";
 import { cameraChannels, cellsOf } from "./realtimeChannels";
 
@@ -38,6 +38,9 @@ export type ChannelSource = Extract<Source, { kind: "microphone" | "camera" | "s
 export const hasChannels = (s: Source): s is ChannelSource => s.kind === "microphone" || s.kind === "camera" || s.kind === "signal" || s.kind === "file";
 
 export const layoutKind = (s: Source): LayoutKind => ("layout" in s && s.layout ? s.layout.kind : "order");
+
+/** Whether a source's channels go by its target neurons' positions. */
+export const byPosition = (s: Source): boolean => layoutKind(s) === "grid" || layoutKind(s) === "axis";
 
 /** Compares names in natural order: digit runs as numbers, the rest as case-sensitive text. */
 export function naturalCompare(a: string, b: string): number {
@@ -142,6 +145,9 @@ export function channelTargets(source: ChannelSource, network: Network, targets:
     const channels = copies === 2 ? [...cells, ...cells] : cells;
     return { ok: true, channels, empty: channels.filter((c) => !c.length).length, ignored };
   };
+  if (byPosition(source) && unlocated(network, targets).length > 0) {
+    return fail("the positions of its target neurons aren't known yet (of a network this big, they are once it's built)");
+  }
   const grid = gridOf(source);
   if (!layout) {
     if (targets.length < n) return fail(needs(source, n, targets.length));
@@ -159,7 +165,7 @@ export function channelTargets(source: ChannelSource, network: Network, targets:
   }
   // By name.
   if (layout.pattern === undefined) {
-    const sorted = [...targets].sort((a, b) => naturalCompare(network.neurons[a]!.name, network.neurons[b]!.name));
+    const sorted = [...targets].sort((a, b) => naturalCompare(network.neurons.at(a)!.name, network.neurons.at(b)!.name));
     const cells = source.kind === "camera" ? cellsOf(source.grid) : n;
     if (sorted.length < cells) return fail(needs(source, cells, sorted.length));
     return finish(sorted.slice(0, cells).map((i) => [i]));
@@ -171,7 +177,7 @@ export function channelTargets(source: ChannelSource, network: Network, targets:
   const cells: number[][] = Array.from({ length: g ? cellsOf(g) : n }, () => []);
   let ignored = 0;
   for (const i of targets) {
-    const m = re.exec(network.neurons[i]!.name);
+    const m = re.exec(network.neurons.at(i)!.name);
     const nums = m ? [m[1], m[2]].slice(0, groups).map((x) => (x !== undefined && /^\d+$/.test(x) ? Number(x) - layout.base : NaN)) : [];
     let channel = -1;
     if (nums.length === groups && nums.every(Number.isInteger)) {
@@ -200,8 +206,8 @@ function extent(xs: number[]): [number, number] {
 export function gridCells(network: Network, targets: number[], plane: Plane, grid: Grid): number[][] {
   const [a, b] = plane === "xy" ? [0, 1] : plane === "xz" ? [0, 2] : [1, 2];
   const cells: number[][] = Array.from({ length: cellsOf(grid) }, () => []);
-  const us = targets.map((i) => network.neurons[i]!.position[a]!);
-  const vs = targets.map((i) => network.neurons[i]!.position[b]!);
+  const us = targets.map((i) => network.neurons.at(i)!.position![a]!);
+  const vs = targets.map((i) => network.neurons.at(i)!.position![b]!);
   const bin = (x: number, lo: number, hi: number, k: number) => (hi > lo ? Math.min(k - 1, Math.floor(((x - lo) / (hi - lo)) * k)) : 0);
   const [u0, u1] = extent(us);
   const [v0, v1] = extent(vs);
@@ -215,7 +221,7 @@ export function gridCells(network: Network, targets: number[], plane: Plane, gri
 export function slabCells(network: Network, targets: number[], axis: Axis, count: number): number[][] {
   const a = AXES.indexOf(axis);
   const cells: number[][] = Array.from({ length: count }, () => []);
-  const xs = targets.map((i) => network.neurons[i]!.position[a]!);
+  const xs = targets.map((i) => network.neurons.at(i)!.position![a]!);
   const [lo, hi] = extent(xs);
   targets.forEach((neuron, k) => {
     cells[hi > lo ? Math.min(count - 1, Math.floor(((xs[k]! - lo) / (hi - lo)) * count)) : 0]!.push(neuron);

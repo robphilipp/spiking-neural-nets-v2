@@ -44,6 +44,19 @@ pub struct NeuronView<'a> {
     location: [f64; 3],
 }
 
+/// A population's neurons, as one.
+#[derive(Copy, Clone, Debug)]
+pub struct PopulationView<'a> {
+    pub name: &'a str,
+    /// The number of its first neuron, and how many it has.
+    pub first: u32,
+    pub count: u32,
+    /// Everything but their names and positions (its own are unused).
+    pub template: &'a NeuronDescription,
+    /// Their names, when named one by one (else `<name>-<i>`).
+    pub names: Option<&'a [String]>,
+}
+
 impl<'a> NeuronView<'a> {
     /// Its name (`nid`, or `<population>-<i>`).
     pub fn id(&self) -> Cow<'a, str> {
@@ -206,6 +219,17 @@ impl Neurons {
     /// The neurons listed one by one.
     pub fn listed(&self) -> &[NeuronDescription] {
         &self.listed
+    }
+
+    /// The populations, in order.
+    pub fn populations(&self) -> impl ExactSizeIterator<Item = PopulationView<'_>> + '_ {
+        self.populations.iter().map(|p| PopulationView {
+            name: &p.name,
+            first: p.first as u32,
+            count: p.locations.len() as u32,
+            template: &p.template,
+            names: p.names.as_deref(),
+        })
     }
 
     /// Finding neurons by name, and naming them, without a string per neuron.

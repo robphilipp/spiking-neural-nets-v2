@@ -2,7 +2,7 @@
 // assembly, between assemblies, into and out of them, the rest, inhibitory; or by population), as each class's mean
 // weight, its turnover (potentiation and depression per synapse per second), or a matrix of each block's change from
 // where it started.
-import type { Frame, Network, ProtocolClient, Synapse, Viewer } from "@spikes/client";
+import type { Frame, ListOf, Network, Neuron, ProtocolClient, Synapse, Viewer } from "@spikes/client";
 import { BehaviorSubject, map, Subject } from "rxjs";
 import { type Datum, emptySeries, TimeSeriesDataSource } from "stream-charts";
 import { chartSettings, useChartSettings } from "./chartSettings";
@@ -20,14 +20,15 @@ export interface LearningClasses {
   sizes: number[];
 }
 
-type Neurons = Pick<Network["neurons"][number], "name" | "index" | "population">[];
+type Neurons = ListOf<Pick<Neuron, "name" | "index" | "population">>;
 
 /** Each neuron's group: the first of the chart's groups it's in, else -1. */
 function groupOf(neurons: Neurons, chart: Pick<LearningChart, "groups">): Int32Array {
   const tests = chart.groups.map((g) => selectorTest(g.select));
-  const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
+  let size = 0;
+  neurons.forEach((n) => (size = Math.max(size, n.index + 1)));
   const of = new Int32Array(size).fill(-1);
-  for (const n of neurons) of[n.index] = tests.findIndex((test) => test(n.name));
+  neurons.forEach((n) => (of[n.index] = tests.findIndex((test) => test(n.name))));
   return of;
 }
 
@@ -64,7 +65,7 @@ const SUMMARY = ["within", "between", "into groups", "out of groups", "rest", "i
  */
 export function learningClasses(neurons: Neurons, synapses: Pick<Synapse, "pre" | "post" | "inhibitory">[], chart: Pick<LearningChart, "groups" | "show">): LearningClasses {
   const group = groupOf(neurons, chart);
-  const population = (n: number) => neurons[n]?.population || "cells";
+  const population = (n: number) => neurons.at(n)?.population || "cells";
   const label = (n: number) => (group[n]! >= 0 ? chart.groups[group[n]!]!.name : population(n));
   const classOf = new Int32Array(synapses.length).fill(-1);
   if (chart.show === "matrix" || chart.groups.length === 0) {

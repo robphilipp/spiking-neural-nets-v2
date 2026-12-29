@@ -1,6 +1,7 @@
 // The app's building blocks on top of shadcn/ui: labeled fields and switches, panels, stats, notices and a neuron
 // combobox. Labels are real <label>s tied to their controls, so they're accessible (and tests find them by label).
 
+import type { ListOf } from "@spikes/client";
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -290,7 +291,7 @@ export function NeuronPicker<T extends { index: number; name: string }>({
   testId,
 }: {
   label: string;
-  options: T[];
+  options: ListOf<T>;
   value: T[];
   onChange: (value: T[]) => void;
   /** Allow this many (1: a single choice that replaces the previous one). */
@@ -308,12 +309,16 @@ export function NeuronPicker<T extends { index: number; name: string }>({
   const chosen = useMemo(() => new Set(value.map((v) => v.index)), [value]);
   const matches = useMemo(() => {
     const t = text.trim().toLowerCase();
-    const list = t ? options.filter((o) => o.name.toLowerCase().includes(t)) : options;
     // Names that start with the text first; a short list, however big the network.
-    return list
-      .filter((o) => single || !chosen.has(o.index))
-      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(t)) - Number(!b.name.toLowerCase().startsWith(t)))
-      .slice(0, 50);
+    const [starting, others]: [T[], T[]] = [[], []];
+    options.find((o) => {
+      const at = o.name.toLowerCase().indexOf(t);
+      if (at < 0 || (!single && chosen.has(o.index))) return false;
+      if (at === 0) starting.push(o);
+      else if (others.length < 50) others.push(o);
+      return starting.length === 50;
+    });
+    return [...starting, ...others].slice(0, 50);
   }, [options, text, chosen, single]);
   const pick = (o: T) => {
     if (single) {

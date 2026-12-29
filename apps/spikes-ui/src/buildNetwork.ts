@@ -2,6 +2,7 @@ import type { Network, ProtocolClient } from "@spikes/client";
 import { loadData, requestData } from "./inputData";
 import { dataNamesOf, engineSources, expandTrials, type InputFile, InputFileError } from "./inputFile";
 import type { clusterSettings } from "./machines";
+import { locateNeurons, positionTargets } from "./positions";
 import { built } from "./store";
 
 /** Builds the session's network (spread over other machines as `cluster` says, or on the engine alone with no nodes),
@@ -29,6 +30,7 @@ export async function buildNetwork(
       const bad = dataNamesOf(s).find((n) => loaded.errors.has(n));
       if (bad) throw new InputFileError(`input '${s.name}': ${loaded.errors.get(bad)}`);
     }
+    await locateNeurons(client, id, net, positionTargets(inputs, net));
     const sources = engineSources(file, net, loaded.sets);
     if (sources.length || trials.length) await client.setInputs(id, sources, trials, requestData(file, dataFiles));
   }

@@ -1,3 +1,4 @@
+import { populationsOf } from "@spikes/client";
 import { ChevronDown } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -8,13 +9,6 @@ import type { NeuronSelector } from "../../chartView";
 import { describeSummary, familySelector, type Neurons, nameFamilies, populationSelector, summarize } from "../../layoutHelpers";
 import { NeuronMatchField } from "../NeuronMatchField";
 import { LabelText, Unlabeled } from "./formRow";
-
-/** The network's populations, with their sizes, in network order. */
-export function populationsOf(neurons: Neurons): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const n of neurons) if (n.population) counts.set(n.population, (counts.get(n.population) ?? 0) + 1);
-  return [...counts].map(([name, count]) => ({ name, count }));
-}
 
 /**
  * Which neurons: names starting with a prefix, matching a regular expression, or a list of names. Below it, what

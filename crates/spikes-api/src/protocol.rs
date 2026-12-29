@@ -4,6 +4,8 @@
 //! Conventions: field and variant names are camelCase; times are milliseconds (`f64`); neurons are dense `u32`
 //! indices in description order; ids are `u32`.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -169,6 +171,13 @@ pub enum Request {
     GetNetwork {
         /// The session.
         session: u32,
+    },
+    /// These neurons of the built network, at most 50,000 at once: for a network too big for `getNetwork` to list them all.
+    GetNeurons {
+        /// The session.
+        session: u32,
+        /// Neuron indices.
+        neurons: Vec<u32>,
     },
     /// Starts or continues a run.
     Start {
@@ -807,6 +816,11 @@ pub enum Response {
         /// The network.
         network: Network,
     },
+    /// Neurons of a built network, in the order asked for.
+    Neurons {
+        /// They.
+        neurons: Vec<Neuron>,
+    },
     /// A description's text.
     Description {
         /// The `.boo` text.
@@ -992,7 +1006,8 @@ pub struct SensorInfo {
 pub struct NetworkPreview {
     /// Its neurons, and its synapses (for networks of listable size).
     pub network: Network,
-    /// Each neuron's incoming connections.
+    /// The incoming connections of each neuron that the network lists (all of them, unless it's a big one). The others here,
+    /// too.
     pub incoming: Vec<u32>,
     /// How many of them are inhibitory.
     pub incoming_inhibitory: Vec<u32>,
@@ -1011,7 +1026,8 @@ pub struct NetworkPreview {
 pub struct Deployment {
     /// Every node: this engine (`main`) first, then the node agents in the order given.
     pub nodes: Vec<DeployedNode>,
-    /// Each neuron's node (an index into `nodes`).
+    /// The node (an index into `nodes`) of each neuron that `getNetwork` lists: of all of them, unless it's a big network.
+    /// The next two, too.
     pub neuron_nodes: Vec<u32>,
     /// Each neuron's shard on its node.
     pub neuron_shards: Vec<u16>,
@@ -1174,8 +1190,13 @@ pub struct ClusterNode {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Network {
-    /// Neurons by index.
+    /// How many neurons there are.
+    pub neuron_count: u32,
+    /// The neurons, in order of index: all of them for networks of up to 50,000. Of a bigger one, those in no population,
+    /// and about 50,000 of the others: some of each population (`getNeurons` gives any).
     pub neurons: Vec<Neuron>,
+    /// A bigger network's populations, in order: all neurons but for their positions. (None for smaller ones.)
+    pub populations: Vec<Population>,
     /// Synapses, grouped by receiving neuron: all of them for networks of up to 500,000 synapses, none for bigger
     /// ones (`getNeuron` gives a neuron's own).
     pub synapses: Vec<Synapse>,
@@ -1188,6 +1209,57 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+}
+
+impl Network {
+    /// The indices of the neurons whose names start with `prefix`, listed or not, in order.
+    pub fn neurons_named(&self, prefix: &str) -> Vec<u32> {
+        let listed = self
+            .neurons
+            .iter()
+            .filter(|n| n.name.starts_with(prefix))
+            .map(|n| n.index);
+        let others = self.populations.iter().flat_map(|p| {
+            (0..p.count)
+                .filter(|&k| p.neuron_name(k).starts_with(prefix))
+                .map(|k| p.first + k)
+        });
+        let mut found: Vec<u32> = listed.chain(others).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// A population of a big network: neurons one after another that differ only in name and position.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Population {
+    /// Its name.
+    pub name: String,
+    /// The index of its first neuron.
+    pub first: u32,
+    /// How many neurons it has.
+    pub count: u32,
+    /// Their names, if they aren't `<name>-0`, `<name>-1`, …
+    pub names: Option<Vec<String>>,
+    /// Dynamics class.
+    pub kind: String,
+    /// Outgoing connections default to inhibitory.
+    pub inhibitory: bool,
+    /// Each spike's amplitude in mV.
+    pub spike_mv: f32,
+}
+
+impl Population {
+    /// The name of its `k`th neuron, from 0.
+    fn neuron_name(&self, k: u32) -> Cow<'_, str> {
+        match self.names.as_ref().and_then(|names| names.get(k as usize)) {
+            Some(name) => name.into(),
+            None => format!("{}-{k}", self.name).into(),
+        }
+    }
 }
 
 /// How many spikes each group of neurons made in each stretch of simulated time.
@@ -1297,8 +1369,8 @@ pub struct Moment {
 pub struct NeuronSet {
     /// Its name.
     pub name: String,
-    /// Its neurons (indices).
-    pub members: Vec<u32>,
+    /// Its neurons, in order: from one index up to (not including) another, and so on.
+    pub members: Vec<(u32, u32)>,
 }
 
 /// One neuron.

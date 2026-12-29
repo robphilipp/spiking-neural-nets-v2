@@ -44,7 +44,7 @@ export function TargetsView({
     const on = new Set(targets ?? []);
     const of = channels ? channelOfNeurons(channels, network.neurons.length) : null;
     const lights = new Set(lit);
-    return network.neurons.map((_, i) => {
+    return network.listed.map(({ index: i }) => {
       // While a channel is hovered, only its neurons keep a color: the rest are muted, so they stand out.
       if (lights.size > 0) return lights.has(i) ? colors.litNeuron : colors.color;
       if (of && of[i]! >= 0) return channelColor(of[i]!, channels!.length);

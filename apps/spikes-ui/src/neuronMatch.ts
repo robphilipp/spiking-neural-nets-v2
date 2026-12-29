@@ -1,6 +1,8 @@
 // Picking neurons by name, for inputs (stimulation, background input, signals): names starting with a prefix, or
 // matching a regular expression.
 
+import type { ListOf } from "@spikes/client";
+
 export type MatchMode = "prefix" | "regex";
 
 /** Which neurons: names starting with `pattern`, or matching it as a regular expression. Empty: every neuron. */
@@ -28,7 +30,7 @@ export function compileMatch({ mode, pattern }: NeuronMatch): CompiledMatch {
 }
 
 /** The neurons a match picks (in network order). Throws for an invalid regular expression. */
-export function matchNeurons<N extends { name: string }>(neurons: N[], match: NeuronMatch): N[] {
+export function matchNeurons<N extends { name: string }>(neurons: ListOf<N>, match: NeuronMatch): N[] {
   const compiled = compileMatch(match);
   if ("error" in compiled) throw new Error(compiled.error);
   return neurons.filter((n) => compiled.test(n.name));

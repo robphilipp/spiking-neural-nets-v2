@@ -5,6 +5,9 @@
 
 import { AGGREGATE_CHOICES, CHART_TYPES, COLOR_BY_CHOICES, COLORMAP_CHOICES, GROUP_BY_CHOICES, LEARNING_SHOW_CHOICES, LEGEND_LAYOUT_CHOICES, LEGEND_POSITION_CHOICES, RASTER_ORDER_CHOICES } from "./chartView";
 
+/** How many of the network's names are offered at most. */
+export const COMPLETED_NAMES = 500;
+
 /** Which table a key belongs to: its meaning there. */
 type Docs = Record<string, string>;
 
@@ -227,7 +230,7 @@ export function completionsAt(text: string, line: number, column: number, names:
     if (key === "groups") return layoutGroupNames(lines).map((n) => ({ label: n, insert: quoted ? n : `"${n}"`, kind: "name", doc: "One of the layout's groups" }));
     if (SELECTOR_KEYS.has(key) && quoted) {
       if (key === "prefix") return [...names.populations.map((p) => ({ label: `${p}-`, insert: `${p}-`, kind: "name" as const, doc: `Population ${p}` }))];
-      if (key === "names") return names.neurons.slice(0, 500).map((n) => ({ label: n, insert: n, kind: "name" }));
+      if (key === "names") return names.neurons.slice(0, COMPLETED_NAMES).map((n) => ({ label: n, insert: n, kind: "name" }));
       return names.populations.map((p) => ({ label: `^${p}-`, insert: `^${p}-`, kind: "name" as const, doc: `Population ${p}` }));
     }
     return [];

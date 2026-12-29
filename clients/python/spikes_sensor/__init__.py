@@ -60,6 +60,18 @@ def encode_events(sensor: int, seq: int, t0_ns: int, events: Iterable[tuple[int,
     return header + channels + offsets
 
 
+def neurons_named(network: dict[str, Any], prefix: str) -> list[int]:
+    """Indices of the neurons of a `getNetwork` answer whose names start with `prefix`, in order.
+
+    A big network lists only some of its neurons, but all its populations, whose neurons are named one after another.
+    """
+    found = {n["index"] for n in network["neurons"] if n["name"].startswith(prefix)}
+    for p in network.get("populations", []):
+        names = p["names"] or (f"{p['name']}-{k}" for k in range(p["count"]))
+        found.update(p["first"] + k for k, name in enumerate(names) if name.startswith(prefix))
+    return sorted(found)
+
+
 class SensorClient:
     """A blocking connection to a spikes-server for sending sensor data (and making requests)."""
 
@@ -129,8 +141,7 @@ class SensorClient:
 
     def neurons_named(self, session: int, prefix: str) -> list[int]:
         """Indices of the neurons whose names start with `prefix`."""
-        network = self.request({"type": "getNetwork", "session": session})["network"]
-        return [n["index"] for n in network["neurons"] if n["name"].startswith(prefix)]
+        return neurons_named(self.request({"type": "getNetwork", "session": session})["network"], prefix)
 
     def connect_sensor(
         self,

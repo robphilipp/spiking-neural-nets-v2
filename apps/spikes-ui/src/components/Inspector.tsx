@@ -1,6 +1,6 @@
 import type { Network, Neuron, NeuronState, ProtocolClient } from "@spikes/client";
 import { Link2, Unlink } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AxisLocation, Chart, ContinuousAxis, defaultLineStyle, ScatterPlot, type SeriesLineStyle } from "stream-charts";
 import { Choice, Field, Heading, NeuronPicker, Notice, NumberField, Panel, Row, Stat } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
@@ -60,10 +60,10 @@ export function Inspector(props: {
   const [weight, setWeight] = useState(1);
   const [learning, setLearning] = useState("flat");
   const first = picked[0];
-  const names = useMemo(() => new Map(network.neurons.map((n) => [n.index, n.name])), [network]);
+  const nameOf = useCallback((neuron: number) => network.neurons.at(neuron)?.name, [network]);
 
   // Keep the picked neurons when the network changes (connect/prune), dropping any that no longer exist.
-  useEffect(() => setPicked((p) => p.filter((n) => names.get(n.index) === n.name)), [names]);
+  useEffect(() => setPicked((p) => p.filter((n) => nameOf(n.index) === n.name)), [nameOf]);
 
   // A big network doesn't list its synapses: then the first picked neuron's own (from its state) are charted.
   const listed = network.synapses.length === network.synapseCount;
@@ -79,14 +79,14 @@ export function Inspector(props: {
     return source
       .filter((s) => picks.has(s.post))
       .map((s) => {
-        const base = `${names.get(s.pre) ?? s.pre} → ${names.get(s.post) ?? s.post}`;
+        const base = `${nameOf(s.pre) ?? s.pre} → ${nameOf(s.post) ?? s.post}`;
         const count = (seen.get(base) ?? 0) + 1;
         seen.set(base, count);
         return { post: s.post, synapse: s.synapse, weight: s.weight, name: count > 1 ? `${base} #${count}` : base };
       });
     // (Only when the set of synapses changes, not at every state refresh.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network, picked, names, listed, first?.index, ownSynapses]);
+  }, [network, picked, nameOf, listed, first?.index, ownSynapses]);
 
   // The live view (in a store: one per session and build) follows the picked neurons and their synapses, keeping
   // what it showed of the ones still picked.
@@ -213,10 +213,10 @@ export function Inspector(props: {
                 <TableBody>
                   {(state?.synapses ?? [])
                     .map((s, i) => ({ ...s, index: i }))
-                    .filter((s) => names.has(s.pre))
+                    .filter((s) => nameOf(s.pre) !== undefined)
                     .map((s) => (
                       <TableRow key={s.index}>
-                        <TableCell>{names.get(s.pre)}</TableCell>
+                        <TableCell>{nameOf(s.pre)}</TableCell>
                         <TableCell>{first.name}</TableCell>
                         <TableCell className="text-right tabular-nums">{fmt(s.weight, 4)}</TableCell>
                         <TableCell className="text-right tabular-nums">{fmt(s.eligibility, 4)}</TableCell>

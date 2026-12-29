@@ -9,6 +9,6 @@ export type NeuronSet = {
  */
 name: string, 
 /**
- * Its neurons (indices).
+ * Its neurons, in order: from one index up to (not including) another, and so on.
  */
-members: Array<number>, };
+members: Array<[number, number]>, };

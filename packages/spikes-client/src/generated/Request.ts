@@ -68,7 +68,15 @@ session: number, } | { "type": "getNetwork",
 /**
  * The session.
  */
-session: number, } | { "type": "start", 
+session: number, } | { "type": "getNeurons", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * Neuron indices.
+ */
+neurons: Array<number>, } | { "type": "start", 
 /**
  * The session.
  */

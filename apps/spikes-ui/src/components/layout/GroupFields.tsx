@@ -7,7 +7,8 @@ import { addLayoutGroups, chartsUsing, includeGroups, removeLayoutGroup, setLayo
 import { checkGroups, familySets, type Neurons, nameFamilies, paletteColor, populationSelector } from "../../layoutHelpers";
 import { familyGroups } from "../../layoutTemplates";
 import { LabelText, Row, Unlabeled } from "./formRow";
-import { populationsOf, SelectorField } from "./SelectorField";
+import { SelectorField } from "./SelectorField";
+import { populationsOf } from "@spikes/client";
 
 // Groups of neurons in the layout editor: the layout's (its Groups section), and a chart's, which are the layout's
 // it lists, or its own.

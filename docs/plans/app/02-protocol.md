@@ -21,7 +21,7 @@ spans?: Span[] }`. Parse errors carry `{line, column, length, message}` for the 
 | Group | Requests |
 |-------|----------|
 | Sessions | `ListSessions`, `CreateSession {name, description, inputs}`, `UpdateDescription {session, description}` (re-parse while `Loaded`), `CloseSession` |
-| Build | `Build {seed, shards, jitter_us, record_weights}`, `Reset {seed?}`, `GetNetwork` → neurons (index, name, group, kind, position, inhibitory), synapses (post, index, pre, weight, sign, delay), groups, modulators |
+| Build | `Build {seed, shards, jitter_us, record_weights}`, `Reset {seed?}`, `GetNetwork` → neurons (index, name, group, kind, position, inhibitory; of a network of more than 50,000, its populations and some of its neurons, and `GetNeurons` gives any), synapses (post, index, pre, weight, sign, delay), groups, modulators |
 | Run | `Start {speed, until_ms?, record}`, `Pause`, `Resume`, `Step {ms}`, `SetSpeed {factor}`, `Stop` |
 | Live input | `Stimulate {neurons, mv}`, `ReleaseModulator {site?, position?, modulator, amount}`, `SetInput {input, enabled, rate_hz?…}` |
 | Sensors | `ListSensors`, `ConnectSensor {session, sensor, channels?, sample_rate_hz?}` → a sensor handle (declared in the project, or ad hoc with a default encoding), `DisconnectSensor`; samples are binary input batches (§4.1) |

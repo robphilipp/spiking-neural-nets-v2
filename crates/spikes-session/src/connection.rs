@@ -21,6 +21,7 @@ use tempo_runtime::{SimDuration, SimTime};
 
 use crate::cluster::NodeSplit;
 use crate::moments::{SavedMoment, Trigger, TriggerOf};
+use crate::network::NEURON_LIST_LIMIT;
 use crate::overview::OverviewQuery;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
@@ -295,10 +296,11 @@ impl Connection {
                 })
             }
             Request::GetDeployment { session } => {
-                let d = self
-                    .session(session)?
+                let session = self.session(session)?;
+                let d = session
                     .deployment()
                     .ok_or_else(|| error(ErrorCode::Invalid, "the network isn't built"))?;
+                let shown = session.network().shown();
                 Ok(Response::Deployment {
                     deployment: api::Deployment {
                         nodes: d
@@ -311,9 +313,9 @@ impl Connection {
                                 synapses: n.synapses,
                             })
                             .collect(),
-                        neuron_nodes: d.neuron_nodes,
-                        neuron_shards: d.neuron_shards,
-                        neuron_pins: d.neuron_pins,
+                        neuron_nodes: shown.iter().map(|&i| d.neuron_nodes[i as usize]).collect(),
+                        neuron_shards: shown.iter().map(|&i| d.neuron_shards[i as usize]).collect(),
+                        neuron_pins: shown.iter().map(|&i| d.neuron_pins[i as usize].clone()).collect(),
                         groups: d
                             .groups
                             .into_iter()
@@ -334,9 +336,28 @@ impl Connection {
                     },
                 })
             }
-            Request::GetNetwork { session } => Ok(Response::Network {
-                network: api_network(&self.session(session)?.network()),
-            }),
+            Request::GetNetwork { session } => {
+                let network = self.session(session)?.network();
+                Ok(Response::Network {
+                    network: api_network(&network, &network.shown()),
+                })
+            }
+            Request::GetNeurons { session, neurons } => {
+                if neurons.len() > NEURON_LIST_LIMIT {
+                    return Err(error(
+                        ErrorCode::Invalid,
+                        format!("at most {NEURON_LIST_LIMIT} neurons at once"),
+                    ));
+                }
+                let network = self.session(session)?.network();
+                let neurons = neurons
+                    .into_iter()
+                    .map(|i| {
+                        api_neuron(&network, i).ok_or_else(|| error(ErrorCode::NotFound, format!("no neuron {i}")))
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(Response::Neurons { neurons })
+            }
             Request::CheckNodes { nodes } => {
                 if nodes.len() > 64 {
                     return Err(error(ErrorCode::Invalid, "at most 64 nodes"));
@@ -379,17 +400,18 @@ impl Connection {
             }
             Request::PreviewNetwork { text } => {
                 let p = crate::preview(&text).map_err(api_error)?;
-                let split = |v: &[(u32, u32)]| -> (Vec<u32>, Vec<u32>) { v.iter().copied().unzip() };
+                let shown = p.network.shown();
+                let split = |v: &[(u32, u32)]| -> (Vec<u32>, Vec<u32>) { shown.iter().map(|&i| v[i as usize]).unzip() };
                 let (incoming, incoming_inhibitory) = split(&p.incoming);
                 let (outgoing, outgoing_inhibitory) = split(&p.outgoing);
                 Ok(Response::Preview {
                     preview: Box::new(api::NetworkPreview {
-                        network: api_network(&p.network),
+                        network: api_network(&p.network, &shown),
                         incoming,
                         incoming_inhibitory,
                         outgoing,
                         outgoing_inhibitory,
-                        pinned: p.pinned,
+                        pinned: shown.iter().map(|&i| p.pinned[i as usize].clone()).collect(),
                     }),
                 })
             }
@@ -1262,21 +1284,42 @@ fn list_recordings(root: &Path) -> Vec<api::Recording> {
     recordings
 }
 
-/// A network as the API shows it.
-fn api_network(network: &crate::NetworkInfo) -> api::Network {
+/// A neuron as the API shows it.
+fn api_neuron(network: &crate::NetworkInfo, index: u32) -> Option<api::Neuron> {
+    let n = network.neurons.get(index)?;
+    Some(api::Neuron {
+        index: n.index,
+        name: n.name,
+        population: n.population,
+        kind: n.kind.to_string(),
+        position: n.position,
+        inhibitory: n.inhibitory,
+        spike_mv: n.spike_mv,
+        cell: network.cell(n.index),
+    })
+}
+
+/// A network as the API shows it, with these of its neurons (see [`crate::NetworkInfo::shown`]).
+fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
+    let whole = shown.len() == network.neurons.len();
+    let populations = if whole {
+        Vec::new()
+    } else {
+        network.neurons.populations()
+    };
     api::Network {
-        neurons: network
-            .neurons
-            .iter()
-            .map(|n| api::Neuron {
-                index: n.index,
-                name: n.name.clone(),
-                population: n.population.clone(),
-                kind: n.kind.to_string(),
-                position: n.position,
-                inhibitory: n.inhibitory,
-                spike_mv: n.spike_mv,
-                cell: network.cell(n.index),
+        neuron_count: network.neurons.len() as u32,
+        neurons: shown.iter().filter_map(|&i| api_neuron(network, i)).collect(),
+        populations: populations
+            .into_iter()
+            .map(|p| api::Population {
+                name: p.name,
+                first: p.first,
+                count: p.count,
+                names: p.names,
+                kind: p.kind.to_string(),
+                inhibitory: p.inhibitory,
+                spike_mv: p.spike_mv,
             })
             .collect(),
         synapses: network
@@ -1298,7 +1341,7 @@ fn api_network(network: &crate::NetworkInfo) -> api::Network {
             .iter()
             .map(|(name, members)| api::NeuronSet {
                 name: name.clone(),
-                members: members.iter().collect(),
+                members: members.ranges().map(|r| (r.start, r.end)).collect(),
             })
             .collect(),
     }

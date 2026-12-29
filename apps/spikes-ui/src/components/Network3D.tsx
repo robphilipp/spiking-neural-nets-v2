@@ -6,7 +6,7 @@
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { cssColor, useThemeMode } from "../theme";
-import type { Frame, Network, NeuronState, SensorInfo } from "@spikes/client";
+import { type Frame, type ListedNeuron, listedPlaces, type Network, type NeuronState, type SensorInfo } from "@spikes/client";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
 import * as THREE from "three";
@@ -37,7 +37,7 @@ function pushColor(colors: number[], palette: { excitatory: THREE.Color; inhibit
   colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
 }
 
-/** The neurons as something to draw, color and pick: instanced spheres, or points for big networks. */
+/** Neurons as something to draw, color and pick (each by its place in the list): instanced spheres, or points for many. */
 interface Drawable {
   object: THREE.Object3D;
   /** A neuron's color, and how lit it is (0…1: a lit sphere swells). */
@@ -55,12 +55,12 @@ interface Drawable {
  * Instanced spheres; with `rings`, inhibitory neurons are rings instead (a torus turned to face the camera, so it
  * reads as a ring from any side): the shape says excitatory or inhibitory, so the color can say something else.
  */
-function spheres(network: Network, radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
-  const n = network.neurons.length;
+function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
+  const n = neurons.length;
   const geometry = new THREE.SphereGeometry(radius, 12, 8);
   const material = new THREE.MeshLambertMaterial();
   const mesh = new THREE.InstancedMesh(geometry, material, Math.max(n, 1));
-  const ringed = network.neurons.flatMap((neuron, i) => (rings && neuron.inhibitory ? [i] : []));
+  const ringed = neurons.flatMap((neuron, i) => (rings && neuron.inhibitory ? [i] : []));
   /** Each ringed neuron's instance in the ring mesh (-1: a sphere). */
   const ringOf = new Int32Array(n).fill(-1);
   ringed.forEach((i, k) => (ringOf[i] = k));
@@ -75,10 +75,10 @@ function spheres(network: Network, radius: number, pickRadius: number, base: THR
   const k3 = new THREE.Vector3();
   const placeRing = (i: number) => {
     const k = scale[i]!;
-    matrix.compose(at.set(...network.neurons[i]!.position), facing, k3.set(k, k, k));
+    matrix.compose(at.set(...neurons[i]!.position), facing, k3.set(k, k, k));
     ringMesh.setMatrixAt(ringOf[i]!, matrix);
   };
-  network.neurons.forEach((neuron, i) => {
+  neurons.forEach((neuron, i) => {
     if (ringOf[i]! >= 0) {
       mesh.setMatrixAt(i, hidden);
       mesh.setColorAt(i, base[i]!);
@@ -104,7 +104,7 @@ function spheres(network: Network, radius: number, pickRadius: number, base: THR
         return;
       }
       mesh.setColorAt(i, c);
-      const [x, y, z] = network.neurons[i]!.position;
+      const [x, y, z] = neurons[i]!.position;
       const k = scale[i]!;
       matrix.makeScale(k, k, k).setPosition(x, y, z);
       mesh.setMatrixAt(i, matrix);
@@ -128,7 +128,7 @@ function spheres(network: Network, radius: number, pickRadius: number, base: THR
       const p = new THREE.Vector3();
       let best: number | undefined;
       let bestDistance = Infinity;
-      network.neurons.forEach((neuron, i) => {
+      neurons.forEach((neuron, i) => {
         p.set(...neuron.position);
         if (ray.ray.distanceSqToPoint(p) > limit) return;
         const along = p.sub(ray.ray.origin).dot(ray.ray.direction);
@@ -166,10 +166,10 @@ function sprite(ring: boolean): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
-/** Points, for big networks: discs; with `rings`, inhibitory neurons are a second cloud, of rings. */
-function points(network: Network, radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
-  const n = network.neurons.length;
-  const ringOf = (i: number) => rings && network.neurons[i]!.inhibitory;
+/** Points, for many neurons: discs; with `rings`, inhibitory neurons are a second cloud, of rings. */
+function points(neurons: ListedNeuron[], radius: number, pickRadius: number, base: THREE.Color[], rings: boolean): Drawable {
+  const n = neurons.length;
+  const ringOf = (i: number) => rings && neurons[i]!.inhibitory;
   /** Each cloud's neurons, and each neuron's cloud and place in it. */
   const members: [number[], number[]] = [[], []];
   const cloudOf = new Uint8Array(n);
@@ -184,7 +184,7 @@ function points(network: Network, radius: number, pickRadius: number, base: THRE
     const positions = new Float32Array(list.length * 3);
     const colors = new Float32Array(list.length * 3);
     list.forEach((i, j) => {
-      positions.set(network.neurons[i]!.position, j * 3);
+      positions.set(neurons[i]!.position, j * 3);
       colors.set([base[i]!.r, base[i]!.g, base[i]!.b], j * 3);
     });
     const geometry = new THREE.BufferGeometry();
@@ -225,9 +225,17 @@ function points(network: Network, radius: number, pickRadius: number, base: THRE
   };
 }
 
+/** What {@link nearestSpacing} found (several pages show the same network). */
+const spacings = new WeakMap<ListedNeuron[], number>();
+
 /** The median distance from a neuron to its nearest neighbor (over a sample of up to 300 neurons). */
-function nearestSpacing(network: Network): number {
-  const ns = network.neurons;
+function nearestSpacing(ns: ListedNeuron[]): number {
+  let spacing = spacings.get(ns);
+  if (spacing === undefined) spacings.set(ns, (spacing = findSpacing(ns)));
+  return spacing;
+}
+
+function findSpacing(ns: ListedNeuron[]): number {
   if (ns.length < 2) return Infinity;
   const step = Math.max(1, Math.floor(ns.length / 300));
   const nearest: number[] = [];
@@ -303,7 +311,7 @@ interface Props {
   tooltips?: boolean;
   /** What clicking and shift-dragging do, for the help line (default: the Run page's inspect and raster). */
   pickHint?: string;
-  /** Each neuron's color (CSS), instead of excitatory and inhibitory ones (spikes still flash). */
+  /** The color (CSS) of each neuron that the network lists, instead of excitatory and inhibitory ones (spikes still flash). */
   colors?: string[] | null;
   /** Inhibitory neurons drawn as rings (excitatory ones stay discs): for when the colors say something else, e.g.
    *  the layout's groups. */
@@ -386,11 +394,22 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   const callbacks = useRef({ onPick, onRegion });
   callbacks.current = { onPick, onRegion };
 
+  // Of a big network, only the listed neurons are shown: each neuron's place among them (undefined: not shown), and a line
+  // between two neurons (false: not both have a known position).
+  const placeOf = useMemo(() => listedPlaces(network), [network]);
+  const pushLine = (points: number[], pre: number, post: number): boolean => {
+    const [from, to] = [network.neurons.at(pre)?.position, network.neurons.at(post)?.position];
+    if (!from || !to) return false;
+    points.push(...from, ...to);
+    return true;
+  };
+
   // Build the scene for this network.
   useEffect(() => {
     const el = mount.current;
     if (!el) return;
-    const n = network.neurons.length;
+    const shown = network.listed;
+    const n = shown.length;
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.setSize(width, height);
@@ -399,7 +418,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
 
     // Fit the network into view.
     const bounds = new THREE.Box3();
-    for (const neuron of network.neurons) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
+    for (const neuron of shown) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 1);
     const camera = new THREE.PerspectiveCamera(45, width / height, size / 1000, size * 20);
@@ -455,13 +474,13 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
 
     // Neuron size: a small fraction of the typical spacing, so the structure and connections show; clicks reach a
     // little further than the drawn neuron.
-    const spacing = Math.min(nearestSpacing(network), size / Math.cbrt(Math.max(n, 1)));
+    const spacing = Math.min(nearestSpacing(shown), size / Math.cbrt(Math.max(n, 1)));
     const radius = Math.max(spacing * 0.22, size / 4000);
     const pickRadius = Math.max(spacing * 0.4, radius);
     const excitatory = new THREE.Color(EXCITATORY);
     const inhibitory = new THREE.Color(INHIBITORY);
-    const base = network.neurons.map((neuron) => (neuron.inhibitory ? inhibitory : excitatory));
-    const neurons = n <= SPHERES_UP_TO ? spheres(network, radius, pickRadius, base, inhibitoryRings) : points(network, radius, pickRadius, base, inhibitoryRings);
+    const base = shown.map((neuron) => (neuron.inhibitory ? inhibitory : excitatory));
+    const neurons = n <= SPHERES_UP_TO ? spheres(shown, radius, pickRadius, base, inhibitoryRings) : points(shown, radius, pickRadius, base, inhibitoryRings);
     world.add(neurons.object);
 
     // Every connection, faintly (up to a limit: beyond it they'd be a fog), and the selection's, strongly: each in its
@@ -470,10 +489,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const all: number[] = [];
     const allColors: number[] = [];
     if (network.synapses.length <= MAX_FAINT_LINES) {
-      for (const syn of network.synapses) {
-        all.push(...network.neurons[syn.pre]!.position, ...network.neurons[syn.post]!.position);
-        pushColor(allColors, lineColors, syn.inhibitory);
-      }
+      for (const syn of network.synapses) if (pushLine(all, syn.pre, syn.post)) pushColor(allColors, lineColors, syn.inhibitory);
     }
     const allGeometry = new THREE.BufferGeometry()
       .setAttribute("position", new THREE.Float32BufferAttribute(all, 3))
@@ -490,7 +506,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     );
     world.add(lines);
 
-    const flash = new Float32Array(n); // wall time (ms) each neuron last spiked
+    const flash = new Float32Array(n); // wall time (ms) each shown neuron last spiked
     const litSet = new Set<number>();
     const flashColor = new THREE.Color(FLASH);
     const color = new THREE.Color();
@@ -594,14 +610,14 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const background = new THREE.Color(cssColor("--card"));
     const given = new Map<string, THREE.Color>();
     const faded = new Map<THREE.Color, THREE.Color>();
-    network.neurons.forEach((neuron, i) => {
+    network.listed.forEach((neuron, i) => {
       const css = colors?.[i];
       let c = neuron.inhibitory ? inhibitory : excitatory;
       if (css) {
         c = given.get(css) ?? new THREE.Color(css);
         given.set(css, c);
       }
-      if (emphasis && !emphasis.has(i)) {
+      if (emphasis && !emphasis.has(neuron.index)) {
         let f = faded.get(c);
         if (!f) faded.set(c, (f = c.clone().lerp(background, 0.85)));
         c = f;
@@ -626,34 +642,37 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   // Spikes flash their neurons.
   useEffect(() => {
     const byCell = new Map<number, number[]>();
-    network.neurons.forEach((n) => {
+    network.listed.forEach((n, i) => {
       let list = byCell.get(n.cell);
       if (!list) byCell.set(n.cell, (list = []));
-      list.push(n.index);
+      list.push(i);
     });
+    const share = network.listed.length / Math.max(network.neurons.length, 1);
     const sub = frames.subscribe((f) => {
       const s = scene.current;
       if (!s) return;
       const now = performance.now();
-      const light = (n: number) => {
-        s.flash[n] = now;
-        s.lit.add(n);
+      const light = (i: number | undefined) => {
+        if (i === undefined) return; // not shown
+        s.flash[i] = now;
+        s.lit.add(i);
       };
-      for (const n of f.spikes?.neuron ?? []) light(n);
-      for (const n of f.spikeCounts?.neuron ?? []) light(n);
+      for (const n of f.spikes?.neuron ?? []) light(placeOf(n));
+      for (const n of f.spikeCounts?.neuron ?? []) light(placeOf(n));
       // Cells (the lowest level of detail) say how many spikes, not which neurons: light that many of the cell's
-      // neurons, at random, so the display shows the real amount of activity.
+      // neurons, at random, so the display shows the real amount of activity (of a big network, as many as a part of all
+      // spikes as the shown neurons are of all neurons).
       const bins = f.spikeBins;
       if (bins) {
         bins.cell.forEach((cell, i) => {
           const members = byCell.get(cell);
           if (!members?.length) return;
-          for (let k = Math.min(bins.count[i]!, members.length); k > 0; k--) light(members[(Math.random() * members.length) | 0]!);
+          for (let k = Math.min(Math.floor(bins.count[i]! * share + (share < 1 ? Math.random() : 0)), members.length); k > 0; k--) light(members[(Math.random() * members.length) | 0]!);
         });
       }
     });
     return () => sub.unsubscribe();
-  }, [frames, network]);
+  }, [frames, network, placeOf]);
 
   // Connections of the selected neurons (both directions).
   useEffect(() => {
@@ -664,8 +683,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const colors: number[] = [];
     for (const syn of network.synapses) {
       if (!picks.has(syn.pre) && !picks.has(syn.post)) continue;
-      points.push(...network.neurons[syn.pre]!.position, ...network.neurons[syn.post]!.position);
-      pushColor(colors, s.lineColors, syn.inhibitory);
+      if (pushLine(points, syn.pre, syn.post)) pushColor(colors, s.lineColors, syn.inhibitory);
       if (points.length > 6 * 20_000) break;
     }
     s.lines.geometry.dispose();
@@ -686,9 +704,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.sensors.clear();
     const top = s.bounds.max.y + s.size * 0.18;
     sensors.forEach((sensor, k) => {
-      const targets = [...new Set(sensor.channels.flat())].filter((i) => network.neurons[i]);
+      const targets = [...new Set(sensor.channels.flat())].flatMap((i) => {
+        const position = network.neurons.at(i)?.position;
+        return position ? [position] : [];
+      });
       const center = new THREE.Vector3();
-      for (const i of targets) center.add(new THREE.Vector3(...network.neurons[i]!.position));
+      for (const position of targets) center.add(new THREE.Vector3(...position));
       if (targets.length) center.divideScalar(targets.length);
       else s.bounds.getCenter(center);
       // Spread several sensors out sideways so they don't overlap.
@@ -705,7 +726,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       label.scale.multiplyScalar(s.size * 0.3);
       s.sensors.add(label);
       const points: number[] = [];
-      for (const i of targets.slice(0, MAX_SENSOR_LINES)) points.push(at.x, at.y, at.z, ...network.neurons[i]!.position);
+      for (const position of targets.slice(0, MAX_SENSOR_LINES)) points.push(at.x, at.y, at.z, ...position);
       const lines = new THREE.LineSegments(
         new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3)),
         new THREE.LineBasicMaterial({ color: SENSOR, transparent: true, opacity: 0.45 }),
@@ -740,7 +761,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       __spikes3d: {
         project: (i: number) => {
           const s = scene.current;
-          const p = network.neurons[i]?.position;
+          const p = network.neurons.at(i)?.position;
           if (!s || !p) return null;
           const v = new THREE.Vector3(...p).project(s.camera);
           return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
@@ -812,7 +833,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const s = scene.current;
     if (!s) return;
     const at = hover?.neuron;
-    const position = at !== undefined ? network.neurons[at]?.position : undefined;
+    const position = at !== undefined ? network.neurons.at(at)?.position : undefined;
     s.halo.visible = position !== undefined;
     if (position) s.halo.position.set(...position);
     const index: ConnectionIndex = direction === "incoming" ? incoming : outgoing;
@@ -821,7 +842,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const vivid = signColors("highlight");
     if (at !== undefined && position) {
       for (let k = index.offsets[at]!; k < index.offsets[at + 1]!; k++) {
-        const other = network.neurons[index.neurons[k]!]!.position;
+        const other = network.neurons.at(index.neurons[k]!)?.position;
+        if (!other) continue;
         // (each line from the sending neuron to the receiving one)
         if (direction === "incoming") points.push(...other, ...position);
         else points.push(...position, ...other);
@@ -864,7 +886,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     if (!s) return undefined;
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((x / width) * 2 - 1, -(y / height) * 2 + 1), s.camera);
-    return s.neurons.hit(ray);
+    const i = s.neurons.hit(ray);
+    return i === undefined ? undefined : network.listed[i]!.index;
   };
 
   // Click: pick the neuron under the pointer. Shift-drag: select the neurons inside the box.
@@ -911,7 +934,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       const [x0, x1] = [Math.min(box.x0, p.x), Math.max(box.x0, p.x)];
       const [y0, y1] = [Math.min(box.y0, p.y), Math.max(box.y0, p.y)];
       const v = new THREE.Vector3();
-      const inside = network.neurons
+      const inside = network.listed
         .filter((n) => {
           v.set(...n.position).project(s.camera);
           const sx = ((v.x + 1) / 2) * width;
@@ -929,8 +952,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     if (hit !== undefined) callbacks.current.onPick(hit);
   };
 
-  const hoveredNeuron = hover ? network.neurons[hover.neuron] : undefined;
-  const spikedJustNow = hover !== null && scene.current !== null && performance.now() - (scene.current.flash[hover.neuron] ?? 0) < 500;
+  const hoveredNeuron = hover ? network.neurons.at(hover.neuron) : undefined;
+  const spikedJustNow = hover !== null && scene.current !== null && performance.now() - (scene.current.flash[placeOf(hover.neuron) ?? -1] ?? 0) < 500;
 
   return (
     <div className="flex flex-col gap-1">
@@ -968,7 +991,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
               {hoveredNeuron.kind.replace("_", " ")} · {hoveredNeuron.inhibitory ? "inhibitory" : "excitatory"}
             </div>
             <div className="tabular-nums text-muted-foreground">
-              ({hoveredNeuron.position.map((v) => fmt(v)).join(", ")}) µm
+              ({hoveredNeuron.position?.map((v) => fmt(v)).join(", ")}) µm
             </div>
             {describe?.(hover.neuron)}
             {queryState && (
@@ -1005,6 +1028,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         )}
       </div>
       <p className="text-xs text-muted-foreground">
+        {network.listed.length < network.neurons.length &&
+          `Showing ${network.listed.length.toLocaleString()} of ${network.neurons.length.toLocaleString()} neurons, some of each population. `}
         {tooltips
           ? `Hover a neuron for its ${queryState ? "state" : "details"} and outgoing connections (hold shift for just the outgoing connections, ctrl for the incoming ones), drag`
           : "Drag"}{" "}

@@ -1,4 +1,4 @@
-import type { Cluster, DeployedGroup, Deployment } from "@spikes/client";
+import { type Cluster, type DeployedGroup, type Deployment, listedPlaces } from "@spikes/client";
 import { useEffect, useMemo, useState } from "react";
 import { NEVER } from "rxjs";
 import { Choice, Heading, Notice, Panel, Stat } from "@/components/kit";
@@ -87,21 +87,26 @@ export function DeploymentPage() {
   /** The neurons of the population (or pinned neuron) picked in the placement table: the rest are dimmed. */
   const members = useMemo(() => (memberList ? new Set(memberList) : null), [memberList]);
   const setMembers = (m: Set<number> | null) => viewChanged("deployment", { members: m ? [...m] : null });
+  // (The deployment says where the listed neurons are, as the 3D view shows them.)
   const colors = useMemo(() => {
-    if (!deployment || (colorBy === "type" && !members)) return null;
+    if (!deployment || !network || (colorBy === "type" && !members)) return null;
     const dim = dark ? "#3a3a3a" : "#d4d4d4";
     return deployment.neuronNodes.map((node, i) => {
-      if (members && !members.has(i)) return dim;
-      if (colorBy === "type") return network?.neurons[i]?.inhibitory ? "#cc79a7" : "#0072b2";
+      const neuron = network.listed[i];
+      if (members && !(neuron && members.has(neuron.index))) return dim;
+      if (colorBy === "type") return neuron?.inhibitory ? "#cc79a7" : "#0072b2";
       return colorOf(colorBy === "node" ? node : shardBase[node]! + deployment.neuronShards[i]!);
     });
   }, [deployment, colorBy, shardBase, members, network, dark]);
 
+  const placeOf = useMemo(() => (network ? listedPlaces(network) : null), [network]);
+
   // Each neuron's connections, and how many of them cross to or from another node (when the network lists its
-  // synapses).
+  // synapses and all its neurons).
   const crossing = useMemo(() => {
     if (!deployment || !network || network.synapses.length === 0) return null;
     const n = network.neurons.length;
+    if (network.listed.length < n) return null;
     const counts = { in: new Uint32Array(n), inCross: new Uint32Array(n), out: new Uint32Array(n), outCross: new Uint32Array(n) };
     for (const syn of network.synapses) {
       const cross = deployment.neuronNodes[syn.pre] !== deployment.neuronNodes[syn.post] ? 1 : 0;
@@ -121,7 +126,7 @@ export function DeploymentPage() {
 
   const d = deployment;
   const shards = d.nodes.map((n) => n.shardNeurons.length);
-  const totalNeurons = d.neuronNodes.length;
+  const totalNeurons = network.neurons.length;
   const totalSynapses = d.nodes.reduce((a, n) => a + n.synapses, 0);
   const pick = (g: DeployedGroup) => {
     if (group === g.name) {
@@ -131,17 +136,19 @@ export function DeploymentPage() {
     }
     setGroup(g.name);
     // A set's members aren't known here: only populations and single neurons pick theirs.
-    const picked = network.neurons.filter((n) => (g.kind === "population" ? n.population : n.name) === g.name);
+    const picked = network.listed.filter((n) => (g.kind === "population" ? n.population : n.name) === g.name);
     setMembers(new Set(picked.map((n) => n.index)));
   };
   const share = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(0)}%` : "—");
-  const describe = (i: number) => {
+  const describe = (index: number) => {
+    const i = placeOf?.(index);
+    if (i === undefined) return null;
     const k = d.neuronNodes[i]!;
     const node = d.nodes[k];
     const shard = d.neuronShards[i]!;
     const pin = d.neuronPins[i];
     const honored = pin !== null && pin !== undefined && d.nodes.some((n) => n.name === pin);
-    const neuron = network.neurons[i]!;
+    const neuron = network.listed[i]!;
     return (
       <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 tabular-nums" data-testid="neuron-tooltip-deployment">
         <span className="text-muted-foreground">Node</span>

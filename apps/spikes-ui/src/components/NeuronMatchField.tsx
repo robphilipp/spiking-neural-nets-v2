@@ -1,4 +1,5 @@
-import { useId } from "react";
+import type { ListOf } from "@spikes/client";
+import { useId, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -34,15 +35,21 @@ export function NeuronMatchField({
   value: NeuronMatch;
   onChange: (match: NeuronMatch) => void;
   /** The network's neuron names, to count the matches. */
-  neurons?: Array<{ name: string }>;
+  neurons?: ListOf<{ name: string }>;
   width?: number;
   placeholder?: string;
   testId?: string;
 }) {
   const id = useId();
-  const compiled = compileMatch(value);
+  const { mode, pattern } = value;
+  const compiled = useMemo(() => compileMatch({ mode, pattern }), [mode, pattern]);
   const error = "error" in compiled ? compiled.error : null;
-  const count = neurons && !error ? neurons.filter((n) => (compiled as { test: (s: string) => boolean }).test(n.name)).length : null;
+  const count = useMemo(() => {
+    if (!neurons || "error" in compiled) return null;
+    let matching = 0;
+    neurons.forEach((n) => compiled.test(n.name) && matching++);
+    return matching;
+  }, [neurons, compiled]);
   return (
     <div className="grid gap-1" style={width ? { width } : undefined} data-testid={testId}>
       <div className="flex items-center gap-1.5 whitespace-nowrap">

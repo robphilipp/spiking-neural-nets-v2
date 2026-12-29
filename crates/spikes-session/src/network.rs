@@ -2,12 +2,18 @@
 
 use std::sync::Arc;
 
+use rand::{RngExt, SeedableRng};
+use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{NetworkDescription, NeuronNames};
 use spikes_network::{Network, NeuronIds};
 use tempo_runtime::ActorId;
 
 /// Networks with more synapses than this don't list them (in summaries, over the API, in the UI).
 pub const SYNAPSE_LIST_LIMIT: u64 = 500_000;
+
+/// Bigger networks don't list their neurons over the API, and so in the UI, but their populations and about so many of their
+/// neurons (see [`NetworkInfo::shown`]).
+pub const NEURON_LIST_LIMIT: usize = 50_000;
 
 /// One neuron.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +32,24 @@ pub struct NeuronInfo {
     pub inhibitory: bool,
     /// Each spike's amplitude in mV (its `spike_potential`): what a spike delivers before a synapse's sign and
     /// weight.
+    pub spike_mv: f32,
+}
+
+/// A population: neurons one after another that differ only in name and position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopulationInfo {
+    pub name: String,
+    /// The index of its first neuron.
+    pub first: u32,
+    /// How many it has.
+    pub count: u32,
+    /// Their names, if they aren't `<name>-0`, `<name>-1`, …
+    pub names: Option<Vec<String>>,
+    /// Dynamics class.
+    pub kind: &'static str,
+    /// Whether their outgoing connections default to inhibitory.
+    pub inhibitory: bool,
+    /// Each spike's amplitude in mV.
     pub spike_mv: f32,
 }
 
@@ -112,6 +136,50 @@ impl NeuronList {
         match &self.0 {
             List::Described(names) => names.index(name),
             List::Listed(neurons) => neurons.iter().position(|n| n.name == name).map(|i| i as u32),
+        }
+    }
+
+    /// The populations, in order.
+    pub fn populations(&self) -> Vec<PopulationInfo> {
+        match &self.0 {
+            List::Described(names) => (names.neurons().populations())
+                .map(|p| PopulationInfo {
+                    name: p.name.to_string(),
+                    first: p.first,
+                    count: p.count,
+                    names: p.names.map(<[String]>::to_vec),
+                    kind: p.template.params.kind.name(),
+                    inhibitory: p.template.inhibitory,
+                    spike_mv: p.template.params.spike_mv as f32,
+                })
+                .collect(),
+            List::Listed(neurons) => {
+                let alike = |a: &NeuronInfo, b: &NeuronInfo| {
+                    (&a.population, a.kind, a.inhibitory, a.spike_mv.to_bits())
+                        == (&b.population, b.kind, b.inhibitory, b.spike_mv.to_bits())
+                };
+                (neurons.chunk_by(alike))
+                    .filter(|members| !members[0].population.is_empty())
+                    .map(|members| {
+                        let first = &members[0];
+                        let numbered = |(i, n): (usize, &NeuronInfo)| {
+                            (n.name.strip_prefix(first.population.as_str()))
+                                .and_then(|rest| rest.strip_prefix('-'))
+                                .is_some_and(|number| number == i.to_string())
+                        };
+                        let own = !members.iter().enumerate().all(numbered);
+                        PopulationInfo {
+                            name: first.population.clone(),
+                            first: first.index,
+                            count: members.len() as u32,
+                            names: own.then(|| members.iter().map(|n| n.name.clone()).collect()),
+                            kind: first.kind,
+                            inhibitory: first.inhibitory,
+                            spike_mv: first.spike_mv,
+                        }
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -209,6 +277,33 @@ impl NetworkInfo {
         &self.ids
     }
 
+    /// The neurons to list over the API: all of them, up to [`NEURON_LIST_LIMIT`]. Of a bigger network, those that are in no
+    /// population, and about so many of the others: some of every population, picked at random from equal stretches of it
+    /// (always the same ones).
+    pub fn shown(&self) -> Vec<u32> {
+        let n = self.neurons.len() as u32;
+        if self.neurons.len() <= NEURON_LIST_LIMIT {
+            return (0..n).collect();
+        }
+        let mut shown = Vec::new();
+        let mut next = 0;
+        for p in self.neurons.populations() {
+            shown.extend(next..p.first);
+            next = p.first + p.count;
+            let count = u64::from(p.count);
+            let some = (count * NEURON_LIST_LIMIT as u64)
+                .div_ceil(u64::from(n))
+                .max(count.min(ALL_OF_A_SMALL_ONE));
+            let mut rng = Xoshiro256PlusPlus::seed_from_u64(u64::from(p.first));
+            shown.extend((0..some).map(|k| {
+                let stretch = k * count / some..(k + 1) * count / some;
+                p.first + rng.random_range(stretch) as u32
+            }));
+        }
+        shown.extend(next..n);
+        shown
+    }
+
     /// Neuron `index`'s spatial cell (for binned spike frames): a 16 × 16 × 16 grid over the network's bounding box,
     /// numbered `ix + 16·(iy + 16·iz)`.
     pub fn cell(&self, index: u32) -> u32 {
@@ -242,6 +337,9 @@ impl NetworkInfo {
         c
     }
 }
+
+/// A population of up to so many neurons is shown whole (see [`NetworkInfo::shown`]).
+const ALL_OF_A_SMALL_ONE: u64 = 200;
 
 /// Cells per axis of the spatial grid.
 pub const GRID: u32 = 16;

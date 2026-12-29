@@ -1,17 +1,18 @@
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, Save, Trash2, X } from "lucide-react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { populationsOf } from "@spikes/client";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { type ChartSpec, type ChartView, ACTIVITY_DEFAULT, LEARNING_DEFAULT, MAX_ROWS, parseView, SYNCHRONY_CHART_DEFAULT, serializeView, ViewError, viewErrorPath } from "../../chartView";
+import { type ChartSpec, type ChartView, ACTIVITY_DEFAULT, firstOf, LEARNING_DEFAULT, MAX_ROWS, parseView, SYNCHRONY_CHART_DEFAULT, serializeView, ViewError, viewErrorPath } from "../../chartView";
 import { setViewNames, VIEW_LANGUAGE_ID } from "../../language/viewLanguage";
 import { monaco } from "../../monaco";
 import { useProject } from "../../store";
 import { useThemeMode } from "../../theme";
-import { lineOfError } from "../../viewText";
+import { COMPLETED_NAMES, lineOfError } from "../../viewText";
 import { languageHelpPages } from "../../languageHelp";
 import { layoutWarnings, type Neurons } from "../../layoutHelpers";
 import { includeGroups } from "../../layoutGroups";
@@ -22,7 +23,6 @@ import { useDrawerWidth } from "../useDrawerWidth";
 import { CHART_HELP, CHART_TITLES, ChartForm } from "./ChartForm";
 import { GroupsForm } from "./GroupFields";
 import { NewLayoutForm } from "./NewLayoutForm";
-import { populationsOf } from "./SelectorField";
 import { GeneralForm, StylesForm } from "./ViewForms";
 
 const STORAGE_KEY = "spikes.layoutEditorWidth";
@@ -375,7 +375,7 @@ function TextTab({
 
   // The network's names, for completions in selectors.
   useEffect(() => {
-    setViewNames({ neurons: network?.map((n) => n.name) ?? [], populations: populationsOf(network ?? []).map((p) => p.name) });
+    setViewNames({ neurons: firstOf(network ?? [], () => true, COMPLETED_NAMES).map((n) => n.name), populations: populationsOf(network ?? []).map((p) => p.name) });
   }, [network]);
 
   // The error as a marker at the key it names (parseView names keys, not lines).

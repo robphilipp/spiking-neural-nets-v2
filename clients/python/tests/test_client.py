@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "clients" / "python"))
 
-from spikes_sensor import SensorClient, SpikesError, encode_events, encode_samples  # noqa: E402
+from spikes_sensor import SensorClient, SpikesError, encode_events, encode_samples, neurons_named  # noqa: E402
 
 GOLDEN = ROOT / "packages" / "spikes-client" / "test" / "golden"
 
@@ -24,6 +24,20 @@ class Encoding(unittest.TestCase):
     def test_rejects_partial_samples(self):
         with self.assertRaises(ValueError):
             encode_samples(0, 0, 0, 1, 3, [1.0, 2.0])
+
+
+class Names(unittest.TestCase):
+    def test_finds_the_neurons_that_a_big_network_does_not_list(self):
+        network = {
+            "neurons": [{"index": 0, "name": "in"}, {"index": 2, "name": "in-1"}, {"index": 13, "name": "x"}],
+            "populations": [
+                {"name": "in", "first": 1, "count": 11, "names": None},
+                {"name": "out", "first": 12, "count": 2, "names": ["in-a", "x"]},
+            ],
+        }
+        self.assertEqual(neurons_named(network, "in-1"), [2, 11])
+        self.assertEqual(neurons_named(network, "in"), list(range(13)))
+        self.assertEqual(neurons_named(network, "x"), [13])
 
 
 class Server(unittest.TestCase):

@@ -61,7 +61,7 @@
 //   groups = [{ name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" }]   # (optional) e.g. the assemblies
 //   bin_ms = 500                 # relative = true: means over their start; scale_max = 2: the matrix's ±log2 range
 
-import type { Neuron } from "@spikes/client";
+import type { ListOf, Neuron } from "@spikes/client";
 import { parse, stringify } from "smol-toml";
 import { defaultLineStyle, isSafeRegex, type SeriesLineStyle } from "stream-charts";
 import { compileMatch, type NeuronMatch } from "./neuronMatch";
@@ -701,24 +701,54 @@ export function selectorTest(s: NeuronSelector): (name: string) => boolean {
 }
 
 /** The neurons a selector picks, in network order (for `names`, in the list's order). */
-export function selectNeurons<N extends Pick<Neuron, "name">>(neurons: N[], s: NeuronSelector): N[] {
-  if ("names" in s) {
-    const byName = new Map(neurons.map((n) => [n.name, n]));
-    return s.names.map((name) => byName.get(name)).filter((n): n is N => n !== undefined);
-  }
-  return neurons.filter((n) => selectorTest(s)(n.name));
+export function selectNeurons<N extends Pick<Neuron, "name">>(neurons: ListOf<N>, s: NeuronSelector): N[] {
+  const test = selectorTest(s);
+  const picked = neurons.filter((n) => test(n.name));
+  if (!("names" in s)) return picked;
+  const byName = new Map(picked.map((n) => [n.name, n]));
+  return s.names.map((name) => byName.get(name)).filter((n): n is N => n !== undefined);
 }
+
+/** The first `most` neurons whose names pass `test`: in network order, or as sorted by `compare`. */
+export function firstOf<N extends Pick<Neuron, "name">>(neurons: ListOf<N>, test: (name: string) => boolean, most: number, compare?: (a: N, b: N) => number): N[] {
+  let first: N[] = [];
+  if (most <= 0) return first;
+  if (!compare) {
+    neurons.find((n) => test(n.name) && first.push(n) >= most);
+    return first;
+  }
+  // (Never keeps more than some at once, as a network can have millions.)
+  let last: N | null = null;
+  const sort = () => {
+    first = first.sort(compare).slice(0, most);
+    if (first.length === most) last = first[most - 1]!;
+  };
+  neurons.forEach((n) => {
+    if (!test(n.name) || (last && compare(n, last) >= 0)) return;
+    first.push(n);
+    if (first.length >= 2 * most + 1000) sort();
+  });
+  sort();
+  return first;
+}
+
+// (Made once: comparing with a collator is many times faster than `localeCompare`.)
+const text = new Intl.Collator();
+const numberedText = new Intl.Collator(undefined, { numeric: true });
+const compareNames = (a: Pick<Neuron, "name">, b: Pick<Neuron, "name">) => numberedText.compare(a.name, b.name);
+const comparePopulations = (a: Pick<Neuron, "population" | "index">, b: Pick<Neuron, "population" | "index">) =>
+  (a.population === b.population ? 0 : text.compare(a.population, b.population)) || a.index - b.index;
 
 /** A raster's rows: its neurons (or, with none given, the ones `filter` picks), ordered and capped. */
 export function rasterRows<N extends Pick<Neuron, "name" | "index" | "population">>(
-  neurons: N[],
+  neurons: ListOf<N>,
   chart: Extract<ChartSpec, { type: "raster" }>,
   filter: NeuronMatch,
 ): N[] {
-  let rows = chart.neurons ? selectNeurons(neurons, chart.neurons) : selectNeurons(neurons, { match: filter });
-  if (chart.order === "name") rows = [...rows].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  else if (chart.order === "population") rows = [...rows].sort((a, b) => a.population.localeCompare(b.population) || a.index - b.index);
-  return rows.slice(0, chart.maxRows);
+  const select = chart.neurons ?? { match: filter };
+  const compare = chart.order === "name" ? compareNames : chart.order === "population" ? comparePopulations : undefined;
+  const pool = "names" in select ? selectNeurons(neurons, select) : neurons;
+  return firstOf(pool, selectorTest(select), chart.maxRows, compare);
 }
 
 /** A rate chart's groups: each series' name, each group's size, and the groups of every neuron (regex groups may
@@ -739,9 +769,9 @@ export function groupsOf(g: RateGroups, n: number): number[] {
 /** The series of the whole-network rate (today's chart's). */
 export const ALL_SERIES = "rate";
 
-export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Grouping): RateGroups {
-  const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
-  const of: number[][] = Array.from({ length: size }, () => []);
+export function rateGroups(neurons: ListOf<Pick<Neuron, "name" | "index" | "population">>, chart: Grouping): RateGroups {
+  const members = new Members();
+  neurons.forEach((n) => members.reach(n.index));
   const names: string[] = [];
   const index = new Map<string, number>();
   const groupNamed = (name: string) => {
@@ -754,51 +784,70 @@ export function rateGroups(neurons: Pick<Neuron, "name" | "index" | "population"
     return g;
   };
   const counted = chart.neurons ? selectorTest(chart.neurons) : () => true;
-  const pool = chart.groupBy === "none" && chart.neurons ? selectNeurons(neurons, chart.neurons) : neurons.filter((n) => counted(n.name));
+  const pool = chart.groupBy === "none" && chart.neurons ? selectNeurons(neurons, chart.neurons) : neurons;
+  const forEach = (add: (n: Pick<Neuron, "name" | "index" | "population">) => void) => pool.forEach((n) => counted(n.name) && add(n));
   switch (chart.groupBy) {
     case "all": {
       const g = groupNamed(chart.neurons ? "selected" : ALL_SERIES);
-      for (const n of pool) of[n.index]!.push(g);
+      forEach((n) => members.add(n.index, g));
       break;
     }
     case "none":
-      for (const n of pool) of[n.index]!.push(groupNamed(n.name));
+      forEach((n) => members.add(n.index, groupNamed(n.name)));
       break;
     case "population":
-      for (const n of pool) of[n.index]!.push(groupNamed(n.population || n.name));
+      forEach((n) => members.add(n.index, groupNamed(n.population || n.name)));
       break;
     case "regex": {
       // Groups listed (even if empty), in order; a neuron counts in every group it matches (assemblies overlap).
       const tests = chart.groups.map((g) => ({ g: groupNamed(g.name), test: selectorTest(g.select) }));
-      for (const n of pool) for (const t of tests) if (t.test(n.name)) of[n.index]!.push(t.g);
+      forEach((n) => tests.forEach((t) => t.test(n.name) && members.add(n.index, t.g)));
       break;
     }
     case "capture": {
       const re = new RegExp(chart.capture ?? "", "u");
-      for (const n of pool) {
+      forEach((n) => {
         const m = re.exec(n.name);
-        if (m) of[n.index]!.push(groupNamed(m[1] ?? m[0]));
-      }
+        if (m) members.add(n.index, groupNamed(m[1] ?? m[0]));
+      });
       break;
     }
   }
-  return packGroups(names, of);
+  return members.pack(names);
 }
 
-/** Groups as {@link RateGroups}: their names, and each neuron's groups (`of[n]`, indexes into `names`). */
-function packGroups(names: string[], of: number[][]): RateGroups {
-  const size = of.length;
-  const start = new Uint32Array(size + 1);
-  for (let n = 0; n < size; n++) start[n + 1] = start[n]! + of[n]!.length;
-  const groups = new Int32Array(start[size]!);
-  const sizes = names.map(() => 0);
-  of.forEach((list, n) =>
-    list.forEach((g, i) => {
-      groups[start[n]! + i] = g;
-      sizes[g]!++;
-    }),
-  );
-  return { names, sizes, start, groups };
+/** Which neuron is in which group, one after another, to make {@link RateGroups} of. */
+class Members {
+  private readonly neurons: number[] = [];
+  private readonly groups: number[] = [];
+  private size = 0;
+
+  /** There is such a neuron (in a group or not). */
+  reach(neuron: number) {
+    if (neuron >= this.size) this.size = neuron + 1;
+  }
+
+  /** The neuron is in this group (an index into the names), after the groups it already is in. */
+  add(neuron: number, group: number) {
+    this.neurons.push(neuron);
+    this.groups.push(group);
+  }
+
+  pack(names: string[]): RateGroups {
+    const { neurons, size } = this;
+    const start = new Uint32Array(size + 1);
+    for (const n of neurons) start[n + 1]! += 1;
+    for (let n = 0; n < size; n++) start[n + 1]! += start[n]!;
+    const next = start.slice(0, size);
+    const groups = new Int32Array(neurons.length);
+    const sizes = names.map(() => 0);
+    neurons.forEach((n, k) => {
+      const g = this.groups[k]!;
+      groups[next[n]!++] = g;
+      sizes[g]! += 1;
+    });
+    return { names, sizes, start, groups };
+  }
 }
 
 /**
@@ -807,9 +856,9 @@ function packGroups(names: string[], of: number[][]): RateGroups {
  * groups (or, for the rest, two populations). A row is named by its group (or population) and the place of its cells
  * in it, e.g. "A 11–20"; with one cell to a row, by the cell's name.
  */
-export function activityRows(neurons: Pick<Neuron, "name" | "index" | "population">[], chart: Extract<ChartSpec, { type: "activity" }>): RateGroups {
-  const size = neurons.reduce((m, n) => Math.max(m, n.index + 1), 0);
-  const of: number[][] = Array.from({ length: size }, () => []);
+export function activityRows(neurons: ListOf<Pick<Neuron, "name" | "index" | "population">>, chart: Extract<ChartSpec, { type: "activity" }>): RateGroups {
+  const members = new Members();
+  neurons.forEach((n) => members.reach(n.index));
   const names: string[] = [];
   const taken = new Set<string>();
   // (Names are the rows' categories, so each must be distinct: a group may share a population's name.)
@@ -828,14 +877,14 @@ export function activityRows(neurons: Pick<Neuron, "name" | "index" | "populatio
     const g = tests.findIndex((test) => test(n.name));
     (g < 0 ? rest : grouped[g]!).push(n);
   }
-  if (chart.order === "name") rest.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  else if (chart.order === "population") rest.sort((a, b) => a.population.localeCompare(b.population) || a.index - b.index);
+  if (chart.order === "name") rest.sort(compareNames);
+  else if (chart.order === "population") rest.sort(comparePopulations);
   const rows = (label: string, cells: typeof pool) => {
     for (let i = 0; i < cells.length; i += chart.rowsOf) {
       const chunk = cells.slice(i, i + chart.rowsOf);
       const row = names.length;
       addRow(chart.rowsOf === 1 ? chunk[0]!.name : chunk.length === 1 ? `${label} ${i + 1}` : `${label} ${i + 1}–${i + chunk.length}`);
-      for (const n of chunk) of[n.index]!.push(row);
+      for (const n of chunk) members.add(n.index, row);
     }
   };
   chart.groups.forEach((g, k) => rows(g.name, grouped[k]!));
@@ -852,12 +901,12 @@ export function activityRows(neurons: Pick<Neuron, "name" | "index" | "populatio
       const from = before + k + 1;
       const row = names.length;
       addRow(chart.rowsOf === 1 ? chunk[0]!.name : chunk.length === 1 ? `${label} ${from}` : `${label} ${from}–${from + chunk.length - 1}`);
-      for (const n of chunk) of[n.index]!.push(row);
+      for (const n of chunk) members.add(n.index, row);
     }
     counted.set(label, before + run.length);
     i = j;
   }
-  return packGroups(names, of);
+  return members.pack(names);
 }
 
 /** The simulated time a rate chart's point covers without a `bin_ms` (a 16 ms frame's, at speed ×1). */
