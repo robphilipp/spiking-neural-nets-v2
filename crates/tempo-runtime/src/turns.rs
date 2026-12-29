@@ -1277,3 +1277,150 @@ fn fetch_line(start: *const i8) {
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = start;
 }
+
+#[cfg(test)]
+mod tests {
+    use rand_core::{Rng, SeedableRng};
+
+    use super::*;
+    use crate::ActorRng;
+    use crate::route::{Edge, RouteEdge};
+
+    /// So many actors in each store.
+    const ACTORS: [u32; 5] = [40, 0, 1, 300, 90];
+    const DAY: u64 = 1_000;
+
+    fn homes() -> (Vec<Home>, u32) {
+        let (mut homes, mut before) = (Vec::new(), 0);
+        for actors in ACTORS {
+            homes.push(Home { counted: 0, before });
+            before += actors;
+        }
+        (homes, before)
+    }
+
+    /// Everything there is before `end`, as it comes in turns up to each of the `limits`.
+    fn go_through(calendar: &mut Calendar<u32>, limits: &[Limit]) -> Vec<(Place, OrderKey, Option<EdgeIdx>, u32)> {
+        let (homes, actors) = homes();
+        let (mut round, mut from, mut seen) = (Round::default(), SimTime::ZERO, Vec::new());
+        for limit in limits {
+            calendar.go_to(from);
+            round.gather(calendar, from, limit.key(), &homes, actors);
+            let (mut cursor, mut fetched, mut last) = (Cursor::default(), 0, None);
+            loop {
+                loop {
+                    while let Some((_, signals)) = round.ahead(&mut cursor) {
+                        fetched += signals.len();
+                        while round.beyond(&mut cursor).is_some() {}
+                    }
+                    if !round.sort_more(&mut cursor, calendar, &homes, actors) {
+                        break;
+                    }
+                }
+                let Some(place) = round.next_place(&cursor) else { break };
+                assert!(last.is_none_or(|last| last < place), "one turn each, in the order of places");
+                last = Some(place);
+                let part = round.part(&mut cursor, place);
+                assert!(part.len() > 0);
+                fetched -= part.signals.len();
+                let (mut events, mut own) = (Events::new(part), ToSelf::default());
+                while let Some((key, arrival)) = events.take(calendar, &mut own) {
+                    assert_eq!(key.src, arrival.from);
+                    assert!(key < limit.key() && key.at >= from);
+                    seen.push((place, key, arrival.edge, arrival.msg));
+                }
+            }
+            assert_eq!(fetched, 0, "each signal is fetched once");
+            round.clear();
+            from = limit.at();
+        }
+        seen
+    }
+
+    /// Sends along routes and other events, at random: few or many, at any time or many at once.
+    #[test]
+    fn events_come_by_actor_and_in_order() {
+        for seed in 0..60 {
+            let mut rng = ActorRng::seed_from_u64(seed);
+            let mut random = move |below: u64| rng.next_u64() % below;
+            let step = [1, 1, 100][seed as usize % 3];
+            let sends = [3, 30, 300][seed as usize / 3 % 3];
+            let mut calendar = Calendar::new(SimDuration::from_nanos(DAY), SimDuration::from_nanos(20 * DAY));
+            let mut all = Vec::new();
+            let place = |mut n: u64| {
+                let mut store = 0;
+                while n >= u64::from(ACTORS[store]) {
+                    n -= u64::from(ACTORS[store]);
+                    store += 1;
+                }
+                Place::new(store as u32, n as u32)
+            };
+            let actors = u64::from(ACTORS.iter().sum::<u32>());
+            for i in 0..sends {
+                let base = SimTime::from_nanos(random(5 * DAY) / step * step);
+                let (src, msg) = (ActorId::from_raw(random(20)), i as u32);
+                // (All to the same few now and then, more than are sorted by counting.)
+                let reach = if i % 4 == 0 { 3 } else { actors };
+                let edges: Vec<Edge> = (0..random(100))
+                    .map(|k| {
+                        let e = RouteEdge {
+                            target: src,
+                            delay: SimDuration::from_nanos(random(18 * DAY) / step * step),
+                            edge: EdgeIdx(k as u32),
+                        };
+                        Edge::new(e, place(random(reach)))
+                    })
+                    .collect();
+                for e in &edges {
+                    let (at, sub) = (base + e.delay(), e.edge.0);
+                    let key = OrderKey { at, src, seq: i, sub };
+                    all.push((e.to, key, Some(e.edge), msg));
+                }
+                calendar.add_send((src, i), base, Edges::new(&edges), msg);
+                let (at, to) = (base + SimDuration::from_nanos(random(9 * DAY) / step * step), place(random(actors)));
+                let (seq, sub) = (sends + i, 0);
+                let key = OrderKey { at, src, seq, sub };
+                let mail = Mail {
+                    key,
+                    to,
+                    edge: None,
+                    msg,
+                };
+                calendar.add_mail(mail).expect("within reach");
+                all.push((to, key, None, msg));
+            }
+            assert_eq!(calendar.len(), all.len());
+            assert_eq!(calendar.next_at(), all.iter().map(|e| e.1.at).min().expect("some"));
+            // By rounds of a day, some of them cut in two at one of the events.
+            let mut limits = Vec::new();
+            for day in 1..=24 {
+                let end = SimTime::from_nanos(day * DAY);
+                let start = SimTime::from_nanos((day - 1) * DAY);
+                if random(2) == 0
+                    && let Some(e) = all.iter().find(|e| (start..end).contains(&e.1.at) && e.1.at > start)
+                {
+                    let key = OrderKey {
+                        seq: 2 * sends,
+                        sub: 0,
+                        ..e.1
+                    };
+                    limits.push(Limit::Event(key));
+                }
+                limits.push(Limit::Time(end));
+            }
+            // Half of them are taken out by turns, the others at once.
+            let turns = limits.len() / 2;
+            let end = limits[turns - 1].key();
+            let seen = go_through(&mut calendar, &limits[..turns]);
+            let rest = calendar.drain();
+            assert_eq!(calendar.len(), 0);
+            let round = |key: &OrderKey| limits.partition_point(|l| l.key() <= *key);
+            all.sort_by_key(|(to, key, ..)| (round(key), *to, *key));
+            let split = all.partition_point(|e| e.1 < end);
+            assert_eq!(seen, all[..split]);
+            let mut rest: Vec<_> = rest.into_iter().map(|m| (m.to, m.key, m.edge, m.msg)).collect();
+            rest.sort_by_key(|(to, key, ..)| (round(key), *to, *key));
+            assert_eq!(rest, all[split..]);
+        }
+    }
+}
