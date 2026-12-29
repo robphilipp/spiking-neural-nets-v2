@@ -4,8 +4,6 @@
 //! connections are too weak to matter, so every machine does the same work: neurons fire when their input makes them.
 
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use spikes_session::{BuildSettings, Engine, InputSpec, RunSettings, Speed};
@@ -120,9 +118,10 @@ const HZ: f64 = 8.0;
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 struct Measured {
     connections: f64,
-    /// Memory for the network while it runs, and at most while it was built. Zero where the system doesn't tell.
+    /// Memory for the network once built, and after it ran: then with room for the signals on their way. Zero where the
+    /// system doesn't tell.
+    built_bytes: f64,
     bytes: f64,
-    peak: f64,
     build_s: f64,
     signals: f64,
     run_s: f64,
@@ -132,13 +131,13 @@ impl Measured {
     fn line(&self) -> String {
         let Self {
             connections,
+            built_bytes,
             bytes,
-            peak,
             build_s,
             signals,
             run_s,
         } = self;
-        format!("measured {connections} {bytes} {peak} {build_s} {signals} {run_s}")
+        format!("measured {connections} {built_bytes} {bytes} {build_s} {signals} {run_s}")
     }
 
     fn from_line(line: &str) -> Option<Self> {
@@ -148,13 +147,13 @@ impl Measured {
             .map(str::parse)
             .collect::<std::result::Result<_, _>>()
             .ok()?;
-        let [connections, bytes, peak, build_s, signals, run_s] = numbers[..] else {
+        let [connections, built_bytes, bytes, build_s, signals, run_s] = numbers[..] else {
             return None;
         };
         Some(Self {
             connections,
+            built_bytes,
             bytes,
-            peak,
             build_s,
             signals,
             run_s,
@@ -176,24 +175,6 @@ fn memory() -> u64 {
         .map_or(0, |kb| kb * 1024)
 }
 
-/// Runs `work`, and returns with its result the most memory seen meanwhile.
-fn watching_memory<T>(work: impl FnOnce() -> T) -> (T, u64) {
-    let (done, most) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
-    let watcher = {
-        let (done, most) = (Arc::clone(&done), Arc::clone(&most));
-        std::thread::spawn(move || {
-            while !done.load(Ordering::Acquire) {
-                most.fetch_max(memory(), Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        })
-    };
-    let result = work();
-    done.store(true, Ordering::Release);
-    let _ = watcher.join();
-    (result, most.load(Ordering::Relaxed).max(memory()))
-}
-
 /// Builds and runs one kind in this process.
 fn one(kind: Kind, args: &MeasureArgs) -> Result<Measured> {
     let (n, k) = (args.neurons, args.connections);
@@ -201,15 +182,14 @@ fn one(kind: Kind, args: &MeasureArgs) -> Result<Measured> {
     let session = engine.create("measure", kind.network(n, k))?;
     let empty = memory();
     let building = Instant::now();
-    let (built, peak) = watching_memory(|| {
-        session.build(BuildSettings {
-            shards: args.shards.unwrap_or(1),
-            record_weights: false,
-            ..BuildSettings::default()
-        })
-    });
-    let connections = built?.synapse_count as f64;
+    let network = session.build(BuildSettings {
+        shards: args.shards.unwrap_or(1),
+        record_weights: false,
+        ..BuildSettings::default()
+    })?;
     let build_s = building.elapsed().as_secs_f64();
+    let connections = network.synapse_count as f64;
+    let built = memory();
     // One strong event makes a neuron fire.
     session.add_input(InputSpec::Poisson {
         targets: (0..n as u32).collect(),
@@ -234,8 +214,8 @@ fn one(kind: Kind, args: &MeasureArgs) -> Result<Measured> {
     }
     Ok(Measured {
         connections,
+        built_bytes: built.saturating_sub(empty) as f64,
         bytes: used.saturating_sub(empty) as f64,
-        peak: peak.max(used).saturating_sub(empty) as f64,
         build_s,
         signals: spikes as f64 / some.len() as f64 * connections,
         run_s,
@@ -289,19 +269,20 @@ pub(crate) fn measure(args: &MeasureArgs) -> Result<()> {
         "{n} neurons with {k} connections each, firing about {HZ:.0} times a second, for {:.0} ms\n",
         args.ms
     );
-    println!(
-        "{:<30}{:>13}{:>13}{:>11}{:>16}{:>16}",
-        "", "bytes per", "at most, in", "building", "µs per signal", "µs per signal"
-    );
-    println!(
-        "{:<30}{:>13}{:>13}{:>11}{:>16}{:>16}",
+    let row = |cells: [&str; 6]| {
+        let [name, built, running, building, one, many] = cells;
+        println!("{name:<30}{built:>11}{running:>11}{building:>11}{one:>12}{many:>12}");
+    };
+    row(["", "bytes per", "while", "", "µs per", "µs per"]);
+    row([
         "connections",
         "connection",
+        "running",
         "building",
-        "",
-        "1 thread",
-        format!("{shards} threads")
-    );
+        "signal",
+        "signal, on",
+    ]);
+    row(["", "", "", "", "1 thread", &format!("{shards} threads")]);
     let mut all = Vec::new();
     for kind in Kind::ALL {
         let single = apart(kind, n, k, 1, args.ms)?;
@@ -310,23 +291,24 @@ pub(crate) fn measure(args: &MeasureArgs) -> Result<()> {
         } else {
             single
         };
-        println!(
-            "{:<30}{:>13}{:>13}{:>11}{:>16}{:>16}",
+        row([
             kind.name(),
-            short(single.bytes / single.connections),
-            short(single.peak / single.connections),
-            format!("{} s", short(single.build_s)),
-            short(single.us_per_signal()),
-            short(many.us_per_signal()),
-        );
+            &short(single.built_bytes / single.connections),
+            &short(single.bytes / single.connections),
+            &format!("{} s", short(single.build_s)),
+            &short(single.us_per_signal()),
+            &short(many.us_per_signal()),
+        ]);
         all.push((kind, single, many));
     }
-    // Many neurons with few connections, less what the connections take.
+    // Many neurons with few connections beside few neurons with many: what a neuron takes, and what a connection.
     let few = apart(Kind::Fixed, n * 10, 10, 1, args.ms / 4.0)?;
-    let connection = all[0].1.bytes / all[0].1.connections;
+    let (neurons, dense) = (n as f64, &all[0].1);
+    let neuron = (few.built_bytes * dense.connections - dense.built_bytes * few.connections)
+        / (10.0 * neurons * dense.connections - neurons * few.connections);
     println!(
-        "\nA neuron takes {} bytes besides its connections.",
-        short((few.bytes - few.connections * connection) / (n * 10) as f64)
+        "\nOf that, a neuron takes {} bytes. The signals on their way take the rest of what is used while running.",
+        short(neuron)
     );
     println!(
         "\nOn this machine with {shards} threads, a million neurons with 1,000 connections each, at 5 Hz, would take:"
