@@ -34,6 +34,10 @@ neurons: number,
  */
 replayEndMs: number | null, 
 /**
+ * For a replay: when the recording begins (0, unless it's of a later part of a run).
+ */
+replayStartMs: number | null, 
+/**
  * Nodes the session runs on: 1 for this server alone.
  */
 nodes: number, };

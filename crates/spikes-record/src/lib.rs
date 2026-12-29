@@ -5,9 +5,9 @@
 //!
 //! | File | Format | Rows |
 //! |------|--------|------|
-//! | `run.arrow` | Arrow IPC file | one: seed, shard count, start time, the network description |
+//! | `run.arrow` | Arrow IPC file | one: seed, shard count, start time, the network description, when the recording begins (`from_ns`) and, for a moment, ends (`to_ns`) |
 //! | `neurons.arrow` | Arrow IPC file | one per neuron: actor id, name, population, kind, position |
-//! | `synapses.arrow` | Arrow IPC file | one per synapse at the start: post, index, pre, weight, sign |
+//! | `synapses.arrow` | Arrow IPC file | one per synapse at the start (of a moment: when it was saved): post, index, pre, weight, sign |
 //! | `spikes.arrows` | Arrow IPC stream | every spike |
 //! | `weights.arrows` | Arrow IPC stream | every learning weight change (build with `record_weights`) |
 //! | `membrane.arrows` | Arrow IPC stream | every membrane update of observed neurons (no sampling clock) |
@@ -16,6 +16,8 @@
 //! | `sensor_samples.arrows` | Arrow IPC stream | every sample from external sensors (with [`SensorLog`]) |
 //! | `sensor_inputs.arrows` | Arrow IPC stream | every neuron input the sensors' samples were encoded into |
 //! | `trials.arrow` | Arrow IPC file | one per trial of the run's input protocol: number, condition, start, end (if it has trials) |
+//!
+//! A [`MomentRecorder`] writes the same files for a moment of a run after it happened, from spikes that were kept.
 //!
 //! Streams are written in batches while the run goes on, so a crashed run still leaves everything up to its
 //! last batch. Rows from different shards interleave, and other cluster nodes' come after the coordinator's, so
@@ -31,7 +33,8 @@ mod tables;
 
 pub use parquet::{PART_ROWS, read_table, to_parquet, to_parquet_in_parts};
 pub use recorder::{
-    RecordOptions, Recorder, RunInfo, Stopped, Summary, SynapseRow, TrialRow, synapse_rows, write_trials,
+    MomentRecorder, RecordOptions, Recorder, RunInfo, Stopped, Summary, SynapseRow, TrialRow, synapse_rows,
+    synapse_rows_of, write_trials,
 };
 pub use tables::{Counts, EventTable, SensorLog};
 
