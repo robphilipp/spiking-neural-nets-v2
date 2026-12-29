@@ -53,6 +53,7 @@ mod reply;
 mod route;
 mod runtime;
 mod shard;
+mod slices;
 #[cfg(feature = "serde")]
 mod snapshot;
 mod subscribe;

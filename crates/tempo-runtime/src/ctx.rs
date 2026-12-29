@@ -268,7 +268,7 @@ impl<M: Clone, E> Ctx<'_, M, E> {
         let seq = self.meta.seq.next_seq();
         let (world, me) = (self.world, self.me);
         // This shard's slice.
-        if let Some(edges) = self.routes.slices.get(&me) {
+        if let Some(edges) = self.routes.slices.get(me) {
             self.core.spread(world, edges, (me, seq), base, SimTime::ZERO, &msg);
         }
         // Every other shard and node with a slice: once each, timed by the route's shortest edge to one of them (the

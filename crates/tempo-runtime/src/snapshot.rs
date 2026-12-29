@@ -365,7 +365,7 @@ where
         }
         // This shard's slices (a route's edges are spread over the shards of its targets; restoring puts them back
         // with their targets, however the network is placed then).
-        for (owner, edges) in &self.routes.slices {
+        for (owner, edges) in self.routes.slices.iter() {
             part.routes.push((
                 owner.raw(),
                 edges
@@ -417,7 +417,7 @@ where
                 // A send along a route not yet delivered to this shard's slice: saved as the events it becomes (the
                 // slice may be elsewhere after restoring).
                 Item::Fanout { base, msg } => {
-                    for e in self.routes.slices.get(&key.src).into_iter().flat_map(Edges::iter) {
+                    for e in self.routes.slices.get(key.src).iter().flat_map(Edges::iter) {
                         let dst = self.core.actor_at(e.to);
                         let delay = world
                             .jitter
@@ -549,6 +549,9 @@ where
                     .collect();
                 self.add_route(owner, edges);
             }
+        }
+        for shard in &mut self.shards {
+            shard.routes.slices.tidy();
         }
         for shard in &mut self.shards {
             for ((field, c), bytes) in shard.core.fields.iter_mut().zip(&fields).zip(&snapshot.fields) {

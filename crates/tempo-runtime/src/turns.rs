@@ -21,7 +21,7 @@ use std::ops::Range;
 
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
-use crate::route::{Edges, Passed};
+use crate::route::{Edges, ToPass};
 use crate::shard::DeliveryKind;
 use crate::{Actor, Ctx, EdgeIdx, Reserved, TraceEntry};
 
@@ -93,8 +93,7 @@ struct Going {
     send: u32,
     /// The time the edges' delays count from.
     base: SimTime,
-    edges: Edges,
-    passed: Passed,
+    edges: ToPass,
 }
 
 /// Any other event for one actor.
@@ -206,8 +205,7 @@ impl<M> Calendar<M> {
         let going = Going {
             send: self.first_sent.wrapping_add(self.sent.len() as u32 - 1),
             base,
-            passed: edges.start(),
-            edges,
+            edges: edges.begin(),
         };
         self.wait(going, base + shortest);
     }
@@ -332,7 +330,7 @@ impl<M> Calendar<M> {
         let mut all = going.drain(..);
         while let Some(mut g) = all.next() {
             if let Some(later) = all.as_slice().get(2) {
-                later.edges.fetch(later.passed);
+                later.edges.fetch();
             }
             let sent = self.sent(g.send);
             // (No signal has the limit's own number.)
@@ -345,7 +343,7 @@ impl<M> Calendar<M> {
             // (May be less than 0, but not with the delay added.)
             let since = g.base.as_nanos().wrapping_sub(start.as_nanos()) as u32;
             let send = g.send;
-            let (number, next) = g.edges.pass(&mut g.passed, before, |e| {
+            let (number, next) = g.edges.pass(before, |e| {
                 let at = since.wrapping_add(e.delay().as_nanos() as u32);
                 let edge = e.edge.0;
                 put(e.to, Signal { at, edge, send });
@@ -387,7 +385,7 @@ impl<M> Calendar<M> {
             let i = number as usize & (self.days.len() - 1);
             for g in std::mem::take(&mut self.days[i].going) {
                 let sent = self.sent(g.send);
-                out.extend(g.edges.after(g.passed).map(|e| Mail {
+                out.extend(g.edges.iter().map(|e| Mail {
                     key: OrderKey {
                         at: g.base + e.delay(),
                         src: sent.src,

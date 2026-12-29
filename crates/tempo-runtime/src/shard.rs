@@ -28,6 +28,7 @@ use crate::events::EventOut;
 use crate::field::AnyField;
 use crate::metrics::{PacingStats, Stats};
 use crate::route::{Edge, Edges, Jitter};
+use crate::slices::Slices;
 use crate::system::{SystemBus, SystemEvent};
 use crate::turns::{
     Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn, fetch_ahead,
@@ -61,7 +62,7 @@ pub struct TraceEntry {
 #[derive(Debug, Default)]
 pub(crate) struct Routes {
     /// Of each route that reaches actors on this shard, the edges to them.
-    pub(crate) slices: HashMap<ActorId, Edges>,
+    pub(crate) slices: Slices,
     /// Of this shard's own actors, those whose routes lead to other shards or nodes: where to.
     pub(crate) beyond: HashMap<ActorId, Beyond>,
 }
@@ -503,7 +504,7 @@ impl<M, E> Core<M, E> {
     pub(crate) fn spread(
         &mut self,
         world: &World,
-        edges: &Edges,
+        edges: Edges,
         (src, seq): (ActorId, u64),
         base: SimTime,
         earliest: SimTime,
@@ -523,7 +524,7 @@ impl<M, E> Core<M, E> {
         };
         // (By far the most common.)
         if world.jitter == Jitter::None && base + shortest >= earliest.max(reach.start) && base + longest < reach.end {
-            self.calendar.add_send((src, seq), base, edges.clone(), msg.clone());
+            self.calendar.add_send((src, seq), base, edges, msg.clone());
             return;
         }
         let mut near = Vec::new();
@@ -1160,15 +1161,18 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     return false;
                 };
                 let edge = Edge::new(edge, Place::new(slot.store, slot.index));
-                self.routes.slices.entry(owner).or_default().add([edge]);
+                self.routes.slices.add(owner, [edge]);
                 self.core.topology_added += 1;
                 true
             }
             TopologyOp::Prune { target, edge } => {
-                let (Some(edges), Some(slot)) = (self.routes.slices.get_mut(&owner), world.locate(target)) else {
+                let Some(slot) = world.locate(target) else {
                     return false;
                 };
-                let found = edges.remove(Place::new(slot.store, slot.index), edge);
+                let found = self
+                    .routes
+                    .slices
+                    .remove(owner, Place::new(slot.store, slot.index), edge);
                 self.core.topology_pruned += u64::from(found);
                 found
             }
@@ -1203,7 +1207,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     /// if the sender had queued them itself.
     fn expand(&mut self, world: &World, key: OrderKey, base: SimTime, msg: &M) {
         // (Sent to every shard of this node: not all have a slice.)
-        if let Some(edges) = self.routes.slices.get(&key.src) {
+        if let Some(edges) = self.routes.slices.get(key.src) {
             self.core.spread(world, edges, (key.src, key.seq), base, key.at, msg);
         }
     }

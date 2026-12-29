@@ -1,14 +1,14 @@
 //! Adding the edges of many routes at once, on several threads.
 
-use std::collections::hash_map::Entry;
 use std::ops::Range;
 
 use tempo_core::{ActorId, SimDuration};
 
 use crate::Runtime;
 use crate::parallel;
-use crate::route::{Edge, Edges, EdgesOnto, NumberedEdge};
+use crate::route::{Edge, EdgesOnto, NumberedEdge, Pair};
 use crate::shard::{Beyond, Directory, World};
+use crate::slices::NewSlices;
 use crate::turns::Place;
 
 impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
@@ -40,12 +40,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             own.make(world, &parts, g, numbers, &owner, shards)
         });
         drop(parts);
-        let mut slices: Vec<Vec<Vec<(ActorId, Edges)>>> = (0..shards).map(|_| Vec::with_capacity(groups)).collect();
+        let mut slices: Vec<Vec<NewSlices>> = (0..shards).map(|_| Vec::with_capacity(groups)).collect();
         let mut with_edges = Vec::new();
         for made in made {
             with_edges.extend(made.numbers);
             for (all, own) in slices.iter_mut().zip(made.slices) {
-                all.push(own);
+                all.extend((!own.is_empty()).then_some(own));
             }
             for (owner, shard, beyond) in made.beyond {
                 self.note_beyond(owner, shard, &beyond);
@@ -53,14 +53,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         }
         let shards: Vec<_> = self.shards.iter_mut().zip(slices).collect();
         parallel::map(threads, shards, |(), (shard, slices)| {
-            let own = &mut shard.routes.slices;
-            own.reserve(slices.iter().map(Vec::len).sum());
-            for (owner, edges) in slices.into_iter().flatten() {
-                match own.entry(owner) {
-                    Entry::Vacant(empty) => _ = empty.insert(edges),
-                    Entry::Occupied(mut slice) => slice.get_mut().add(edges.iter()),
-                }
-            }
+            shard.routes.slices.add_all(slices)
         });
         with_edges
     }
@@ -71,7 +64,7 @@ struct Made {
     /// The numbers of the senders with edges.
     numbers: Vec<u32>,
     /// For each shard its slices.
-    slices: Vec<Vec<(ActorId, Edges)>>,
+    slices: Vec<NewSlices>,
     /// Where they lead beyond their sender's shard, if that is here.
     beyond: Vec<(ActorId, u16, Beyond)>,
 }
@@ -127,7 +120,7 @@ struct MakingRoutes {
     /// Where each route's edges begin.
     starts: Vec<usize>,
     edges: Vec<Loose>,
-    pairs: Vec<[u32; 2]>,
+    pairs: Vec<Pair>,
 }
 
 impl MakingRoutes {
@@ -171,7 +164,7 @@ impl MakingRoutes {
         let me = world.dir.node;
         let mut made = Made {
             numbers: Vec::new(),
-            slices: (0..shards).map(|_| Vec::new()).collect(),
+            slices: (0..shards).map(|_| NewSlices::default()).collect(),
             beyond: Vec::new(),
         };
         let mut from = 0;
@@ -199,7 +192,7 @@ impl MakingRoutes {
                     beyond.add_shard(shard, SimDuration::from_nanos(u64::from(slice[0].order as u32)));
                 }
                 let slice = (slice.iter()).map(|e| Edge::from_parts(e.to, crate::EdgeIdx(e.edge), e.order as u32));
-                made.slices[usize::from(shard)].push((owner, Edges::sorted(slice, &mut self.pairs)));
+                made.slices[usize::from(shard)].add(owner, slice, &mut self.pairs);
             }
             if beyond.shards != 0 {
                 made.beyond.push((owner, owner_shard, beyond));
