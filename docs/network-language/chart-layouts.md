@@ -285,7 +285,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
 | `modulators` | The neuromodulator concentrations, and the buttons that release them |
-| `overview` | The whole run at a glance, from its start |
+| `overview` | The whole network at a glance, in the time window or over the whole run |
 
 Charts appear in the order written, with two exceptions:
 
@@ -535,21 +535,24 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 
 ### `overview`
 
-The other time charts show the last seconds. An overview shows the whole run, from its start, however long it is: a
-row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each stretch of time.
+The whole network at a glance: a row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each
+stretch of time.
 
+- **Last … s** shows the page's **Time window**, in step with the other time charts. It also follows their **Update rate**,
+  **Freeze charts** and **Reset zoom**.
+- **Whole run** shows everything from the run's start, however long it is.
 - **The rows** go population by population, and within a population from one end to the other along its longest side.
   So activity that travels through the network shows as a slope. A row stands for 1 neuron in a network of up to 256, for
   about 20 in one of 5,000, and for more if the chart isn't high enough for all of them.
-- **The columns** are as narrow as fits, from 10 ms. As the run gets longer they get wider.
+- **The columns** are as narrow as fits, from 10 ms. Over the whole run they get wider as it gets longer.
 - **The colors** end at the rate that 99% of the cells above 0 stay below, so a short burst doesn't leave the rest dark.
-- **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. **Whole run**, or a double
-  click, goes back.
+- **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. The chart holds still
+  meanwhile. **Last … s**, **Whole run** or a double click goes back.
 - **Single spikes** take the place of the cells once a part has no more than 50,000 of them: a dot for each, at its exact
   time. Point at one to see which neuron it is. Drag again for less than 10 ms, down to 1 ms.
 - **Save this part** keeps the part shown as a recording of its spikes, though the run wasn't recorded. It's then on the
   Recordings page, to replay or export.
-- **In a replay** it shows the whole recording at once, with a line where the replay is. A click goes there (stop it
+- **In a replay** it always shows the whole recording, with a line where the replay is. A click goes there (stop it
   first).
 
 The engine always counts every spike for it, whatever the other charts show and however fast the run is; that costs

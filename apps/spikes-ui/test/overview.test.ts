@@ -1,6 +1,6 @@
 import type { Overview } from "@spikes/client";
 import { describe, expect, it } from "vitest";
-import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
+import { ask, chosen, columnMs, columnsOf, dotSize, extended, meanRate, nearestSpike, populationsOf, ratesOf, since, spanOf, spikesIn, timeOf, topOf } from "../src/overview";
 
 /** A run whose rows (two of `a`, one of `b`, 10, 5 and 2 neurons) make 1, 2 and 3 spikes in each 10 ms. */
 const ROWS = [
@@ -18,7 +18,7 @@ function overview(fromMs: number, untilMs: number, binMs: number, beganMs = 0): 
   return { beganMs, fromMs: from, untilMs: Math.max(untilMs, from), binMs, rows: ROWS, counts };
 }
 
-describe("the whole run at a glance", () => {
+describe("the network at a glance", () => {
   it("has the narrowest columns that fit", () => {
     expect(columnMs(0, 100)).toBe(10);
     expect(columnMs(1000, 100)).toBe(10);
@@ -75,6 +75,14 @@ describe("the whole run at a glance", () => {
     expect(timeOf(overview(1_003.2, 1_004.6, 10), spikes, range)).toEqual({ fromMs: 1_003.2, toMs: 1_004 });
   });
 
+  it("shows the time window as the time charts do: from 0 at first, then moving along", () => {
+    expect(timeOf(overview(0, 300, 10), null, null, 2_000)).toEqual({ fromMs: 0, toMs: 2_000 });
+    expect(timeOf(overview(1_000, 3_005, 10), null, null, 2_000)).toEqual({ fromMs: 1_005, toMs: 3_005 });
+    expect(since(overview(0, 300, 10), 95)).toEqual(overview(90, 300, 10));
+    expect(since(overview(100, 300, 10), 95)).toEqual(overview(100, 300, 10));
+    expect(since(overview(0, 100, 10), 5_000).counts).toEqual([]);
+  });
+
   it("draws few spikes larger than many", () => {
     expect([0, 10, 1_000, 50_000].map((n) => dotSize(n, 100_000))).toEqual([4, 4, 2, 1.5]);
   });
@@ -118,7 +126,7 @@ describe("asking for it", () => {
       },
     };
   }
-  const room = { range: null, columns: 100, rows: 50 };
+  const room = { range: null, windowMs: null, columns: 100, rows: 50 };
 
   it("asks only for what is new while the columns stay as they are", async () => {
     let now = 730;
@@ -137,6 +145,28 @@ describe("asking for it", () => {
     o = await ask(e, 0, { ...room, before: o, simMs: now });
     expect(o).toEqual(overview(0, 1_300, 20));
     expect(e.asked.at(-1)).toEqual({ fromMs: 0, toMs: null, binMs: 20 });
+  });
+
+  it("keeps to the time window, and asks only for what is new in it", async () => {
+    let now = 730;
+    const e = engine(() => now);
+    const room2 = { ...room, windowMs: 2_000 };
+    let o = await ask(e, 0, { ...room2, before: null, simMs: 0 });
+    expect(o).toEqual(overview(0, 730, 20));
+    now = 3_010;
+    o = await ask(e, 0, { ...room2, before: o, simMs: 760 });
+    expect(o).toEqual(overview(1_000, 3_010, 20));
+    now = 3_050;
+    o = await ask(e, 0, { ...room2, before: o, simMs: 3_010 });
+    expect(o).toEqual(overview(1_040, 3_050, 20));
+    // After a pause longer than the window: only the window.
+    now = 60_000;
+    o = await ask(e, 0, { ...room2, before: o, simMs: 60_000 });
+    expect(o).toEqual(overview(58_000, 60_000, 20));
+    expect(e.asked.map((q) => q.fromMs)).toEqual([0, 720, 3_000, 58_000, 58_000]);
+    // Another run: all of its window.
+    now = 500;
+    expect(await ask(e, 0, { ...room2, before: null, simMs: 500 })).toEqual(overview(0, 500, 20));
   });
 
   it("finds the columns for a saved run that went on", async () => {

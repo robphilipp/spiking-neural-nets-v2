@@ -25,7 +25,7 @@
 //
 //   [[chart]]                    # the charts, in layout order
 //   type = "raster"              # raster | rate | activity | synchrony | learning | membrane | weights | network3d | modulators |
-//                                # overview (the whole run at a glance)
+//                                # overview (the whole network at a glance)
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -233,7 +233,7 @@ export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, 
 export type ColorBy = "none" | "style" | "population";
 export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
 
-/** Today's Run page as a view: the 3D view, the whole run at a glance, the raster (its rows from the filter), the whole
+/** Today's Run page as a view: the 3D view, the overview, the raster (its rows from the filter), the whole
  *  network's rate, the weights and the modulators. */
 export const DEFAULT_VIEW: ChartView = {
   name: "Default",

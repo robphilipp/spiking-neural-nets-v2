@@ -171,7 +171,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, colorBy, windowMs, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -1035,7 +1035,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       case "overview":
         return {
           ...common,
-          title: chart.title ?? (replay ? "The whole recording" : "The whole run"),
+          title: chart.title ?? (replay ? "The whole recording" : "Overview"),
           legend: false,
           framed: true,
           content: network && client && (
@@ -1045,6 +1045,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               network={network}
               running={running && state !== "paused"}
               simMs={session.simMs}
+              windowMs={windowMs}
+              whole={wholeRun}
+              onWhole={viewSetter("run", "wholeRun")}
               {...(replay
                 ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) }
                 : { onSave: (part: Range) => void act(async () => setSavedNote(savedText(await client.saveMoment(id, part.fromMs, part.toMs), part.fromMs)))() })}
