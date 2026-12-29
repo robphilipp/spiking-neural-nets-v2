@@ -5,7 +5,10 @@
 //! spikes run network.boo --for 10s --speed max --poisson input:40:3 --record runs/x --parquet
 //! spikes run network.boo --inputs background.inputs.toml --for 10s
 //! spikes parquet runs/x
+//! spikes measure
 //! ```
+
+mod measure;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,6 +42,9 @@ enum Command {
         /// The run directory.
         dir: PathBuf,
     },
+    /// Measures this machine: the memory of a connection and of a neuron, and the time for a signal (a spike arriving at
+    /// one connection), for three kinds of networks. Takes about 20 s.
+    Measure(measure::MeasureArgs),
     /// Converts descriptions in the older form (NRN, CON, …) to the current one, printing the result (or, with
     /// `--write`, replacing each file).
     Migrate {
@@ -133,6 +139,7 @@ fn main() -> ExitCode {
         Command::Check { files } => check(&files),
         Command::Run(args) => run(&args),
         Command::Parquet { dir } => parquet(&dir),
+        Command::Measure(args) => measure::measure(&args).map(|()| ExitCode::SUCCESS),
         Command::Migrate { files, write } => migrate(&files, write),
     };
     match result {
