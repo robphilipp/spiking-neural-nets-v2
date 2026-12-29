@@ -55,15 +55,17 @@ pub struct Homeostasis {
 impl IntrinsicParams {
     /// Advances the LTP-IE offset `b`, the homeostatic offset `h` and the rate estimate over `dt_ms` without
     /// spikes.
+    #[inline(always)]
     pub fn advance(&self, b: &mut f64, h: &mut f64, rate_hz: &mut f64, dt_ms: f64) {
-        if dt_ms <= 0.0 {
-            return;
-        }
-        let db = decay(dt_ms, self.decay_ms);
         // (Zero stays zero: skip the exp when LTP-IE hasn't moved `b`.)
-        if *b != 0.0 {
-            *b *= db;
+        if dt_ms > 0.0 && (*b != 0.0 || self.homeostasis.is_some()) {
+            self.advance_both(b, h, rate_hz, dt_ms);
         }
+    }
+
+    fn advance_both(&self, b: &mut f64, h: &mut f64, rate_hz: &mut f64, dt_ms: f64) {
+        let db = decay(dt_ms, self.decay_ms);
+        *b *= db;
         let Some(p) = &self.homeostasis else {
             return;
         };

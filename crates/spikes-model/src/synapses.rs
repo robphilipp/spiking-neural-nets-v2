@@ -338,6 +338,9 @@ impl Synapses {
     /// Where the synapse with this number is.
     #[inline(always)]
     pub(crate) fn slot(&self, index: u32) -> Slot {
+        if self.runs as usize <= FEW {
+            return self.few[self.run_of(index).min(FEW - 1)].slot(index);
+        }
         self.runs()[self.run_of(index)].slot(index)
     }
 
