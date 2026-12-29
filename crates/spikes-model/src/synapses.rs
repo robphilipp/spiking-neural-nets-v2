@@ -305,6 +305,16 @@ impl Synapses {
         (0..self.runs().len()).flat_map(move |r| self.numbers(r).map(move |i| self.read(r, i)))
     }
 
+    /// Every synapse's weight, in the order of their numbers. (Much faster than [`Self::iter`].)
+    pub fn weights(&self) -> impl Iterator<Item = f32> + '_ {
+        self.runs().iter().enumerate().flat_map(move |(r, run)| {
+            let words = self.words[run.start as usize..].chunks_exact(usize::from(run.words));
+            words
+                .take(self.numbers(r).len())
+                .map(|words| f32::from_bits(words[0] & !TOP))
+        })
+    }
+
     /// Changes the synapse with this number, except for its parameters.
     ///
     /// # Panics
@@ -717,6 +727,7 @@ mod tests {
                 }
             }
             assert_eq!(small.get(200), None);
+            assert!(small.weights().eq(whole.iter().map(|one| one.weight)));
         }
     }
 

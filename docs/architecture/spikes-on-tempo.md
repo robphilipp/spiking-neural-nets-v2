@@ -40,6 +40,13 @@ The frame header's **behind the clock** (`lag_ms`) is the clock's horizon minus 
 reaches. It is measured only while a run goes. A run's clock keeps its mapping after the simulation stops, so after
 the end, frames carry the lag the run last had.
 
+**Weights** go another way at first. Learning changes them a million times a second or more, and to emit an event for each
+change takes longer than the change itself. Only a recording has the neurons do that. For charts of the weights, each shard
+compares its synapses' weights with a copy of what was last told, between two windows, and emits an event for each that is
+different. It does so as often as a chart takes frames, less often if they don't fit in its bytes per second, for at most a
+twentieth of the time, and once more when a run ends. So a chart shows where the weights have come to, not each step on the
+way. The copy takes 4 bytes per synapse and is there only while such a chart is open.
+
 ## Code map
 
 | Concern | Where |
@@ -50,5 +57,6 @@ the end, frames carry the lag the run last had.
 | Signals at a neuron, many in a row | `crates/spikes-model/src/signals.rs` |
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
+| Weights for viewers, without an event per change | `crates/spikes-session/src/weights.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
 | UI side | `apps/spikes-ui/src/{live,runGate,chartSettings}.ts` |

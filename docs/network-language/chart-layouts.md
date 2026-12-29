@@ -471,7 +471,7 @@ step_ms = 100
 
 The `weights` chart shows the distribution of all the weights; a learning chart asks *which* weights are changing:
 is an assembly binding (its within-assembly weights rising), is it being overwritten (falling), is the background
-drifting? It sorts the synapses into classes and follows each class as the engine sends every weight change.
+drifting? It sorts the synapses into classes and follows each class as the engine sends the weights that have changed.
 
 | Key | Default | What it is |
 | --- | --- | --- |
@@ -510,7 +510,8 @@ bin_ms = 1000
 ```
 
 A change is the move between two weights the engine sent for a synapse, one frame of the stream apart, so moves
-back and forth within a frame cancel: turnover is a lower bound at the time scale of the stream's frames. The chart
+back and forth within a frame cancel: turnover is a lower bound at the time scale of the stream's frames. (There is one
+per chart update, by the charts' update rate, or fewer if very many weights change all the time.) The chart
 needs the network to list its synapses (networks of up to 500,000 synapses do), so that each synapse's cells are
 known; for a bigger network it says so instead. It has its own stream of the weights, so it works with or without a
 `weights` chart in the layout.

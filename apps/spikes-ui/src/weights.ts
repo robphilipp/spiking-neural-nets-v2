@@ -1,4 +1,4 @@
-// The network's synapse weights, live: every weight change from the engine, summarized as a distribution over time
+// The network's synapse weights, live: those that have changed, from the engine, summarized as a distribution over time
 // (mean and percentiles) and as a histogram of the current weights.
 
 import type { Frame, Network, ProtocolClient, Viewer } from "@spikes/client";

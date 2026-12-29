@@ -110,4 +110,5 @@ barrier. The clock itself keeps its mapping. That's why Spikes measures "behind 
 | Partitions and placement | `crates/tempo-runtime/src/placement.rs` |
 | Clock | `crates/tempo-runtime/src/clock.rs` |
 | Control plane, subscriptions, system events | `crates/tempo-runtime/src/{control,subscribe,system}.rs` |
+| Going through all actors of a type between events | `crates/tempo-runtime/src/visit.rs` |
 | Routes, broadcasts, fields | `crates/tempo-runtime/src/{route,broadcast,field}.rs` |

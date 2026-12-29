@@ -337,7 +337,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     [network, view],
   );
   useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs, ...synchronySpecs]), [live, rateSpecs, activitySpecs, synchronySpecs]);
-  // The layout's learning charts: their own stream of every weight change (only when there are any, and the network
+  // The layout's learning charts: their own stream of the weights that change (only when there are any, and the network
   // lists its synapses, so each one's cells are known).
   const learningSpecs = useMemo(
     () =>

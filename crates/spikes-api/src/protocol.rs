@@ -673,7 +673,8 @@ pub struct View {
     /// Membrane potential of these neurons, on every update.
     #[serde(default)]
     pub membrane: Vec<u32>,
-    /// Weight changes of synapses onto these neurons.
+    /// Weights of synapses onto these neurons that have changed: where each has come to, every frame, or less often
+    /// if that is more than the client can take.
     pub weights: Selection,
 }
 

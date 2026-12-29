@@ -25,6 +25,7 @@ use crate::network::NetworkInfo;
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
 use crate::watching::{NodeViews, Wanted, Wishes};
+use crate::weights::WeightWatch;
 use crate::{SessionError, SessionId};
 
 /// How long a query waits for a running simulation to answer.
@@ -565,7 +566,8 @@ impl Session {
     }
 
     /// Every event the built network emits from now on, losing none (for [`crate::test_run`]); `None` unless ready.
-    /// Weight changes come only while a recording or a viewer uses them.
+    /// Weight changes come only while a recording uses them, or a viewer: then not each, but what has changed since the
+    /// viewer's last frame.
     pub(crate) fn subscribe_events(&self) -> Option<tempo_runtime::EventStream<Event>> {
         match &self.inner().phase {
             Stage::Ready(built) => Some(built.rt.subscribe_lossless()),
@@ -738,7 +740,8 @@ impl Session {
         }
         inner.cluster = cluster.map(|(c, _)| c);
         inner.built_on.get_or_insert_default();
-        let reports = Reports::new(Arc::clone(&net.params.weight_events), inner.cluster.as_ref());
+        let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
+        let reports = Reports::new(weights, inner.cluster.as_ref());
         self.shared.hub.connect(&rt, Arc::clone(&network), Some(reports));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
@@ -1045,7 +1048,8 @@ impl Session {
     pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let (rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
-        let wishes = Arc::new(Wishes::new(Arc::clone(&net.params.weight_events)));
+        let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
+        let wishes = Arc::new(Wishes::new(weights));
         let here = (0..network.neurons.len() as u32)
             .map(|i| network.id(i).and_then(|id| rt.node_of(id)) == Some(setup.placement.node))
             .collect();
@@ -1314,7 +1318,9 @@ impl Session {
             (inner.member.clone(), inner.cluster.clone())
         };
         if outcome.is_ok() {
+            self.shared.hub.tell_weights(&mut rt);
             if let Some(forwarder) = member {
+                forwarder.wishes().weights().run_ended(&mut rt);
                 forwarder.run_ended(rt.now());
             }
             if let Some(cluster) = &cluster
@@ -1462,6 +1468,7 @@ impl Session {
                     cluster.run(end, true, None, None)?;
                 }
                 built.rt.run_until(end);
+                self.shared.hub.tell_weights(&mut built.rt);
                 if let Some(cluster) = &cluster {
                     cluster.wait_for_run_end(built.rt.now())?;
                 }
@@ -2020,7 +2027,8 @@ impl Session {
         info.synapse_count = count;
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
-        let reports = Reports::new(Arc::clone(&net.params.weight_events), None);
+        let weights = WeightWatch::new(&built.rt, Arc::clone(&network), &net.params);
+        let reports = Reports::new(weights, None);
         self.shared.hub.connect(&built.rt, Arc::clone(&network), Some(reports));
         let now = built.rt.now();
         drop(guard);

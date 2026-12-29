@@ -21,6 +21,7 @@ mod session;
 mod test_run;
 mod viewer;
 mod watching;
+mod weights;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

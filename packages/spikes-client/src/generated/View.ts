@@ -22,6 +22,7 @@ spikes: Selection,
  */
 membrane: Array<number>, 
 /**
- * Weight changes of synapses onto these neurons.
+ * Weights of synapses onto these neurons that have changed: where each has come to, every frame, or less often
+ * if that is more than the client can take.
  */
 weights: Selection, };

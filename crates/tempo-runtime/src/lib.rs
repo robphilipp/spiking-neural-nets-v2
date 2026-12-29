@@ -56,6 +56,7 @@ mod snapshot;
 mod subscribe;
 mod system;
 mod turns;
+mod visit;
 
 pub use activity::{Activity, ActivityReading, fast_cores};
 pub use actor::{Actor, EdgeIdx, RouteId, Timer, TimerToken};
@@ -77,6 +78,7 @@ pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, Sn
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};
 pub use turns::{Arrival, Turn, fetch_ahead};
+pub use visit::{Visit, Visited};
 pub use tempo_core::{ActorId, SimDuration, SimTime};
 
 /// Each actor's random-number generator: Xoshiro256++ (32 bytes), seeded from the runtime seed and the actor's ID.

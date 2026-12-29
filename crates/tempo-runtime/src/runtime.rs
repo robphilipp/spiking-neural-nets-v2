@@ -33,7 +33,7 @@ use crate::shard::{
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
 use crate::turns::{Place, SHORTEST_ROUND};
-use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId};
+use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId, Visit};
 
 /// Which [`TimeQueue`] implementation holds each shard's pending events.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -903,6 +903,30 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn actor_mut<A: Actor<M, E>>(&mut self, id: ActorId) -> Option<&mut A> {
         let slot = self.world.locate(id)?;
         self.shards[usize::from(slot.shard)].actor_mut(&self.world, id)
+    }
+
+    /// Has `f` go through all actors of type `A` on this node, each shard's on a thread of its own: like
+    /// [`Control::visit`], between runs.
+    pub fn visit<A, R>(&mut self, f: impl Fn(&mut Visit<'_, A, M, E>) -> R + Sync) -> Vec<R>
+    where
+        A: Actor<M, E>,
+        R: Send,
+    {
+        if let [shard] = &mut self.shards[..] {
+            return vec![shard.visit(f)];
+        }
+        let f = &f;
+        std::thread::scope(|scope| {
+            let visits: Vec<_> = self
+                .shards
+                .iter_mut()
+                .map(|shard| scope.spawn(move || shard.visit(f)))
+                .collect();
+            visits
+                .into_iter()
+                .map(|v| v.join().unwrap_or_else(|panic| resume_unwind(panic)))
+                .collect()
+        })
     }
 
     /// Releases unused capacity in actor storage. Runs automatically before the first run after spawning.
