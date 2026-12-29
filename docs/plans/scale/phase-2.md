@@ -1,6 +1,6 @@
 # Phase 2: a machine holds only its own share
 
-Status: **started**, 2026-12-29, with step 1. Part of [the plan for a billion neurons](README.md). The numbers are measured
+Status: **steps 1 to 4 are built**, 2026-12-29. Part of [the plan for a billion neurons](README.md). The numbers are measured
 on a 4-core machine unless marked otherwise.
 
 ## In short
