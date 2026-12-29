@@ -112,18 +112,20 @@ pub(crate) struct Passed {
 
 impl Edges {
     /// These edges. (Those with the same delay stay in this order.)
-    pub(crate) fn new(mut edges: Vec<Edge>) -> Self {
-        let (Some(first), Some(highest)) = (edges.first(), edges.iter().map(|e| e.edge.0).max()) else {
+    pub(crate) fn new(edges: &[Edge]) -> Self {
+        // (The delay and the number in one: sorted faster than edges are.)
+        let mut order: Vec<u64> = (edges.iter().enumerate())
+            .map(|(i, e)| u64::from(e.delay_ns) << 32 | i as u64)
+            .collect();
+        order.sort_unstable();
+        let edge = |key: &u64| edges[*key as u32 as usize];
+        let (Some(first), Some(last)) = (order.first().map(edge), order.last().map(edge)) else {
             return Self::default();
         };
-        if edges.iter().any(|e| e.delay_ns != first.delay_ns) {
-            edges.sort_by_key(|e| e.delay_ns);
-        }
-        let bits = u32::BITS - highest.leading_zeros();
-        let delays = [edges[0].delay_ns, edges[edges.len() - 1].delay_ns];
+        let bits = u32::BITS - edges.iter().fold(0, |all, e| all | e.edge.0).leading_zeros();
         let mut pairs = Vec::with_capacity(edges.len());
-        let mut before = delays[0];
-        for e in &edges {
+        let mut before = first.delay_ns;
+        for e in order.iter().map(edge) {
             let mut more = u64::from(e.delay_ns - before);
             if more << bits > u64::from(u32::MAX) {
                 pairs.push([NOWHERE, more as u32]);
@@ -136,7 +138,7 @@ impl Edges {
             pairs: pairs.into(),
             bits,
             len: edges.len() as u32,
-            delays,
+            delays: [first.delay_ns, last.delay_ns],
         }
     }
 
@@ -218,7 +220,7 @@ impl Edges {
     }
 
     pub(crate) fn add(&mut self, more: impl IntoIterator<Item = Edge>) {
-        *self = Self::new(self.iter().chain(more).collect());
+        *self = Self::new(&self.iter().chain(more).collect::<Vec<_>>());
     }
 
     /// Removes the edge to `to` with this index there. Returns whether there was one.
@@ -228,7 +230,7 @@ impl Edges {
             return false;
         };
         edges.remove(i);
-        *self = Self::new(edges);
+        *self = Self::new(&edges);
         true
     }
 
@@ -369,7 +371,7 @@ mod tests {
                     delay_ns,
                 })
                 .collect();
-            let edges = Edges::new(all.clone());
+            let edges = Edges::new(&all);
             assert_eq!(edges.iter().collect::<Vec<_>>(), all);
             let (mut passed, mut seen) = (edges.start(), Vec::new());
             for before in [0, 7, 8, 9, 10, 5_000_000, 5_000_001, 4_000_000_000, 1 << 32] {

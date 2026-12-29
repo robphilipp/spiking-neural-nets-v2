@@ -612,7 +612,7 @@ impl<M, E> Core<M, E> {
             self.queue.push(key, item);
         }
         if !near.is_empty() {
-            self.calendar.add_send((src, seq), base, Edges::new(near), msg.clone());
+            self.calendar.add_send((src, seq), base, Edges::new(&near), msg.clone());
         }
     }
 

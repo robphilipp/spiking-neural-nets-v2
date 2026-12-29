@@ -794,8 +794,10 @@ impl<M: Clone> Round<M> {
     /// The next signals to fetch from memory what they need: those of one actor, if they are near enough by now.
     #[inline]
     pub(crate) fn ahead(&self, cursor: &mut Cursor) -> Option<(Place, &[Signal])> {
+        let next = self.first(cursor.run);
         let from = cursor.fetched;
-        if from >= self.first(cursor.run) + AHEAD {
+        // (All of the next turn's, however many.)
+        if from >= (next + AHEAD).max(self.first(cursor.run + 1)) {
             return None;
         }
         let to = self.runs.get(cursor.fetching)?.to;
@@ -1249,11 +1251,14 @@ impl<M, E> std::fmt::Debug for Turn<'_, M, E> {
 pub fn fetch_ahead<T: ?Sized>(item: &T) {
     let start = std::ptr::from_ref(item).cast::<i8>();
     let last = size_of_val(item).saturating_sub(1);
-    for line in (0..last).step_by(LINE) {
-        fetch_line(start.wrapping_add(line));
-    }
+    fetch_line(start);
     // (It may begin in the middle of a line.)
     fetch_line(start.wrapping_add(last));
+    let mut line = LINE;
+    while line < last {
+        fetch_line(start.wrapping_add(line));
+        line += LINE;
+    }
 }
 
 /// Memory is fetched in pieces of this many bytes (at least).
@@ -1271,7 +1276,7 @@ fn fetch_line(start: *const i8) {
     // SAFETY: as above.
     #[cfg(target_arch = "aarch64")]
     unsafe {
-        std::arch::asm!("prfm pldl1keep, [{}]", in(reg) start, options(nostack, preserves_flags));
+        std::arch::asm!("prfm pldl1keep, [{}]", in(reg) start, options(nomem, nostack, preserves_flags));
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = start;
