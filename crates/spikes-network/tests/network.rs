@@ -169,7 +169,14 @@ fn random_weights_are_reproducible_by_seed() {
         );
         net.matching(|n| n.starts_with('b'))
             .iter()
-            .map(|n| rt.actor::<spikes_network::NeuronActor>(n.id()).unwrap().synapses[0].weight)
+            .map(|n| {
+                rt.actor::<spikes_network::NeuronActor>(n.id())
+                    .unwrap()
+                    .synapses
+                    .get(0)
+                    .unwrap()
+                    .weight
+            })
             .collect::<Vec<f32>>()
     };
     let w1 = weights(1);
@@ -236,7 +243,7 @@ fn synapses_by_name(rt: &Runtime, net: &Network) -> std::collections::BTreeSet<(
     let mut all = std::collections::BTreeSet::new();
     for n in &net.neurons {
         let actor = rt.actor::<spikes_network::NeuronActor>(n.id()).unwrap();
-        for (s, &from) in actor.synapses.iter().zip(&actor.pre) {
+        for (s, from) in actor.synapses.iter().zip(actor.pre.iter()) {
             let post = net.name(n.id()).unwrap().to_string();
             all.insert((post, net.name(from).unwrap().to_string(), s.weight.to_bits()));
         }

@@ -24,6 +24,7 @@ use tempo_queue::TimeQueue;
 
 use crate::broadcast::Target;
 use crate::field::Field;
+use crate::route::Edges;
 use crate::shard::{Arena, Item, Shard, World};
 use crate::{Actor, ActorRng, EdgeIdx, RouteEdge, RouteId, Runtime, TopologyOp};
 
@@ -301,9 +302,11 @@ where
     pub(crate) fn snapshot_part(
         &mut self,
         world: &World,
+        now: SimTime,
         codec: &SnapshotCodec<M, E>,
     ) -> Result<Snapshot, SnapshotError> {
         let fields = field_codecs(world, codec)?;
+        self.queue_everything(world, now);
         let node = world.dir.node;
         let me = self.core.shard;
         let first = me == 0;
@@ -311,7 +314,8 @@ where
         // Actors, block by block.
         for (block, entry) in world.dir.blocks.iter().enumerate() {
             let Some(entry) = entry else { continue };
-            if entry.node != node || entry.shard != me {
+            // (Replicated actors are the same on every node: the first saves them.)
+            if entry.node != node || entry.shard != me || (entry.replicated && node != 0) {
                 continue;
             }
             let type_id = world.kind_types[usize::from(entry.kind)];
@@ -347,7 +351,7 @@ where
                 route.0,
                 edges
                     .iter()
-                    .map(|e| (e.target.raw(), e.delay().as_nanos(), e.edge.0))
+                    .map(|e| (self.core.actor_at(e.to).raw(), e.delay().as_nanos(), e.edge.0))
                     .collect(),
             ));
         }
@@ -362,6 +366,7 @@ where
         let mut failure = None;
         while let Some((key, item)) = self.core.queue.pop() {
             let saved = match &item {
+                Item::Message { dst, .. } if node != 0 && world.dir.is_replicated(*dst) => None,
                 Item::Message { dst, msg } => Some(EventItem::Message {
                     dst: dst.raw(),
                     msg: encode(msg),
@@ -398,15 +403,16 @@ where
                         .routes
                         .get(route.0 as usize)
                         .map_or(crate::Jitter::None, |h| h.jitter);
-                    for e in self.routes.get(route).into_iter().flatten() {
-                        let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, e.target, e.edge.0);
+                    for e in self.routes.get(route).into_iter().flat_map(Edges::iter) {
+                        let dst = self.core.actor_at(e.to);
+                        let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, dst, e.edge.0);
                         part.events.push(EventRecord {
                             at: (*base + delay).max(key.at).as_nanos(),
                             src: key.src.raw(),
                             seq: key.seq,
                             sub: e.edge.0,
                             item: EventItem::Routed {
-                                dst: e.target.raw(),
+                                dst: dst.raw(),
                                 edge: e.edge.0,
                                 msg: encode(msg),
                             },
@@ -451,7 +457,7 @@ where
         let parts = self
             .shards
             .iter_mut()
-            .map(|shard| shard.snapshot_part(&self.world, codec))
+            .map(|shard| shard.snapshot_part(&self.world, self.now, codec))
             .collect::<Result<Vec<_>, _>>()?;
         let mut snapshot = Snapshot::merge(parts);
         snapshot.now = self.now.as_nanos();
@@ -473,6 +479,7 @@ where
         // What the build scheduled is replaced by what the snapshot had pending; nothing starts again.
         for shard in &mut self.shards {
             shard.pending_starts.clear();
+            shard.core.empty_calendar();
             while shard.core.queue.pop().is_some() {}
             shard.core.outbox.iter_mut().for_each(Vec::clear);
             shard.core.remote.iter_mut().for_each(Vec::clear);
@@ -603,6 +610,7 @@ where
         self.now = SimTime::from_nanos(snapshot.now);
         for shard in &mut self.shards {
             shard.core.window_end = self.now;
+            shard.core.epoch_end = self.now;
             shard.last_event = self.now;
         }
         self.control

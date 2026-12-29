@@ -5,7 +5,10 @@
 //! direct-potential modulator. The model computes when that will happen, in closed form plus bisection, and the
 //! neuron schedules one wake-up message for that moment. There are no clock ticks.
 
-/// Bisection iterations: brackets shorter than a millisecond end below 1e-15 ms.
+use crate::units::duration_ms;
+
+/// The most bisection iterations: brackets shorter than a millisecond end below 1e-15 ms. Most end long before, once the
+/// answer is known to the nanosecond.
 const ITERATIONS: usize = 80;
 
 /// For the damped oscillation `f(t) = e^(b·t)·(y₀·cos ωt + x₀·sin ωt)` (the imaginary part of `z₀·e^((b+iω)t)`,
@@ -102,9 +105,13 @@ pub fn first_crossing_until(f: impl Fn(f64) -> f64, c: f64, horizon: f64, until:
     None
 }
 
-/// The point in `[lo, hi]` where an increasing `f` reaches `c`, given `f(lo) < c ≤ f(hi)`.
+/// The point in `[lo, hi]` where an increasing `f` reaches `c`, given `f(lo) < c ≤ f(hi)`, to the nanosecond: it ends
+/// when both ends round to the same [`duration_ms`], which is what callers schedule. More halving can't change that.
 fn bisect(f: &impl Fn(f64) -> f64, mut lo: f64, mut hi: f64, c: f64) -> f64 {
     for _ in 0..ITERATIONS {
+        if duration_ms(lo) == duration_ms(hi) {
+            break;
+        }
         let mid = 0.5 * (lo + hi);
         if f(mid) >= c {
             hi = mid;
@@ -125,6 +132,22 @@ mod tests {
         (1..=steps)
             .map(|i| horizon * i as f64 / steps as f64)
             .find(|&t| f(t) >= c)
+    }
+
+    #[test]
+    fn stopping_at_the_nanosecond_gives_the_same_time_as_halving_on() {
+        for n in 1..=2_000 {
+            let n = f64::from(n);
+            // A slow current charging the membrane, to a level it reaches somewhere before its peak.
+            let f = |t: f64| 10.0 * ((-t / 100.0).exp() - (-t / 20.0).exp());
+            let (peak, c) = (40.0, f(40.0) * (n / 2_000.5));
+            let (mut lo, mut hi) = (0.0, peak);
+            for _ in 0..ITERATIONS {
+                let mid = 0.5 * (lo + hi);
+                if f(mid) >= c { hi = mid } else { lo = mid }
+            }
+            assert_eq!(duration_ms(bisect(&f, 0.0, peak, c)), duration_ms(hi), "level {c}");
+        }
     }
 
     #[test]
@@ -176,7 +199,11 @@ mod tests {
             let whole = first_crossing(f, target, 500.0);
             for until in [2.0, 7.0, 500.0] {
                 let early = first_crossing_until(f, target, 500.0, until);
-                assert_eq!(whole.filter(|t| *t <= until), early.filter(|t| *t <= until), "{target} {until}");
+                assert_eq!(
+                    whole.filter(|t| *t <= until),
+                    early.filter(|t| *t <= until),
+                    "{target} {until}"
+                );
             }
         }
     }

@@ -7,14 +7,15 @@ use std::sync::atomic::AtomicBool;
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{NetworkDescription, Pattern, StableHash, SynapseSpec, WeightSpec, WiringSeed};
-use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, Synapse, SynapseParams};
+use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, Synapse, SynapseParams, Synapses};
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
-use tempo_runtime::{ActorId, EdgeIdx, Jitter, RouteEdge, RouteId, SimDuration};
+use tempo_runtime::{ActorId, EdgeIdx, Jitter, MAX_ROUTE_DELAY, RouteEdge, RouteId, SimDuration};
 
 use crate::Runtime;
 use crate::messages::{ModulatorRef, NeuronRef};
 use crate::modulators::{ModulatorField, ModulatorKind, ModulatorRelease};
 use crate::neuron::{NetworkParams, NeuronActor};
+use crate::senders::Senders;
 
 /// How to build a network.
 #[derive(Clone, Debug)]
@@ -263,6 +264,24 @@ fn expected_work(description: &NetworkDescription) -> Vec<u64> {
         }
     }
     work
+}
+
+/// How much of a description's expected work each of `nodes` nodes has pinned to it (0 to 1). `names`: which node each
+/// node name of the description is, as in [`BuildOptions::nodes`].
+pub fn pinned_work(description: &NetworkDescription, names: &HashMap<String, u32>, nodes: usize) -> Vec<f64> {
+    let work = expected_work(description);
+    let total = work.iter().sum::<u64>().max(1) as f64;
+    let mut pinned = vec![0.0; nodes];
+    for (node, work) in description.pinned_nodes().iter().zip(work) {
+        if let Some(slot) = node
+            .as_deref()
+            .and_then(|name| names.get(name))
+            .and_then(|&k| pinned.get_mut(k as usize))
+        {
+            *slot += work as f64 / total;
+        }
+    }
+    pinned
 }
 
 /// A weight is a magnitude (the sign comes from the synapse), so a draw below zero is zero.
@@ -573,9 +592,11 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     // come from its own random stream, so they're the same whichever node makes them, and the work is shared out.
     // The senders' nodes learn where their routes reach afterwards (`Runtime::reached_from_elsewhere`).
     let local: Vec<bool> = ids.iter().map(|&id| rt.is_local(id)).collect();
-    let mut synapses: Vec<Vec<Synapse>> = vec![Vec::new(); n];
-    let mut pre: Vec<Vec<ActorId>> = vec![Vec::new(); n];
-    let mut edges: Vec<Vec<RouteEdge>> = vec![Vec::new(); n];
+    let mut synapses: Vec<Synapses> = vec![Synapses::default(); n];
+    let mut pre: Vec<Senders> = vec![Senders::default(); n];
+    // (Connections are most of a large network's memory, so here they are small as well: receiver, index, delay in ns.)
+    let mut edges: Vec<Vec<(u32, EdgeIdx, u32)>> = vec![Vec::new(); n];
+    let gated: Vec<bool> = populations.iter().map(|&p| params.is_gated(p)).collect();
     let mut incoming: Vec<u32> = vec![0; n];
     let distance = |a: usize, b: usize| {
         locations[a]
@@ -588,17 +609,16 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     let mut add = |from: usize, to: usize, synapse: Synapse, synaptic_delay_ms: f64| {
         let edge = EdgeIdx(incoming[to]);
         incoming[to] = incoming[to].checked_add(1).expect("fewer than 2³² synapses per neuron");
-        synapses[to].push(synapse);
+        synapses[to].push(&params.synapses, gated[to], &synapse);
         pre[to].push(ids[from]);
         // Synaptic delay plus conduction along the axon.
         let neuron = &kinds[neuron_kinds[from] as usize];
         let synaptic = SimDuration::from_millis_f64(synaptic_delay_ms);
         let conduction = SimDuration::from_micros_f64(distance(from, to) / neuron.conduction_m_per_s); // µm/µs
-        edges[from].push(RouteEdge {
-            target: ids[to],
-            delay: (synaptic + conduction).max(options.min_delay),
-            edge,
-        });
+        let delay = (synaptic + conduction).max(options.min_delay);
+        let delay_ns = u32::try_from(delay.as_nanos())
+            .unwrap_or_else(|_| panic!("a delay of {delay} is longer than the longest possible ({MAX_ROUTE_DELAY})"));
+        edges[from].push((to as u32, edge, delay_ns));
     };
 
     // Each connection receiving neuron by receiving neuron, each with its own random stream (for weights and
@@ -693,6 +713,14 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     let mut routes = Vec::with_capacity(n);
     for (i, ((synapses, pre), edges)) in synapses.into_iter().zip(pre).zip(edges).enumerate() {
         let connected = clustered || !edges.is_empty();
+        let edges = edges
+            .into_iter()
+            .map(|(to, edge, delay_ns)| RouteEdge {
+                target: ids[to as usize],
+                delay: SimDuration::from_nanos(u64::from(delay_ns)),
+                edge,
+            })
+            .collect();
         let route = rt.add_route(ids[i], edges, options.jitter);
         routes.push(route);
         // On a node of a cluster, only this node's neurons are stored here.
@@ -704,7 +732,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         synapses.shrink_to_fit();
         pre.shrink_to_fit();
         actor.synapses = synapses;
-        actor.pre = pre;
+        *actor.pre = pre;
         // A neuron without outgoing connections doesn't look its (empty) route up at every spike; it's switched on
         // when it gains a connection.
         actor.out = connected.then_some(route);

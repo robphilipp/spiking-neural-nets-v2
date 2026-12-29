@@ -162,6 +162,13 @@ export function SourceEditor({
             <>
               <SettingField label="Hz per neuron" min={0.001} width={130} setting={setting("hz", s.hz)} onChange={num("hz", s.hz)} />
               <SettingField label="mV" width={90} setting={setting("mv", s.mv)} onChange={num("mv", s.mv)} />
+              <Toggle
+                label="Drawn inside the neurons (faster)"
+                checked={s.inNeurons === true}
+                onChange={(on) => set({ inNeurons: on || undefined } as Partial<Source>)}
+                testId="in-neurons"
+                title="Each neuron draws its random events itself instead of being sent every one. They are just as random, but with other random numbers, so a run differs in detail. It saves time from 200 events a second for each neuron; slower input is sent as usual. So is input to neurons with membrane noise (networks have a little unless they say membrane_noise=0 mV or defaults=cortical), bistable neurons and resonators, and neurons whose threshold or potential a modulator moves."
+              />
             </>
           )}
           {s.kind === "periodic" && (

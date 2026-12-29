@@ -51,7 +51,11 @@ session: number, } | { "type": "getCluster",
 /**
  * The session.
  */
-session: number, } | { "type": "previewNetwork", 
+session: number, } | { "type": "checkNodes", 
+/**
+ * Each as in `build`'s `nodes`; at most 64.
+ */
+nodes: Array<string>, } | { "type": "previewNetwork", 
 /**
  * The `.boo` text.
  */
@@ -177,7 +181,27 @@ data: Array<DataFile>, } | { "type": "getTrials",
 /**
  * The session.
  */
-session: number, } | { "type": "testRun", 
+session: number, } | { "type": "getOverview", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * From when, simulated ms (it starts with the column this is in).
+ */
+fromMs: number, 
+/**
+ * Until when at most; `null` for all there is.
+ */
+toMs: number | null, 
+/**
+ * The simulated ms each column covers: a multiple of 10. At most 5000 columns are possible.
+ */
+binMs: number, 
+/**
+ * The most rows, up to 2000 (but each population has one at least).
+ */
+rows: number, } | { "type": "testRun", 
 /**
  * The session whose description is run.
  */
@@ -369,4 +393,16 @@ shards: number | null,
 /**
  * Node agents to build it on (as for `build`); none: the engine alone. It may have been saved on others.
  */
-nodes: Array<string> | null, };
+nodes: Array<string> | null, 
+/**
+ * Worker threads of each of those nodes (as for `build`).
+ */
+nodeShards: Array<number> | null, 
+/**
+ * How much of the network each node runs (as for `build`).
+ */
+nodeShares: Array<number> | null, 
+/**
+ * The shortest delay between those nodes in ms (as for `build`).
+ */
+nodeDelayMs: number | null, };

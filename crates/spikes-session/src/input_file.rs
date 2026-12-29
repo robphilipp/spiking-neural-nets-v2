@@ -148,6 +148,8 @@ pub enum Kind {
     Poisson {
         hz: f64,
         mv: f64,
+        /// Drawn by the neurons themselves (see [`crate::InputSpec::Background`]).
+        in_neurons: bool,
     },
     Periodic {
         period: f64,
@@ -600,6 +602,11 @@ pub fn parse(source_text: &str, file: &str) -> Result<InputFile> {
             Some("poisson") => Kind::Poisson {
                 hz: num(r.get("hz"), &format!("{what}: hz"), |n| n > 0.0)?,
                 mv: any_number(r.get("mv"), &format!("{what}: mv"))?,
+                in_neurons: match r.get("in_neurons") {
+                    None => false,
+                    Some(toml::Value::Boolean(own)) => *own,
+                    other => return fail(format!("{what}: in_neurons must be true or false (got {})", show(other))),
+                },
             },
             Some("periodic") => Kind::Periodic {
                 period: parse_time(r.get("period"), &format!("{what}: period"))?,
@@ -873,7 +880,7 @@ fn draw_source(s: &Source, seed: u64, trial: u64) -> Source {
     }
     match &mut out.kind {
         Kind::Pulse { mv, .. } => *mv = d(Field::Mv, *mv),
-        Kind::Poisson { hz, mv } => {
+        Kind::Poisson { hz, mv, .. } => {
             *mv = d(Field::Mv, *mv);
             *hz = d(Field::Hz, *hz);
         }
@@ -1299,11 +1306,12 @@ impl InputFile {
                     at_ms: at.clone(),
                     mv: *mv as f32,
                 },
-                Kind::Poisson { hz, mv } => Input::Poisson {
+                Kind::Poisson { hz, mv, in_neurons } => Input::Poisson {
                     rate_hz: hz * targets.len() as f64,
                     targets,
                     mv: *mv as f32,
                     duration_ms,
+                    in_neurons: *in_neurons,
                 },
                 Kind::Periodic { period, mv } => Input::Periodic {
                     targets,
@@ -1466,5 +1474,7 @@ mv = "uniform(8, 12)"
         );
         let e = parse("[[source]]\nname = \"a\"\nkind = \"signal\"\nneurons = { prefix = \"x\" }\nformula = \"sin(\"\nencoding = { kind = \"current\", gain_mv = 1 }\n", "f").unwrap_err();
         assert!(e.0.contains("formula"), "{e}");
+        let e = parse("[[source]]\nname = \"a\"\nkind = \"poisson\"\nneurons = { prefix = \"x\" }\nhz = 5\nmv = 1\nin_neurons = \"yes\"\n", "f").unwrap_err();
+        assert!(e.0.contains("in_neurons must be true or false"), "{e}");
     }
 }

@@ -57,12 +57,14 @@ pub struct DeployedGroup {
 }
 
 impl Deployment {
-    /// `agents`: the node agents built on (`host:port` or `name=host:port`; empty for this engine alone). `homes`:
-    /// each neuron's node and shard. `synapses`: each node's synapses.
+    /// `agents`: the node agents built on (`host:port` or `name=host:port`; empty for this engine alone).
+    /// `agent_shards`: their shards (empty: `shards`, as here). `homes`: each neuron's node and shard. `synapses`: each
+    /// node's synapses.
     pub(crate) fn new(
         description: &NetworkDescription,
         agents: &[String],
         shards: usize,
+        agent_shards: &[usize],
         homes: &[(u32, u16)],
         synapses: &[u64],
         replay: bool,
@@ -74,10 +76,10 @@ impl Deployment {
             shard_neurons: vec![0; shards],
             synapses: 0,
         }];
-        nodes.extend(entries.iter().map(|(name, address)| DeployedNode {
+        nodes.extend(entries.iter().enumerate().map(|(k, (name, address))| DeployedNode {
             name: name.clone().unwrap_or_default(),
             address: address.clone(),
-            shard_neurons: vec![0; shards],
+            shard_neurons: vec![0; agent_shards.get(k).copied().unwrap_or(shards)],
             synapses: 0,
         }));
         for (node, &count) in nodes.iter_mut().zip(synapses) {
@@ -136,8 +138,8 @@ impl Deployment {
         } else if nodes.len() == 1 {
             if groups.iter().any(|g| g.pinned.as_deref().is_some_and(|p| p != "main")) {
                 warnings.push(
-                    "Built on this engine alone: pins to other nodes are ignored. Name node agents in Settings \
-                     (name=host:port) to place them."
+                    "Built on this engine alone: pins to other nodes are ignored. Give node agents those \
+                     names in Settings › Cluster to place them."
                         .into(),
                 );
             }

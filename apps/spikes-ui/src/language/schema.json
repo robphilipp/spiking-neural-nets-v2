@@ -10,7 +10,7 @@
           "type": "list",
           "record": "node"
         },
-        "details": "The other machines this network can run on, by name. Naming them here lets you pin neurons, populations and sets to them with `node=` (for example, keep the sensor neurons on the machine the sensors are attached to).\n\nYou only give names here. Which machine each name means is set in **Settings → node agents** (`name=host:port`), so the same file works on different clusters.\n\n**Note:** on the engine alone, pins to other nodes are dropped (the Deployment page says so). On a cluster, a pin to a node that no agent is named refuses the build. `main` is the engine itself and can't be declared."
+        "details": "The other machines this network can run on, by name. Naming them here lets you pin neurons, populations and sets to them with `node=` (for example, keep the sensor neurons on the machine the sensors are attached to).\n\nYou only give names here. Which machine each name means is set in **Settings → Cluster**, so the same file works on different clusters.\n\n**Note:** on the engine alone, pins to other nodes are dropped (the Deployment page says so). On a cluster, a pin to a node that no agent is named refuses the build. `main` is the engine itself and can't be declared."
       },
       {
         "key": "neuron_types",
@@ -132,7 +132,7 @@
           "type": "name"
         },
         "required": true,
-        "details": "The name used in `node=` to pin neurons to this machine. Settings → node agents connects the name to an actual machine (`name=host:port`).\n\n**Values:** any name except `main`, which is the engine itself."
+        "details": "The name used in `node=` to pin neurons to this machine. The table in Settings → Cluster gives the name to an actual machine.\n\n**Values:** any name except `main`, which is the engine itself."
       }
     ]
   },

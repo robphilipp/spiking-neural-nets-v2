@@ -16,7 +16,7 @@ use tempo_queue::TimeQueue;
 
 use crate::reply::{Reply, reply};
 use crate::shard::{Directory, Item, Shard, World};
-use crate::{Actor, ClockHandle, EdgeIdx, RouteEdge, RouteId};
+use crate::{Actor, ClockHandle, EdgeIdx, RouteEdge, RouteId, Visit};
 
 /// Work for a shard: runs on the shard's thread with the start time of its current window.
 pub(crate) type Command<M, E> = Box<dyn FnOnce(&mut Shard<M, E>, &World, SimTime) + Send>;
@@ -185,6 +185,23 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
         rx
     }
 
+    /// Like [`Self::query`]; `f` also gets the time the shard has come to.
+    pub fn query_at<A, R>(&self, id: ActorId, f: impl FnOnce(&A, SimTime) -> R + Send + 'static) -> Reply<Option<R>>
+    where
+        A: Actor<M, E>,
+        R: Send + 'static,
+    {
+        let (tx, rx) = reply();
+        match self.shared.shard_of(id) {
+            Some(shard) => self.shared.submit(
+                shard,
+                Box::new(move |shard, world, now| tx.send(shard.actor_mut::<A>(world, id).map(|a| f(a, now)))),
+            ),
+            None => tx.send(None),
+        }
+        rx
+    }
+
     /// Changes an actor: runs `f` on it (on its shard's thread, between events). Replies `false` if there is no
     /// actor of type `A` with that ID.
     pub fn update<A>(&self, id: ActorId, f: impl FnOnce(&mut A) + Send + 'static) -> Reply<bool>
@@ -200,6 +217,26 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
             None => tx.send(false),
         }
         rx
+    }
+
+    /// Has `f` go through all actors of type `A` on this node, each shard's on its own thread (all at about the same
+    /// time, but not the same simulation time) between events: to look at many at once, or emit events for them. Replies
+    /// for each shard.
+    pub fn visit<A, R>(&self, f: impl Fn(&mut Visit<'_, A, M, E>) -> R + Send + Sync + 'static) -> Vec<Reply<R>>
+    where
+        A: Actor<M, E>,
+        R: Send + 'static,
+    {
+        let f = Arc::new(f);
+        (0..self.shared.inboxes.len() as u16)
+            .map(|shard| {
+                let (tx, rx) = reply();
+                let f = Arc::clone(&f);
+                self.shared
+                    .submit(shard, Box::new(move |shard, _, _| tx.send(shard.visit(|v| f(v)))));
+                rx
+            })
+            .collect()
     }
 
     /// Marks an actor as observed (or not). Actors check [`crate::Ctx::is_observed`] to decide whether to emit
@@ -383,7 +420,7 @@ where
                             "a cluster's run can't be saved while it runs or is paused: stop it first".into(),
                         ))
                     } else {
-                        shard.snapshot_part(world, &codec)
+                        shard.snapshot_part(world, window_start, &codec)
                     };
                     let mut all = lock(&parts);
                     all.push((shard.core.shard, window_start, part));

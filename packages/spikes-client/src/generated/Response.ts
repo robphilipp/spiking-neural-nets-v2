@@ -4,6 +4,8 @@ import type { Deployment } from "./Deployment";
 import type { Network } from "./Network";
 import type { NetworkPreview } from "./NetworkPreview";
 import type { NeuronState } from "./NeuronState";
+import type { NodeCheck } from "./NodeCheck";
+import type { Overview } from "./Overview";
 import type { Recording } from "./Recording";
 import type { SavedRun } from "./SavedRun";
 import type { SensorInfo } from "./SensorInfo";
@@ -34,7 +36,15 @@ text: string, } | { "type": "cluster",
 /**
  * The state.
  */
-cluster: Cluster, } | { "type": "preview", 
+cluster: Cluster, } | { "type": "nodeChecks", 
+/**
+ * Each one's, in the order given.
+ */
+checks: Array<NodeCheck>, 
+/**
+ * How many shards suit the engine's own machine: its fast cores.
+ */
+cores: number, } | { "type": "preview", 
 /**
  * The network.
  */
@@ -46,7 +56,11 @@ deployment: Deployment, } | { "type": "testRun",
 /**
  * The result.
  */
-result: TestRunResult, } | { "type": "trials", 
+result: TestRunResult, } | { "type": "overview", 
+/**
+ * It.
+ */
+overview: Overview, } | { "type": "trials", 
 /**
  * In order.
  */

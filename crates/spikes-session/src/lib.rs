@@ -14,12 +14,15 @@ mod connection;
 mod deployment;
 pub mod input_file;
 mod network;
+mod overview;
 mod preview;
 mod replay;
 mod sensors;
 mod session;
 mod test_run;
 mod viewer;
+mod watching;
+mod weights;
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -28,6 +31,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub use connection::{Connection, Outgoing, api_error};
 pub use deployment::{DeployedGroup, DeployedNode, Deployment, GroupKind};
 pub use network::{GRID, NetworkInfo, NeuronInfo, SYNAPSE_LIST_LIMIT, SynapseInfo};
+pub use overview::{Overview, OverviewQuery, OverviewRow};
 pub use preview::{Preview, preview};
 pub use sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorInfo, SensorSpec, SensorStats, SpikeBatch};
 pub use session::{
@@ -125,14 +129,17 @@ impl Engine {
         session
     }
 
-    /// Opens a saved run (see [`Session::save`]) as a new session on `shards` shards (of each of `nodes`, if any),
-    /// ready at the saved time.
+    /// Opens a saved run (see [`Session::save`]) as a new session on `shards` shards (of each of `nodes`, if any,
+    /// divided as `split` says, with at least `node_delay` between them: see [`Session::set_split`] and
+    /// [`Session::set_node_delay`]), ready at the saved time.
     pub fn open_saved(
         &self,
         name: impl Into<String>,
         bytes: &[u8],
         shards: usize,
         nodes: Vec<String>,
+        split: cluster::NodeSplit,
+        node_delay: tempo_runtime::SimDuration,
     ) -> Result<Session, SessionError> {
         let id = SessionId(self.next.fetch_add(1, Ordering::Relaxed));
         let session = Session::described(
@@ -142,6 +149,8 @@ impl Engine {
             spikes_dna::NetworkDescription::default(),
         );
         session.set_nodes(nodes)?;
+        session.set_split(split)?;
+        session.set_node_delay(node_delay)?;
         session.load_saved(bytes, shards)?;
         self.lock().insert(id, session.clone());
         Ok(session)

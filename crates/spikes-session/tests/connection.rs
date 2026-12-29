@@ -373,3 +373,33 @@ fn inputs_carry_their_data_files_as_base64() {
     assert!(e.message.contains("data file 'd'"), "{}", e.message);
     c.ok(json!({"type": "setInputs", "session": s, "sources": [source], "data": [file]}));
 }
+
+#[test]
+fn node_agents_can_be_checked_before_building_on_them() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || spikes_session::cluster::serve_node(listener, std::env::temp_dir()));
+    let mut client = Client::new(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let request = json!({ "type": "checkNodes", "nodes": [format!("helper={agent}"), "nowhere"] });
+    let Outcome::Ok(Response::NodeChecks { checks, cores }) = client.call(request) else {
+        panic!("checked");
+    };
+    let [there, nowhere] = &checks[..] else {
+        panic!("{checks:?}")
+    };
+    assert!(there.error.is_none() && there.round_trip_ms.unwrap() > 0.0, "{there:?}");
+    assert!(there.slowest_ms >= there.round_trip_ms, "{there:?}");
+    assert!(
+        (5..=200).contains(&there.times_ms.len()) && nowhere.times_ms.is_empty(),
+        "{checks:?}"
+    );
+    let slowest = there.times_ms.iter().copied().fold(0.0, f64::max);
+    assert_eq!(there.slowest_ms, Some(slowest));
+    // The same machine as the engine's.
+    assert!(cores >= 1 && there.cores == Some(cores), "{there:?}, {cores}");
+    assert_eq!(nowhere.cores, None);
+    assert!(nowhere.error.as_ref().unwrap().contains("nowhere"), "{nowhere:?}");
+    assert_eq!((nowhere.round_trip_ms, nowhere.slowest_ms), (None, None));
+    let many = json!({ "type": "checkNodes", "nodes": vec!["nowhere"; 65] });
+    assert!(matches!(client.call(many), Outcome::Error(_)));
+}

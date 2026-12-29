@@ -285,6 +285,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
 | `modulators` | The neuromodulator concentrations, and the buttons that release them |
+| `overview` | The whole run at a glance, from its start |
 
 Charts appear in the order written, with two exceptions:
 
@@ -302,7 +303,7 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis; on a heatmap (`activity`, or a `learning` chart's matrix), a strip above the cells |
 
-`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
+`weights`, `modulators` and `overview` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
 `synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a color bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
@@ -471,7 +472,7 @@ step_ms = 100
 
 The `weights` chart shows the distribution of all the weights; a learning chart asks *which* weights are changing:
 is an assembly binding (its within-assembly weights rising), is it being overwritten (falling), is the background
-drifting? It sorts the synapses into classes and follows each class as the engine sends every weight change.
+drifting? It sorts the synapses into classes and follows each class as the engine sends the weights that have changed.
 
 | Key | Default | What it is |
 | --- | --- | --- |
@@ -510,7 +511,8 @@ bin_ms = 1000
 ```
 
 A change is the move between two weights the engine sent for a synapse, one frame of the stream apart, so moves
-back and forth within a frame cancel: turnover is a lower bound at the time scale of the stream's frames. The chart
+back and forth within a frame cancel: turnover is a lower bound at the time scale of the stream's frames. (There is one
+per chart update, by the charts' update rate, or fewer if very many weights change all the time.) The chart
 needs the network to list its synapses (networks of up to 500,000 synapses do), so that each synapse's cells are
 known; for a bigger network it says so instead. It has its own stream of the weights, so it works with or without a
 `weights` chart in the layout.
@@ -531,6 +533,25 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), or `"population"` (**Population**: a color per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
 
+### `overview`
+
+The other time charts show the last seconds. An overview shows the whole run, from its start, however long it is: a
+row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each stretch of time.
+
+- **The rows** go population by population, and within a population from one end to the other along its longest side.
+  So activity that travels through the network shows as a slope. A row stands for 1 neuron in a network of up to 256, for
+  about 20 in one of 5,000, and for more if the chart isn't high enough for all of them.
+- **The columns** are as narrow as fits, from 10 ms. As the run gets longer they get wider.
+- **The colors** end at the rate that 99% of the cells above 0 stay below, so a short burst doesn't leave the rest dark.
+- **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. **Whole run**, or a double
+  click, goes back.
+- **In a replay** it shows the whole recording at once, with a line where the replay is. A click goes there (stop it
+  first).
+
+The engine always counts every spike for it, whatever the other charts show and however fast the run is; that costs
+next to nothing. The counts stay until the network is built again or reset. To keep a run for longer, record it. After
+hours of a run the oldest detail goes: then it is 100 ms at best that long ago.
+
 ## The default layout
 
 The Run page's layout without a view, and the charts of a view with no `[[chart]]`, is the same as this view:
@@ -541,6 +562,9 @@ legend = false
 
 [[chart]]
 type = "network3d"
+
+[[chart]]
+type = "overview"
 
 [[chart]]
 type = "raster"               # its rows from the "Show neurons" filter, at most 300

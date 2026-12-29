@@ -19,6 +19,8 @@ use spikes_api::protocol::{
 };
 use tempo_runtime::{SimDuration, SimTime};
 
+use crate::cluster::NodeSplit;
+use crate::overview::OverviewQuery;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
 use crate::viewer::{Selection, ViewSettings, Viewer};
@@ -210,8 +212,12 @@ impl Connection {
                     Some(ms) => SimDuration::from_millis_f64(ms),
                     None => defaults.min_delay,
                 };
+                let node_delay = node_delay(settings.node_delay_ms)?;
                 s.set_nodes(settings.nodes.clone().unwrap_or_default())
                     .map_err(api_error)?;
+                s.set_split(node_split(settings.node_shards.clone(), settings.node_shares.clone()))
+                    .map_err(api_error)?;
+                s.set_node_delay(node_delay).map_err(api_error)?;
                 s.build(BuildSettings {
                     seed: settings.seed.map_or(defaults.seed, u64::from),
                     shards: settings.shards.map_or(defaults.shards, |n| n as usize),
@@ -255,6 +261,17 @@ impl Connection {
                         address,
                         events_sent: stats.sent.get(i).copied().unwrap_or(0),
                         bytes_sent: stats.bytes_sent.get(i).copied().unwrap_or(0),
+                        run_ms: status.activity.get(i).map_or(0.0, |a| ms(a.run)),
+                        shards_waited_ms: status
+                            .activity
+                            .get(i)
+                            .map(|a| a.waited.iter().map(|&w| ms(w)).collect())
+                            .unwrap_or_default(),
+                        partition_events: status.activity.get(i).map(|a| a.events.clone()).unwrap_or_default(),
+                        cores: status.activity.get(i).map_or(0, |a| a.cores as u32),
+                        behind_ms: status.behind.get(i).copied().flatten().map(ms),
+                        partitions: status.partitions.get(i).copied().unwrap_or(0),
+                        pinned: status.pinned.get(i).copied().unwrap_or(0.0),
                     })
                     .collect();
                 Ok(Response::Cluster {
@@ -265,6 +282,9 @@ impl Connection {
                         received: stats.received,
                         late: links.iter().map(|l| l.late).sum(),
                         lockstep: status.lockstep,
+                        flat_out: status.flat_out,
+                        network_ms: ms(stats.network),
+                        node_delay_ms: status.node_delay.as_millis_f64(),
                         links,
                         failure: stats.failure.clone(),
                     },
@@ -313,6 +333,46 @@ impl Connection {
             Request::GetNetwork { session } => Ok(Response::Network {
                 network: api_network(&self.session(session)?.network()),
             }),
+            Request::CheckNodes { nodes } => {
+                if nodes.len() > 64 {
+                    return Err(error(ErrorCode::Invalid, "at most 64 nodes"));
+                }
+                // All at once: one that doesn't answer takes a while.
+                let results = std::thread::scope(|scope| {
+                    let checks: Vec<_> = nodes
+                        .iter()
+                        .map(|node| scope.spawn(|| crate::cluster::check_node(node)))
+                        .collect();
+                    checks.into_iter().map(|c| c.join()).collect::<Vec<_>>()
+                });
+                let ms = |d: std::time::Duration| Some(d.as_secs_f64() * 1e3);
+                let checks = results
+                    .into_iter()
+                    .map(|result| match result {
+                        Ok(Ok(found)) => api::NodeCheck {
+                            round_trip_ms: ms(found.average),
+                            slowest_ms: ms(found.slowest),
+                            times_ms: found.times.iter().map(|t| t.as_secs_f64() * 1e3).collect(),
+                            cores: Some(found.cores),
+                            error: None,
+                        },
+                        failed => api::NodeCheck {
+                            round_trip_ms: None,
+                            slowest_ms: None,
+                            times_ms: Vec::new(),
+                            cores: None,
+                            error: Some(match failed {
+                                Ok(Err(e)) => e.to_string(),
+                                _ => "the check failed".into(),
+                            }),
+                        },
+                    })
+                    .collect();
+                Ok(Response::NodeChecks {
+                    checks,
+                    cores: tempo_runtime::fast_cores() as u32,
+                })
+            }
             Request::PreviewNetwork { text } => {
                 let p = crate::preview(&text).map_err(api_error)?;
                 let split = |v: &[(u32, u32)]| -> (Vec<u32>, Vec<u32>) { v.iter().copied().unzip() };
@@ -365,7 +425,7 @@ impl Connection {
                 self.session(session)?.set_auto_slowdown(on);
                 Ok(Response::Done)
             }
-            Request::Stop { session } => self.session(session)?.stop().map(done).map_err(api_error),
+            Request::Stop { session } => self.session(session)?.stop_or_leave().map(done).map_err(api_error),
             Request::Stimulate { session, neurons, mv } => self
                 .session(session)?
                 .stimulate(&neurons, mv)
@@ -454,6 +514,38 @@ impl Connection {
                     })
                     .collect(),
             }),
+            Request::GetOverview {
+                session,
+                from_ms,
+                to_ms,
+                bin_ms,
+                rows,
+            } => {
+                let query = OverviewQuery {
+                    from: SimTime::from_start(duration(from_ms)?),
+                    to: to_ms.map(|ms| duration(ms).map(SimTime::from_start)).transpose()?,
+                    bin: duration(bin_ms)?,
+                    rows: rows as usize,
+                };
+                let o = self.session(session)?.overview(query).map_err(api_error)?;
+                Ok(Response::Overview {
+                    overview: api::Overview {
+                        began_ms: ms_of(o.began),
+                        from_ms: ms_of(o.from),
+                        until_ms: ms_of(o.until),
+                        bin_ms: o.bin.as_millis_f64(),
+                        rows: o
+                            .rows
+                            .into_iter()
+                            .map(|r| api::OverviewRow {
+                                population: r.population,
+                                neurons: r.neurons,
+                            })
+                            .collect(),
+                        counts: o.counts,
+                    },
+                })
+            }
             Request::Fire { session, source } => self.session(session)?.fire(&source).map(done).map_err(api_error),
             Request::Connect {
                 session,
@@ -634,7 +726,15 @@ impl Connection {
             Request::ListSaves => Ok(Response::Saves {
                 saves: list_saves(&self.recordings.join(SAVES_DIR)),
             }),
-            Request::OpenSave { id, shards, nodes } => {
+            Request::OpenSave {
+                id,
+                shards,
+                nodes,
+                node_shards,
+                node_shares,
+                node_delay_ms,
+            } => {
+                let node_delay = node_delay(node_delay_ms)?;
                 let save = list_saves(&self.recordings.join(SAVES_DIR))
                     .into_iter()
                     .find(|s| s.id == id)
@@ -644,7 +744,14 @@ impl Connection {
                 let shards = shards.map_or(BuildSettings::default().shards, |n| n as usize);
                 let session = self
                     .engine
-                    .open_saved(save.name, &bytes, shards, nodes.unwrap_or_default())
+                    .open_saved(
+                        save.name,
+                        &bytes,
+                        shards,
+                        nodes.unwrap_or_default(),
+                        node_split(node_shards, node_shares),
+                        node_delay,
+                    )
                     .map_err(api_error)?;
                 self.watch(&session);
                 Ok(Response::Session {
@@ -781,6 +888,10 @@ fn notice_dto(notice: SessionNotice) -> Notice {
             sim_ms: ms_of(at),
             recording: recording.and_then(|r| r.dir.file_name().map(|n| n.to_string_lossy().to_string())),
         },
+        SessionNotice::Collecting { done, total } => Notice::Collecting {
+            done_bytes: done,
+            total_bytes: total,
+        },
         SessionNotice::RecordingFailed(message) => Notice::RecordingFailed { message },
         SessionNotice::Failed(message) => Notice::Failed { message },
         SessionNotice::NetworkChanged => Notice::NetworkChanged,
@@ -800,12 +911,25 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
             rate_hz,
             mv,
             duration_ms,
-        } => InputSpec::Poisson {
-            targets,
-            rate_hz,
-            mv,
-            duration: duration_ms.map(duration).transpose()?,
-        },
+            in_neurons,
+        } => {
+            let duration = duration_ms.map(duration).transpose()?;
+            if in_neurons {
+                InputSpec::Background {
+                    targets,
+                    rate_hz,
+                    mv,
+                    duration,
+                }
+            } else {
+                InputSpec::Poisson {
+                    targets,
+                    rate_hz,
+                    mv,
+                    duration,
+                }
+            }
+        }
         api::Input::Periodic {
             targets,
             period_ms,
@@ -905,6 +1029,26 @@ fn used_data(formula: &str, files: &[spikes_signal::DataFile]) -> Vec<spikes_sig
         .filter(|file| f.data_uses().iter().any(|u| u.name == file.name))
         .cloned()
         .collect()
+}
+
+/// How a network is divided between a cluster's nodes, as the API gives it.
+fn node_split(shards: Option<Vec<u32>>, shares: Option<Vec<f64>>) -> NodeSplit {
+    NodeSplit {
+        shards: shards.unwrap_or_default().into_iter().map(|s| s as usize).collect(),
+        shares: shares.unwrap_or_default(),
+    }
+}
+
+/// The shortest delay between nodes, as the API gives it: at most a second.
+fn node_delay(ms: Option<f64>) -> Result<SimDuration, ApiError> {
+    match ms {
+        None => Ok(SimDuration::ZERO),
+        Some(ms) if (0.0..=1000.0).contains(&ms) => Ok(SimDuration::from_millis_f64(ms)),
+        Some(ms) => Err(error(
+            ErrorCode::Invalid,
+            format!("nodeDelayMs must be from 0 to 1000, not {ms}"),
+        )),
+    }
 }
 
 fn duration(ms: f64) -> Result<SimDuration, ApiError> {

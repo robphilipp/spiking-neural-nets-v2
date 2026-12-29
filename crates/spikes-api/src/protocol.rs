@@ -148,6 +148,12 @@ pub enum Request {
         /// The session.
         session: u32,
     },
+    /// Checks that these node agents answer and run the engine's version, and measures the network to each, before
+    /// building on them (no session needed). Takes up to a few seconds if one doesn't answer.
+    CheckNodes {
+        /// Each as in `build`'s `nodes`; at most 64.
+        nodes: Vec<String>,
+    },
     /// A description's network, built just to look at (no session needed, nothing runs).
     PreviewNetwork {
         /// The `.boo` text.
@@ -219,7 +225,8 @@ pub enum Request {
         /// On or off.
         on: bool,
     },
-    /// Stops a run.
+    /// Stops a run. Answered once it has ended; if it was recorded on a cluster, its recording may still be being
+    /// collected from the other nodes then ([`Notice::Collecting`]): stopping again leaves the rest there.
     Stop {
         /// The session.
         session: u32,
@@ -268,6 +275,22 @@ pub enum Request {
     GetTrials {
         /// The session.
         session: u32,
+    },
+    /// The whole run at a glance, since the network was built (or since a saved run went on), or the whole recording for
+    /// a replay: how many spikes each group of neighboring neurons made in each stretch of time. Every spike is always
+    /// counted, whatever the views show. Allowed once built, also while running. Replies `overview`.
+    GetOverview {
+        /// The session.
+        session: u32,
+        /// From when, simulated ms (it starts with the column this is in).
+        from_ms: f64,
+        /// Until when at most; `null` for all there is.
+        #[serde(default)]
+        to_ms: Option<f64>,
+        /// The simulated ms each column covers: a multiple of 10. At most 5000 columns are possible.
+        bin_ms: f64,
+        /// The most rows, up to 2000 (but each population has one at least).
+        rows: u32,
     },
     /// Runs the session's network with these inputs for a few simulated seconds in a throwaway network of its own,
     /// as fast as possible, and counts the spikes of the whole network and of groups of neurons per time bin. The
@@ -436,6 +459,15 @@ pub enum Request {
         /// Node agents to build it on (as for `build`); none: the engine alone. It may have been saved on others.
         #[serde(default)]
         nodes: Option<Vec<String>>,
+        /// Worker threads of each of those nodes (as for `build`).
+        #[serde(default)]
+        node_shards: Option<Vec<u32>>,
+        /// How much of the network each node runs (as for `build`).
+        #[serde(default)]
+        node_shares: Option<Vec<f64>>,
+        /// The shortest delay between those nodes in ms (as for `build`).
+        #[serde(default)]
+        node_delay_ms: Option<f64>,
     },
 }
 
@@ -457,9 +489,25 @@ pub struct BuildSettings {
     #[ts(optional)]
     pub record_weights: Option<bool>,
     /// Node agents (`host:port`, each a `spikes-server --node`) to spread the network over, as one cluster this
-    /// server coordinates; omitted or empty for this server alone. Each node runs `shards` threads.
+    /// server coordinates; omitted or empty for this server alone. `name=host:port` for the node the description
+    /// calls `name`.
     #[ts(optional)]
     pub nodes: Option<Vec<String>>,
+    /// Worker threads of each of `nodes` (in the same order), if not `shards` each as this server.
+    #[ts(optional)]
+    pub node_shards: Option<Vec<u32>>,
+    /// How much of the network each node runs, this server first and then `nodes`: any numbers above 0, relative to
+    /// each other (75 and 25, or 3 and 1). Omitted: equal shares. Rounded to whole partitions, of which the network
+    /// has 64; each node needs at least as many as it has threads. Results don't depend on it, unless `nodeDelayMs`
+    /// is set or the network pins neurons to nodes (then neurons' random numbers do).
+    #[ts(optional)]
+    pub node_shares: Option<Vec<f64>>,
+    /// The shortest delay in ms between neurons on different nodes: connections between them (and modulator releases)
+    /// take at least this long. The nodes check in with each other once per shortest delay between them, so a longer
+    /// one means fewer check-ins over the network, down to one per 10 ms. Default 0: every delay as described, and
+    /// results exactly those of one machine. Otherwise results depend on which neurons share a node.
+    #[ts(optional)]
+    pub node_delay_ms: Option<f64>,
 }
 
 /// A synthetic input running inside the simulation.
@@ -478,6 +526,12 @@ pub enum Input {
         /// How long; `null` for ever.
         #[serde(default)]
         duration_ms: Option<f64>,
+        /// The neurons draw their events themselves instead of being sent them: the same random process with other
+        /// random numbers, and faster at hundreds of events a second for each neuron. (Neurons that can't, and slow
+        /// inputs, are sent them all the same.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(optional, as = "Option<bool>")]
+        in_neurons: bool,
     },
     /// Every target, every period.
     Periodic {
@@ -635,7 +689,8 @@ pub struct View {
     /// Membrane potential of these neurons, on every update.
     #[serde(default)]
     pub membrane: Vec<u32>,
-    /// Weight changes of synapses onto these neurons.
+    /// Weights of synapses onto these neurons that have changed: where each has come to, every frame, or less often
+    /// if that is more than the client can take.
     pub weights: Selection,
 }
 
@@ -730,6 +785,13 @@ pub enum Response {
         /// The state.
         cluster: Cluster,
     },
+    /// Node agents checked (`checkNodes`).
+    NodeChecks {
+        /// Each one's, in the order given.
+        checks: Vec<NodeCheck>,
+        /// How many shards suit the engine's own machine: its fast cores.
+        cores: u32,
+    },
     /// A description's network, to look at.
     Preview {
         /// The network.
@@ -744,6 +806,11 @@ pub enum Response {
     TestRun {
         /// The result.
         result: Box<TestRunResult>,
+    },
+    /// The whole run at a glance.
+    Overview {
+        /// It.
+        overview: Overview,
     },
     /// A run's trials.
     Trials {
@@ -953,23 +1020,52 @@ pub struct DeployedGroup {
 pub struct Cluster {
     /// Every node, the coordinator first.
     pub nodes: Vec<ClusterNode>,
-    /// Windows agreed with every node so far.
+    /// How often the nodes have checked in with each other in the current (or last) run.
     #[ts(type = "number")]
     pub rounds: u64,
-    /// Wall time the coordinator spent waiting for the other nodes (their reports and spikes in flight), in ms.
+    /// Wall time the coordinator spent waiting for the other nodes in that run, in ms: for them to do their part, and
+    /// for the network (`networkMs` of it).
     pub waited_ms: f64,
-    /// Spikes and other events received from the other nodes.
+    /// Spikes and other events received from the other nodes in that run.
     #[ts(type = "number")]
     pub received: u64,
-    /// Events that arrived too late for their time and were delivered late (always 0 in lockstep).
+    /// Events that arrived too late for their time and were delivered late, since the network was built (always 0 in
+    /// lockstep).
     #[ts(type = "number")]
     pub late: u64,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
-    /// How timely events are on each link between nodes.
+    /// The current (or last) run went as fast as possible from its start to its end, without a pause: the shards waited
+    /// only for each other and for other nodes, never for the clock.
+    pub flat_out: bool,
+    /// How much of the current (or last) run every node spent waiting at once, in ms: for the network between them
+    /// (0 without lockstep).
+    pub network_ms: f64,
+    /// The shortest delay between nodes it was built with, in ms (0: as described).
+    pub node_delay_ms: f64,
+    /// How timely events have been on each link between nodes since the network was built.
     pub links: Vec<ClusterLink>,
     /// Why the cluster failed, if it did.
     pub failure: Option<String>,
+}
+
+/// What checking a node agent found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NodeCheck {
+    /// How long a message to it and its answer took, on average, in ms: what each check-in of a run in lockstep takes at
+    /// least. `null` if it can't be used.
+    pub round_trip_ms: Option<f64>,
+    /// The slowest of them, in ms.
+    pub slowest_ms: Option<f64>,
+    /// Each of them, in ms, in order: up to 200, sent one after the other for at most about 2 s.
+    pub times_ms: Vec<f64>,
+    /// How many shards suit its machine: its cores, without the slow (efficiency) cores of a Mac. `null` if it can't be
+    /// used.
+    pub cores: Option<u32>,
+    /// Why it can't be used: it didn't answer, or runs another version.
+    pub error: Option<String>,
 }
 
 /// Events from one node to another.
@@ -1000,12 +1096,32 @@ pub struct ClusterLink {
 pub struct ClusterNode {
     /// `host:port` of its agent; "coordinator" for this server.
     pub address: String,
-    /// Events the coordinator sent it.
+    /// Events the coordinator sent it in the current (or last) run.
     #[ts(type = "number")]
     pub events_sent: u64,
-    /// Bytes the coordinator sent it.
+    /// Bytes the coordinator sent it in that run.
     #[ts(type = "number")]
     pub bytes_sent: u64,
+    /// Wall time since the current run started, or the last run's, in ms, when the node measured `shardsWaitedMs`.
+    pub run_ms: f64,
+    /// How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
+    /// it was busy. Empty until the node first reports it (every half second, and at the run's end).
+    pub shards_waited_ms: Vec<f64>,
+    /// How many events (spikes arriving, inputs, timers) the neurons of each partition the node runs handled in the
+    /// run, in order: where the work is. The network's partitions are numbered through its nodes. Reported with
+    /// `shardsWaitedMs`.
+    #[ts(type = "Array<number>")]
+    pub partition_events: Vec<u64>,
+    /// How many shards its machine can run at once (its processor's cores or threads). Reported with `shardsWaitedMs`.
+    pub cores: u32,
+    /// How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
+    /// don't follow the clock on their own), or when not running.
+    pub behind_ms: Option<f64>,
+    /// How many of the network's 64 partitions it runs (each expected to be about the same work): its share.
+    pub partitions: u32,
+    /// How much of the network's expected work is pinned to it (0 to 1; `node=` in the description), whatever its
+    /// share.
+    pub pinned: f64,
 }
 
 /// A built network.
@@ -1027,6 +1143,38 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+}
+
+/// How many spikes each group of neurons made in each stretch of simulated time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Overview {
+    /// When the counting began: 0, or where a saved run went on. It can be within the first column.
+    pub began_ms: f64,
+    /// When the first column starts.
+    pub from_ms: f64,
+    /// Until when the spikes are counted: so far, or until the end of what was asked for. It can be within the last
+    /// column.
+    pub until_ms: f64,
+    /// The simulated ms each column covers: as asked, or 100 or more if so much detail isn't kept any more of a time so
+    /// long ago.
+    pub bin_ms: f64,
+    /// Population by population; within one, from one end to the other along its longest side.
+    pub rows: Vec<OverviewRow>,
+    /// The spikes: all rows of the first column, then of the next.
+    pub counts: Vec<u32>,
+}
+
+/// One row of an overview: neighbors of one population.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OverviewRow {
+    /// The population's name (empty for neurons listed on their own).
+    pub population: String,
+    /// How many neurons the row stands for.
+    pub neurons: u32,
 }
 
 /// A named set of neurons from the network description.
@@ -1159,7 +1307,17 @@ pub enum Notice {
         /// The recording's id, if recorded.
         recording: Option<String>,
     },
-    /// Recording failed (the run went on).
+    /// The run is over, and its recording is being collected from the cluster's other nodes. (The state is still
+    /// `running` meanwhile. Sent only if it takes a while.)
+    Collecting {
+        /// How many bytes have come.
+        #[ts(type = "number")]
+        done_bytes: u64,
+        /// Of so many.
+        #[ts(type = "number")]
+        total_bytes: u64,
+    },
+    /// Recording failed, or a part of it is missing (the run went on).
     RecordingFailed {
         /// Why.
         message: String,

@@ -1,15 +1,15 @@
 //! The [`Actor`] trait and the small types actors use.
 
-use tempo_core::ActorId;
+use tempo_core::{ActorId, SimTime};
 
-use crate::Ctx;
+use crate::{Ctx, Turn};
 
 /// An actor: a plain struct that reacts to timed messages.
 ///
 /// Every handler runs with [`Ctx::now`] equal to the delivery time of the message being handled, and an actor's
 /// messages arrive in `(time, sender, sequence, sub)` order. `M` is the simulation's data-plane message type and `E`
 /// its domain-event type; every actor in one runtime shares them.
-pub trait Actor<M, E>: Send + 'static {
+pub trait Actor<M, E>: Send + Sized + 'static {
     /// Called once, when the actor is spawned (at time 0 for actors spawned before the run starts).
     fn on_start(&mut self, ctx: &mut Ctx<'_, M, E>) {
         let _ = ctx;
@@ -26,12 +26,40 @@ pub trait Actor<M, E>: Send + 'static {
         let _ = (ctx, from, edge, msg);
     }
 
-    /// Reads the memory a message on `edge` will need, because one is about to arrive. Only for speed (the processor
-    /// fetches several actors' data at once, instead of waiting for each in turn): it may not be called, and the message
-    /// may never come. Override it when edges index a large table.
+    /// All the messages that reach this actor in a short stretch of time, when the shard runs by actor (see
+    /// [`crate::RuntimeConfig::by_actor`]). By default each goes to its handler. Override it to do the work around the
+    /// handlers once per turn. The results must not depend on where turns begin and end.
+    fn on_turn(&mut self, turn: &mut Turn<'_, M, E>)
+    where
+        M: Clone + 'static,
+        E: 'static,
+    {
+        turn.deliver_rest(self);
+    }
+
+    /// When the actor next does something by itself, without having sent itself a message for it: it then gets a turn up
+    /// to that time or beyond, whether or not anything arrives. Asked after each of its turns. Only when running by
+    /// actor.
+    fn restless(&self) -> Option<SimTime> {
+        None
+    }
+
+    /// The shard goes on event by event, after running by actor: a [restless](Self::restless) actor gets no turns
+    /// anymore, and has to send itself messages for what it does by itself.
+    fn on_turns_end(&mut self, ctx: &mut Ctx<'_, M, E>) {
+        let _ = ctx;
+    }
+
+    /// Fetches the memory a message on `edge` will need (see [`crate::fetch_ahead`]), because one is about to arrive.
+    /// Only for speed (the processor fetches several actors' data at once, instead of waiting for each in turn): it may
+    /// not be called, and the message may never come. Override it when edges index a large table.
     fn prefetch(&self, edge: EdgeIdx) {
         let _ = edge;
     }
+
+    /// Likewise what the actor keeps elsewhere in memory (boxes, lists) and needs in every turn, because its turn is about
+    /// to come. (The actor itself is fetched already.)
+    fn prefetch_turn(&self) {}
 }
 
 /// Index of a connection on the receiving actor, e.g. into a neuron's incoming-synapse table.
@@ -70,6 +98,13 @@ pub struct Timer {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TimerToken(u32);
+
+impl TimerToken {
+    /// Its number: one more each time the timer is armed or canceled.
+    pub fn number(self) -> u32 {
+        self.0
+    }
+}
 
 impl Timer {
     /// Arms the timer, invalidating any earlier token, and returns the token for the new timer message.

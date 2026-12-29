@@ -43,7 +43,8 @@ struct Args {
     /// Address to listen on. The default only accepts connections from this machine.
     #[arg(long, default_value = "127.0.0.1:7070")]
     listen: SocketAddr,
-    /// Where recorded runs go.
+    /// Where recorded runs go. (On a node agent: its part of one, until the run is over and the machine that started it
+    /// has collected it.)
     #[arg(long, default_value = "recordings")]
     recordings: PathBuf,
     /// The built UI to serve at `/`.
@@ -73,7 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.node {
         let listener = std::net::TcpListener::bind(args.listen)?;
         println!("spikes node agent on {}", listener.local_addr()?);
-        tokio::task::spawn_blocking(move || spikes_session::cluster::serve_node(listener)).await??;
+        tokio::task::spawn_blocking(move || spikes_session::cluster::serve_node(listener, args.recordings)).await??;
         return Ok(());
     }
     let token = match &args.token_file {

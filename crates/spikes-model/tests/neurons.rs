@@ -4,7 +4,7 @@ use rand_core::SeedableRng;
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_model::{
     ExponentialStdp, Input, LearningRule, Model, NeuronKind, NeuronParams, NeuronState, Phase, Release, Resonance,
-    Sign, Synapse, SynapseParams, Transition, Wakeup, WeightChange,
+    Sign, Synapse, SynapseParams, Synapses, Transition, Wakeup, WeightChange,
 };
 use tempo_core::{SimDuration, SimTime};
 
@@ -23,6 +23,14 @@ struct Rig {
 }
 
 impl Rig {
+    /// Handles an event with the synapses stored as in a network, and only for it: what isn't kept would be lost.
+    fn stored<T>(&mut self, handle: impl FnOnce(&mut Self, &mut Synapses) -> T) -> T {
+        let mut stored = Synapses::new(&self.synapse_params, false, self.synapses.drain(..));
+        let outcome = handle(self, &mut stored);
+        self.synapses = stored.iter().collect();
+        outcome
+    }
+
     fn new(params: NeuronParams) -> Self {
         Self {
             state: NeuronState::at_rest(&params),
@@ -35,15 +43,17 @@ impl Rig {
     }
 
     fn input(&mut self, at_ms: f64, input: Input) -> spikes_model::Outcome {
-        let model = Model::new(&self.params, &self.synapse_params);
-        model.on_input(
-            &mut self.state,
-            &mut self.synapses,
-            ms(at_ms),
-            input,
-            &mut self.rng,
-            &mut self.changes,
-        )
+        self.stored(|rig, synapses| {
+            let model = Model::new(&rig.params, &rig.synapse_params);
+            model.on_input(
+                &mut rig.state,
+                synapses,
+                ms(at_ms),
+                input,
+                &mut rig.rng,
+                &mut rig.changes,
+            )
+        })
     }
 
     fn external(&mut self, at_ms: f64, mv: f64) -> spikes_model::Outcome {
@@ -51,14 +61,10 @@ impl Rig {
     }
 
     fn wakeup(&mut self, at: SimTime) -> spikes_model::Outcome {
-        let model = Model::new(&self.params, &self.synapse_params);
-        model.on_wakeup(
-            &mut self.state,
-            &mut self.synapses,
-            at,
-            &mut self.rng,
-            &mut self.changes,
-        )
+        self.stored(|rig, synapses| {
+            let model = Model::new(&rig.params, &rig.synapse_params);
+            model.on_wakeup(&mut rig.state, synapses, at, &mut rig.rng, &mut rig.changes)
+        })
     }
 }
 
@@ -161,10 +167,17 @@ fn the_input_that_makes_it_fire_is_depressed_too() {
     let mut rig = learning_rig();
     assert!(rig.external(5.0, 20.0).spike.is_some());
     rig.changes.clear();
-    assert!(rig.input(30.0, Input::Synaptic { synapse: 0, mv: 20.0 }).spike.is_some());
+    assert!(
+        rig.input(30.0, Input::Synaptic { synapse: 0, mv: 20.0 })
+            .spike
+            .is_some()
+    );
     assert_eq!(rig.changes.len(), 2, "{:?}", rig.changes);
     let down = rig.changes[0];
-    assert!((f64::from(down.after - down.before) + 0.035 * (-2.5f64).exp()).abs() < 1e-6, "{down:?}");
+    assert!(
+        (f64::from(down.after - down.before) + 0.035 * (-2.5f64).exp()).abs() < 1e-6,
+        "{down:?}"
+    );
     assert!(rig.changes[1].after > rig.changes[1].before);
 }
 
@@ -733,7 +746,11 @@ fn the_membrane_relaxes_to_its_leak_reversal_and_resets_to_its_reset_potential()
     // An external 10 mV (not synaptic: no driving force) at 0, then 20 ms later it has relaxed by e^(−1).
     rig.external(0.0, 10.0);
     let out = rig.external(20.0, 0.0);
-    assert!((out.membrane_mv - (-65.0 + 10.0 * (-1.0f64).exp())).abs() < 1e-9, "{}", out.membrane_mv);
+    assert!(
+        (out.membrane_mv - (-65.0 + 10.0 * (-1.0f64).exp())).abs() < 1e-9,
+        "{}",
+        out.membrane_mv
+    );
     // Over threshold: a spike, then the reset potential.
     assert!(rig.external(30.0, 20.0).spike.is_some());
     assert_eq!(rig.state.u, -70.0);
@@ -758,7 +775,11 @@ fn reversal_potentials_scale_synaptic_input_by_the_driving_force() {
     let out = rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
     assert!((out.membrane_mv - (-69.0)).abs() < 1e-9, "{}", out.membrane_mv);
     let out = rig.input(1.0, Input::Synaptic { synapse: 0, mv: 1.0 });
-    assert!((out.membrane_mv - (-69.0 - 1.0 * 4.0 / 5.0)).abs() < 1e-9, "{}", out.membrane_mv);
+    assert!(
+        (out.membrane_mv - (-69.0 - 1.0 * 4.0 / 5.0)).abs() < 1e-9,
+        "{}",
+        out.membrane_mv
+    );
 }
 
 #[test]
@@ -816,7 +837,10 @@ fn multiplicative_normalization_scales_and_a_target_and_time_constant_are_honore
     let factor = 3.0 / (2.0 + dw);
     let w: Vec<f64> = rig.synapses.iter().map(|s| f64::from(s.weight)).collect();
     assert!((w[0] - (1.0 + dw) * factor).abs() < 1e-5, "{w:?}");
-    assert!((w[1] - 0.5 * factor).abs() < 1e-5 && (w[2] - 0.5 * factor).abs() < 1e-5, "{w:?}");
+    assert!(
+        (w[1] - 0.5 * factor).abs() < 1e-5 && (w[2] - 0.5 * factor).abs() < 1e-5,
+        "{w:?}"
+    );
 
     // With a time constant: the first spike normalizes fully (no previous spike); 100 ms later, with τ = 100 ms,
     // the total moves 1 − e^(−1) of the way back.

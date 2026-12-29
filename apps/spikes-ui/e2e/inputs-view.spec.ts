@@ -58,6 +58,8 @@ test("sources, trials and previews; built, run and fired from the Run page; lock
   await page.getByLabel("Name", { exact: true }).fill("background");
   await page.getByLabel("Target neurons", { exact: true }).fill("hidden-1");
   await page.getByLabel("Hz per neuron", { exact: true }).fill("20");
+  await page.getByTestId("in-neurons").click();
+  await expect(page.getByTestId("in-neurons")).toBeChecked();
   // A pulse source, with two times.
   await page.getByTestId("add-pulse").click();
   await page.getByLabel("Name", { exact: true }).fill("tap");

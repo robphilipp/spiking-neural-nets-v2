@@ -1,24 +1,32 @@
 //! One network: its description, the built runtime, and the run thread.
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spikes_dna::NetworkDescription;
 use spikes_model::Phase;
 use spikes_network::{
-    BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef, PeriodicInput,
-    PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
+    BackgroundInput, BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef,
+    PeriodicInput, PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
 };
 use spikes_record::{RecordOptions, Recorder, RunInfo, SensorLog, Summary};
 use tempo_runtime::{ClockHandle, Control, Jitter, RuntimeConfig, SimDuration, SimTime};
 
-use crate::cluster::{Coordinator, Forwarder, NewSynapse, NodeSetup, RouteChange};
+use crate::cluster::{
+    ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
+    node_entries,
+};
 use crate::network::NetworkInfo;
+use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
 use crate::sensors::{Moment, Sensor, SensorSpec};
-use crate::viewer::{Hub, ViewSettings, Viewer};
+use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
+use crate::watching::{NodeViews, Wanted, Wishes};
+use crate::weights::WeightWatch;
 use crate::{SessionError, SessionId};
 
 /// How long a query waits for a running simulation to answer.
@@ -74,6 +82,9 @@ impl Speed {
 /// delays (from neurons a few µm apart) would shrink the shards' synchronization windows to µs, making multi-shard
 /// runs slower than one shard. Set `BuildSettings::min_delay` to zero for the raw `distance / speed` delays.
 pub const DEFAULT_MIN_DELAY: SimDuration = SimDuration::from_micros(100);
+
+/// The most shards a session, or a node of its cluster, can run on: one per partition of the network.
+pub(crate) const MAX_SHARDS: usize = 64;
 
 /// How to build the network.
 #[derive(Copy, Clone, Debug)]
@@ -180,15 +191,33 @@ pub enum InputSpec {
         /// saved run keep them.
         data: Vec<spikes_signal::DataFile>,
     },
+    /// [`Self::Poisson`] with the events drawn inside the neurons rather than sent to them: the same random process
+    /// (other random numbers), and much less to compute where every neuron gets hundreds of events a second or more.
+    /// Neurons that can't (see `spikes_model::Model::draws_background`), and slow sources, get them sent.
+    Background {
+        /// Neurons (by index).
+        targets: Vec<u32>,
+        /// Mean rate in Hz (over all targets).
+        rate_hz: f64,
+        /// Input per event in mV.
+        mv: f32,
+        /// How long; `None` for ever.
+        duration: Option<SimDuration>,
+    },
 }
+
+/// Below this rate per neuron, in Hz, a neuron doesn't draw its events itself: it would wake to look ahead about as
+/// often as they come.
+const MIN_BACKGROUND_HZ: f64 = 200.0;
 
 impl InputSpec {
     /// Every neuron it reaches.
     fn targets(&self) -> Vec<u32> {
         match self {
-            Self::Poisson { targets, .. } | Self::Periodic { targets, .. } | Self::Pulses { targets, .. } => {
-                targets.clone()
-            }
+            Self::Poisson { targets, .. }
+            | Self::Background { targets, .. }
+            | Self::Periodic { targets, .. }
+            | Self::Pulses { targets, .. } => targets.clone(),
             Self::Signal { channels, .. } => channels.iter().flatten().copied().collect(),
         }
     }
@@ -199,7 +228,9 @@ impl InputSpec {
             return Err(SessionError::NotFound(format!("neuron {i}")));
         }
         match self {
-            Self::Poisson { rate_hz, .. } if !(rate_hz.is_finite() && *rate_hz > 0.0) => {
+            Self::Poisson { rate_hz, .. } | Self::Background { rate_hz, .. }
+                if !(rate_hz.is_finite() && *rate_hz > 0.0) =>
+            {
                 Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")))
             }
             Self::Periodic { period, .. } if period.is_zero() => {
@@ -296,7 +327,14 @@ pub enum SessionNotice {
         /// The recording, if the run was recorded.
         recording: Option<Summary>,
     },
-    /// Recording failed; the run itself was not affected.
+    /// The run is over, and its recording is being collected from the cluster's other nodes.
+    Collecting {
+        /// How many bytes have come.
+        done: u64,
+        /// Of so many.
+        total: u64,
+    },
+    /// Recording failed, or a part of it is missing; the run itself was not affected.
     RecordingFailed(String),
     /// The run thread panicked.
     Failed(String),
@@ -346,6 +384,8 @@ struct Inner {
     speed: Speed,
     phase: Stage,
     network: Arc<NetworkInfo>,
+    /// The spikes since the network was built, or of the whole recording.
+    counts: Option<Arc<SpikeCounts>>,
     /// For a replay: the recording.
     replay: Option<Arc<crate::replay::ReplayData>>,
     /// The built network's wiring (routes, delays, synapse parameter sets), for connections made later.
@@ -353,10 +393,16 @@ struct Inner {
     release_site: Option<ModulatorRef>,
     /// Node agents to build on (see [`crate::cluster`]); empty for this process alone.
     nodes: Vec<String>,
+    /// How the network is divided between them (see [`Session::set_split`]).
+    split: NodeSplit,
+    /// The shortest delay between those nodes (see [`Session::set_node_delay`]).
+    node_delay: SimDuration,
     /// The cluster this session coordinates, once built on nodes.
     cluster: Option<Arc<Coordinator>>,
     /// This session is a node of another session's cluster.
     member: Option<Arc<Forwarder>>,
+    /// As a node: why its part of the last run's recording failed, if it did.
+    part_failed: Option<String>,
     /// A cluster's paced runs wait for every node at every window (exact), rather than each node following its copy
     /// of the clock (best effort).
     lockstep: bool,
@@ -366,20 +412,30 @@ struct Inner {
     inputs: Vec<(InputSpec, SimTime)>,
     /// The input set given since the build ([`Session::set_inputs`]), and its trials, which a reset applies again.
     input_set: Option<(Vec<InputSource>, Vec<Trial>)>,
-    /// The node agents the network was last built on, and the synapses each node made (this one first), for
-    /// [`Session::deployment`].
-    built_on: (Vec<String>, Vec<u64>),
+    /// What the network was last built on; none after a build that failed.
+    built_on: Option<BuiltOn>,
     /// Each neuron's node and shard, once asked for or a run starts (a run takes the runtime, but not the neurons'
     /// homes with it).
     homes: Option<Arc<Vec<(u32, u16)>>>,
+}
+
+/// What a network was built on: node agents (none for this process alone), how it's divided between them, and the
+/// synapses each node made (this one first; none for this process alone).
+#[derive(Clone, Default)]
+struct BuiltOn {
+    nodes: Vec<String>,
+    split: NodeSplit,
+    node_delay: SimDuration,
+    synapses: Vec<u64>,
 }
 
 struct Shared {
     id: SessionId,
     name: String,
     inner: Mutex<Inner>,
-    /// Signaled when a run ends.
+    /// Signaled when a run ends, and when its recording is about to be collected.
     changed: Condvar,
+    collecting: Collecting,
     listeners: Mutex<Vec<Sender<SessionNotice>>>,
     hub: Arc<Hub>,
     /// Sensor data of the current recorded run.
@@ -388,6 +444,14 @@ struct Shared {
     sensors: Mutex<Vec<crate::sensors::SensorEntry>>,
     next_sensor_key: std::sync::atomic::AtomicU64,
     next_sensor: std::sync::atomic::AtomicU32,
+}
+
+/// Collecting a recording from the other nodes of a cluster, after its run.
+#[derive(Default)]
+struct Collecting {
+    now: AtomicBool,
+    /// Whatever hasn't come yet is to stay on the nodes.
+    leave: AtomicBool,
 }
 
 /// A handle to a session. Cheap to clone; every method can be called from any thread.
@@ -428,20 +492,25 @@ impl Session {
                     speed: Speed::Factor(1.0),
                     phase: Stage::Loaded,
                     network: Arc::default(),
+                    counts: None,
                     wiring: None,
                     replay: None,
                     release_site: None,
                     nodes: Vec::new(),
+                    split: NodeSplit::default(),
+                    node_delay: SimDuration::ZERO,
                     cluster: None,
                     member: None,
+                    part_failed: None,
                     lockstep: true,
                     auto_slowdown: false,
                     inputs: Vec::new(),
                     input_set: None,
-                    built_on: (Vec::new(), Vec::new()),
+                    built_on: None,
                     homes: None,
                 }),
                 changed: Condvar::new(),
+                collecting: Collecting::default(),
                 listeners: Mutex::new(Vec::new()),
                 hub: Hub::start(id.0),
                 sensor_log: Mutex::new(None),
@@ -501,7 +570,8 @@ impl Session {
     }
 
     /// Every event the built network emits from now on, losing none (for [`crate::test_run`]); `None` unless ready.
-    /// Weight changes come only while a recording or a viewer uses them.
+    /// Weight changes come only while a recording uses them, or a viewer: then not each, but what has changed since the
+    /// viewer's last frame.
     pub(crate) fn subscribe_events(&self) -> Option<tempo_runtime::EventStream<Event>> {
         match &self.inner().phase {
             Stage::Ready(built) => Some(built.rt.subscribe_lossless()),
@@ -540,6 +610,7 @@ impl Session {
         inner.text = text;
         inner.phase = Stage::Loaded;
         inner.network = Arc::default();
+        inner.counts = None;
         inner.wiring = None;
         inner.release_site = None;
         drop(inner);
@@ -547,10 +618,25 @@ impl Session {
         Ok(())
     }
 
-    /// Builds (or rebuilds) the network. Allowed unless running.
+    /// Builds (or rebuilds) the network. Allowed unless running. If it can't be built with these settings, or on these
+    /// nodes as they are divided, the network built before stays; if building it fails later, there is none.
     pub fn build(&self, settings: BuildSettings) -> Result<Arc<NetworkInfo>, SessionError> {
+        let before = self.state();
+        let built = self.try_build(settings);
+        if built.is_err() && self.state() != before {
+            self.notify(SessionNotice::StateChanged(self.state()));
+        }
+        built
+    }
+
+    fn try_build(&self, settings: BuildSettings) -> Result<Arc<NetworkInfo>, SessionError> {
         if settings.shards == 0 {
             return Err(SessionError::Invalid("at least one shard is needed".into()));
+        }
+        if settings.shards > MAX_SHARDS || self.inner().split.shards.iter().any(|&s| s > MAX_SHARDS) {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_SHARDS} shards are possible"
+            )));
         }
         let mut inner = self.inner();
         expect_not_running(&inner)?;
@@ -562,18 +648,30 @@ impl Session {
                 "plasticity can be frozen only for a run in one process".into(),
             ));
         }
-        if let Some(old) = inner.cluster.take() {
-            old.close();
-        }
-        let cluster = if inner.nodes.is_empty() {
+        let plan = if inner.nodes.is_empty() {
             None
         } else {
-            Some(Coordinator::start(
+            Some(ClusterPlan::new(
                 &inner.nodes,
+                &inner.split,
+                &inner.description,
+                settings.shards,
+            )?)
+        };
+        // A network built on nodes is gone from here on: a node agent serves one cluster at a time.
+        if let Some(old) = inner.cluster.take() {
+            old.close();
+            inner.phase = Stage::Loaded;
+        }
+        let cluster = match plan {
+            Some(plan) => Some(Coordinator::start(
+                plan,
+                inner.node_delay,
                 &inner.text,
                 &inner.description,
                 &settings,
-            )?)
+            )?),
+            None => None,
         };
         let (rt, net, network) = match self.build_network(&mut inner, settings, cluster.as_ref().map(|(_, s)| s)) {
             Ok(built) => built,
@@ -588,7 +686,7 @@ impl Session {
         let cluster = match cluster {
             Some((coordinator, setup)) => {
                 // Events from the other nodes may arrive as soon as the mesh is up.
-                coordinator.listen(rt.event_publisher(), rt.system_publisher());
+                coordinator.listen(&rt, &self.shared.hub);
                 if let Err(e) = (setup.connect)(&setup.link) {
                     coordinator.close();
                     inner.phase = Stage::Loaded;
@@ -608,7 +706,12 @@ impl Session {
                     let mut per_node = vec![net.synapse_count];
                     per_node.extend(&others);
                     net.synapse_count += others.iter().sum::<u64>();
-                    inner.built_on = (inner.nodes.clone(), per_node);
+                    inner.built_on = Some(BuiltOn {
+                        nodes: inner.nodes.clone(),
+                        split: inner.split.clone(),
+                        node_delay: inner.node_delay,
+                        synapses: per_node,
+                    });
                 }
                 Err(e) => {
                     coordinator.close();
@@ -641,8 +744,10 @@ impl Session {
             coordinator.set_owners(owners);
         }
         inner.cluster = cluster.map(|(c, _)| c);
-        let weight_events = Arc::clone(&net.params.weight_events);
-        self.shared.hub.connect(&rt, Arc::clone(&network), Some(weight_events));
+        inner.built_on.get_or_insert_default();
+        let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
+        let reports = Reports::new(weights, inner.cluster.as_ref());
+        self.shared.hub.connect(&rt, Arc::clone(&network), Some(reports));
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
         let _ = self.observe(&self.shared.hub.membrane_neurons(), true);
@@ -656,7 +761,7 @@ impl Session {
     /// replay goes back to its start. Allowed unless running.
     pub fn reset(&self) -> Result<Arc<NetworkInfo>, SessionError> {
         let (settings, set, inputs) = {
-            let inner = self.inner();
+            let mut inner = self.inner();
             expect_not_running(&inner)?;
             if matches!(inner.phase, Stage::Loaded) && inner.network.neurons.is_empty() {
                 return Err(SessionError::Invalid("build the network first".into()));
@@ -670,6 +775,9 @@ impl Session {
                 .filter(|(input, at)| *at == SimTime::ZERO && !in_set(input))
                 .map(|(input, _)| input.clone())
                 .collect();
+            if let Some(on) = inner.built_on.clone() {
+                (inner.nodes, inner.split, inner.node_delay) = (on.nodes, on.split, on.node_delay);
+            }
             (inner.settings, set, at_start)
         };
         let network = self.build(settings)?;
@@ -783,7 +891,10 @@ impl Session {
             // Windows are as long as the shortest delay between shards: of connections (known when built), and of
             // direct messages (inputs, modulator releases), declared here.
             min_remote_delay: Some(spikes_network::direct_delay(&inner.description)),
+            min_node_delay: Some(spikes_network::direct_delay_between_nodes(&inner.description)),
+            node_delay: node.map_or(SimDuration::ZERO, |n| n.node_delay),
             cluster: node.map(|n| n.placement.clone()),
+            by_actor: true,
             ..RuntimeConfig::default()
         });
         let options = BuildOptions {
@@ -804,6 +915,7 @@ impl Session {
             Vec::new()
         };
         let network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
+        inner.counts = Some(SpikeCounts::of_run(&mut rt, &network));
         inner.wiring = Some(Arc::new(net.clone()));
         inner.release_site =
             (!network.modulators.is_empty()).then(|| net.add_release_site(&mut rt, network.centroid()));
@@ -814,7 +926,7 @@ impl Session {
         inner.settings = settings;
         inner.inputs.clear();
         inner.input_set = None;
-        inner.built_on = (Vec::new(), Vec::new());
+        inner.built_on = None;
         inner.homes = None;
         Ok((rt, net, network))
     }
@@ -838,16 +950,17 @@ impl Session {
         let mut inner = self.inner();
         let homes = homes(&mut inner)?;
         let network = &inner.network;
-        let (nodes, synapses) = &inner.built_on;
-        let synapses = if synapses.is_empty() {
+        let on = inner.built_on.clone().unwrap_or_default();
+        let synapses = if on.synapses.is_empty() {
             vec![network.synapse_count]
         } else {
-            synapses.clone()
+            on.synapses
         };
         Some(crate::deployment::Deployment::new(
             &inner.description,
-            nodes,
+            &on.nodes,
             inner.settings.shards,
+            &on.split.shards,
             &homes,
             &synapses,
             inner.replay.is_some(),
@@ -856,7 +969,8 @@ impl Session {
 
     /// Builds node agents on these addresses from the next build on, as one cluster that this session coordinates;
     /// empty for this process alone. Each is `host:port`, or `name=host:port` to be the node a description's
-    /// `node=name` pins neurons to (see [`crate::cluster`]).
+    /// `node=name` pins neurons to (see [`crate::cluster`]). They get equal shares of the network, unless
+    /// [`Self::set_split`] says otherwise afterwards.
     pub fn set_nodes(&self, nodes: Vec<String>) -> Result<(), SessionError> {
         let mut inner = self.inner();
         expect_not_running(&inner)?;
@@ -864,6 +978,31 @@ impl Session {
             return Err(SessionError::Invalid("a replay runs in this process".into()));
         }
         inner.nodes = nodes;
+        inner.split = NodeSplit::default();
+        Ok(())
+    }
+
+    /// From the next build on, how the network is divided between the nodes last given to [`Self::set_nodes`], and how
+    /// many shards each runs: for machines that aren't equally fast. Results don't depend on it, unless there's a node
+    /// delay (see [`Self::set_node_delay`]) or the network pins neurons to nodes: then neurons' random numbers do, and a
+    /// saved run can continue only with the division it was saved with. The build fails if it doesn't fit the nodes, or
+    /// gives one fewer partitions of the network (of 64) than shards.
+    pub fn set_split(&self, split: NodeSplit) -> Result<(), SessionError> {
+        let mut inner = self.inner();
+        expect_not_running(&inner)?;
+        inner.split = split;
+        Ok(())
+    }
+
+    /// From the next build on, makes everything between two nodes of the cluster (see [`Self::set_nodes`]) take at
+    /// least this long: connections between their neurons (also ones made during a run) and modulator releases. The
+    /// nodes check in with each other once per shortest delay between them, so a longer one means fewer check-ins over
+    /// the network (up to 10 ms: they check in at least that often). Zero, the default, changes no delay, and gives
+    /// exactly the results of this process alone; otherwise results depend on which neurons share a node.
+    pub fn set_node_delay(&self, delay: SimDuration) -> Result<(), SessionError> {
+        let mut inner = self.inner();
+        expect_not_running(&inner)?;
+        inner.node_delay = delay;
         Ok(())
     }
 
@@ -876,13 +1015,16 @@ impl Session {
 
     /// Whether a paced run that can't keep up slows down to the speed it can manage (off at first), and goes back to
     /// the set speed as soon as it can, instead of falling behind its clock and catching up later. What the network
-    /// does is the same either way. Applies at once, also during a run. A best-effort cluster run (see
-    /// [`Self::set_lockstep`]) keeps its speed: its nodes each follow the clock on their own.
+    /// does is the same either way (but for how many spikes are late in a best-effort cluster run, see
+    /// [`Self::set_lockstep`]: there the slowest node sets the speed for all). Applies at once, also during a run.
     pub fn set_auto_slowdown(&self, on: bool) {
         let mut inner = self.inner();
         inner.auto_slowdown = on;
         if let Stage::Running { clock, .. } = &inner.phase {
             clock.set_auto_slowdown(on);
+            if let Some(cluster) = &inner.cluster {
+                cluster.clock_changed(clock);
+            }
         }
     }
 
@@ -896,30 +1038,53 @@ impl Session {
         let cluster = self.coordinator()?;
         Some(crate::cluster::ClusterStatus {
             nodes: cluster.addresses(),
-            link: cluster.link.stats(),
+            link: cluster.traffic(),
             links: cluster.links(),
+            activity: cluster.activity(),
+            behind: cluster.behind(self.clock().ok().and_then(|clock| clock.headway())),
             lockstep: cluster.lockstep(),
+            flat_out: cluster.flat_out(),
+            node_delay: cluster.node_delay(),
+            partitions: cluster.partitions(),
+            pinned: cluster.pinned(),
         })
     }
 
     /// Builds as node `setup.placement.node` of another session's cluster (for the node agent).
     pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<(), SessionError> {
         let mut inner = self.inner();
-        let (rt, net, _) = self.build_network(&mut inner, settings, Some(&setup))?;
-        let forwarder = Forwarder::start(rt.subscribe_lossless(), rt.system_events(), setup.link.clone());
-        crate::cluster::follow_coordinator(&setup.link, rt.clock());
+        let (rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
+        let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
+        let wishes = Arc::new(Wishes::new(weights));
+        let here = (0..network.neurons.len() as u32)
+            .map(|i| network.id(i).and_then(|id| rt.node_of(id)) == Some(setup.placement.node))
+            .collect();
+        let clock = Follower::new(rt.clock());
+        crate::cluster::follow_coordinator(&setup.link, Arc::clone(&clock), Arc::clone(&wishes));
+        let forwarder = Forwarder::start(
+            rt.subscribe_lossless(),
+            rt.system_events(),
+            setup.link.clone(),
+            Arc::clone(&wishes),
+            NodeViews::new(network, here, wishes),
+            rt.activity(),
+            clock,
+        );
         (setup.connect)(&setup.link)?;
         inner.member = Some(forwarder);
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         Ok(())
     }
 
-    /// As a node of a cluster: runs until `end`, in step with the coordinator.
+    /// As a node of a cluster: runs until `end`, in step with the coordinator, and records its neurons' events in the
+    /// directory `record`, if any.
     pub(crate) fn run_member(
         &self,
         end: SimTime,
         lockstep: bool,
-        schedule: Option<tempo_runtime::ClockSchedule>,
+        order: &ClockOrder,
+        wanted: Wanted,
+        record: Option<&Path>,
     ) -> Result<(), SessionError> {
         let mut inner = self.inner();
         let built = match std::mem::replace(&mut inner.phase, Stage::Loaded) {
@@ -931,19 +1096,21 @@ impl Session {
             }
         };
         let Built { rt, net } = *built;
+        let recorder = match record.map(|dir| Recorder::start_part(dir, &rt, RecordOptions::default())) {
+            Some(Err(e)) => {
+                inner.phase = Stage::Ready(Box::new(Built { rt, net }));
+                return Err(SessionError::Record(e.to_string()));
+            }
+            recorder => recorder.transpose().expect("no error"),
+        };
         let clock = rt.clock();
         let stop_token = clock.stop_token();
         if let Some(forwarder) = &inner.member {
             forwarder.link().set_lockstep(lockstep);
-        }
-        match schedule {
-            // Best effort: follow the coordinator's clock (its changes arrive over the mesh).
-            Some(schedule) if !lockstep => clock.follow(schedule),
-            // Lockstep: the coordinator's clock paces the cluster; this node just follows its windows.
-            _ => {
-                clock.unfollow();
-                clock.set_as_fast_as_possible();
-            }
+            forwarder.wishes().set(wanted);
+            // Best effort: the coordinator's clock (its changes arrive over the mesh). Lockstep: none, that clock paces
+            // the cluster, and this node just follows its windows.
+            forwarder.clock().follow(order);
         }
         inner.phase = Stage::Running {
             control: rt.control(),
@@ -953,9 +1120,17 @@ impl Session {
         let session = self.clone();
         std::thread::Builder::new()
             .name(format!("node-run-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, None, end, stop_token))
+            .spawn(move || session.run_thread(rt, net, recorder, end, stop_token))
             .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
         Ok(())
+    }
+
+    /// As a node of a cluster: fails if the last run's part of a recording did.
+    pub(crate) fn recorded_part(&self) -> Result<(), SessionError> {
+        match &self.inner().part_failed {
+            Some(e) => Err(SessionError::Record(e.clone())),
+            None => Ok(()),
+        }
     }
 
     /// Leaves the cluster: a node drops its network; a coordinator releases its nodes.
@@ -1062,7 +1237,7 @@ impl Session {
         let end = run.duration.map_or(SimTime::MAX, |d| rt.now().saturating_add(d));
         // Best effort: every node paces from the same instant, a little in the future.
         let lockstep = inner.lockstep || matches!(speed, Speed::AsFastAsPossible);
-        let schedule = match speed {
+        let paced = match speed {
             Speed::Factor(f) if !lockstep && inner.cluster.is_some() => {
                 let schedule = tempo_runtime::ClockSchedule::Running {
                     anchor_wall: std::time::SystemTime::now() + Duration::from_millis(100),
@@ -1070,15 +1245,18 @@ impl Session {
                     time_factor: 1.0 / f,
                 };
                 clock.follow(schedule);
-                Some(schedule)
+                Some(&clock)
             }
             _ => {
                 clock.unfollow();
                 None
             }
         };
+        if let Some(cluster) = &inner.cluster {
+            cluster.set_flat_out(matches!(speed, Speed::AsFastAsPossible));
+        }
         if let Some(cluster) = &inner.cluster
-            && let Err(e) = cluster.run(end, lockstep, schedule)
+            && let Err(e) = cluster.run(end, lockstep, paced, run.record.as_deref())
         {
             cluster.close();
             inner.cluster = None;
@@ -1103,6 +1281,29 @@ impl Session {
         Ok(())
     }
 
+    /// Collects the other nodes' parts of a recording. If it takes a while, says how far it is.
+    fn collect(
+        &self,
+        cluster: &Coordinator,
+        recording: &mut spikes_record::Stopped,
+        failed: bool,
+    ) -> Result<(), String> {
+        let collecting = &self.shared.collecting;
+        collecting.leave.store(false, Ordering::Release);
+        collecting.now.store(true, Ordering::Release);
+        drop(self.inner()); // whoever is about to wait for the change waits by now
+        self.shared.changed.notify_all();
+        let said = Cell::new(Instant::now());
+        let result = cluster.collect(recording, failed, &collecting.leave, &|done, total| {
+            if said.get().elapsed() >= Duration::from_millis(300) {
+                said.set(Instant::now());
+                self.notify(SessionNotice::Collecting { done, total });
+            }
+        });
+        collecting.now.store(false, Ordering::Release);
+        result
+    }
+
     fn run_thread(
         self,
         mut rt: Runtime,
@@ -1123,20 +1324,39 @@ impl Session {
             (inner.member.clone(), inner.cluster.clone())
         };
         if outcome.is_ok() {
+            self.shared.hub.tell_weights(&mut rt);
             if let Some(forwarder) = member {
+                forwarder.wishes().weights().run_ended(&mut rt);
                 forwarder.run_ended(rt.now());
             }
-            if let Some(cluster) = cluster
+            if let Some(cluster) = &cluster
                 && let Err(e) = cluster.wait_for_run_end(rt.now())
             {
                 outcome = Err(Box::new(e.to_string()));
             }
         }
-        let recording = recorder.map(Recorder::finish);
+        if let Some(cluster) = &cluster {
+            cluster.run_ended();
+        }
+        let mut incomplete = None;
+        let recording = recorder.map(|recorder| {
+            let mut recording = recorder.stop()?;
+            if let Some(cluster) = &cluster {
+                incomplete = self.collect(cluster, &mut recording, outcome.is_err()).err();
+            }
+            recording.finish()
+        });
         self.shared.hub.set_recording(false);
         let sensor_log = lock(&self.shared.sensor_log).take().map(SensorLog::finish);
         let mut inner = self.inner();
-        let notices = match outcome {
+        if inner.member.is_some() {
+            inner.part_failed = recording
+                .as_ref()
+                .and_then(|r| r.as_ref().err())
+                .map(ToString::to_string);
+        }
+        let mut notices: Vec<SessionNotice> = incomplete.map(SessionNotice::RecordingFailed).into_iter().collect();
+        notices.extend(match outcome {
             Ok(_) => {
                 // Commands that arrived as the run ended are answered now, not at the next run.
                 rt.apply_control();
@@ -1171,7 +1391,7 @@ impl Session {
                     SessionNotice::StateChanged(State::Failed),
                 ]
             }
-        };
+        });
         // Notices go out before anyone can see the session as no longer running, so a caller woken by
         // `wait_for_run` (or reading the state) always finds the run's notices already sent.
         for notice in notices {
@@ -1206,6 +1426,7 @@ impl Session {
         let clock = self.clock()?;
         clock.pause();
         if let Some(cluster) = self.coordinator() {
+            cluster.set_flat_out(false);
             cluster.clock_changed(&clock);
         }
         self.notify(SessionNotice::StateChanged(State::Paused));
@@ -1249,9 +1470,11 @@ impl Session {
                     unreachable!()
                 };
                 if let Some(cluster) = &cluster {
-                    cluster.run(end, true, None)?;
+                    cluster.set_flat_out(true);
+                    cluster.run(end, true, None, None)?;
                 }
                 built.rt.run_until(end);
+                self.shared.hub.tell_weights(&mut built.rt);
                 if let Some(cluster) = &cluster {
                     cluster.wait_for_run_end(built.rt.now())?;
                 }
@@ -1277,6 +1500,9 @@ impl Session {
                 Speed::AsFastAsPossible => {} // applied on resume
             }
             if let Some(cluster) = &inner.cluster {
+                if speed != Speed::AsFastAsPossible {
+                    cluster.set_flat_out(false);
+                }
                 cluster.clock_changed(clock);
             }
         }
@@ -1290,6 +1516,25 @@ impl Session {
 
     /// Stops a run and waits for it to end (recording included). Does nothing unless running.
     pub fn stop(&self) -> Result<(), SessionError> {
+        self.stop_until(|| false);
+        Ok(())
+    }
+
+    /// Stops a run and waits for it to end, but not for its recording to be collected from the cluster's other nodes
+    /// (see [`SessionNotice::Collecting`]). If the run has ended and that is going on, what hasn't come yet stays on the
+    /// nodes. Does nothing unless running.
+    pub fn stop_or_leave(&self) -> Result<(), SessionError> {
+        let collecting = &self.shared.collecting;
+        if collecting.now.load(Ordering::Acquire) {
+            collecting.leave.store(true, Ordering::Release);
+            self.stop_until(|| false);
+        } else {
+            self.stop_until(|| collecting.now.load(Ordering::Acquire));
+        }
+        Ok(())
+    }
+
+    fn stop_until(&self, enough: impl Fn() -> bool) {
         let mut inner = self.inner();
         if let Stage::Running { clock, .. } = &inner.phase {
             clock.stop();
@@ -1297,10 +1542,9 @@ impl Session {
                 cluster.stop_nodes();
             }
         }
-        while matches!(inner.phase, Stage::Running { .. }) {
+        while matches!(inner.phase, Stage::Running { .. }) && !enough() {
             inner = self.shared.changed.wait(inner).unwrap_or_else(|p| p.into_inner());
         }
-        Ok(())
     }
 
     /// Waits until the current run ends (by itself), or `timeout` passes. Returns whether it ended.
@@ -1350,8 +1594,9 @@ impl Session {
         self.not_replay("take input")?;
         let network = self.network();
         let input_copy = input.clone();
-        let mut inner = self.inner();
-        let state = state_of(&inner);
+        let mut guard = self.inner();
+        let inner = &mut *guard;
+        let state = state_of(inner);
         let Stage::Ready(built) = &mut inner.phase else {
             return Err(SessionError::State {
                 state,
@@ -1359,11 +1604,11 @@ impl Session {
             });
         };
         let start = start.unwrap_or_else(|| built.rt.now());
-        spawn_input(&mut built.rt, &network, input, start)?;
+        spawn_input(built, &network, &inner.description, input, start)?;
         inner.inputs.push((input_copy.clone(), start));
-        // Every node spawns it too, so the directories stay identical (it lives on one of them).
+        // Every node spawns it too, and drives its own neurons.
         if let Some(cluster) = inner.cluster.clone() {
-            drop(inner);
+            drop(guard);
             cluster.add_input(&input_copy, start)?;
         }
         Ok(())
@@ -1395,7 +1640,51 @@ impl Session {
         built
             .rt
             .restore(&spikes_network::snapshot_codec(), snapshot)
-            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))
+            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
+        let now = built.rt.now();
+        if let Some(counts) = &inner.counts {
+            counts.begin_at(now);
+        }
+        Ok(())
+    }
+
+    /// The whole run at a glance: how many spikes each group of neighboring neurons made in each stretch of time, since
+    /// the network was built (or since a saved run went on), or in the whole recording for a replay. They are always
+    /// counted, of every neuron, on every node of a cluster. Allowed once built, also while running.
+    ///
+    /// # Errors
+    /// Before a build; for columns that aren't a multiple of 10 ms wide, or too many of them; if a node doesn't answer.
+    pub fn overview(&self, query: OverviewQuery) -> Result<Overview, SessionError> {
+        let cluster = self.coordinator();
+        let mut query = query;
+        loop {
+            let (counts, here) = self.counted_here(&query)?;
+            let mut nodes = vec![here];
+            if let Some(cluster) = &cluster {
+                nodes.extend(cluster.counted(&query)?);
+            }
+            match counts.overview(&query, &nodes) {
+                Ok(overview) => return Ok(overview),
+                Err(wider) => query.bin = wider,
+            }
+        }
+    }
+
+    /// What this process's neurons add to an overview.
+    pub(crate) fn counted_here(&self, query: &OverviewQuery) -> Result<(Arc<SpikeCounts>, Counted), SessionError> {
+        let (counts, state, end) = {
+            let inner = self.inner();
+            let end = inner.replay.as_ref().map(|r| r.end);
+            (inner.counts.clone(), state_of(&inner), end)
+        };
+        let Some(counts) = counts.filter(|_| !matches!(state, State::Loaded | State::Failed)) else {
+            return Err(SessionError::State {
+                state,
+                action: "show the activity of",
+            });
+        };
+        let counted = counts.read(query, end.unwrap_or_else(|| self.sim_time()))?;
+        Ok((counts, counted))
     }
 
     /// Every synapse's weight, to carry what a run learned into another run of the network
@@ -1435,7 +1724,7 @@ impl Session {
                 continue;
             };
             let keys = net.synapse_connections(i, actor.synapses.len());
-            for ((synapse, &from), key) in actor.synapses.iter().zip(&actor.pre).zip(keys) {
+            for ((synapse, from), key) in actor.synapses.iter().zip(actor.pre.iter()).zip(keys) {
                 let Some(pre) = net.index(from) else { continue };
                 let c = *connection_index.entry(key).or_insert_with(|| {
                     connections.push(key);
@@ -1554,8 +1843,11 @@ impl Session {
             let keys = net.synapse_connections(i, actor.synapses.len());
             let params = Arc::clone(&actor.params);
             nth.clear();
-            for ((synapse, &from), key) in actor.synapses.iter_mut().zip(&actor.pre).zip(keys) {
-                let Some(pre) = net.index(from) else {
+            for (at, key) in (0u32..).zip(keys) {
+                let Some(mut synapse) = actor.synapses.get(at) else {
+                    break;
+                };
+                let Some(pre) = net.index(actor.pre.get(at as usize)) else {
                     loaded.unsaved += 1;
                     continue;
                 };
@@ -1573,6 +1865,7 @@ impl Session {
                         if !eq.is_nan() {
                             synapse.equilibrium = eq;
                         }
+                        actor.synapses.set(at, &synapse);
                         loaded.set += 1;
                     }
                     None => loaded.unsaved += 1,
@@ -1690,6 +1983,7 @@ impl Session {
     fn saved_run(&self, snapshot: tempo_runtime::Snapshot) -> Result<(Vec<u8>, SimTime), SessionError> {
         let at = SimTime::from_nanos(snapshot.now);
         let inner = self.inner();
+        let layout = SavedLayout::of(&inner);
         let saved = SavedRun {
             description: inner.text.clone(),
             seed: inner.settings.seed,
@@ -1702,22 +1996,29 @@ impl Session {
         drop(inner);
         let mut bytes = SAVED_MAGIC.to_vec();
         bytes.extend(postcard::to_stdvec(&saved).map_err(|e| SessionError::Invalid(e.to_string()))?);
+        bytes.extend(postcard::to_stdvec(&layout).map_err(|e| SessionError::Invalid(e.to_string()))?);
         Ok((bytes, at))
     }
 
     /// Continues a saved run (see [`Self::save`]): takes its description, builds it on `shards` shards (on the
     /// session's nodes, if it has any: see [`Self::set_nodes`]), and restores its state. The session is then ready,
-    /// at the saved time. Allowed unless running.
+    /// at the saved time. Allowed unless running. It can continue on any shards and nodes, however divided, unless the
+    /// network pins neurons to nodes: then only on the nodes, and with the division, it was saved with.
     ///
     /// # Errors
-    /// If the file isn't a saved run, or is damaged; for a replay.
+    /// If the file isn't a saved run, or is damaged, or can't continue on these nodes; for a replay.
     pub fn load_saved(&self, bytes: &[u8], shards: usize) -> Result<Arc<NetworkInfo>, SessionError> {
         self.not_replay("load a saved run into")?;
         let body = bytes
             .strip_prefix(SAVED_MAGIC.as_slice())
             .ok_or_else(|| SessionError::Invalid("not a saved run".into()))?;
-        let saved: SavedRun =
-            postcard::from_bytes(body).map_err(|e| SessionError::Invalid(format!("the saved run is damaged: {e}")))?;
+        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
+        let (saved, rest): (SavedRun, &[u8]) = postcard::take_from_bytes(body).map_err(damaged)?;
+        // (Saves of earlier versions end here.)
+        let layout: Option<SavedLayout> = match rest {
+            [] => None,
+            rest => Some(postcard::from_bytes(rest).map_err(damaged)?),
+        };
         self.update_description(saved.description.clone())?;
         self.build(BuildSettings {
             seed: saved.seed,
@@ -1728,6 +2029,21 @@ impl Session {
             // A saved run continues as it was described: plastic.
             freeze_plasticity: false,
         })?;
+        self.continue_saved(&saved, layout.as_ref()).inspect_err(|_| {
+            // Built, but without the state it was saved with: nothing to go on with.
+            let mut inner = self.inner();
+            if let Some(cluster) = inner.cluster.take() {
+                cluster.close();
+            }
+            inner.phase = Stage::Loaded;
+            drop(inner);
+            self.notify(SessionNotice::StateChanged(State::Loaded));
+        })
+    }
+
+    /// Gives the network just built the inputs and the state of `saved`.
+    fn continue_saved(&self, saved: &SavedRun, layout: Option<&SavedLayout>) -> Result<Arc<NetworkInfo>, SessionError> {
+        SavedLayout::check(layout, &self.inner())?;
         for (spec, start) in &saved.inputs {
             self.add_input_at(spec.clone(), Some(*start))?;
         }
@@ -1761,10 +2077,9 @@ impl Session {
         info.synapse_count = count;
         let network = Arc::new(info);
         inner.network = Arc::clone(&network);
-        let weight_events = Arc::clone(&net.params.weight_events);
-        self.shared
-            .hub
-            .connect(&built.rt, Arc::clone(&network), Some(weight_events));
+        let weights = WeightWatch::new(&built.rt, Arc::clone(&network), &net.params);
+        let reports = Reports::new(weights, inner.cluster.as_ref());
+        self.shared.hub.connect(&built.rt, Arc::clone(&network), Some(reports));
         let now = built.rt.now();
         drop(guard);
         self.shared.hub.advance(now);
@@ -1803,6 +2118,10 @@ impl Session {
     ) -> Arc<NetworkInfo> {
         let (mut rt, info) = data.runtime(settings.seed, from);
         let network = Arc::new(info);
+        // (The same wherever the replay is: it's of the whole recording.)
+        inner
+            .counts
+            .get_or_insert_with(|| SpikeCounts::of_recording(&network, data.spikes()));
         self.shared.hub.connect(&rt, Arc::clone(&network), None);
         self.shared.hub.advance(rt.now());
         for i in self.shared.hub.membrane_neurons() {
@@ -1812,7 +2131,7 @@ impl Session {
         }
         inner.network = Arc::clone(&network);
         inner.settings = settings;
-        inner.built_on = (Vec::new(), Vec::new());
+        inner.built_on = Some(BuiltOn::default());
         inner.homes = None;
         inner.wiring = None;
         inner.release_site = None;
@@ -2439,7 +2758,7 @@ impl Session {
                     .rt
                     .actor::<NeuronActor>(id)
                     .ok_or_else(|| SessionError::NotFound(format!("neuron {neuron}")))?;
-                return Ok(snapshot(actor, &network));
+                return Ok(snapshot(actor, built.rt.now(), &network));
             }
             Stage::Running { control, .. } => control.clone(),
             other => {
@@ -2450,9 +2769,9 @@ impl Session {
             }
         };
         drop(inner); // don't hold the session while the shards answer
-        let reply = control.query::<NeuronActor, _>(id, {
+        let reply = control.query_at::<NeuronActor, _>(id, {
             let network = Arc::clone(&network);
-            move |actor| snapshot(actor, &network)
+            move |actor, now| snapshot(actor, now, &network)
         });
         let deadline = std::time::Instant::now() + QUERY_TIMEOUT;
         loop {
@@ -2469,7 +2788,7 @@ impl Session {
                     .rt
                     .actor::<NeuronActor>(id)
                     .ok_or_else(|| SessionError::NotFound(format!("neuron {neuron}")))?;
-                return Ok(snapshot(actor, &network));
+                return Ok(snapshot(actor, built.rt.now(), &network));
             }
             if !matches!(inner.phase, Stage::Running { .. }) {
                 return Err(SessionError::State {
@@ -2506,21 +2825,21 @@ fn sign_of(inhibitory: Option<bool>, default: spikes_model::Sign) -> spikes_mode
     }
 }
 
-fn snapshot(actor: &NeuronActor, network: &NetworkInfo) -> NeuronSnapshot {
-    let st = &actor.state;
+fn snapshot(actor: &NeuronActor, now: SimTime, network: &NetworkInfo) -> NeuronSnapshot {
+    let st = actor.state_at(now);
     NeuronSnapshot {
         membrane_mv: st.u,
         intrinsic_mv: st.b + st.h,
         rate_hz: st.rate_hz,
-        last_event: st.last_event,
+        last_event: if st.background.is_empty() { st.last_event } else { now },
         last_spike: st.last_fire,
         tonic: st.phase == Phase::Tonic,
         spikes: st.spikes,
         synapses: actor
             .synapses
             .iter()
-            .zip(&actor.pre)
-            .map(|(s, pre)| (network.index(*pre).unwrap_or(u32::MAX), s.weight, s.eligibility))
+            .zip(actor.pre.iter())
+            .map(|(s, pre)| (network.index(pre).unwrap_or(u32::MAX), s.weight, s.eligibility))
             .collect(),
     }
 }
@@ -2545,6 +2864,90 @@ struct SavedRun {
     record_weights: bool,
     inputs: Vec<(InputSpec, SimTime)>,
     snapshot: tempo_runtime::Snapshot,
+}
+
+/// Which neuron is which in a saved run's state, which goes by the neurons' ids: they depend on the network alone, but
+/// for neurons pinned to nodes, whose ids are among those of their node's share. It follows the [`SavedRun`] in the
+/// file (earlier versions didn't write it, and don't read it).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedLayout {
+    /// A hash of the neurons' ids, in the network's order.
+    ids: u64,
+    /// The nodes it was built on, the coordinator first: each one's name (or none), and how many partitions it ran.
+    nodes: Vec<(String, u32)>,
+}
+
+impl SavedLayout {
+    fn of(inner: &Inner) -> Self {
+        let network = &inner.network;
+        // (FNV-1a.)
+        let ids = (0..network.neurons.len() as u32)
+            .filter_map(|i| network.id(i))
+            .flat_map(|id| id.raw().to_le_bytes())
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+        let agents = inner.built_on.as_ref().map(|on| node_entries(&on.nodes));
+        let names = agents.into_iter().flatten().map(|(name, _)| name.unwrap_or_default());
+        let partitions = inner.cluster.as_ref().map(|c| c.partitions()).unwrap_or_default();
+        Self {
+            ids,
+            nodes: std::iter::once("main".to_string())
+                .chain(names)
+                .zip(partitions)
+                .collect(),
+        }
+    }
+
+    /// Whether a run saved like this can continue on the network as `inner` has it built now.
+    fn check(saved: Option<&Self>, inner: &Inner) -> Result<(), SessionError> {
+        let now = Self::of(inner);
+        let pins = inner.description.pinned_nodes().iter().any(Option::is_some);
+        let invalid = |message: String| Err(SessionError::Invalid(message));
+        match saved {
+            Some(saved) if saved.ids == now.ids => Ok(()),
+            Some(_) if !pins => {
+                invalid("couldn't restore the saved run: the network's neurons have other ids here".into())
+            }
+            Some(Self { nodes, .. }) if nodes.is_empty() => invalid(
+                "this run was saved on one machine. Its network pins neurons to nodes, so it can continue only on one"
+                    .into(),
+            ),
+            Some(Self { nodes, .. }) => {
+                let whole: u32 = nodes.iter().map(|(_, partitions)| partitions).sum();
+                let division: Vec<String> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(k, (name, partitions))| {
+                        let percent = (1000.0 * f64::from(*partitions) / f64::from(whole.max(1))).round() / 10.0;
+                        match name.as_str() {
+                            "" => format!("node {k} {percent}%"),
+                            name => format!("{name} {percent}%"),
+                        }
+                    })
+                    .collect();
+                invalid(format!(
+                    "this run was saved on {} nodes, with the network divided {}. The network pins neurons to nodes, so \
+                     it can continue only on nodes with these names and shares, in this order (Settings › Cluster)",
+                    nodes.len(),
+                    division.join(", ")
+                ))
+            }
+            // Earlier versions didn't say how a run was divided: nodes had equal shares.
+            None if pins && !inner.split.shares.is_empty() && !equal(&now.nodes) => invalid(
+                "this run was saved by an earlier version of spikes, on nodes with equal shares. The network pins \
+                 neurons to nodes, so it can continue only with equal shares (Settings › Cluster)"
+                    .into(),
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether these nodes have equal shares, as far as whole partitions allow.
+fn equal(nodes: &[(String, u32)]) -> bool {
+    let partitions = || nodes.iter().map(|(_, partitions)| *partitions);
+    partitions().max().unwrap_or(0) - partitions().min().unwrap_or(0) <= 1
 }
 
 /// Saved weights (see [`Session::save_weights`]): every neuron's name, by index, the connections' keys,
@@ -2579,7 +2982,11 @@ impl From<SavedWeightsV2> for SavedWeights {
             seed: v2.seed,
             names: v2.names,
             connections: v2.connections,
-            rows: v2.rows.into_iter().map(|(post, pre, c, w)| (post, pre, c, w, f32::NAN)).collect(),
+            rows: v2
+                .rows
+                .into_iter()
+                .map(|(post, pre, c, w)| (post, pre, c, w, f32::NAN))
+                .collect(),
             intrinsic: Vec::new(),
         }
     }
@@ -2650,7 +3057,11 @@ fn load_weights_by_id(
         while let Some(&&(p, i, _, w)) = rows.peek()
             && p == post
         {
-            actor.synapses[i as usize].weight = w;
+            let Some(mut synapse) = actor.synapses.get(i) else {
+                return Err(misfit(format!("no synapse {i} on neuron {post}")));
+            };
+            synapse.weight = w;
+            actor.synapses.set(i, &synapse);
             set += 1;
             rows.next();
         }
@@ -2664,8 +3075,17 @@ fn load_weights_by_id(
 /// A saved run's first bytes (with the format's version).
 const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE1";
 
-/// Spawns a synthetic input that starts at `start`.
-fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start: SimTime) -> Result<(), SessionError> {
+/// Spawns a synthetic input that starts at `start`. Every node of a cluster has a copy, driving its own neurons with
+/// what a single source would send them: background input to a whole network would otherwise be most of the traffic
+/// between nodes.
+fn spawn_input(
+    built: &mut Built,
+    network: &NetworkInfo,
+    description: &NetworkDescription,
+    input: InputSpec,
+    start: SimTime,
+) -> Result<(), SessionError> {
+    let rt = &mut built.rt;
     input.validate(network)?;
     let resolve =
         |list: &[u32]| -> Vec<NeuronRef> { list.iter().filter_map(|&i| network.id(i).map(NeuronRef::new)).collect() };
@@ -2678,7 +3098,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
             if !(rate_hz.is_finite() && rate_hz > 0.0) {
                 return Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")));
             }
-            rt.spawn(PoissonInput {
+            rt.spawn_replicated(PoissonInput {
                 rate_hz,
                 targets,
                 mv,
@@ -2687,13 +3107,49 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
                 until: duration.map_or(SimTime::MAX, |d| start.saturating_add(d)),
             });
         }
+        InputSpec::Background {
+            targets,
+            rate_hz,
+            mv,
+            duration,
+        } => {
+            let hz = rate_hz / targets.len().max(1) as f64;
+            let able = hz >= MIN_BACKGROUND_HZ && built.net.as_ref().is_some_and(|n| n.params.may_draw_background());
+            let (own, sent): (Vec<u32>, Vec<u32>) = targets.iter().partition(|&&i| {
+                let Some(d) = description.neurons.get(i as usize) else {
+                    return false;
+                };
+                able && spikes_model::Model::draws_background(d.params(), d.receptors())
+            });
+            let until = duration.map_or(SimTime::MAX, |d| start.saturating_add(d));
+            if !own.is_empty() {
+                rt.spawn_replicated(BackgroundInput {
+                    hz: hz as f32,
+                    targets: resolve(&own),
+                    mv,
+                    delay,
+                    start,
+                    until,
+                });
+            }
+            if !sent.is_empty() {
+                rt.spawn_replicated(PoissonInput {
+                    rate_hz: hz * sent.len() as f64,
+                    targets: resolve(&sent),
+                    mv,
+                    delay,
+                    start,
+                    until,
+                });
+            }
+        }
         InputSpec::Periodic {
             period, mv, duration, ..
         } => {
             if period.is_zero() {
                 return Err(SessionError::Invalid("the period must be positive".into()));
             }
-            rt.spawn(PeriodicInput {
+            rt.spawn_replicated(PeriodicInput {
                 period,
                 targets,
                 mv,
@@ -2705,7 +3161,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
         InputSpec::Pulses { times, mv, .. } => {
             let mut times: Vec<SimTime> = times.iter().map(|&t| start.saturating_add(t)).collect();
             times.sort_unstable();
-            rt.spawn(PulseInput {
+            rt.spawn_replicated(PulseInput {
                 targets,
                 times,
                 mv,
@@ -2724,7 +3180,7 @@ fn spawn_input(rt: &mut Runtime, network: &NetworkInfo, input: InputSpec, start:
             let formula = spikes_signal::Formula::compile(&formula)
                 .map_err(|e| SessionError::Invalid(format!("formula: {e}")))?;
             let data = spikes_signal::DataSets::load(&data).map_err(|e| SessionError::Invalid(e.to_string()))?;
-            rt.spawn(SignalInput {
+            rt.spawn_replicated(SignalInput {
                 channels: channels.iter().map(|c| resolve(c)).collect(),
                 formula,
                 encoding,

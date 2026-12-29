@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { DocTip } from "../components/DocTip";
-import { ClusterPanel } from "../components/ClusterPanel";
+import { bytes, ClusterPanel } from "../components/ClusterPanel";
 import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
@@ -33,6 +33,7 @@ import { NeuronMatchField } from "../components/NeuronMatchField";
 import { FullWindowView, type StripItem } from "../components/FullWindowView";
 import { WeightsPanel } from "../components/WeightsPanel";
 import { NetworkSelect } from "../components/NetworkSelect";
+import { ShardsField } from "../components/TextField";
 import { buildNetwork, inputsChanged, inputsKey } from "../buildNetwork";
 import { useConnection } from "../connection";
 import { useWidth } from "../hooks/useWidth";
@@ -43,10 +44,11 @@ import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
-import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings } from "../store";
+import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings, useShards } from "../store";
 import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
+import { clusterSettings } from "../machines";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -65,6 +67,7 @@ import { NewLayoutForm } from "../components/layout/NewLayoutForm";
 import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
+import { OverviewChart } from "../components/OverviewChart";
 import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
 import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
@@ -141,7 +144,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const colors = useChartColors();
   const { client } = useConnection();
   const session = useSession();
-  const { id, network, state } = session;
+  const { id, network, state, collecting } = session;
 
   // Run settings belong to the project (saved in project.toml).
   const run = useProject((s) => s.project.run);
@@ -149,7 +152,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const inputNames = useProject((s) => s.project.inputs);
   const inputsName = useProject((s) => s.project.selectedInputs);
   const inputs = useProject((s) => (s.project.selectedInputs === null ? null : (s.inputFiles[s.project.selectedInputs] ?? emptyInputFile())));
-  const { shards, seed } = run;
+  const { seed } = run;
+  const shards = useShards();
   const asFastAsPossible = run.speed === null;
   const [lastSpeedLog, setLastSpeedLog] = useState(0);
   const speedLog = run.speed ? Math.round(Math.log2(run.speed)) : lastSpeedLog;
@@ -197,7 +201,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [layoutName, setLayoutName] = useState<string | null>(null);
   /** Building (and giving the run its inputs): nothing else may start meanwhile. */
   const [building, setBuilding] = useState(false);
-  const nodesSetting = useSettings((s) => s.nodes);
   /** The node agents the network was last built on (empty: the engine alone). */
   const builtNodes = useSession((s) => s.builtNodes);
   const setLockstep = viewSetter("run", "lockstep");
@@ -335,7 +338,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     [network, view],
   );
   useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs, ...synchronySpecs]), [live, rateSpecs, activitySpecs, synchronySpecs]);
-  // The layout's learning charts: their own stream of every weight change (only when there are any, and the network
+  // The layout's learning charts: their own stream of the weights that change (only when there are any, and the network
   // lists its synapses, so each one's cells are known).
   const learningSpecs = useMemo(
     () =>
@@ -1018,6 +1021,26 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             />
           ),
         };
+      case "overview":
+        return {
+          ...common,
+          title: chart.title ?? (replay ? "The whole recording" : "The whole run"),
+          legend: false,
+          framed: true,
+          content: network && client && (
+            <OverviewChart
+              client={client}
+              session={id}
+              network={network}
+              running={running && state !== "paused"}
+              simMs={session.simMs}
+              {...(replay ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) } : {})}
+              width={width}
+              height={chart.height ?? 180}
+              labelWidth={labelWidth}
+            />
+          ),
+        };
       case "modulators":
         return {
           ...common,
@@ -1072,7 +1095,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     <div className="flex flex-col gap-3">
       <Panel>
         <Row className="items-end">
-          <NumberField label="Shards" width={90} integer min={1} max={256} value={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
+          <ShardsField label="Shards" width={90} value={run.shards} fallback={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
           <NumberField label="Seed" width={90} integer min={0} value={seed} onChange={(v) => runSettingsChanged({ seed: v })} />
           <Button
             variant={needsRebuild && !running ? "default" : "outline"}
@@ -1082,8 +1105,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             onClick={act(async () => {
               setBuilding(true);
               try {
-                const nodes = replay ? [] : nodesSetting.split(",").map((n) => n.trim()).filter(Boolean);
-                await buildNetwork(client!, id, { shards, seed, nodes, inputs: replay ? null : inputs, inputsKey: inputsKey(inputsName, inputs), dataFiles: useProject.getState().dataFiles });
+                await buildNetwork(client!, id, {
+                  shards,
+                  seed,
+                  cluster: replay ? null : clusterSettings(useSettings.getState(), shards),
+                  inputs: replay ? null : inputs,
+                  inputsKey: inputsKey(inputsName, inputs),
+                  dataFiles: useProject.getState().dataFiles,
+                });
               } finally {
                 setBuilding(false);
               }
@@ -1132,7 +1161,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           )}
           <Button
             variant="outline"
-            disabled={state !== "running"}
+            disabled={state !== "running" || collecting !== null}
             onClick={act(() => client!.pause(id))}
             data-testid="pause"
             title="Hold the run at this moment, to look, step or fire a pulse; Resume continues the same run"
@@ -1154,7 +1183,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             disabled={!running}
             onClick={act(() => client!.stop(id))}
             data-testid="stop"
-            title="End the run: its recording is finished, and the network can be changed or rebuilt. Start continues from here, as a new run."
+            title={
+              collecting
+                ? "Leave the rest of the recording on the other machines (it says where)"
+                : "End the run: its recording is finished, and the network can be changed or rebuilt. Start continues from here, as a new run."
+            }
           >
             <Square data-icon="inline-start" />
             Stop
@@ -1221,6 +1254,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             {panelCollapsed ? <ChevronDown /> : <ChevronUp />}
           </Button>
         </Row>
+        {collecting && (
+          <div className="text-sm text-muted-foreground tabular-nums" data-testid="collecting">
+            The run is over. Collecting its recording from the other machines
+            {collecting.totalBytes > 0 ? `: ${bytes(collecting.doneBytes)} of ${bytes(collecting.totalBytes)}.` : "…"} Stop leaves the rest there.
+          </div>
+        )}
         {!panelCollapsed && (
           <>
         <Row>
@@ -1256,13 +1295,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           <Toggle
             label="Auto slowdown"
             checked={run.autoSlowdown}
-            disabled={asFastAsPossible || (builtNodes.length > 0 && !lockstep)}
+            disabled={asFastAsPossible}
             onChange={(on) => {
               setAutoSlowdown(on);
               if (running) void act(() => client!.setAutoSlowdown(id, on))();
             }}
             testId="auto-slowdown"
-            title="The speed set is the most the run goes at. When this machine can't keep up with it, slow down to what it can manage, and go back to the set speed as soon as it can, instead of falling behind and catching up later. The results are the same. (Not for best-effort cluster runs.)"
+            title="The speed set is the most the run goes at. When this machine can't keep up with it, slow down to what it can manage, and go back to the set speed as soon as it can, instead of falling behind and catching up later. The results are the same. On a cluster, the slowest node sets the speed for all, with or without lockstep."
           />
           {!replay && (
             <Toggle

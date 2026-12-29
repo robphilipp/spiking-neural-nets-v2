@@ -68,6 +68,20 @@ pub enum NeuronMsg {
     Wake(TimerToken),
     /// A modulator with a direct-potential effect has just reached the neuron.
     Modulate,
+    /// From now on the neuron draws random input from outside itself (see [`spikes_model::background`]).
+    StartBackground {
+        /// Mean rate in Hz.
+        hz: f32,
+        /// Each signal in mV.
+        mv: f32,
+    },
+    /// Ends the random input started with the same rate and size.
+    EndBackground {
+        /// Mean rate in Hz.
+        hz: f32,
+        /// Each signal in mV.
+        mv: f32,
+    },
 }
 
 /// Messages an input actor accepts.

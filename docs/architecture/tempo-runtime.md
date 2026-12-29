@@ -55,6 +55,35 @@ wall clock.
 Unpaced (as fast as possible), idle stretches are skipped: the next window starts at the next pending event. Paced,
 windows follow the clock through idle stretches, so input injected meanwhile is handled promptly.
 
+A stop takes effect at the barrier. If it comes while the shards wait for the clock, the first one that knows whether it
+goes through the window decides that for all, so they have all come to the same time when the run goes on.
+
+## Event by event, or by actor
+
+Within its window a shard can handle events in either of two ways, with the same results:
+
+- **Event by event** (the default): it takes the next event out of its queue and calls the receiver's handler, over and
+  over. In a large network, events that follow each other are for different neurons, so nearly every one has to wait for
+  that neuron's memory.
+- **By actor** (`RuntimeConfig::by_actor`, which Spikes sessions use; `turns.rs`): the window is cut into **rounds** no
+  longer than the shortest delay of anything between two actors. What one actor does in a round can't reach another
+  before the next, so the order in which *different* actors go doesn't matter. Each gets one **turn** with all its events
+  of the round, in the order of their `OrderKey`s (`Actor::on_turn`). Its memory is fetched once per turn, ahead of time.
+  A neuron goes through a turn's signals in a row (`Model::on_signals`), which is most of all work in a large network.
+
+By actor, most events never enter the queue: they wait in a **calendar**, lists by the stretch of time they arrive in,
+which are sorted by actor when their time comes. A message sent along a route is one entry there, not one for each
+receiver: a route's connections are sorted by their delays, so the message goes along them as time passes. Until the
+last one has it, it holds on to the route as it was when the message was sent. What concerns no single actor
+(broadcasts, field updates, changes to routes) still waits in the queue. A change to what actors share cuts its round
+in two at exactly its place in the order.
+
+An actor that does things by itself, such as a neuron that draws its own random input, says when it next might
+(`Actor::restless`) instead of sending itself a message for each.
+
+With a shortest delay under 20 µs a round holds too few events to be worth it, and the shard goes event by event.
+Snapshots are the same either way: a run can be saved by one and go on by the other.
+
 ## The clock
 
 ![The clock](img/runtime-clock.png)
@@ -79,8 +108,10 @@ barrier. The clock itself keeps its mapping. That's why Spikes measures "behind 
 | Time, IDs, order keys | `crates/tempo-core/src/{time,id,envelope}.rs` |
 | Queues | `crates/tempo-queue/src/{wheel,heap}.rs` |
 | Window loop, send paths, outboxes | `crates/tempo-runtime/src/shard.rs` |
+| Running by actor: rounds, turns, the calendar | `crates/tempo-runtime/src/turns.rs`, `run_rounds` in `shard.rs` |
 | Barrier and decision | `crates/tempo-runtime/src/barrier.rs`, `decide` in `shard.rs` |
 | Partitions and placement | `crates/tempo-runtime/src/placement.rs` |
 | Clock | `crates/tempo-runtime/src/clock.rs` |
 | Control plane, subscriptions, system events | `crates/tempo-runtime/src/{control,subscribe,system}.rs` |
+| Going through all actors of a type between events | `crates/tempo-runtime/src/visit.rs` |
 | Routes, broadcasts, fields | `crates/tempo-runtime/src/{route,broadcast,field}.rs` |

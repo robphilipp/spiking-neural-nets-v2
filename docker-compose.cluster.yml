@@ -4,8 +4,8 @@
 #   echo -n "$(openssl rand -hex 16)" > token
 #   docker compose -f docker-compose.cluster.yml up
 #
-# Then open http://localhost:7070, enter the token in Settings, and set Settings > Cluster nodes to
-# "127.0.0.1:7401, 127.0.0.1:7402".
+# Then open http://localhost:7070, enter the token in Settings, and add two machines in Settings > Cluster, with the
+# addresses 127.0.0.1:7401 and 127.0.0.1:7402.
 services:
   spikes:
     build: .

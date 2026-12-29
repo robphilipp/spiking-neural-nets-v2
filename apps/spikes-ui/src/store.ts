@@ -6,6 +6,7 @@ import type { Network, NetworkPreview, SourceError, State as SessionState } from
 import { create } from "zustand";
 import { addFile, deleteFile, duplicateFile, type FileSet, renameFile } from "./inputEdit";
 import { emptyInputFile, type InputFile } from "./inputFile";
+import { inUse, type Machine, mainShards, nameProblem, PARTITIONS, parseMachines, withRoom } from "./machines";
 import { DEFAULT_RUN, newProject, type Project, type RunSettings } from "./project";
 import type { ThemeChoice } from "./theme";
 
@@ -36,24 +37,69 @@ export function rememberIn<S, P>(store: { subscribe: (f: (s: S, before: S) => vo
 // ----- settings (remembered in this browser) -----
 
 export interface Settings {
+  /** The other machines networks are spread over. */
+  machines: Machine[];
   /** The spikes-server address, e.g. http://127.0.0.1:7070. Empty: the server this page came from. */
   server: string;
   token: string;
   theme: ThemeChoice;
-  /** Node agents (`host:port`, comma-separated) to spread networks over; empty: the engine alone. */
-  nodes: string;
+  /** The shortest delay (ms) between neurons on different nodes; 0: as the network describes. */
+  nodeDelayMs: number;
   /** Show a tooltip for the neuron under the pointer in the 3D view. */
   tooltips: boolean;
 }
 
 const SETTINGS_KEY = "spikes.settings";
-const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", nodes: "", tooltips: true };
+const DEFAULT_SETTINGS: Settings = { server: "", token: "", theme: "system", machines: [], nodeDelayMs: 0, tooltips: true };
 
-export const useSettings = create<Settings>()(() => ({ ...DEFAULT_SETTINGS, ...recall<Partial<Settings>>(SETTINGS_KEY, {}) }));
+/** Settings as remembered. Node agents used to be one comma-separated text (`nodes`), and machines' shares to be
+ *  relative, also to this one's (`mainShare`). What isn't as it should be (a
+ *  browser's storage can be edited) is left out. */
+export function settingsFrom(remembered: unknown): Settings {
+  const { nodes, machines, mainShare, nodeDelayMs, ...saved } = (isObject(remembered) ? remembered : {}) as Partial<Settings> & { nodes?: unknown; mainShare?: unknown };
+  const known = Array.isArray(machines) ? (machines as unknown[]).filter(isObject).map(machineFrom) : parseMachines(typeof nodes === "string" ? nodes : "");
+  const total = isShare(mainShare) ? mainShare + inUse(known).reduce((sum, m) => sum + m.share, 0) : 100;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    machines: withRoom(known.map((m) => ({ ...m, share: Math.min(100, (100 * m.share) / total) }))),
+    nodeDelayMs: typeof nodeDelayMs === "number" && nodeDelayMs >= 0 && nodeDelayMs <= 1000 ? nodeDelayMs : DEFAULT_SETTINGS.nodeDelayMs,
+  };
+}
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+const isShare = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
+
+const isCount = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= PARTITIONS;
+
+const machineFrom = ({ name, address, shards, cores, share, on }: Record<string, unknown>): Machine => ({
+  name: typeof name === "string" && nameProblem(name) === null ? name : "",
+  address: typeof address === "string" ? address : "",
+  shards: isCount(shards) ? shards : null,
+  cores: Number.isInteger(cores) && (cores as number) >= 1 ? (cores as number) : null,
+  share: isShare(share) ? share : 0,
+  on: on !== false,
+});
+
+export const useSettings = create<Settings>()(() => settingsFrom(recall(SETTINGS_KEY, {})));
 useSettings.subscribe((s) => remember(SETTINGS_KEY, s));
 
 export function updateSettings(change: Partial<Settings>) {
   useSettings.setState(change);
+}
+
+/** What the connected engine's machine is like. `cores`: its fast cores; null: not known (yet). */
+export const useEngine = create<{ cores: number | null }>()(() => ({ cores: null }));
+
+/** How many shards the engine's own machine runs at the next build. */
+export function shardsNow(): number {
+  return mainShards(useProject.getState().project.run.shards, useSettings.getState().machines, useEngine.getState().cores);
+}
+/** The same, followed. */
+export function useShards(): number {
+  const set = useProject((s) => s.project.run.shards);
+  const machines = useSettings((s) => s.machines);
+  return mainShards(set, machines, useEngine((s) => s.cores));
 }
 
 // ----- the project: settings saved with the network, in a folder (desktop) -----
@@ -371,6 +417,9 @@ export interface CurrentSession {
   applied: string | null;
   errors: SourceError[];
   state: SessionState | null;
+  /** The run is over and its recording is being collected from the cluster's other machines (of 0 bytes: while they
+   *  finish writing it). */
+  collecting: { doneBytes: number; totalBytes: number } | null;
   simMs: number;
   network: Network | null;
   /** A replay: the recording's last event time; null for a live session. */
@@ -393,6 +442,7 @@ const initialSession: CurrentSession = {
   applied: null,
   errors: [],
   state: null,
+  collecting: null,
   simMs: 0,
   network: null,
   replayEndMs: null,
@@ -450,7 +500,11 @@ export function parseFailed(errors: SourceError[]) {
 }
 
 export function stateChanged(state: SessionState) {
-  useSession.setState({ state });
+  useSession.setState({ state, collecting: null });
+}
+
+export function collecting(doneBytes: number, totalBytes: number) {
+  useSession.setState({ collecting: { doneBytes, totalBytes } });
 }
 
 export function simTime(simMs: number) {

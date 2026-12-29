@@ -8,16 +8,17 @@
 //! stretches, so live input never waits for the next scheduled event.
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
+use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
-use crate::barrier::{Decision, WindowBarrier};
+use crate::activity::{Activity, EventCounts};
+use crate::barrier::{Decision, Proposal, WindowBarrier};
 use crate::broadcast::{GroupId, SpatialIndex, Target};
 use crate::clock::{ClockHandle, ClockState, ClockView, wait_for};
 use crate::cluster::{ALL_SHARDS, Link, Remote, RemoteItem, WindowDecision, WindowReport};
@@ -26,8 +27,11 @@ use crate::ctx::ActorMeta;
 use crate::events::EventOut;
 use crate::field::AnyField;
 use crate::metrics::{PacingStats, Stats};
-use crate::route::{Edge, Jitter};
+use crate::route::{Edge, Edges, Jitter};
 use crate::system::{SystemBus, SystemEvent};
+use crate::turns::{
+    Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn, fetch_ahead,
+};
 use crate::{Actor, Ctx, EdgeIdx, RouteId};
 
 /// What kind of delivery a [`TraceEntry`] records.
@@ -55,7 +59,7 @@ pub struct TraceEntry {
 /// A shard's slices of routes: for each route that reaches actors on this shard, the edges to them. A route's edges
 /// live with their targets, so a send crosses to another shard or node once, not once per edge (see
 /// [`crate::Ctx::fanout`]).
-pub(crate) type Routes = HashMap<RouteId, Vec<Edge>>;
+pub(crate) type Routes = HashMap<RouteId, Edges>;
 
 /// Deliveries in transit between shards.
 pub(crate) type Batch<M> = Vec<(OrderKey, Item<M>)>;
@@ -77,6 +81,13 @@ pub(crate) enum Item<M> {
     Fanout { route: RouteId, base: SimTime, msg: M },
     /// A change to a route's slice on the receiving shard (forwarded by the route owner's shard).
     Slice { route: RouteId, op: Box<TopologyOp> },
+}
+
+impl<M> Item<M> {
+    /// Whether it changes something that all of a shard's actors see, rather than being for some of them.
+    fn changes_what_is_shared(&self) -> bool {
+        matches!(self, Self::Field { .. } | Self::Topology { .. } | Self::Slice { .. })
+    }
 }
 
 // Every pending event is one of these, so keep them small: rare variants are boxed.
@@ -127,6 +138,11 @@ pub(crate) struct BlockEntry {
     pub(crate) kind: u16,
     pub(crate) store: u32,
     pub(crate) count: u32,
+    /// Where their events are counted: their partition, or for replicated actors the place after the last.
+    pub(crate) counted: u32,
+    /// Every node has a copy of these actors (see [`crate::Runtime::spawn_replicated`]), so on each node `node` is
+    /// that node itself.
+    pub(crate) replicated: bool,
 }
 
 /// An actor's physical position.
@@ -136,10 +152,11 @@ pub(crate) struct Slot {
     pub(crate) kind: u16,
     pub(crate) store: u32,
     pub(crate) index: u32,
+    pub(crate) counted: u32,
 }
 
 /// Where actors and routes live. Shared (read-only) by shards during a run and by the control plane. Every node of
-/// a cluster has the same directory.
+/// a cluster has the same directory (except that replicated actors live on each of them).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Directory {
     /// This node.
@@ -159,15 +176,17 @@ pub(crate) struct RouteHome {
 }
 
 /// Where each route reaches, as this node knows it: the shards here with a slice of it, and (for routes owned here)
-/// the other nodes with one, and the shortest delay of its edges away from the owner's shard. These only ever grow
+/// the other nodes with one, and the shortest delay of its edges to other shards here and to other nodes. These only ever grow
 /// (or, the delay, shrink) while running, with a new connection, so they're atomics in the otherwise read-only world.
 /// At most 64 shards per node and 64 nodes.
 #[derive(Debug, Default)]
 pub(crate) struct Reach {
     slices: Vec<AtomicU64>,
     nodes: Vec<AtomicU64>,
-    /// In ns (`u32::MAX`: none, or longer than a route edge can be).
+    /// To this node's other shards, in ns (`u32::MAX`: none, or longer than a route edge can be).
     elsewhere: Vec<AtomicU32>,
+    /// To other nodes, likewise.
+    away: Vec<AtomicU32>,
 }
 
 impl Reach {
@@ -175,6 +194,7 @@ impl Reach {
         self.slices.push(AtomicU64::new(0));
         self.nodes.push(AtomicU64::new(0));
         self.elsewhere.push(AtomicU32::new(u32::MAX));
+        self.away.push(AtomicU32::new(u32::MAX));
     }
 
     #[cfg_attr(not(feature = "serde"), allow(dead_code))] // (for restoring snapshots)
@@ -182,24 +202,40 @@ impl Reach {
         for bits in self.slices.iter_mut().chain(&mut self.nodes) {
             *bits.get_mut() = 0;
         }
-        for delay in &mut self.elsewhere {
+        for delay in self.elsewhere.iter_mut().chain(&mut self.away) {
             *delay.get_mut() = u32::MAX;
         }
     }
 
-    /// The shortest delay of the route's edges away from its owner's shard: no event of a send reaches another
-    /// shard or node sooner.
+    /// The shortest delay of the route's edges to this node's other shards: no event of a send reaches them sooner.
     #[inline(always)]
     pub(crate) fn elsewhere(&self, route: RouteId) -> SimDuration {
+        Self::shortest(&self.elsewhere, route)
+    }
+
+    /// The shortest delay of the route's edges to other nodes.
+    #[inline(always)]
+    pub(crate) fn away(&self, route: RouteId) -> SimDuration {
+        Self::shortest(&self.away, route)
+    }
+
+    #[inline(always)]
+    fn shortest(delays: &[AtomicU32], route: RouteId) -> SimDuration {
         SimDuration::from_nanos(u64::from(
-            self.elsewhere
-                .get(route.0 as usize)
-                .map_or(0, |d| d.load(Ordering::Relaxed)),
+            delays.get(route.0 as usize).map_or(0, |d| d.load(Ordering::Relaxed)),
         ))
     }
 
     pub(crate) fn add_elsewhere(&self, route: RouteId, delay: SimDuration) {
-        if let Some(d) = self.elsewhere.get(route.0 as usize) {
+        Self::shorten(&self.elsewhere, route, delay);
+    }
+
+    pub(crate) fn add_away(&self, route: RouteId, delay: SimDuration) {
+        Self::shorten(&self.away, route, delay);
+    }
+
+    fn shorten(delays: &[AtomicU32], route: RouteId, delay: SimDuration) {
+        if let Some(d) = delays.get(route.0 as usize) {
             d.fetch_min(u32::try_from(delay.as_nanos()).unwrap_or(u32::MAX), Ordering::Relaxed);
         }
     }
@@ -260,6 +296,7 @@ impl Directory {
             kind: entry.kind,
             store: entry.store,
             index,
+            counted: entry.counted,
         })
     }
 
@@ -268,6 +305,11 @@ impl Directory {
     pub(crate) fn home(&self, id: ActorId) -> Option<(u32, u16)> {
         let entry = self.blocks.get(id.block().raw() as usize)?.as_ref()?;
         (u32::from(id.index_in_block()) < entry.count).then_some((entry.node, entry.shard))
+    }
+
+    /// Whether every node has its own copy of an actor.
+    pub(crate) fn is_replicated(&self, id: ActorId) -> bool {
+        matches!(self.blocks.get(id.block().raw() as usize), Some(Some(entry)) if entry.replicated)
     }
 
     /// The shard owning a route, if it's on this node.
@@ -288,6 +330,8 @@ pub(crate) struct World {
     pub(crate) shards: usize,
     /// Nodes in the cluster (1 without one).
     pub(crate) nodes: u32,
+    /// The shortest delay of anything between two nodes ([`crate::RuntimeConfig::node_delay`]).
+    pub(crate) node_delay: SimDuration,
     pub(crate) seed: u64,
     /// Where each route reaches.
     pub(crate) reach: Reach,
@@ -305,6 +349,8 @@ pub(crate) struct Core<M, E> {
     pub(crate) node: u32,
     pub(crate) shard: u16,
     pub(crate) queue: Queue<Item<M>>,
+    /// The block of IDs that each store of actors is for.
+    pub(crate) blocks: Vec<BlockId>,
     pub(crate) events: EventOut<E>,
     pub(crate) stats: Stats,
     /// This shard's copy of each field, indexed like `World::field_types`.
@@ -315,12 +361,37 @@ pub(crate) struct Core<M, E> {
     pub(crate) remote: Vec<Vec<Remote<M>>>,
     /// Earliest time among this window's cross-shard messages.
     pub(crate) outbound_min: SimTime,
+    /// Earliest time among the messages for other nodes since the nodes last checked in.
+    pub(crate) away_min: SimTime,
     /// End of the current window: cross-shard messages earlier than this would be late.
     pub(crate) window_end: SimTime,
-    /// The lookahead this shard proposes at the next barrier (lowered when short cross-shard edges are added).
+    /// How far this node goes before the nodes check in again: messages to other nodes earlier than this would be
+    /// late.
+    pub(crate) epoch_end: SimTime,
+    /// The lookahead between shards this shard proposes at the next barrier (lowered when short cross-shard edges are
+    /// added).
     pub(crate) lookahead_proposal: SimDuration,
+    /// Likewise between nodes.
+    pub(crate) node_lookahead_proposal: SimDuration,
     pub(crate) system: Arc<SystemBus>,
     pub(crate) isolate_panics: bool,
+    pub(crate) trace: Option<Vec<TraceEntry>>,
+    /// Whether this shard runs by actor now (see [`crate::turns`]). Its actors' next events are then in `calendar`.
+    pub(crate) by_actor: bool,
+    pub(crate) calendar: Calendar<M>,
+    /// How long the calendar's days are, and how far ahead routes reach.
+    rounds: Option<(SimDuration, SimDuration)>,
+    /// Rounds are at most this long.
+    pub(crate) round: SimDuration,
+    /// During a round, its end: nothing one actor does may reach another before it.
+    round_end: SimTime,
+    /// The latest time any actor got to in its turn.
+    pub(crate) last_event: SimTime,
+    /// What the actor whose turn it is sent itself for later in its turn.
+    pub(crate) to_self: ToSelf<M>,
+    /// The stores of actors here, and how many actors there are in all of them.
+    homes: Vec<Home>,
+    actors: u32,
     topology_added: u64,
     topology_pruned: u64,
     last_topology_notice: Instant,
@@ -338,33 +409,57 @@ impl<M, E> Core<M, E> {
             }
         };
         match home {
-            Some((node, shard)) if node == self.node => self.send_to_shard(shard, key, item),
+            Some((node, shard)) if node == self.node => self.send_to_shard(world, shard, key, item),
             Some((node, shard)) => self.send_to_node(node, shard, key, item),
             None => self.stats.dropped_unknown += 1,
         }
     }
 
-    /// Queues a broadcast or field update for every shard of every node; `make` builds each copy.
-    pub(crate) fn send_everywhere(&mut self, world: &World, key: OrderKey, mut make: impl FnMut() -> Item<M>) {
-        for shard in 0..world.shards {
-            self.send_to_shard(shard as u16, key, make());
-        }
+    /// Queues a broadcast or field update for every shard of every node, no sooner than `earliest_away` on other
+    /// nodes; `make` builds each copy.
+    pub(crate) fn send_everywhere(
+        &mut self,
+        world: &World,
+        key: OrderKey,
+        earliest_away: SimTime,
+        mut make: impl FnMut() -> Item<M>,
+    ) {
+        self.send_to_all_shards(world, key, &mut make);
         let me = self.node;
+        let away = OrderKey {
+            at: key.at.max(earliest_away),
+            ..key
+        };
         for node in (0..world.nodes).filter(|&n| n != me) {
-            self.send_to_node(node, ALL_SHARDS, key, make());
+            self.send_to_node(node, ALL_SHARDS, away, make());
+        }
+    }
+
+    /// Notes a new edge of `route` between nodes: they must check in at least this often from now on.
+    fn propose_between_nodes(&mut self, world: &World, route: RouteId, delay: SimDuration) {
+        let jitter = world.dir.routes.get(route.0 as usize).map(|h| h.jitter);
+        let delay = delay.saturating_sub(jitter.map_or(SimDuration::ZERO, |j| j.max_reduction()));
+        self.node_lookahead_proposal = self.node_lookahead_proposal.min(delay.max(SimDuration::NANOSECOND));
+    }
+
+    /// Queues a broadcast or field update for every shard of this node.
+    pub(crate) fn send_to_all_shards(&mut self, world: &World, key: OrderKey, mut make: impl FnMut() -> Item<M>) {
+        for shard in 0..world.shards {
+            self.send_to_shard(world, shard as u16, key, make());
         }
     }
 
     /// Queues an event for a shard of another node (or [`ALL_SHARDS`]). It leaves at the end of the window.
     pub(crate) fn send_to_node(&mut self, node: u32, shard: u16, mut key: OrderKey, item: Item<M>) {
-        if key.at < self.window_end {
-            // As for cross-shard messages: the receiver may be past this time already.
+        if key.at < self.epoch_end {
+            // As for cross-shard messages: the receiver may be past this time already, if it's as far as it may go
+            // without checking in.
             if !matches!(item, Item::Topology { .. } | Item::Slice { .. }) && key.src != ActorId::WORLD {
-                let error = self.window_end - key.at;
+                let error = self.epoch_end - key.at;
                 self.stats.lookahead_violations += 1;
                 self.stats.max_lookahead_violation = self.stats.max_lookahead_violation.max(error);
             }
-            key.at = self.window_end;
+            key.at = self.epoch_end;
         }
         let item = match item {
             Item::Message { dst, msg } => RemoteItem::Message { dst, msg },
@@ -375,7 +470,7 @@ impl<M, E> Core<M, E> {
             Item::Fanout { route, base, msg } => RemoteItem::Fanout { route, base, msg },
             Item::Slice { route, op } => RemoteItem::Slice { route, op: *op },
         };
-        self.outbound_min = self.outbound_min.min(key.at);
+        self.away_min = self.away_min.min(key.at);
         self.stats.remote_sends += 1;
         self.stats.node_sends += 1;
         self.remote[node as usize].push(Remote { shard, key, item });
@@ -383,9 +478,13 @@ impl<M, E> Core<M, E> {
 
     /// Queues an event on a specific shard.
     #[inline(always)]
-    pub(crate) fn send_to_shard(&mut self, shard: u16, mut key: OrderKey, item: Item<M>) {
+    pub(crate) fn send_to_shard(&mut self, world: &World, shard: u16, mut key: OrderKey, item: Item<M>) {
         if shard == self.shard {
-            self.queue.push(key, item);
+            if self.by_actor {
+                self.keep(world, key, item);
+            } else {
+                self.queue.push(key, item);
+            }
             return;
         }
         if key.at < self.window_end {
@@ -402,6 +501,154 @@ impl<M, E> Core<M, E> {
         self.stats.remote_sends += 1;
         self.outbox[usize::from(shard)].push((key, item));
     }
+
+    /// Notes that something would have come `error` too early for its receiver.
+    fn note_violation(&mut self, error: SimDuration) {
+        self.stats.lookahead_violations += 1;
+        self.stats.max_lookahead_violation = self.stats.max_lookahead_violation.max(error);
+    }
+
+    /// While running by actor, an event for this shard: into the calendar, if it's for one of its actors.
+    fn keep(&mut self, world: &World, mut key: OrderKey, item: Item<M>) {
+        let (dst, edge, msg) = match item {
+            Item::Message { dst, msg } => (dst, None, msg),
+            Item::Routed { dst, edge, msg } => (dst, Some(edge), msg),
+            item => {
+                if key.at < self.round_end {
+                    // In the midst of a round: takes effect after it, for everyone.
+                    if !matches!(item, Item::Topology { .. } | Item::Slice { .. }) {
+                        self.note_violation(self.round_end - key.at);
+                    }
+                    key.at = self.round_end;
+                }
+                self.queue.push(key, item);
+                return;
+            }
+        };
+        if key.at < self.round_end && key.src != dst {
+            // Shorter than a round: the receiver may have had its turn already. As between shards, it is delivered as
+            // soon as it can be.
+            self.note_violation(self.round_end - key.at);
+            key.at = self.round_end;
+        }
+        self.add(world, key, dst, edge, msg);
+    }
+
+    /// While running by actor, adds an event for one of this shard's actors.
+    fn add(&mut self, world: &World, key: OrderKey, dst: ActorId, edge: Option<EdgeIdx>, msg: M) {
+        let Some(slot) = world.locate(dst) else {
+            self.stats.dropped_unknown += 1;
+            return;
+        };
+        let to = Place::new(slot.store, slot.index);
+        if let Err(Mail { msg, .. }) = self.calendar.add_mail(Mail { key, to, edge, msg }) {
+            let item = match edge {
+                Some(edge) => Item::Routed { dst, edge, msg },
+                None => Item::Message { dst, msg },
+            };
+            self.queue.push(key, item); // (far ahead)
+        }
+    }
+
+    /// Sends `msg` on along the `edges` of a route to this shard's actors, each at `base` plus the edge's delay (with
+    /// jitter), but not before `earliest`. The send is `sender`'s with this sequence number, wherever it was made.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spread(
+        &mut self,
+        world: &World,
+        edges: &Edges,
+        jitter: Jitter,
+        (src, seq): (ActorId, u64),
+        base: SimTime,
+        earliest: SimTime,
+        msg: &M,
+    ) where
+        M: Clone,
+    {
+        self.stats.routed_sends += edges.len() as u64;
+        let Some((shortest, longest)) = edges.delays() else {
+            return;
+        };
+        let earliest = earliest.max(self.round_end);
+        let reach = if self.by_actor {
+            self.calendar.reach()
+        } else {
+            SimTime::ZERO..SimTime::ZERO
+        };
+        // (By far the most common.)
+        if jitter == Jitter::None && base + shortest >= earliest.max(reach.start) && base + longest < reach.end {
+            self.calendar.add_send((src, seq), base, edges.clone(), msg.clone());
+            return;
+        }
+        let mut near = Vec::new();
+        for e in edges.iter() {
+            let target = self.actor_at(e.to);
+            let mut at = base + jitter.apply(e.delay(), world.seed, src, seq, target, e.edge.0);
+            if at < earliest {
+                // Shorter than the window (or round) it was sent in: a connection added during a run, or jitter beyond
+                // its allowance. As for any message between shards, delivered as soon as it can be, and counted.
+                self.note_violation(earliest - at);
+                at = earliest;
+            }
+            if reach.contains(&at)
+                && let Some(e) = e.with_delay(at - base)
+            {
+                near.push(e);
+                continue;
+            }
+            let key = OrderKey {
+                at,
+                src,
+                seq,
+                sub: e.edge.0,
+            };
+            let item = Item::Routed {
+                dst: target,
+                edge: e.edge,
+                msg: msg.clone(),
+            };
+            self.queue.push(key, item);
+        }
+        if !near.is_empty() {
+            self.calendar.add_send((src, seq), base, Edges::new(&near), msg.clone());
+        }
+    }
+
+    /// The actor at `place`.
+    #[inline(always)]
+    pub(crate) fn actor_at(&self, place: Place) -> ActorId {
+        ActorId::from_parts(self.blocks[place.store()], place.index() as u16)
+    }
+
+    /// When this shard's next event is.
+    pub(crate) fn next_at(&mut self) -> SimTime {
+        let next = self.queue.peek_key().map_or(SimTime::MAX, |k| k.at);
+        if self.by_actor {
+            next.min(self.calendar.next_at())
+        } else {
+            next
+        }
+    }
+
+    /// How many events are waiting here.
+    pub(crate) fn pending(&self) -> usize {
+        self.queue.len() + self.calendar.len()
+    }
+
+    /// Moves the events in the calendar to the queue.
+    pub(crate) fn empty_calendar(&mut self)
+    where
+        M: Clone,
+    {
+        for Mail { key, to, edge, msg } in self.calendar.drain() {
+            let dst = self.actor_at(to);
+            let item = match edge {
+                Some(edge) => Item::Routed { dst, edge, msg },
+                None => Item::Message { dst, msg },
+            };
+            self.queue.push(key, item);
+        }
+    }
 }
 
 /// Type-erased storage for one ID block's actors (all of one Rust type). Dispatch is one virtual call; inside it
@@ -417,7 +664,39 @@ pub(crate) trait KindStore<M, E>: Send {
         item: Item<M>,
     );
     fn start(&mut self, index: u32, core: &mut Core<M, E>, routes: &Routes, world: &World, now: SimTime, me: ActorId);
+    /// The turn of the actor at `place`, with its events in `round`, which the cursor is at. Returns when it does
+    /// something by itself next (see [`Actor::restless`]).
+    #[allow(clippy::too_many_arguments)]
+    fn turn(
+        &mut self,
+        place: Place,
+        core: &mut Core<M, E>,
+        routes: &Routes,
+        world: &World,
+        from: SimTime,
+        round: &Round<M>,
+        cursor: &mut Cursor,
+        limit: &Limit,
+    ) -> Option<SimTime>;
+    /// The actors here that do something by themselves, and when.
+    fn restless(&self) -> Vec<(u32, SimTime)>;
+    /// Tells an actor that there are no more turns.
+    fn end_turns(
+        &mut self,
+        index: u32,
+        core: &mut Core<M, E>,
+        routes: &Routes,
+        world: &World,
+        now: SimTime,
+        me: ActorId,
+    );
     fn prefetch(&self, index: u32, edge: EdgeIdx);
+    /// Likewise for all the signals an actor gets.
+    fn prefetch_all(&self, index: u32, signals: &[Signal]);
+    /// Fetches an actor itself ahead.
+    fn fetch(&self, index: u32);
+    /// Then, a little later, what it keeps elsewhere (see [`Actor::prefetch_turn`]).
+    fn prefetch_turn(&self, index: u32);
     fn meta_mut(&mut self, index: u32) -> Option<&mut ActorMeta>;
     fn shrink_to_fit(&mut self);
     fn memory_bytes(&self) -> usize;
@@ -443,22 +722,41 @@ fn guarded<M, E>(
         core.stats.dropped_failed += 1;
         return;
     }
-    if !core.isolate_panics {
-        handler(core, meta);
-        return;
-    }
-    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| handler(core, meta))) {
-        meta.failed = true;
-        let message = panic
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_string())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "non-string panic payload".to_string());
-        core.system.publish(now, SystemEvent::ActorFailed { id: me, message });
+    if let Err(panic) = caught(core.isolate_panics, || handler(core, meta)) {
+        note_failure(core, meta, me, now, &*panic);
     }
 }
 
-impl<M: 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A> {
+/// Runs a handler. If `isolate`, a panic comes back instead of unwinding.
+#[inline(always)]
+fn caught(isolate: bool, handler: impl FnOnce()) -> std::thread::Result<()> {
+    if isolate {
+        catch_unwind(AssertUnwindSafe(handler))
+    } else {
+        handler();
+        Ok(())
+    }
+}
+
+/// Disables an actor whose handler panicked.
+#[cold]
+fn note_failure<M, E>(
+    core: &mut Core<M, E>,
+    meta: &mut ActorMeta,
+    me: ActorId,
+    now: SimTime,
+    panic: &(dyn Any + Send),
+) {
+    meta.failed = true;
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_string());
+    core.system.publish(now, SystemEvent::ActorFailed { id: me, message });
+}
+
+impl<M: Clone + 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A> {
     fn dispatch(
         &mut self,
         index: u32,
@@ -507,9 +805,104 @@ impl<M: 'static, E: 'static, A: Actor<M, E>> KindStore<M, E> for Arena<A> {
         });
     }
 
+    fn turn(
+        &mut self,
+        place: Place,
+        core: &mut Core<M, E>,
+        routes: &Routes,
+        world: &World,
+        from: SimTime,
+        round: &Round<M>,
+        cursor: &mut Cursor,
+        limit: &Limit,
+    ) -> Option<SimTime> {
+        let i = place.index() as usize;
+        let actor = &mut self.actors[i];
+        let meta = &mut self.meta[i];
+        let part = round.part(cursor, place);
+        if meta.failed {
+            core.stats.dropped_failed += part.len() as u64;
+            return None;
+        }
+        let (me, isolate) = (core.actor_at(place), core.isolate_panics);
+        let ctx = Ctx {
+            now: from,
+            me,
+            meta,
+            core,
+            routes,
+            world,
+        };
+        // (Made where it stays: it is large enough that moving it would take a good part of a short turn.)
+        let mut turn = Turn::new(ctx, part, limit);
+        let result = caught(isolate, || {
+            actor.on_turn(&mut turn);
+            turn.deliver_rest(actor);
+            turn.finish();
+        });
+        if let Err(panic) = result {
+            note_failure(core, meta, me, from, &*panic);
+        }
+        core.to_self.clear();
+        if meta.failed { None } else { actor.restless() }
+    }
+
+    fn restless(&self) -> Vec<(u32, SimTime)> {
+        let actors = self.actors.iter().zip(&self.meta).enumerate();
+        actors
+            .filter(|(_, (_, meta))| !meta.failed)
+            .filter_map(|(i, (actor, _))| Some((i as u32, actor.restless()?)))
+            .collect()
+    }
+
+    fn end_turns(
+        &mut self,
+        index: u32,
+        core: &mut Core<M, E>,
+        routes: &Routes,
+        world: &World,
+        now: SimTime,
+        me: ActorId,
+    ) {
+        let i = index as usize;
+        let actor = &mut self.actors[i];
+        guarded(core, &mut self.meta[i], me, now, |core, meta| {
+            let mut ctx = Ctx {
+                now,
+                me,
+                meta,
+                core,
+                routes,
+                world,
+            };
+            actor.on_turns_end(&mut ctx);
+        });
+    }
+
     fn prefetch(&self, index: u32, edge: EdgeIdx) {
         if let Some(actor) = self.actors.get(index as usize) {
             actor.prefetch(edge);
+        }
+    }
+
+    fn fetch(&self, index: u32) {
+        if let Some(actor) = self.actors.get(index as usize) {
+            fetch_ahead(actor);
+            fetch_ahead(&self.meta[index as usize]);
+        }
+    }
+
+    fn prefetch_turn(&self, index: u32) {
+        if let Some(actor) = self.actors.get(index as usize) {
+            actor.prefetch_turn();
+        }
+    }
+
+    fn prefetch_all(&self, index: u32, signals: &[Signal]) {
+        if let Some(actor) = self.actors.get(index as usize) {
+            for s in signals {
+                actor.prefetch(EdgeIdx(s.edge));
+            }
         }
     }
 
@@ -553,7 +946,12 @@ pub(crate) struct Shard<M, E> {
     pub(crate) pending_starts: Vec<ActorId>,
     /// Routes owned by actors on this shard.
     pub(crate) routes: Routes,
-    pub(crate) trace: Option<Vec<TraceEntry>>,
+    /// While running by actor, the actors that do things by themselves.
+    restless: Restless,
+    /// What the queue had for the current round, in order.
+    queued: VecDeque<(OrderKey, Item<M>)>,
+    /// The events of the current round.
+    round: Round<M>,
     pub(crate) pacing: PacingStats,
     /// Members of each group that live on this shard, indexed by group.
     pub(crate) groups: Vec<Vec<ActorId>>,
@@ -562,6 +960,8 @@ pub(crate) struct Shard<M, E> {
     pub(crate) last_event: SimTime,
     /// Wall time spent waiting for the other shards (and nodes) at window ends.
     pub(crate) sync_wait: std::time::Duration,
+    /// How many events the actors here handled in the current run, by partition.
+    handled: EventCounts,
     /// Reused buffer for draining mailboxes.
     spare: Batch<M>,
 }
@@ -577,6 +977,9 @@ pub(crate) struct RunShared<'a, M, E> {
     pub(crate) stop_epoch: u64,
     /// The cluster, if this runtime is one node of several.
     pub(crate) link: Option<&'a dyn Link<M>>,
+    pub(crate) activity: &'a Activity,
+    /// See [`Self::agree`].
+    pub(crate) agreed: AtomicU64,
 }
 
 impl<M, E> RunShared<'_, M, E> {
@@ -587,6 +990,17 @@ impl<M, E> RunShared<'_, M, E> {
     fn should_abort(&self) -> bool {
         self.stop_requested() || self.barrier.is_poisoned()
     }
+
+    /// Whether the shards go through this window (they are counted from 1), as the first of them to ask finds. A stop can
+    /// come when one shard has gone ahead and another hasn't: if that one stayed behind, its events would be in the past
+    /// when the run goes on.
+    fn agree(&self, window: u64, goes: bool) -> bool {
+        let first = |agreed: u64| (agreed >> 1 < window).then_some(window << 1 | u64::from(goes));
+        match self.agreed.fetch_update(Ordering::AcqRel, Ordering::Acquire, first) {
+            Ok(_) => goes,
+            Err(agreed) => agreed & 1 == 1,
+        }
+    }
 }
 
 /// What a run asks of each shard.
@@ -595,7 +1009,12 @@ pub(crate) struct RunPlan {
     pub(crate) start: SimTime,
     /// Process events before this time.
     pub(crate) end: SimTime,
+    /// The shortest delay between this node's shards.
     pub(crate) lookahead: SimDuration,
+    /// The shortest delay between nodes (on this node's side).
+    pub(crate) node_lookahead: SimDuration,
+    /// How long rounds are, if the shards run by actor (see [`crate::turns`]), and how far ahead its routes reach.
+    pub(crate) rounds: Option<(SimDuration, SimDuration)>,
     /// Longest window while paced, so shards never run more than this far ahead of the clock.
     pub(crate) max_paced_window: SimDuration,
     /// Longest window in any case, so events are handed to subscribers at least this often.
@@ -613,32 +1032,52 @@ pub(crate) struct ShardOutcome {
     pub(crate) stopped: bool,
 }
 
-/// Decides the next window. Called by whichever shard reaches the barrier last.
-fn decide(plan: &RunPlan, clock: &ClockHandle, stop: bool, last_end: SimTime, next: u64, lookahead: u64) -> Decision {
-    let lookahead = SimDuration::from_nanos(lookahead);
+/// The next window (or epoch: how far the nodes go before they check in again), at most `span` long: from the next
+/// event, or following the clock. Called by whichever shard reaches the barrier last.
+fn next_window(plan: &RunPlan, clock: &ClockHandle, last_end: SimTime, next: SimTime, span: SimDuration) -> Window {
     let (_, state) = clock.snapshot();
-    let paced = !matches!(state, ClockState::Unpaced);
-    let mut start = SimTime::from_nanos(next);
-    if paced {
+    let mut start = next;
+    if !matches!(state, ClockState::Unpaced) {
         // Follow the clock through idle stretches instead of jumping to the next event, so live input injected
         // meanwhile is processed promptly.
         if let Some(horizon) = state.horizon(Instant::now()) {
             start = start.min(horizon.max(last_end));
         }
     }
-    let span = if paced {
+    let end = start.saturating_add(span.max(SimDuration::NANOSECOND)).min(plan.end);
+    Window { start, end }
+}
+
+struct Window {
+    start: SimTime,
+    end: SimTime,
+}
+
+impl Window {
+    /// Running by actor, has it end where a day of the shards' calendars does, so it isn't cut into more rounds than
+    /// necessary. (Only for windows this node has to itself: others may have days of another length.)
+    fn aligned(mut self, plan: &RunPlan) -> Self {
+        if let Some((day, _)) = plan.rounds
+            && self.end < plan.end
+        {
+            let past = self.end.as_nanos() % day.as_nanos();
+            if past < (self.end - self.start).as_nanos() {
+                self.end = SimTime::from_nanos(self.end.as_nanos() - past);
+            }
+        }
+        self
+    }
+}
+
+/// The longest window with this lookahead between shards.
+fn window_span(plan: &RunPlan, clock: &ClockHandle, lookahead: SimDuration) -> SimDuration {
+    let paced = !matches!(clock.snapshot().1, ClockState::Unpaced);
+    if paced {
         lookahead.min(plan.max_paced_window)
     } else {
         lookahead
     }
-    .min(plan.max_window);
-    let end = start.saturating_add(span.max(SimDuration::NANOSECOND)).min(plan.end);
-    Decision {
-        start: start.as_nanos(),
-        end: end.as_nanos(),
-        lookahead: lookahead.as_nanos(),
-        stop,
-    }
+    .min(plan.max_window)
 }
 
 impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
@@ -647,6 +1086,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         queue: Queue<Item<M>>,
         events: EventOut<E>,
         system: Arc<SystemBus>,
+        handled: EventCounts,
         settings: ShardSettings,
     ) -> Self {
         Self {
@@ -654,6 +1094,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 node: settings.node,
                 shard: index,
                 queue,
+                blocks: Vec::new(),
                 events,
                 stats: Stats::default(),
                 fields: Vec::new(),
@@ -661,9 +1102,22 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 remote: (0..settings.nodes).map(|_| Vec::new()).collect(),
                 outbound_min: SimTime::MAX,
                 window_end: SimTime::ZERO,
+                epoch_end: SimTime::ZERO,
+                away_min: SimTime::MAX,
                 lookahead_proposal: SimDuration::MAX,
+                node_lookahead_proposal: SimDuration::MAX,
                 system,
                 isolate_panics: settings.isolate_panics,
+                trace: settings.trace.then(Vec::new),
+                by_actor: false,
+                calendar: Calendar::new(SimDuration::NANOSECOND, SimDuration::ZERO),
+                rounds: None,
+                round: SimDuration::MAX,
+                round_end: SimTime::ZERO,
+                last_event: SimTime::ZERO,
+                to_self: ToSelf::default(),
+                homes: Vec::new(),
+                actors: 0,
                 topology_added: 0,
                 topology_pruned: 0,
                 last_topology_notice: Instant::now(),
@@ -671,12 +1125,15 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             stores: Vec::new(),
             pending_starts: Vec::new(),
             routes: HashMap::new(),
-            trace: settings.trace.then(Vec::new),
+            restless: Restless::default(),
+            queued: VecDeque::new(),
+            round: Round::default(),
             pacing: PacingStats::default(),
             groups: Vec::new(),
             spatial: SpatialIndex::new(settings.spatial_cell),
             last_event: SimTime::ZERO,
             sync_wait: std::time::Duration::ZERO,
+            handled,
             spare: Vec::new(),
         }
     }
@@ -706,7 +1163,12 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// Notes a route change on the route owner's shard: where the route now reaches. Returns whether the route is
     /// owned here (and its target exists), and where the change itself goes: the slice of the target's shard.
-    pub(crate) fn note_topology(&mut self, world: &World, route: RouteId, op: TopologyOp) -> (bool, Option<Forward>) {
+    pub(crate) fn note_topology(
+        &mut self,
+        world: &World,
+        route: RouteId,
+        mut op: TopologyOp,
+    ) -> (bool, Option<Forward>) {
         let me = (world.dir.node, self.core.shard);
         let owned = world
             .dir
@@ -720,14 +1182,19 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let (Some((node, shard)), true) = (world.dir.home(target), owned) else {
             return (false, None);
         };
-        if let TopologyOp::Connect(edge) = &op {
-            if node == world.dir.node {
-                world.reach.add_slice(route, shard);
-            } else {
+        if let TopologyOp::Connect(edge) = &mut op {
+            if node != world.dir.node {
+                edge.delay = edge.delay.max(world.node_delay);
                 world.reach.add_node(route, node);
-            }
-            if (node, shard) != me {
-                world.reach.add_elsewhere(route, edge.delay);
+                world.reach.add_away(route, edge.delay);
+                // The nodes' next epoch must be no longer than this already (the target's node proposes it too, but
+                // only once the change gets there).
+                self.core.propose_between_nodes(world, route, edge.delay);
+            } else {
+                world.reach.add_slice(route, shard);
+                if shard != self.core.shard {
+                    world.reach.add_elsewhere(route, edge.delay);
+                }
             }
         }
         (true, Some(Forward { node, shard, op }))
@@ -742,28 +1209,32 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         };
         match op {
             TopologyOp::Connect(edge) => {
-                if (home.node, home.shard) != (world.dir.node, shard) {
-                    // From another shard: the edge crosses shards, and may shorten the lookahead.
+                // From another shard or node: the edge may shorten the lookahead between them.
+                if home.node != world.dir.node {
+                    self.core.propose_between_nodes(world, route, edge.delay);
+                } else if home.shard != shard {
                     let delay = edge.delay.saturating_sub(home.jitter.max_reduction());
                     self.core.lookahead_proposal = self.core.lookahead_proposal.min(delay.max(SimDuration::NANOSECOND));
+                } else {
+                    let delay = edge.delay.saturating_sub(home.jitter.max_reduction());
+                    self.core.round = self.core.round.min(delay.max(SimDuration::NANOSECOND));
                 }
                 world.reach.add_slice(route, shard);
-                self.routes.entry(route).or_default().push(Edge::new(edge));
+                let Some(slot) = world.locate(edge.target) else {
+                    return false;
+                };
+                let edge = Edge::new(edge, Place::new(slot.store, slot.index));
+                self.routes.entry(route).or_default().add([edge]);
                 self.core.topology_added += 1;
                 true
             }
             TopologyOp::Prune { target, edge } => {
-                let Some(edges) = self.routes.get_mut(&route) else {
+                let (Some(edges), Some(slot)) = (self.routes.get_mut(&route), world.locate(target)) else {
                     return false;
                 };
-                match edges.iter().position(|e| e.target == target && e.edge == edge) {
-                    Some(position) => {
-                        edges.remove(position);
-                        self.core.topology_pruned += 1;
-                        true
-                    }
-                    None => false,
-                }
+                let found = edges.remove(Place::new(slot.store, slot.index), edge);
+                self.core.topology_pruned += u64::from(found);
+                found
             }
         }
     }
@@ -781,7 +1252,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     op: Box::new(f.op),
                 };
                 if f.node == world.dir.node {
-                    self.core.send_to_shard(f.shard, key, item);
+                    self.core.send_to_shard(world, f.shard, key, item);
                 } else {
                     self.core.send_to_node(f.node, f.shard, key, item);
                 }
@@ -803,38 +1274,14 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             .routes
             .get(route.0 as usize)
             .map_or(Jitter::None, |h| h.jitter);
-        for e in edges {
-            let delay = jitter.apply(e.delay(), world.seed, key.src, key.seq, e.target, e.edge.0);
-            let mut at = base + delay;
-            if at < key.at {
-                // Shorter than the window it was sent in (a connection added during a run, or jitter beyond its
-                // allowance): as for any cross-shard message, delivered as soon as it can be, and counted.
-                self.core.stats.lookahead_violations += 1;
-                self.core.stats.max_lookahead_violation = self.core.stats.max_lookahead_violation.max(key.at - at);
-                at = key.at;
-            }
-            let event = OrderKey {
-                at,
-                src: key.src,
-                seq: key.seq,
-                sub: e.edge.0,
-            };
-            self.core.queue.push(
-                event,
-                Item::Routed {
-                    dst: e.target,
-                    edge: e.edge,
-                    msg: msg.clone(),
-                },
-            );
-        }
-        self.core.stats.routed_sends += edges.len() as u64;
+        self.core
+            .spread(world, edges, jitter, (key.src, key.seq), base, key.at, msg);
     }
 
     pub(crate) fn run_starts(&mut self, world: &World, now: SimTime) {
         for id in std::mem::take(&mut self.pending_starts) {
             let slot = world.locate(id).expect("spawned actor is in the directory");
-            if let Some(trace) = &mut self.trace {
+            if let Some(trace) = &mut self.core.trace {
                 trace.push(TraceEntry {
                     dst: id,
                     key: OrderKey {
@@ -919,18 +1366,242 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             return;
         };
         debug_assert_eq!(slot.shard, self.core.shard, "delivered to the wrong shard");
-        if let Some(trace) = &mut self.trace {
+        if let Some(trace) = &mut self.core.trace {
             trace.push(TraceEntry { dst, key, kind });
         }
         self.stores[slot.store as usize].dispatch(slot.index, &mut self.core, &self.routes, world, key, item);
         self.core.stats.delivered += 1;
+        // (Only this shard writes it: no need for an atomic addition.)
+        let handled = &self.handled[slot.counted as usize];
+        handled.store(handled.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
         self.core.stats.routed_delivered += u64::from(matches!(kind, DeliveryKind::Routed(_)));
     }
 
+    /// Prepares for running by actor from `now` on, or event by event.
+    fn begin_rounds(&mut self, world: &World, rounds: Option<(SimDuration, SimDuration)>, now: SimTime) {
+        self.core.rounds = rounds;
+        self.core.round = SimDuration::MAX;
+        let Some((day, ahead)) = rounds else {
+            self.end_rounds(world, now);
+            return;
+        };
+        let core = &mut self.core;
+        core.round = day;
+        core.homes = vec![Home { counted: 0, before: 0 }; self.stores.len()];
+        core.actors = 0;
+        let here = |e: &&BlockEntry| e.node == world.dir.node && e.shard == core.shard;
+        for entry in &world.dir.blocks {
+            if let Some(entry) = entry.as_ref().filter(here) {
+                core.homes[entry.store as usize] = Home {
+                    counted: entry.counted,
+                    before: entry.count,
+                };
+            }
+        }
+        for home in &mut core.homes {
+            core.actors += std::mem::replace(&mut home.before, core.actors);
+        }
+        if !core.calendar.fits(day, ahead) {
+            core.empty_calendar();
+            core.calendar = Calendar::new(day, ahead);
+        }
+        core.calendar.go_to(now);
+        core.by_actor = true;
+        self.restless.take();
+        for (store, actors) in self.stores.iter().enumerate() {
+            for (i, due) in actors.restless() {
+                self.restless.push(Place::new(store as u32, i), due);
+            }
+        }
+    }
+
+    /// Goes on event by event from `now` on.
+    fn end_rounds(&mut self, world: &World, now: SimTime) {
+        if !self.core.by_actor {
+            return;
+        }
+        self.core.empty_calendar();
+        self.core.by_actor = false;
+        for place in self.restless.take() {
+            let me = self.core.actor_at(place);
+            self.stores[place.store()].end_turns(place.index(), &mut self.core, &self.routes, world, now, me);
+        }
+    }
+
+    /// Has all that is to come in the queue as events at `now`, for a snapshot, as when running event by event: also what
+    /// actors do by themselves. A run by actor goes on as before.
+    #[cfg(feature = "serde")]
+    pub(crate) fn queue_everything(&mut self, world: &World, now: SimTime) {
+        if self.core.by_actor {
+            let (rounds, round) = (self.core.rounds, self.core.round);
+            self.end_rounds(world, now);
+            self.begin_rounds(world, rounds, now);
+            self.core.round = round;
+        }
+    }
+
+    /// Handles all events before `end`, by actor, in rounds.
+    fn run_rounds(&mut self, world: &World, start: SimTime, end: SimTime) {
+        let mut from = start;
+        loop {
+            if self.restless.is_empty() {
+                from = from.max(self.core.next_at());
+            }
+            if from >= end {
+                return;
+            }
+            let day_end = self.core.calendar.day_end(from);
+            from = self.run_round(world, from, end.min(day_end).min(from.saturating_add(self.core.round)));
+        }
+    }
+
+    /// One round: each actor's events from `from` on, before `to`. Returns how far it got.
+    fn run_round(&mut self, world: &World, mut from: SimTime, mut to: SimTime) -> SimTime {
+        while let Some(event) = self.core.queue.pop_before(to) {
+            self.queued.push_back(event);
+        }
+        let changes = self.queued.iter().filter(|(_, item)| item.changes_what_is_shared());
+        let changes: Vec<OrderKey> = changes.map(|(key, _)| *key).collect();
+        self.round.split(&mut self.core.calendar, from, to, &changes);
+        loop {
+            self.core.round_end = to;
+            self.core.calendar.go_to(from);
+            let change = self.collect(world, to);
+            let limit = change.as_ref().map_or(Limit::Time(to), |(key, _)| Limit::Event(*key));
+            self.take_turns(world, from, limit);
+            let Some((key, item)) = change else {
+                break;
+            };
+            from = key.at;
+            self.deliver(world, key, item);
+            // (A new connection can be shorter than the round. Then the round ends sooner.)
+            let sooner = from.saturating_add(self.core.round);
+            if sooner < to {
+                to = sooner;
+                self.round.unsplit(&mut self.core.calendar);
+            }
+        }
+        self.core.round_end = SimTime::ZERO;
+        // (There are some only if it ended sooner.)
+        for (key, item) in self.queued.drain(..) {
+            self.core.queue.push(key, item);
+        }
+        to
+    }
+
+    /// Adds what the queue had before `to` to the round, up to the first event that changes what actors share, which it
+    /// returns.
+    fn collect(&mut self, world: &World, to: SimTime) -> Option<(OrderKey, Item<M>)> {
+        while self.queued.front().is_some_and(|(key, _)| key.at < to) {
+            let (key, item) = self.queued.pop_front()?;
+            match item {
+                Item::Message { dst, msg } => self.add_to_round(world, key, dst, None, msg),
+                Item::Routed { dst, edge, msg } => self.add_to_round(world, key, dst, Some(edge), msg),
+                Item::Fanout { route, base, msg } => {
+                    let round_end = std::mem::replace(&mut self.core.round_end, SimTime::ZERO);
+                    self.expand(world, key, route, base, &msg);
+                    self.core.round_end = round_end;
+                }
+                Item::Broadcast { target, msg } => match *target {
+                    Target::Group(group) => {
+                        for dst in self.groups.get(group.0 as usize).cloned().unwrap_or_default() {
+                            self.add_to_round(world, key, dst, None, msg.clone());
+                        }
+                    }
+                    Target::Region(region) => {
+                        let mut reached = Vec::new();
+                        self.spatial
+                            .for_each_within(region.center, region.radius, |dst, distance| {
+                                reached.push((dst, region.delay_at(distance) - region.base_delay));
+                            });
+                        for (dst, travel) in reached {
+                            let at = key.at + travel;
+                            self.core.add(world, OrderKey { at, ..key }, dst, None, msg.clone());
+                        }
+                    }
+                },
+                Item::Field { .. } | Item::Topology { .. } | Item::Slice { .. } => return Some((key, item)),
+            }
+        }
+        None
+    }
+
+    fn add_to_round(&mut self, world: &World, key: OrderKey, dst: ActorId, edge: Option<EdgeIdx>, msg: M) {
+        match world.locate(dst) {
+            Some(slot) => self.round.add(Mail {
+                key,
+                to: Place::new(slot.store, slot.index),
+                edge,
+                msg,
+            }),
+            None => self.core.stats.dropped_unknown += 1,
+        }
+    }
+
+    /// Gives every actor that has something to do before `limit` its turn.
+    fn take_turns(&mut self, world: &World, from: SimTime, limit: Limit) {
+        let Self {
+            core,
+            stores,
+            routes,
+            round,
+            restless,
+            handled,
+            ..
+        } = self;
+        round.gather(&mut core.calendar, from, limit.key(), &core.homes, core.actors);
+        let mut cursor = Cursor::default();
+        restless.begin(limit);
+        core.to_self.limit = Some(limit.key());
+        loop {
+            loop {
+                while let Some((place, signals)) = round.ahead(&mut cursor) {
+                    stores[place.store()].prefetch_all(place.index(), signals);
+                    while let Some(later) = round.beyond(&mut cursor) {
+                        stores[later.store()].fetch(later.index());
+                    }
+                }
+                if !round.sort_more(&mut cursor, &core.calendar, &core.homes, core.actors) {
+                    break;
+                }
+            }
+            let own = restless.next(0);
+            let place = match (round.next_place(&cursor), own) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(place), None) | (None, Some(place)) => place,
+                (None, None) => break,
+            };
+            if own == Some(place) {
+                if let Some(later) = restless.next(8) {
+                    stores[later.store()].fetch(later.index());
+                }
+                if let Some(soon) = restless.next(4) {
+                    stores[soon.store()].prefetch_turn(soon.index());
+                }
+            }
+            let home = core.homes[place.store()];
+            let before = core.stats.delivered;
+            let next = stores[place.store()].turn(place, core, routes, world, from, round, &mut cursor, &limit);
+            // (Only this shard writes it: no need for an atomic addition. What it did by itself counts as an event.)
+            let events = core.stats.delivered - before + u64::from(own == Some(place));
+            let count = &handled[home.counted as usize];
+            count.store(count.load(Ordering::Relaxed) + events, Ordering::Relaxed);
+            restless.went(place, next);
+        }
+        restless.end();
+        core.to_self.limit = None;
+        round.clear();
+        self.last_event = self.last_event.max(core.last_event);
+    }
+
     /// The earliest time this shard knows of: its own next event, or a message it just sent elsewhere.
-    fn local_next(&mut self) -> SimTime {
-        let next = self.core.queue.peek_key().map_or(SimTime::MAX, |k| k.at);
-        next.min(self.core.outbound_min)
+    fn local_next(&mut self, done: SimTime) -> SimTime {
+        let next = if self.restless.is_empty() {
+            self.core.next_at()
+        } else {
+            done
+        };
+        next.min(self.core.outbound_min).min(self.core.away_min)
     }
 
     /// Hands this window's cross-shard messages to their destinations' mailboxes, and other nodes' to the link.
@@ -1020,7 +1691,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// End-of-window housekeeping: hand events to subscribers and report route changes (at most every 100 ms).
     pub(crate) fn publish_outputs(&mut self, sim_time: SimTime, force: bool) {
-        self.core.events.flush();
+        self.core.events.flush(self.core.by_actor);
         let core = &mut self.core;
         let changed = core.topology_added + core.topology_pruned > 0;
         if changed && (force || core.last_topology_notice.elapsed() >= Duration::from_millis(100)) {
@@ -1038,54 +1709,106 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
+    /// Meets the other shards at the end of a window, and gets the next one.
+    ///
+    /// On a cluster kept in lockstep there are two levels. The nodes agree on an **epoch**, as long as the shortest
+    /// delay between nodes: nothing sent in it can reach another node before it ends. Each node goes through it by
+    /// itself, in windows as long as the shortest delay between its own shards, and checks in with the others (a round
+    /// trip over the network) only at the end. Without lockstep, every window is an epoch.
     fn arrive(&mut self, shared: &RunShared<'_, M, E>, plan: &RunPlan, last_end: SimTime) -> Decision {
-        let next = self.local_next().as_nanos();
-        let proposal = self.core.lookahead_proposal.as_nanos();
+        let proposal = Proposal {
+            next: self.local_next(last_end).as_nanos(),
+            lookahead: self.core.lookahead_proposal.as_nanos(),
+            node_lookahead: self.core.node_lookahead_proposal.as_nanos(),
+        };
+        // What's sent or proposed from here on (by commands applied while waiting) counts next time.
+        let away_min = std::mem::replace(&mut self.core.away_min, SimTime::MAX);
+        self.core.lookahead_proposal = SimDuration::MAX;
+        self.core.node_lookahead_proposal = SimDuration::MAX;
+        let epoch_end = self.core.epoch_end;
         let me = self.core.shard;
         // In a cluster, waiting at the barrier can take a while (a paused cluster waits here): keep applying control
-        // commands, at the end of the window just processed. (A single node applies them at the next window start.)
+        // commands, at the end of the epoch (the other nodes may be done with it). (A single node applies them at the
+        // next window start.)
+        let _measured = shared.activity.wait(self.core.shard);
         let mut idle = || {
             if shared.link.is_some() && shared.control.has_pending(me) {
-                self.apply_commands(shared.control, shared.world, last_end);
+                self.apply_commands(shared.control, shared.world, epoch_end);
             }
         };
         let waiting = std::time::Instant::now();
-        let decision = shared
-            .barrier
-            .arrive(next, proposal, &mut idle, |next, lookahead, idle| match shared.link {
-                None => decide(plan, shared.clock, shared.stop_requested(), last_end, next, lookahead),
-                Some(link) => {
-                    let report = WindowReport {
-                        next: SimTime::from_nanos(next),
-                        lookahead: SimDuration::from_nanos(lookahead),
-                        stop: shared.stop_requested(),
-                    };
-                    let decide_all = |all: WindowReport| {
-                        let d = decide(
-                            plan,
-                            shared.clock,
-                            all.stop,
-                            last_end,
-                            all.next.as_nanos(),
-                            all.lookahead.as_nanos(),
-                        );
-                        WindowDecision {
-                            start: SimTime::from_nanos(d.start),
-                            end: SimTime::from_nanos(d.end),
-                            lookahead: SimDuration::from_nanos(d.lookahead),
-                            stop: d.stop,
-                        }
-                    };
-                    let d = link.decide(report, &decide_all, idle);
-                    Decision {
-                        start: d.start.as_nanos(),
-                        end: d.end.as_nanos(),
-                        lookahead: d.lookahead.as_nanos(),
-                        stop: d.stop,
-                    }
+        let decision = shared.barrier.arrive(proposal, &mut idle, |all, idle| {
+            let next = SimTime::from_nanos(all.next);
+            let lookahead = SimDuration::from_nanos(all.lookahead);
+            let span = window_span(plan, shared.clock, lookahead);
+            let decision = |w: Window, node_lookahead: SimDuration, epoch_end: SimTime, checked_in, stop| Decision {
+                start: w.start.as_nanos(),
+                end: w.end.as_nanos(),
+                lookahead: all.lookahead,
+                node_lookahead: node_lookahead.as_nanos(),
+                epoch_end: epoch_end.as_nanos(),
+                checked_in,
+                stop,
+            };
+            let node_lookahead = SimDuration::from_nanos(all.node_lookahead);
+            let Some(link) = shared.link else {
+                let w = next_window(plan, shared.clock, last_end, next, span).aligned(plan);
+                let end = w.end;
+                return decision(w, node_lookahead, end, true, shared.stop_requested());
+            };
+            if last_end < epoch_end && next < epoch_end {
+                // More to do before the nodes check in. (A stop waits until then, so every node stops at one time.)
+                let mut w = next_window(plan, shared.clock, last_end, next.max(last_end), span);
+                if w.end < epoch_end {
+                    w = w.aligned(plan);
                 }
-            });
+                w.end = w.end.min(epoch_end);
+                return decision(w, node_lookahead, epoch_end, false, false);
+            }
+            // Everything before the epoch's end is done.
+            let done = last_end.max(epoch_end);
+            let lockstep = link.is_lockstep();
+            let report = WindowReport {
+                next,
+                lookahead: if lockstep {
+                    node_lookahead
+                } else {
+                    node_lookahead.min(lookahead)
+                },
+                stop: shared.stop_requested(),
+            };
+            let decide = |cluster: WindowReport| {
+                let span = if lockstep {
+                    cluster.lookahead.min(plan.max_window)
+                } else {
+                    window_span(plan, shared.clock, cluster.lookahead)
+                };
+                let w = next_window(plan, shared.clock, done, cluster.next, span);
+                WindowDecision {
+                    start: w.start,
+                    end: w.end,
+                    lookahead: cluster.lookahead,
+                    stop: cluster.stop,
+                }
+            };
+            let d = link.decide(report, &decide, idle);
+            // The epoch's first window starts with it: only then are the other nodes' messages in the queues, so only
+            // the next one can skip to this node's own next event.
+            let end = d.start.saturating_add(span.max(SimDuration::NANOSECOND));
+            let first = if end < d.end {
+                Window { start: d.start, end }.aligned(plan)
+            } else {
+                Window {
+                    start: d.start,
+                    end: d.end,
+                }
+            };
+            decision(first, d.lookahead, d.end, true, d.stop)
+        });
         self.core.outbound_min = SimTime::MAX;
+        if !decision.checked_in {
+            self.core.away_min = self.core.away_min.min(away_min);
+        }
         self.sync_wait += waiting.elapsed();
         decision
     }
@@ -1100,6 +1823,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         plan: &RunPlan,
     ) -> bool {
         let me = self.core.shard;
+        let _waiting = shared.activity.wait(me);
         loop {
             if wait_for(clock, t, plan.spin_threshold, || {
                 shared.should_abort() || shared.control.has_pending(me)
@@ -1117,17 +1841,24 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     pub(crate) fn work(&mut self, shared: &RunShared<'_, M, E>, plan: &RunPlan, n: usize) -> ShardOutcome {
         let world = shared.world;
         let leader = self.core.shard == 0;
+        // A node that follows the clock on its own can fall behind the others: it notes how it is doing.
+        let on_its_own = leader && shared.link.is_some_and(|link| !link.is_lockstep());
         let mut clock = ClockView::new(shared.clock);
-        let mut lookahead = plan.lookahead;
+        // (Between shards, or nodes: whichever is shorter.)
+        let mut lookahead = plan.lookahead.min(plan.node_lookahead);
         // On a cluster each node starts from its own lookahead; the first window's agreement (every node's edges
         // count) sets where the run starts, and changes are reported from then on. (A change that comes with the
         // run's first commands is then not reported on a cluster.)
         let mut agreed_once = shared.link.is_none();
         let mut behind = false;
         let mut last_end = plan.start;
+        let mut window = 0;
 
-        self.core.lookahead_proposal = lookahead;
+        self.core.lookahead_proposal = plan.lookahead;
+        self.core.node_lookahead_proposal = plan.node_lookahead;
         self.core.window_end = plan.start;
+        self.core.epoch_end = plan.start;
+        self.begin_rounds(world, plan.rounds, plan.start);
         self.apply_commands(shared.control, world, plan.start);
         self.run_starts(world, plan.start);
         self.flush_outbox(shared, n);
@@ -1135,6 +1866,10 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let mut decision = self.arrive(shared, plan, last_end);
 
         loop {
+            if shared.link.is_some() && decision.checked_in {
+                // Every node is done with the epoch, whether or not its last events were near its end.
+                last_end = last_end.max(self.core.epoch_end);
+            }
             if decision.stop {
                 self.publish_outputs(last_end, true);
                 return ShardOutcome {
@@ -1142,8 +1877,14 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     stopped: true,
                 };
             }
-            let agreed = SimDuration::from_nanos(decision.lookahead);
-            // The lookahead is agreed by the whole cluster: report its change once (from the first node).
+            let between_shards = SimDuration::from_nanos(decision.lookahead);
+            let between_nodes = SimDuration::from_nanos(decision.node_lookahead);
+            // (Lower already if a command connected something while waiting.)
+            self.core.lookahead_proposal = self.core.lookahead_proposal.min(between_shards);
+            self.core.node_lookahead_proposal = self.core.node_lookahead_proposal.min(between_nodes);
+            self.core.epoch_end = SimTime::from_nanos(decision.epoch_end);
+            let agreed = between_shards.min(between_nodes);
+            // The lookahead between nodes is agreed by the whole cluster: report its change once (from the first node).
             if leader && self.core.node == 0 && agreed_once && agreed < lookahead {
                 self.core.system.publish(
                     SimTime::from_nanos(decision.start),
@@ -1155,11 +1896,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             }
             lookahead = agreed;
             agreed_once = true;
-            self.core.lookahead_proposal = lookahead;
             let start = SimTime::from_nanos(decision.start);
             self.drain(shared, n, start.min(plan.end));
             self.apply_commands(shared.control, world, start);
 
+            if on_its_own {
+                shared.clock.waits_for(start.min(plan.end));
+            }
             if start >= plan.end {
                 // Nothing left before the end. A paced run still waits for the clock to reach the end.
                 // (A cluster node treats the end as reached either way: the others may not have waited.)
@@ -1177,10 +1920,14 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 };
             }
 
-            // If the run is stopped while waiting, skip this window. Other shards may have processed it; that is
-            // safe, since no shard goes beyond it before the next barrier. A cluster node processes it anyway, so
-            // every node stops at the same time (the stop takes effect at the next barrier).
-            if self.wait_until(&mut clock, start, shared, plan) || shared.link.is_some() {
+            // If the run is stopped while waiting, all shards skip this window, or none does. A cluster node goes
+            // through it anyway, so every node stops at the same time (the stop takes effect at the next barrier).
+            window += 1;
+            let in_time = self.wait_until(&mut clock, start, shared, plan);
+            if shared.link.is_some() || shared.agree(window, in_time) {
+                if on_its_own {
+                    shared.clock.works_on(start, SimTime::from_nanos(decision.end));
+                }
                 if leader {
                     shared.clock.publish_progress(start);
                     // With auto slowdown, a run too far behind has its clock moved back to it.
@@ -1191,7 +1938,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                         let lag = Instant::now().saturating_duration_since(due);
                         self.pacing.windows += 1;
                         self.pacing.lateness.record(lag);
-                        if !behind && lag > plan.keep_up_warning {
+                        // (With auto slowdown the clock gives way: no news.)
+                        if !behind && lag > plan.keep_up_warning && !shared.clock.auto_slowdown() {
                             behind = true;
                             let time_factor = match clock.state {
                                 ClockState::Running { time_factor, .. } => time_factor,
@@ -1213,6 +1961,12 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     self.drain_link(shared, start);
                 }
                 self.core.window_end = end;
+                if self.core.by_actor && self.core.round < SHORTEST_ROUND {
+                    self.end_rounds(world, start); // (a new connection is too short)
+                }
+                if self.core.by_actor {
+                    self.run_rounds(world, start, end);
+                }
                 loop {
                     self.prefetch(world);
                     let Some((key, item)) = self.core.queue.pop_before(end) else {

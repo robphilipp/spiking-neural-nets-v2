@@ -70,6 +70,7 @@ fn run(time_factor: f64) -> (u64, u64) {
                         cluster: Some(NodePlacement {
                             node: n as u32,
                             shards_per_node: SHARDS.to_vec(),
+                            partitions_per_node: Vec::new(),
                         }),
                         ..RuntimeConfig::default()
                     });

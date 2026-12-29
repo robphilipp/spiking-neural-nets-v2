@@ -17,7 +17,9 @@ import type { Trial } from "./generated/Trial";
 import type { Network } from "./generated/Network";
 import type { NetworkPreview } from "./generated/NetworkPreview";
 import type { NeuronState } from "./generated/NeuronState";
+import type { NodeCheck } from "./generated/NodeCheck";
 import type { Notice } from "./generated/Notice";
+import type { Overview } from "./generated/Overview";
 import type { Recording } from "./generated/Recording";
 import type { Request } from "./generated/Request";
 import type { Response } from "./generated/Response";
@@ -220,6 +222,13 @@ export abstract class ProtocolClient {
       .cluster;
   }
 
+  /** Checks that these node agents (as in `build`'s `nodes`) answer and run the engine's version, and measures the
+   *  network to each, before building on them. Takes up to a few seconds if one doesn't answer. */
+  async checkNodes(nodes: string[]): Promise<{ checks: NodeCheck[]; cores: number }> {
+    const { checks, cores } = await this.expect({ type: "checkNodes", nodes }, "nodeChecks");
+    return { checks, cores };
+  }
+
   /** The sensors connected to a session (from any client), with their counters. */
   async listSensors(session: number): Promise<SensorInfo[]> {
     return (await this.expect({ type: "listSensors", session }, "sensors"))
@@ -306,6 +315,13 @@ export abstract class ProtocolClient {
     return (await this.expect({ type: "getTrials", session }, "trials")).trials;
   }
 
+  /** The whole run at a glance (the whole recording for a replay): how many spikes each group of neighboring neurons made
+   *  in each `binMs` (a multiple of 10), in at most `rows` rows, from `fromMs` to `toMs` (`null`: all there is). */
+  async getOverview(session: number, query: { fromMs?: number; toMs?: number | null; binMs: number; rows: number }): Promise<Overview> {
+    const { fromMs = 0, toMs = null, binMs, rows } = query;
+    return (await this.expect({ type: "getOverview", session, fromMs, toMs, binMs, rows }, "overview")).overview;
+  }
+
   /** Runs the session's network with these inputs for `durationMs` of simulated time in a throwaway network of its
    *  own (as fast as possible, up to `budgetMs` of wall-clock time, default 30 s), and counts the spikes of the whole
    *  network and of each group per `binMs`. The session itself is not touched; its description needn't be built.
@@ -383,15 +399,23 @@ export abstract class ProtocolClient {
     return (await this.expect({ type: "listSaves" }, "saves")).saves;
   }
 
-  /** Opens a saved run as a new session (on `nodes`, if any), ready at the saved time (start it to continue). */
+  /** Opens a saved run as a new session (on `nodes`, if any, divided between them as for `build`), ready at the saved
+   *  time (start it to continue). */
   async openSave(
     id: string,
-    shards?: number,
-    nodes?: string[],
+    { shards, nodes, nodeShards, nodeShares, nodeDelayMs }: Pick<BuildSettings, "shards" | "nodes" | "nodeShards" | "nodeShares" | "nodeDelayMs"> = {},
   ): Promise<SessionSummary> {
     return (
       await this.expect(
-        { type: "openSave", id, shards: shards ?? null, nodes: nodes ?? null },
+        {
+          type: "openSave",
+          id,
+          shards: shards ?? null,
+          nodes: nodes ?? null,
+          nodeShards: nodeShards?.length ? nodeShards : null,
+          nodeShares: nodeShares?.length ? nodeShares : null,
+          nodeDelayMs: nodeDelayMs ?? null,
+        },
         "session",
       )
     ).session;

@@ -40,7 +40,7 @@ rise delay or refractoriness kernel, so what a description says is what the neur
         "nodes",
         r"The other machines this network can run on, by name. Naming them here lets you pin neurons, populations and sets to them with `node=` (for example, keep the sensor neurons on the machine the sensors are attached to).
 
-You only give names here. Which machine each name means is set in **Settings → node agents** (`name=host:port`), so the same file works on different clusters.
+You only give names here. Which machine each name means is set in **Settings → Cluster**, so the same file works on different clusters.
 
 **Note:** on the engine alone, pins to other nodes are dropped (the Deployment page says so). On a cluster, a pin to a node that no agent is named refuses the build. `main` is the engine itself and can't be declared.",
     ),
@@ -123,7 +123,7 @@ Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one s
     (
         "node",
         "name",
-        r"The name used in `node=` to pin neurons to this machine. Settings → node agents connects the name to an actual machine (`name=host:port`).
+        r"The name used in `node=` to pin neurons to this machine. The table in Settings → Cluster gives the name to an actual machine.
 
 **Values:** any name except `main`, which is the engine itself.",
     ),

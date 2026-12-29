@@ -11,19 +11,21 @@ export type Cluster = {
  */
 nodes: Array<ClusterNode>, 
 /**
- * Windows agreed with every node so far.
+ * How often the nodes have checked in with each other in the current (or last) run.
  */
 rounds: number, 
 /**
- * Wall time the coordinator spent waiting for the other nodes (their reports and spikes in flight), in ms.
+ * Wall time the coordinator spent waiting for the other nodes in that run, in ms: for them to do their part, and
+ * for the network (`networkMs` of it).
  */
 waitedMs: number, 
 /**
- * Spikes and other events received from the other nodes.
+ * Spikes and other events received from the other nodes in that run.
  */
 received: number, 
 /**
- * Events that arrived too late for their time and were delivered late (always 0 in lockstep).
+ * Events that arrived too late for their time and were delivered late, since the network was built (always 0 in
+ * lockstep).
  */
 late: number, 
 /**
@@ -31,7 +33,21 @@ late: number,
  */
 lockstep: boolean, 
 /**
- * How timely events are on each link between nodes.
+ * The current (or last) run went as fast as possible from its start to its end, without a pause: the shards waited
+ * only for each other and for other nodes, never for the clock.
+ */
+flatOut: boolean, 
+/**
+ * How much of the current (or last) run every node spent waiting at once, in ms: for the network between them
+ * (0 without lockstep).
+ */
+networkMs: number, 
+/**
+ * The shortest delay between nodes it was built with, in ms (0: as described).
+ */
+nodeDelayMs: number, 
+/**
+ * How timely events have been on each link between nodes since the network was built.
  */
 links: Array<ClusterLink>, 
 /**

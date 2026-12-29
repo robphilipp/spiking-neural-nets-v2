@@ -5,7 +5,8 @@ import { Heading, Notice, Panel } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { defaultServer, useConnection } from "../connection";
-import { opened, useProject, useSettings } from "../store";
+import { clusterSettings, inUse } from "../machines";
+import { opened, useSettings, useShards } from "../store";
 import { inTauri } from "../tauriClient";
 
 const size = (bytes: number) =>
@@ -39,11 +40,8 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
   const server = useSettings((s) => s.server);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [saves, setSaves] = useState<SavedRun[]>([]);
-  const shards = useProject((s) => s.project.run.shards);
-  const nodes = useSettings((s) => s.nodes)
-    .split(",")
-    .map((n) => n.trim())
-    .filter(Boolean);
+  const shards = useShards();
+  const machines = useSettings((s) => inUse(s.machines).length);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refresh = useCallback(() => {
@@ -87,9 +85,9 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
               </Heading>
               <Button
                 data-testid="continue-run"
-                title={`Open it as a new session on ${shards} shard${shards === 1 ? "" : "s"}${nodes.length ? ` of each of ${nodes.length} nodes` : ""} (the Run page's and Settings' choices), ready to continue`}
+                title={`Open it as a new session on ${shards} shard${shards === 1 ? "" : "s"}${machines ? ` here and ${machines} other machine${machines === 1 ? "" : "s"}` : ""} (the Run page's and Settings' choices), ready to continue`}
                 onClick={attempt(async () => {
-                  const opened_ = await client!.openSave(s.id, shards, nodes);
+                  const opened_ = await client!.openSave(s.id, { shards, ...clusterSettings(useSettings.getState(), shards) });
                   const [description, network] = await Promise.all([client!.getDescription(opened_.id), client!.getNetwork(opened_.id)]);
                   opened({ id: opened_.id, name: opened_.name, description, state: opened_.state, simMs: opened_.simMs, network });
                   onOpen();
@@ -109,6 +107,11 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
           <div className="flex items-center gap-3">
             <Heading className="flex-1">
               {r.id.split("-").slice(1, -1).join("-") || r.id} <span className="font-normal text-muted-foreground">{made(r.id)}</span>
+              {r.files.some((f) => f.name === "incomplete.txt") && (
+                <span className="ml-2 font-normal text-destructive" title="What other machines of the cluster recorded isn't here (yet): incomplete.txt says where it is">
+                  incomplete
+                </span>
+              )}
             </Heading>
             <Button
               data-testid="replay"

@@ -115,13 +115,15 @@ pub(crate) struct WireEvent<M> {
 pub(crate) enum Frame<M> {
     /// Events for the receiver's actors.
     Events(Vec<WireEvent<M>>),
-    /// A node's end-of-window report to the coordinator, with how many events it has sent to each node so far.
+    /// A node's end-of-window report to the coordinator, with how many events it has sent to each node so far, and
+    /// how long it waited in the round before (ns).
     Report {
         round: u64,
         next: u64,
         lookahead: u64,
         stop: bool,
         sent: Vec<u64>,
+        waited: u64,
     },
     /// The coordinator's decision for a round, with how many events the receiver must have received from each node
     /// (in node order) before it starts the window. Per node: frames from one node arrive in order, but a fast node's
@@ -139,13 +141,14 @@ pub(crate) enum Frame<M> {
 }
 
 impl<M> Frame<M> {
-    pub(crate) fn report(round: u64, r: WindowReport, sent: Vec<u64>) -> Self {
+    pub(crate) fn report(round: u64, r: WindowReport, sent: Vec<u64>, waited: u64) -> Self {
         Frame::Report {
             round,
             next: r.next.as_nanos(),
             lookahead: r.lookahead.as_nanos(),
             stop: r.stop,
             sent,
+            waited,
         }
     }
 

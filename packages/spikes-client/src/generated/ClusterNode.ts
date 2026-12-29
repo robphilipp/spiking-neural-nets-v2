@@ -9,10 +9,43 @@ export type ClusterNode = {
  */
 address: string, 
 /**
- * Events the coordinator sent it.
+ * Events the coordinator sent it in the current (or last) run.
  */
 eventsSent: number, 
 /**
- * Bytes the coordinator sent it.
+ * Bytes the coordinator sent it in that run.
  */
-bytesSent: number, };
+bytesSent: number, 
+/**
+ * Wall time since the current run started, or the last run's, in ms, when the node measured `shardsWaitedMs`.
+ */
+runMs: number, 
+/**
+ * How much of `runMs` each of the node's shards has waited: for other shards or nodes, or for the clock. The rest
+ * it was busy. Empty until the node first reports it (every half second, and at the run's end).
+ */
+shardsWaitedMs: Array<number>, 
+/**
+ * How many events (spikes arriving, inputs, timers) the neurons of each partition the node runs handled in the
+ * run, in order: where the work is. The network's partitions are numbered through its nodes. Reported with
+ * `shardsWaitedMs`.
+ */
+partitionEvents: Array<number>, 
+/**
+ * How many shards its machine can run at once (its processor's cores or threads). Reported with `shardsWaitedMs`.
+ */
+cores: number, 
+/**
+ * How far behind the clock the node is, in ms of wall time. `None` in lockstep (the nodes wait for each other, and
+ * don't follow the clock on their own), or when not running.
+ */
+behindMs: number | null, 
+/**
+ * How many of the network's 64 partitions it runs (each expected to be about the same work): its share.
+ */
+partitions: number, 
+/**
+ * How much of the network's expected work is pinned to it (0 to 1; `node=` in the description), whatever its
+ * share.
+ */
+pinned: number, };

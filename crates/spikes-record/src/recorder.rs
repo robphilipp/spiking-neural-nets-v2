@@ -1,6 +1,7 @@
 //! The recorder: static tables at the start, then a thread that streams events to disk.
 
 use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +17,7 @@ use spikes_dna::NetworkDescription;
 use spikes_model::Sign;
 use spikes_network::{Network, NeuronActor, Runtime};
 
-use crate::tables::{Counts, Streams, schema};
+use crate::tables::{Counts, EventTable, Streams, schema};
 use crate::{RecordError, Result};
 
 /// Recording settings.
@@ -63,7 +64,7 @@ pub struct Recorder {
     neurons: u64,
     synapses: u64,
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<Result<Counts>>,
+    thread: JoinHandle<Result<Streams>>,
 }
 
 impl Recorder {
@@ -97,14 +98,34 @@ impl Recorder {
         let neurons = write_neurons(&dir, network, description)?;
         let synapses = write_synapses(&dir, synapses)?;
 
-        let mut streams = Streams::create(&dir, options.batch_rows)?;
+        let streams = Streams::create(&dir, options.batch_rows, false)?;
+        Self::record(dir, rt, streams, true, (neurons, synapses))
+    }
+
+    /// Records only the events of the neurons in `rt`: a cluster node's part of a recording, which the coordinator
+    /// [adds](Stopped::add_part) to its own after the run. (It's compressed, as it goes over the network. The system
+    /// notices are the coordinator's to record.)
+    pub fn start_part(dir: impl AsRef<Path>, rt: &Runtime, options: RecordOptions) -> Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        let streams = Streams::create(&dir, options.batch_rows, true)?;
+        Self::record(dir, rt, streams, false, (0, 0))
+    }
+
+    fn record(
+        dir: PathBuf,
+        rt: &Runtime,
+        mut streams: Streams,
+        with_notices: bool,
+        (neurons, synapses): (u64, u64),
+    ) -> Result<Self> {
         let events = rt.subscribe_lossless();
-        let notices = rt.system_events();
+        let notices = with_notices.then(|| rt.system_events());
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("spikes-record".into())
-            .spawn(move || -> Result<Counts> {
+            .spawn(move || -> Result<Streams> {
                 loop {
                     // Read the flag first: everything sent before `finish` set it is then already queued.
                     let done = stopping.load(Ordering::Acquire);
@@ -121,11 +142,11 @@ impl Recorder {
                             streams.event(e)?;
                         }
                     }
-                    for notice in notices.drain() {
+                    for notice in notices.iter().flat_map(|n| n.drain()) {
                         streams.notice(&notice)?;
                     }
                     if done {
-                        return streams.finish();
+                        return Ok(streams);
                     }
                 }
             })?;
@@ -146,13 +167,58 @@ impl Recorder {
     /// Writes everything recorded so far and closes the files. Call it after the run (e.g. after
     /// `Runtime::run_until` returns, or after the control plane has stopped the run).
     pub fn finish(self) -> Result<Summary> {
+        self.stop()?.finish()
+    }
+
+    /// Stops recording, like [`Self::finish`], with everything recorded so far written, but leaves the files open for
+    /// what other nodes of a cluster recorded.
+    pub fn stop(self) -> Result<Stopped> {
         self.stop.store(true, Ordering::Release);
-        let rows = self.thread.join().map_err(|_| RecordError::WriterPanicked)??;
+        let streams = self.thread.join().map_err(|_| RecordError::WriterPanicked)??;
+        Ok(Stopped {
+            dir: self.dir,
+            neurons: self.neurons,
+            synapses: self.synapses,
+            streams,
+        })
+    }
+}
+
+/// A recording whose run is over (see [`Recorder::stop`]).
+pub struct Stopped {
+    dir: PathBuf,
+    neurons: u64,
+    synapses: u64,
+    streams: Streams,
+}
+
+impl std::fmt::Debug for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stopped")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Stopped {
+    /// Where the recording is.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Adds what another node [recorded](Recorder::start_part); `open` reads the contents of a table's file. If any of
+    /// it can't be added, none of it is. Otherwise it's in the files when this returns.
+    pub fn add_part<R: Read>(&mut self, open: impl Fn(EventTable) -> R) -> Result<()> {
+        self.streams.add_part(open)
+    }
+
+    /// Closes the files.
+    pub fn finish(self) -> Result<Summary> {
         Ok(Summary {
             dir: self.dir,
             neurons: self.neurons,
             synapses: self.synapses,
-            rows,
+            rows: self.streams.finish()?,
         })
     }
 }
@@ -293,7 +359,7 @@ pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
         let Some(actor) = rt.actor::<NeuronActor>(neuron.id()) else {
             continue;
         };
-        for (i, (syn, from)) in actor.synapses.iter().zip(&actor.pre).enumerate() {
+        for (i, (syn, from)) in actor.synapses.iter().zip(actor.pre.iter()).enumerate() {
             rows.push(SynapseRow {
                 post: neuron.id().raw(),
                 synapse: i as u32,

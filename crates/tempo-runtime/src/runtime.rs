@@ -5,7 +5,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use rand_core::SeedableRng;
 use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
+use crate::activity::Activity;
 use crate::barrier::WindowBarrier;
 use crate::broadcast::GroupId;
 use crate::clock::{ClockHandle, Pacing};
@@ -24,13 +25,15 @@ use crate::field::Field;
 use crate::metrics::{PacingStats, Stats};
 use crate::placement::Partition;
 use crate::route::splitmix;
+use crate::route::{Edge, Edges};
 use crate::shard::{
     Arena, BlockEntry, Directory, Item, Queue, Reach, RouteHome, RunPlan, RunShared, Shard, ShardOutcome,
     ShardSettings, TraceEntry, World,
 };
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
-use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId};
+use crate::turns::{Place, SHORTEST_ROUND};
+use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId, Visit};
 
 /// Which [`TimeQueue`] implementation holds each shard's pending events.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -51,6 +54,17 @@ pub struct RuntimeConfig {
     pub seed: u64,
     /// Event queue implementation.
     pub queue: QueueKind,
+    /// Handle events actor by actor instead of one by one (see [`Actor::on_turn`]): each actor goes through all its events
+    /// of a stretch of time, no longer than the shortest delay of anything between two actors, before the next one has
+    /// its turn. The results are the same, and large networks run up to three times as fast, because an actor's memory
+    /// is fetched once per turn instead of once per event.
+    ///
+    /// [`Self::min_remote_delay`] is then the shortest delay of a direct message between any two actors, not only on
+    /// different shards (without it, only routes count). Where the shortest delay is under 20 µs, the runtime goes event by event all the same.
+    ///
+    /// Emitted events reach subscribers sorted by time and actor; a callback ([`Runtime::on_event`]) gets them actor by
+    /// actor.
+    pub by_actor: bool,
     /// Record every delivery in a trace (for determinism tests; costs memory).
     pub trace: bool,
     /// Number of shards (threads). Each runs a share of the partitions.
@@ -64,6 +78,16 @@ pub struct RuntimeConfig {
     /// between actors on different shards, if any are sent. Route delays are known in advance; direct sends are
     /// not, so declare their minimum here. It bounds the lookahead, and therefore the window length.
     pub min_remote_delay: Option<SimDuration>,
+    /// Likewise the shortest delay of a direct message between actors on different nodes of a cluster, which bounds
+    /// how long nodes go without checking in with each other ([`Runtime::node_lookahead`]); `None` for the same as
+    /// `min_remote_delay`, `SimDuration::MAX` if none are sent.
+    pub min_node_delay: Option<SimDuration>,
+    /// The shortest delay of anything between two nodes of a cluster (route edges, direct messages, broadcasts, field
+    /// updates): shorter ones are made this long. The nodes check in with each other once per shortest delay between
+    /// them, so a longer one means fewer check-ins over the network; but results then depend on which actors share a
+    /// node. Zero (the default) leaves every delay as it is, and results exactly those of a single process. Once it's
+    /// longer than [`Self::max_window`] it saves no more check-ins.
+    pub node_delay: SimDuration,
     /// While paced, windows are at most this long, so no shard gets further than this ahead of the clock.
     pub max_paced_window: SimDuration,
     /// Windows are at most this long even when not paced. Emitted events reach subscribers (and progress reaches
@@ -95,11 +119,14 @@ impl Default for RuntimeConfig {
             queue: QueueKind::Wheel {
                 bucket: SimDuration::MICROSECOND,
             },
+            by_actor: false,
             trace: false,
             shards: 1,
             partitions: 64,
             pacing: Pacing::AsFastAsPossible,
             min_remote_delay: None,
+            min_node_delay: None,
+            node_delay: SimDuration::ZERO,
             max_paced_window: SimDuration::from_millis(1),
             max_window: SimDuration::from_millis(10),
             spin_threshold: Duration::from_micros(200),
@@ -123,7 +150,8 @@ pub struct Runtime<M, E> {
     pub(crate) shards: Vec<Shard<M, E>>,
     kind_ids: HashMap<TypeId, u16>,
     /// The block currently being filled for each (partition, kind), and the next index in it.
-    open_blocks: HashMap<(u32, u16), (BlockId, u32)>,
+    /// (By partition, actor kind, and whether the actors are replicated.)
+    open_blocks: HashMap<(u32, u16, bool), (BlockId, u32)>,
     next_partition: u32,
     next_group: u32,
     /// Everything before this time has been processed.
@@ -136,6 +164,7 @@ pub struct Runtime<M, E> {
     pub(crate) needs_shrink: bool,
     placement: NodePlacement,
     link: Option<Arc<dyn Link<M>>>,
+    activity: Activity,
 }
 
 impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
@@ -165,6 +194,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             placement.shards_per_node,
             config.shards
         );
+        assert!(
+            placement.partitions_per_node.is_empty()
+                || placement.partitions_per_node.len() == placement.nodes() as usize
+                    && placement.partitions_per_node.iter().sum::<u32>() == config.partitions,
+            "{:?} doesn't divide {} partitions over {} nodes",
+            placement.partitions_per_node,
+            config.partitions,
+            placement.nodes()
+        );
         for node in 0..placement.nodes() {
             let (first, end) = placement.partitions_of(node, config.partitions);
             assert!(
@@ -184,6 +222,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             isolate_panics: config.isolate_panics,
             spatial_cell: config.spatial_cell,
         };
+        let (first, end) = placement.partitions_of(placement.node, config.partitions);
+        let activity = Activity::new(config.shards, first..end, config.partitions);
         let shards = (0..config.shards)
             .map(|i| {
                 let queue = match config.queue {
@@ -191,7 +231,14 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     QueueKind::Wheel { bucket } => Queue::Wheel(WheelQueue::with_bucket(bucket)),
                 };
                 let events = EventOut::new(Arc::clone(&subscribers));
-                Shard::new(i as u16, queue, events, Arc::clone(&system), settings)
+                Shard::new(
+                    i as u16,
+                    queue,
+                    events,
+                    Arc::clone(&system),
+                    activity.events(i),
+                    settings,
+                )
             })
             .collect();
         let world = World {
@@ -203,6 +250,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             field_types: Vec::new(),
             shards: config.shards,
             nodes: placement.nodes(),
+            node_delay: config.node_delay,
             seed: config.seed,
             reach: Reach::default(),
         };
@@ -230,6 +278,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             needs_shrink: false,
             placement,
             link: None,
+            activity,
             config,
         }
     }
@@ -302,14 +351,6 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// The most recent system events (up to 256).
     pub fn recent_system_events(&self) -> Vec<SystemNotice> {
         self.system.recent()
-    }
-
-    /// A handle for publishing events from elsewhere (another node of a cluster) to this runtime's subscribers, as
-    /// if its own actors had emitted them.
-    pub fn event_publisher(&self) -> EventPublisher<E> {
-        EventPublisher {
-            subscribers: Arc::clone(&self.subscribers),
-        }
     }
 
     /// A handle for publishing system events from elsewhere (another node of a cluster) as this runtime's own.
@@ -390,19 +431,43 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// # Panics
     /// If the partition doesn't exist.
     pub fn spawn_in<A: Actor<M, E>>(&mut self, partition: Partition, actor: A) -> ActorId {
+        self.place(partition, actor, false)
+    }
+
+    /// Adds an actor like [`Self::spawn`], but on a cluster every node runs its own copy of it, which reaches only
+    /// the actors on its own node. For a source that sends to actors everywhere (background input): nothing it sends
+    /// crosses between nodes. In a single process it's an ordinary actor.
+    ///
+    /// The copies have the same ID, random stream and sequence numbers, so they do the same thing, and each actor gets
+    /// exactly the messages (with the same keys) that a single source would send it. That holds only if what the actor
+    /// does depends on nothing but its own state, its random stream and the messages it sends itself: a message to it
+    /// from another actor, or injected, reaches only the copy on the sender's node. It can't own routes, and only the
+    /// first node's copy emits events.
+    pub fn spawn_replicated<A: Actor<M, E>>(&mut self, actor: A) -> ActorId {
+        let partition = Partition(self.next_partition);
+        self.next_partition = (self.next_partition + 1) % self.config.partitions;
+        self.place(partition, actor, true)
+    }
+
+    fn place<A: Actor<M, E>>(&mut self, partition: Partition, actor: A, replicated: bool) -> ActorId {
         assert!(partition.0 < self.config.partitions, "no {partition:?}");
         let kind = self.kind_of::<A>();
-        let (node, shard) = self.placement.home_of(partition.0, self.config.partitions);
+        let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
+        if replicated && node != self.placement.node {
+            node = self.placement.node;
+            shard %= self.config.shards as u16;
+        }
         let local = node == self.placement.node;
         let dir = Arc::make_mut(&mut self.world.dir);
 
-        let (block, index) = match self.open_blocks.get(&(partition.0, kind)) {
+        let (block, index) = match self.open_blocks.get(&(partition.0, kind, replicated)) {
             Some(&(block, next)) if u64::from(next) < ActorId::BLOCK_SIZE => (block, next),
             _ => {
                 let block = BlockId::new(dir.blocks.len() as u64);
                 assert!(!block.is_reserved(), "actor IDs exhausted");
                 let store = if local {
-                    let stores = &mut self.shards[usize::from(shard)].stores;
+                    let Shard { stores, core, .. } = &mut self.shards[usize::from(shard)];
+                    core.blocks.push(block);
                     stores.push(Box::new(Arena::<A> {
                         actors: Vec::new(),
                         meta: Vec::new(),
@@ -417,11 +482,18 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     kind,
                     store,
                     count: 0,
+                    counted: if replicated {
+                        self.config.partitions
+                    } else {
+                        partition.0
+                    },
+                    replicated,
                 }));
                 (block, 0)
             }
         };
-        self.open_blocks.insert((partition.0, kind), (block, index + 1));
+        self.open_blocks
+            .insert((partition.0, kind, replicated), (block, index + 1));
         let entry = dir.blocks[block.raw() as usize]
             .as_mut()
             .expect("open block is in the directory");
@@ -439,7 +511,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .downcast_mut::<Arena<A>>()
             .expect("block store matches its kind");
         arena.actors.push(actor);
-        arena.meta.push(ActorMeta::new(rng));
+        arena.meta.push(ActorMeta::new(rng, replicated));
         shard.pending_starts.push(id);
         self.needs_shrink = true;
         id
@@ -502,9 +574,13 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// [`Self::reached_from_elsewhere`] and [`Self::add_route_nodes`].
     ///
     /// # Panics
-    /// If `owner` doesn't exist.
+    /// If `owner` doesn't exist, or is replicated ([`Self::spawn_replicated`]).
     pub fn add_route(&mut self, owner: ActorId, edges: Vec<RouteEdge>, jitter: Jitter) -> RouteId {
         let (node, shard) = self.world.dir.home(owner).expect("route owner exists");
+        assert!(
+            !self.world.dir.is_replicated(owner),
+            "a replicated actor can't own a route"
+        );
         let dir = Arc::make_mut(&mut self.world.dir);
         let id = RouteId(u32::try_from(dir.routes.len()).expect("too many routes"));
         dir.routes.push(RouteHome {
@@ -524,25 +600,34 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let me = self.placement.node;
         let owner = self.world.dir.routes[route.0 as usize];
         let owned_here = owner.node == me;
-        let mut placed: Vec<(u16, crate::route::Edge)> = Vec::with_capacity(edges.len());
-        for e in edges {
+        let mut placed: Vec<(u16, Edge)> = Vec::with_capacity(edges.len());
+        for mut e in edges {
             let home = self.world.dir.home(e.target);
-            if owned_here && home.is_some_and(|h| h != (owner.node, owner.shard)) {
-                self.world.reach.add_elsewhere(route, e.delay);
+            if home.is_some_and(|(node, _)| node != owner.node) {
+                e.delay = e.delay.max(self.world.node_delay);
             }
             match home {
-                Some((node, shard)) if node == me => placed.push((shard, crate::route::Edge::new(e))),
-                Some((node, _)) if owned_here => self.world.reach.add_node(route, node),
+                Some((node, shard)) if node == me => {
+                    if owned_here && shard != owner.shard {
+                        self.world.reach.add_elsewhere(route, e.delay);
+                    }
+                    if let Some(slot) = self.world.dir.locate(e.target) {
+                        placed.push((shard, Edge::new(e, Place::new(slot.store, slot.index))));
+                    }
+                }
+                Some((node, _)) if owned_here => {
+                    self.world.reach.add_node(route, node);
+                    self.world.reach.add_away(route, e.delay);
+                }
                 _ => {}
             }
         }
-        placed.sort_by_key(|&(shard, _)| shard); // stable: each slice keeps the edges' order
+        placed.sort_by_key(|&(shard, _)| shard); // stable: each slice keeps the edges' order, but for their delays
         for chunk in placed.chunk_by(|a, b| a.0 == b.0) {
             let shard = chunk[0].0;
             self.world.reach.add_slice(route, shard);
             let slice = self.shards[usize::from(shard)].routes.entry(route).or_default();
-            slice.extend(chunk.iter().map(|&(_, e)| e));
-            slice.shrink_to_fit();
+            slice.add(chunk.iter().map(|&(_, e)| e));
         }
     }
 
@@ -555,7 +640,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         for shard in &self.shards {
             for (&route, edges) in &shard.routes {
                 if self.world.dir.routes[route.0 as usize].node != me
-                    && let Some(d) = edges.iter().map(|e| e.delay()).min()
+                    && let Some((d, _)) = edges.delays()
                 {
                     let s = shortest.entry(route).or_insert(d);
                     *s = (*s).min(d);
@@ -582,7 +667,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn add_route_nodes(&mut self, node: u32, routes: &[(RouteId, SimDuration)]) {
         for &(route, delay) in routes {
             self.world.reach.add_node(route, node);
-            self.world.reach.add_elsewhere(route, delay);
+            self.world.reach.add_away(route, delay);
         }
     }
 
@@ -675,39 +760,89 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.start_pending();
         self.shards
             .iter_mut()
-            .filter_map(|s| s.core.queue.peek_key())
-            .map(|k| k.at)
+            .map(|s| s.core.next_at())
             .min()
+            .filter(|&t| t < SimTime::MAX)
     }
 
     /// Number of pending events.
     pub fn pending(&self) -> usize {
-        self.shards.iter().map(|s| s.core.queue.len()).sum()
+        self.shards.iter().map(|s| s.core.pending()).sum()
     }
 
     /// The lookahead: how far all shards can run in parallel without exchanging messages. It's the shortest delay
     /// of any route edge between shards (less the jitter allowance), or [`RuntimeConfig::min_remote_delay`] if that
-    /// is shorter. `SimDuration::MAX` means nothing crosses shards.
+    /// is shorter; on a cluster, the shorter of that and [`Self::node_lookahead`]. `SimDuration::MAX` means nothing
+    /// crosses shards.
     pub fn lookahead(&self) -> SimDuration {
-        if self.shards.len() == 1 && self.placement.nodes() == 1 {
+        self.shard_lookahead().min(self.node_lookahead())
+    }
+
+    /// While running by actor (if it does): how long a round can be, and how far ahead routes reach.
+    fn rounds(&self) -> Option<(SimDuration, SimDuration)> {
+        if !self.config.by_actor {
+            return None;
+        }
+        let mut shortest = self
+            .config
+            .min_remote_delay
+            .unwrap_or(SimDuration::MAX)
+            .min(self.config.max_paced_window)
+            .min(self.config.max_window);
+        let mut longest = shortest;
+        for (route, edges) in self.shards.iter().flat_map(|s| &s.routes) {
+            let home = &self.world.dir.routes[route.0 as usize];
+            let reduction = home.jitter.max_reduction();
+            let Some((min, max)) = edges.delays() else { continue };
+            longest = longest.max(max.saturating_add(reduction));
+            // (What comes from another node arrives in a window of its own.)
+            if home.node == self.placement.node {
+                shortest = shortest.min(min.saturating_sub(reduction));
+            }
+        }
+        (shortest >= SHORTEST_ROUND).then_some((shortest, longest))
+    }
+
+    /// The lookahead between this node's own shards.
+    fn shard_lookahead(&self) -> SimDuration {
+        if self.shards.len() == 1 {
             return SimDuration::MAX;
         }
-        let mut lookahead = self.config.min_remote_delay.unwrap_or(SimDuration::MAX);
+        self.shortest_edge(true)
+            .min(self.config.min_remote_delay.unwrap_or(SimDuration::MAX))
+            .max(SimDuration::NANOSECOND)
+    }
+
+    /// The lookahead between nodes: how far the nodes of a cluster can go without exchanging messages. It's the
+    /// shortest delay of any route edge from another node to this one (the cluster goes by the shortest of every
+    /// node's), or [`RuntimeConfig::min_node_delay`] if that is shorter. `SimDuration::MAX` without a cluster.
+    pub fn node_lookahead(&self) -> SimDuration {
+        if self.placement.nodes() == 1 {
+            return SimDuration::MAX;
+        }
+        let direct = self.config.min_node_delay.or(self.config.min_remote_delay);
+        self.shortest_edge(false)
+            .min(direct.unwrap_or(SimDuration::MAX).max(self.config.node_delay))
+            .max(SimDuration::NANOSECOND)
+    }
+
+    /// The shortest delay (less the jitter allowance) of the route edges onto actors here from another shard of this
+    /// node (`here`), or from another node.
+    fn shortest_edge(&self, here: bool) -> SimDuration {
         let node = self.placement.node;
-        // A slice on a shard other than its route owner's holds edges that cross shards (or nodes).
+        let mut shortest = SimDuration::MAX;
         for (index, shard) in self.shards.iter().enumerate() {
             for (route, edges) in &shard.routes {
                 let home = &self.world.dir.routes[route.0 as usize];
-                if (home.node, home.shard) == (node, index as u16) {
+                if (home.node == node) != here || (here && home.shard == index as u16) {
                     continue;
                 }
-                let reduction = home.jitter.max_reduction();
-                for edge in edges {
-                    lookahead = lookahead.min(edge.delay().saturating_sub(reduction));
+                if let Some((min, _)) = edges.delays() {
+                    shortest = shortest.min(min.saturating_sub(home.jitter.max_reduction()));
                 }
             }
         }
-        lookahead.max(SimDuration::NANOSECOND)
+        shortest
     }
 
     /// Counters, summed over shards.
@@ -722,13 +857,18 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         total
     }
 
-    /// How well paced runs kept to the clock.
+    /// How busy the shards are, and how many events each partition had, readable from anywhere while a run goes.
+    pub fn activity(&self) -> Activity {
+        self.activity.clone()
+    }
+
     /// Wall time the shards have spent waiting for each other (and for other nodes) at window ends, summed over
     /// shards: with the run's wall time × shards, how much of the shards' time synchronization takes.
     pub fn sync_wait(&self) -> std::time::Duration {
         self.shards.iter().map(|s| s.sync_wait).sum()
     }
 
+    /// How well paced runs kept to the clock.
     pub fn pacing_stats(&self) -> &PacingStats {
         &self.shards[0].pacing
     }
@@ -737,7 +877,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn take_trace(&mut self) -> Vec<TraceEntry> {
         let mut all = Vec::new();
         for shard in &mut self.shards {
-            if let Some(trace) = &mut shard.trace {
+            if let Some(trace) = &mut shard.core.trace {
                 all.append(trace);
             }
         }
@@ -765,6 +905,30 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.shards[usize::from(slot.shard)].actor_mut(&self.world, id)
     }
 
+    /// Has `f` go through all actors of type `A` on this node, each shard's on a thread of its own: like
+    /// [`Control::visit`], between runs.
+    pub fn visit<A, R>(&mut self, f: impl Fn(&mut Visit<'_, A, M, E>) -> R + Sync) -> Vec<R>
+    where
+        A: Actor<M, E>,
+        R: Send,
+    {
+        if let [shard] = &mut self.shards[..] {
+            return vec![shard.visit(f)];
+        }
+        let f = &f;
+        std::thread::scope(|scope| {
+            let visits: Vec<_> = self
+                .shards
+                .iter_mut()
+                .map(|shard| scope.spawn(move || shard.visit(f)))
+                .collect();
+            visits
+                .into_iter()
+                .map(|v| v.join().unwrap_or_else(|panic| resume_unwind(panic)))
+                .collect()
+        })
+    }
+
     /// Releases unused capacity in actor storage. Runs automatically before the first run after spawning.
     pub fn shrink_to_fit(&mut self) {
         for shard in &mut self.shards {
@@ -790,9 +954,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .shards
             .iter()
             .flat_map(|s| s.routes.values())
-            .map(|edges| {
-                size_of::<(RouteId, Vec<crate::route::Edge>)>() + edges.capacity() * size_of::<crate::route::Edge>()
-            })
+            .map(|edges| size_of::<(RouteId, Edges)>() + edges.memory_bytes())
             .sum();
         let route_homes = self.world.dir.routes.capacity() * size_of::<RouteHome>() + self.world.dir.routes.len() * 16;
         actors + directory + routes + route_homes
@@ -807,6 +969,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// On a node of a cluster: nodes only run in step with each other.
     pub fn step(&mut self) -> Option<SimTime> {
         assert!(self.placement.nodes() == 1, "a node of a cluster can't step on its own");
+        assert!(!self.config.by_actor, "there are no single steps when running by actor");
         self.start_pending();
         let (i, key) = self
             .shards
@@ -817,6 +980,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let shard = &mut self.shards[i];
         let (key, item) = shard.core.queue.pop().filter(|(k, _)| *k == key).expect("peeked event");
         shard.core.window_end = key.at;
+        shard.core.epoch_end = key.at;
         shard.deliver(&self.world, key, item);
         shard.publish_outputs(key.at, false);
         self.route_outbox(i);
@@ -881,6 +1045,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let now = self.now;
         for i in 0..self.shards.len() {
             self.shards[i].core.window_end = now;
+            self.shards[i].core.epoch_end = now;
             self.shards[i].apply_commands(&self.control, &self.world, now);
             self.shards[i].run_starts(&self.world, now);
             self.route_outbox(i);
@@ -906,7 +1071,9 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let plan = RunPlan {
             start: self.now,
             end,
-            lookahead: self.lookahead(),
+            lookahead: self.shard_lookahead(),
+            node_lookahead: self.node_lookahead(),
+            rounds: self.rounds(),
             max_paced_window: self.config.max_paced_window,
             max_window: self.config.max_window,
             spin_threshold: self.config.spin_threshold,
@@ -921,7 +1088,10 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             control: &self.control,
             stop_epoch: token.0,
             link: self.link.as_deref(),
+            activity: &self.activity,
+            agreed: AtomicU64::new(0),
         };
+        let measured = self.activity.run();
         assert!(
             shared.link.is_some() || self.placement.nodes() == 1,
             "a node of a cluster needs a link (Runtime::set_link) to run"
@@ -962,6 +1132,9 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             outcomes
         };
 
+        drop(measured);
+        self.clock.arrived();
+
         // Messages still in mailboxes (a stopped run can leave some) go back into their destination queues.
         for (index, mailbox) in shared.mailboxes.into_iter().enumerate() {
             let to = index % n;
@@ -994,32 +1167,6 @@ impl SystemPublisher {
     /// Publishes `event`, at simulation time `at`.
     pub fn publish(&self, at: SimTime, event: crate::SystemEvent) {
         self.bus.publish(at, event);
-    }
-}
-
-/// Publishes events to a runtime's subscribers from outside it (see [`Runtime::event_publisher`]).
-pub struct EventPublisher<E> {
-    subscribers: Arc<Subscribers<E>>,
-}
-
-impl<E> Clone for EventPublisher<E> {
-    fn clone(&self) -> Self {
-        Self {
-            subscribers: Arc::clone(&self.subscribers),
-        }
-    }
-}
-
-impl<E: Clone> EventPublisher<E> {
-    /// Hands a batch of events to every subscriber, without blocking.
-    pub fn publish(&self, batch: Vec<Emitted<E>>) {
-        self.subscribers.publish(batch);
-    }
-}
-
-impl<E> fmt::Debug for EventPublisher<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EventPublisher").finish_non_exhaustive()
     }
 }
 

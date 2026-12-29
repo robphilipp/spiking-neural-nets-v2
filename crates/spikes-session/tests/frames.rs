@@ -188,6 +188,136 @@ fn weight_changes_are_reported_only_while_something_uses_them() {
     assert_eq!(run(None), (false, false, None), "the recording ended");
 }
 
+/// The latest weights in some frames.
+fn latest_weights(frames: &[Frame]) -> std::collections::BTreeMap<(u32, u32), f32> {
+    let weights = frames.iter().flat_map(|f| &f.weights);
+    weights.map(|&(post, synapse, w)| ((post, synapse), w)).collect()
+}
+
+/// A viewer has the weights looked at from time to time: it isn't told of every change, but of where they came to.
+#[test]
+fn a_viewer_hears_where_the_weights_came_to() {
+    let engine = Engine::new();
+    let session = engine.create("line", v1("line-sensor-layers-wta.boo")).unwrap();
+    let network = session.build(BuildSettings::default()).unwrap();
+    let first: std::collections::BTreeMap<_, _> = network
+        .synapses
+        .iter()
+        .map(|s| ((s.post, s.synapse), s.weight))
+        .collect();
+    let inputs: Vec<u32> = (0..network.neurons.len() as u32)
+        .filter(|&i| network.neurons.get(i).unwrap().name.starts_with("input-"))
+        .collect();
+    session
+        .add_input(spikes_session::InputSpec::Poisson {
+            targets: inputs,
+            rate_hz: 2_000.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    let run = |record: Option<std::path::PathBuf>| {
+        let (notices, before) = (session.notices(), session.frame_stats().events);
+        session
+            .start(RunSettings {
+                speed: Speed::AsFastAsPossible,
+                duration: Some(SimDuration::from_millis(500)),
+                record,
+            })
+            .unwrap();
+        assert!(session.wait_for_run(Duration::from_secs(20)));
+        let changes = notices.try_iter().find_map(|n| match n {
+            spikes_session::SessionNotice::RunEnded { recording, .. } => recording.map(|r| r.rows.weights),
+            _ => None,
+        });
+        (session.frame_stats().events - before, changes)
+    };
+    let weights_only = ViewSettings {
+        spikes: Selection::Nothing,
+        ..ViewSettings::default()
+    };
+    let viewer = session.attach(weights_only);
+    let check = |latest: &std::collections::BTreeMap<(u32, u32), f32>| {
+        for i in 0..network.neurons.len() as u32 {
+            let now = session.query_neuron(i).unwrap();
+            for (synapse, &(_, w, _)) in (0..).zip(&now.synapses) {
+                let key = (i, synapse);
+                assert_eq!(latest.get(&key).unwrap_or(&first[&key]), &w, "{key:?}");
+            }
+        }
+    };
+    let (events, _) = run(None);
+    let mut latest = latest_weights(&collect(&viewer));
+    assert!(latest.len() > 500, "{} weights changed", latest.len());
+    check(&latest);
+    // Recorded, every change is told, and the viewer has the last of them.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("weights-every-change");
+    let _ = std::fs::remove_dir_all(&dir);
+    let changes = run(Some(dir)).1.unwrap();
+    latest.append(&mut latest_weights(&collect(&viewer)));
+    check(&latest);
+    assert!(events < changes / 2, "{events} events, {changes} changes");
+    // The weights as they are when it's paused, and then nothing more.
+    session
+        .start(RunSettings {
+            speed: Speed::Factor(1.0),
+            duration: None,
+            record: None,
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    session.pause().unwrap();
+    latest.append(&mut latest_weights(&collect(&viewer)));
+    check(&latest);
+    let events = session.frame_stats().events;
+    assert!(collect(&viewer).is_empty() && session.frame_stats().events == events);
+    session.stop().unwrap();
+    assert!(session.wait_for_run(Duration::from_secs(10)));
+    engine.close(session.id()).unwrap();
+}
+
+/// A viewer that can't take all the weights in each frame gets them in fewer.
+#[test]
+fn weights_come_as_often_as_the_budget_allows() {
+    let engine = Engine::new();
+    let session = engine.create("line", v1("line-sensor-layers-wta.boo")).unwrap();
+    let network = session.build(BuildSettings::default()).unwrap();
+    session
+        .add_input(spikes_session::InputSpec::Poisson {
+            targets: (0..network.neurons.len() as u32).collect(),
+            rate_hz: 2_000.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    // Each look finds a few hundred weights changed, 12 bytes each.
+    let view = |budget| ViewSettings {
+        frame: Duration::from_millis(10),
+        budget_bytes_per_s: budget,
+        spikes: Selection::Nothing,
+        ..ViewSettings::default()
+    };
+    let count = |budget| {
+        let viewer = session.attach(view(budget));
+        session
+            .start(RunSettings {
+                speed: Speed::Factor(1.0),
+                duration: Some(SimDuration::from_millis(500)),
+                record: None,
+            })
+            .unwrap();
+        let mut frames = Vec::new();
+        while !session.wait_for_run(Duration::from_millis(5)) {
+            frames.extend(std::iter::from_fn(|| viewer.try_recv()));
+        }
+        let with_weights = |f: &Vec<u8>| !decode(f).unwrap().weights.is_empty();
+        frames.iter().filter(|f| with_weights(f)).count()
+    };
+    let (plenty, little) = (count(8 << 20), count(20_000));
+    assert!(plenty > 15 && (1..=6).contains(&little), "{plenty} and {little}");
+    engine.close(session.id()).unwrap();
+}
+
 #[test]
 fn a_slow_viewer_loses_frames_not_time() {
     let engine = Engine::new();

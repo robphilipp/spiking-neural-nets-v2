@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use spikes_session::{BuildSettings, Engine, RunSettings, SessionError, SessionNotice, Speed, State};
+use spikes_session::{BuildSettings, Engine, OverviewQuery, RunSettings, SessionError, SessionNotice, Speed, State};
 use tempo_runtime::{SimDuration, SimTime};
 
 fn v1(name: &str) -> String {
@@ -345,9 +345,23 @@ fn reset_puts_the_network_back_as_built_and_a_run_from_there_repeats_exactly() {
         .unwrap();
         assert!(s.wait_for_run(Duration::from_secs(60)));
     };
+    let glance = |s: &spikes_session::Session| {
+        s.overview(OverviewQuery {
+            from: SimTime::ZERO,
+            to: None,
+            bin: ms(20),
+            rows: 30,
+        })
+        .unwrap()
+    };
+    assert!(glance(&session).counts.is_empty(), "nothing has run yet");
     run(&session);
     let first = state(&session);
     assert_ne!(first, built, "it ran, and learned");
+    let seen = glance(&session);
+    assert_eq!(seen.counts.len(), 100 * seen.rows.len());
+    let spikes: u64 = first.iter().map(|(spikes, _)| spikes).sum();
+    assert_eq!(seen.counts.iter().map(|&c| u64::from(c)).sum::<u64>(), spikes);
     // Things done after the first run don't survive a reset.
     session.connect(inputs[0], inputs[1], 1.0, None, None).unwrap();
     session.stimulate(&inputs, 20.0).unwrap();
@@ -356,7 +370,9 @@ fn reset_puts_the_network_back_as_built_and_a_run_from_there_repeats_exactly() {
     assert_eq!(session.state(), State::Ready);
     assert_eq!(session.sim_time(), SimTime::ZERO);
     assert_eq!(state(&session), built, "the built weights and state");
+    assert!(glance(&session).counts.is_empty(), "the overview starts again");
     run(&session);
+    assert_eq!(glance(&session), seen);
     assert_eq!(state(&session), first, "the same run again, background input included");
 }
 

@@ -12,32 +12,154 @@ spikes-server --node --listen 0.0.0.0:7400
 spikes-server --listen 0.0.0.0:7070 --token-file token --ui apps/spikes-ui/dist
 ```
 
-In the UI, set **Settings › Cluster › Nodes** to the agents, e.g. `10.0.0.5:7400, 10.0.0.6:7400`, then build on
-the Run page. Every node runs the Run page's shard count. Over the API, pass `nodes` in `build`'s settings.
+In the UI, add each machine under **Settings › Cluster** with its agent's address, e.g. `10.0.0.5:7400`, then build on
+the Run page. Untick **Use** to build without it and keep its settings. Over the API, pass `nodes` in `build`'s settings.
+Every machine must run the same version of Spikes.
 
 ## How it works
 
 - Every node builds the same network from the same description and keeps only its own neurons: the network is
-  split into 64 spatial partitions, spread over the nodes, then over each node's shards. A neuron's ID doesn't depend
+  split into 64 spatial partitions, spread over the nodes (in equal numbers, or [as you
+  say](#machines-that-arent-equally-fast)), then over each node's shards. A neuron's ID doesn't depend
   on where it runs, so results don't either.
-- Spikes between nodes go directly from node to node over TCP, batched per synchronization window. Dopamine (and
-  any modulator) reaches every node.
-- Every node's spikes, membrane traces, weight changes and system notices are forwarded to the coordinator, so the
-  usual views and recordings show the whole network.
+- Spikes between nodes go directly from node to node over TCP, in batches. Dopamine (and any modulator) reaches every
+  node.
+- Synthetic inputs (background input, pulses, signals) don't cross between nodes: every node runs its own copy of each
+  input, with the same random stream, and drives its own neurons, which get exactly what one source would send them.
+- **Views**: each node sends the coordinator only what is looked at, already in the detail the view can show: every spike
+  while that fits, else counts per neuron or per region, and each weight's latest value. So watching a network takes about
+  as much of the connection however large it is, and none if nobody watches.
+- **Recordings** need everything, so every node records its own neurons' spikes, membrane traces and weight changes, on its
+  own disk (in `--recordings`, by default the folder `recordings` where the agent was started). After the run, the
+  coordinator collects these parts into the one recording, and the nodes delete them. The Run page shows how far that is;
+  **Stop** then leaves the rest on the nodes. If a part doesn't come, because of that, or because a machine or the network
+  failed, the recording is complete but for that machine's neurons, and its `incomplete.txt` says where the missing part
+  is. Its tables have the same columns, so they can be read together, and the machine keeps
+  it until you delete it.
+- The cluster panel shows how busy each node is: how much of the time its shards worked rather than waited (for other
+  shards or nodes, or for the clock), on average and for its busiest shard; over the last second while running, over the
+  whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
+  mostly waiting for the network or the clock.
 - Requests about one neuron (inspecting it, observing it, connecting or pruning) go to the node that has it.
+
+## Machines that aren't equally fast
+
+Every node waits for the busiest one, so with equal shares a slow machine sets the speed for all of them. Two can then
+be slower than the fast one alone. In **Settings › Cluster**, each machine has:
+
+- **Share**: how much of the network it runs, in percent. You set the other machines'; the engine's own (`main`) runs the
+  rest, so changing one machine's share changes only `main`'s. A machine that's turned off leaves its share to `main`.
+  Shares are rounded to whole partitions, of the network's 64, which the table shows.
+- **Shards**: its worker threads. Empty: one per fast core of that machine (all cores, but on a Mac only the performance
+  cores: a shard on an efficiency core would hold the others back), and at most one per partition. Node agents report
+  their cores, and the number is remembered; a machine that was never reached gets as many as the engine's. The engine's
+  own are the Run page's shards, saved with the project if set. A small network can run faster on fewer: its shards
+  spend more time waiting for each other than working.
+
+A machine's shards get equal numbers of its partitions, as far as they go, and wait for the one with the most. Shares
+that divide evenly are best: with 8 shards here and 4 there, 75% / 25% (6 and 4 per shard) or 87.5% / 12.5% (7 and 2).
+Each machine needs at least as many partitions as it has shards.
+
+**After a run, the cluster panel (on the Run page, above the charts) suggests a split**, with a button that sets it for the next build. The nodes count the
+events in each partition, and measure how long they work on them. That tells where the activity is, and how fast each
+machine is. Do a run *as fast as possible* for this: then the suggestion also counts waiting for the network between the
+machines, and says so if the engine's machine alone would be about as fast. After other runs, and after one that was
+paused, it counts the work only, because the nodes may have waited for the clock.
+
+The suggestion is an estimate:
+
+- It goes by the run you did. If other input makes other parts of the network active, another split can be better.
+- The gain it gives is the most to expect. The more evenly the machines are loaded, the more of the network's delays they
+  wait for.
+- A node that had almost nothing to do says little about its speed. It's taken to be as fast as the others, and the
+  panel says so: look again after a run with the new split.
+
+An example: a sheet of 5,000 cortical neurons on two machines, with three cores of the same speed on one and one on the
+other. The first alone ran at 0.18×, both with equal shares at 0.12×, and with 75% / 25% at 0.24×.
+
+- Results are the same however the network is divided, to the nanosecond, with two exceptions. With a [shortest delay
+  between nodes](#how-often-the-nodes-check-in) they depend on which neurons share a node. And if the network pins
+  neurons to nodes (`node=`), another division gives neurons other random numbers: another sample of the same network.
+- Neurons pinned to a node (`node=`) stay there, and the others fill up the shares. If the network pins more to a node
+  than its share, its share doesn't matter.
+- The split applies at the next build. It doesn't change during a run.
+- A saved run can continue with another split, or on one machine, unless the network pins neurons to nodes. Then it
+  continues only with the nodes and shares it was saved with; otherwise opening it says which those are.
+- A split that can't be built is refused, and the network that was built before stays as it was.
+
+Over the API: `nodeShards` and `nodeShares` in `build`'s settings.
 
 ## Lockstep or best effort
 
 The cluster panel on the Run page has a **Lockstep (exact)** switch.
 
-- **Lockstep** (the default): every window waits for every node, and a node starts a window only once every spike
-  sent to it has arrived. Results are exactly those of a single machine, to the nanosecond. Each window costs a
-  network round trip, so this is slower across a network. Runs as fast as possible always use lockstep.
+- **Lockstep** (the default): the nodes check in with each other as often as they could affect each other, and a node
+  goes on only once every spike sent to it has arrived. Results are exactly those of a single machine, to the nanosecond
+  (unless the network pins neurons to nodes: neurons then get other random numbers than on one machine, which
+  ignores pins, so the run is another sample of the same network; it repeats exactly on the same nodes). Each check-in
+  costs a network round trip, so this is slower across a network: see [How often the nodes check
+  in](#how-often-the-nodes-check-in). Runs as fast as possible always use lockstep.
 - **Best effort**: each node follows its own copy of the coordinator's clock (speed, pause, step and resume are
   sent to every node). A spike that arrives after its time is delivered at once and counted. The panel shows each
   link's share of late spikes, and how late they were (99th percentile and worst). Slower runs give spikes more time
   to cross, so lateness falls as the speed drops. Machines need synchronized clocks (NTP; better, PTP): an offset
   between two clocks shows up as lateness on their links.
+
+In best effort nobody waits for a node that can't keep up: it falls further and further behind the others, its spikes
+reach them later and later, and views show two different moments at once. **Auto slowdown** (next to the speed) prevents
+that. Each node reports every 10 ms how far behind the clock it is and how fast it could go, and the coordinator slows
+the clock for all of them to what the slowest can manage; when a node is over 10 ms behind, it also moves the clock back
+to it, and the others wait there. It's back at the set speed as soon as every node can keep up. The panel's **Behind**
+column shows how far each node is behind, in real time.
+
+- It limits how late spikes are, not whether any are: a node's spikes can still be late by what the others got ahead
+  before the clock slowed down, usually a few ms of simulated time at most. A shortest delay between nodes (below) of a
+  few ms covers that.
+- Results still don't repeat exactly.
+- It's for slow networks. Auto slowdown works in lockstep too, which is exact, and with a shortest delay of 5 ms between
+  nodes just as fast until round trips get long. A sheet of 5,000 cortical neurons on two machines, one with half the
+  cores of the other, with that delay and auto slowdown: at a round trip of 1 ms it ran at 0.10× in lockstep and 0.09×
+  in best effort, at 20 ms at 0.08× in both, and at 50 ms at 0.05× and 0.08×.
+
+## How often the nodes check in
+
+In lockstep, the nodes check in with each other once per **shortest delay between them**: a spike can't reach another
+node sooner than that, so until then each can go on by itself. A node's own threads still meet as often as the delays
+between them need, which costs no network.
+
+A single short connection between two nodes is enough to make them check in often. With a shortest delay of 0.8 ms,
+that's 1,250 round trips per simulated second; over a network with a 5 ms round trip, the waiting alone takes over 6 s.
+
+**Settings › Cluster measures the network to each machine** when it's added, and whether its agent answers and runs the
+same version (`checkNodes` in the API). It sends each machine up to 200 small messages, one after the other, for at most
+2 s, and shows how long each took, on one (logarithmic) time axis for all machines. Dots close together are a steady
+connection; dots spread far to the right are a machine that sometimes answers late, which every node then waits for: often
+Wi-Fi that sleeps between messages or a weak signal. From the slowest average round trip it works out how fast a run in lockstep can go at
+most, however fast the machines are: the shortest delay between nodes divided by the round trip. With 2 ms and a round
+trip of 5 ms, that's 0.4× real time. If the engine's machine alone runs the network faster than that, adding a machine
+makes it slower. The other way round doesn't follow: a slow machine holds the others back on a fast network too, which
+only a run shows.
+
+**Settings › Cluster › Shortest delay between nodes** sets a floor (`nodeDelayMs` in the API): connections between
+neurons on different nodes, also ones made during a run, and modulator releases take at least this long. With 5 ms, the
+nodes check in 200 times per simulated second. Connections within a node don't change.
+
+- **0, the default:** every delay is as the network describes, and results are exactly those of one machine.
+- **Otherwise** a run (in lockstep) still repeats exactly on the same nodes, but it's a slightly different network:
+  which connections are longer depends on which neurons share a node. Learning that depends on spike timing (STDP) sees
+  those spikes later, so over a long run connections between nodes can end up weaker than ones within a node. In a sheet
+  of 5,000 cortical neurons with 0.8 ms synapses, they were 0.7% weaker after 8 s of background activity with 5 ms, and
+  0.1% with 2 ms; what it learned from a short strong input was the same. Keep it well below the times that matter to
+  the network, and smaller for long runs that learn.
+- More than 10 ms saves nothing further: the nodes check in at least that often.
+- In best effort there are no check-ins, but the floor gives spikes more time to arrive, so fewer are late.
+- Live input and Stop take effect at a check-in, so they can come up to two of them later.
+- A saved run keeps the delays it had. If it continues with a shortest delay between nodes, connections that are between
+  nodes there take at least that long too.
+
+The setting applies at the next build. The cluster panel shows the floor in use, the number of check-ins in the run, and
+how long the coordinator waited: for the network (when every node was waiting), and otherwise for the others to finish
+their part.
 
 ## Containers
 
@@ -57,5 +179,5 @@ networking. `docker-compose.cluster.yml` starts a coordinator and two agents on 
 - A node that fails or disconnects ends the run with an error; there is no recovery or checkpointing yet.
 - Every node holds the network's description and wiring (not just its share), and the coordinator lists every
   synapse: fine for a few machines, not yet for networks of hundreds of millions of neurons.
-- All nodes run the same number of shards.
+- Every machine must run the same version of spikes; a coordinator refuses a node of another version.
 - Clock offsets between machines aren't estimated or corrected; best effort relies on NTP or PTP.

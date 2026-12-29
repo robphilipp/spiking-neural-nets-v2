@@ -34,19 +34,21 @@ export function Row({ className, ...props }: ComponentProps<"div">) {
   return <div className={cn("flex flex-wrap items-end gap-3", className)} {...props} />;
 }
 
-/** A labeled text or number input. */
+/** A labeled text or number input. `hideLabel`: the label is only for screen readers (in a table, say, whose column
+ *  says what it is). */
 export function Field({
   label,
+  hideLabel,
   className,
   width,
   help,
   error,
   ...input
-}: { label: string; width?: number; help?: ReactNode; error?: boolean } & ComponentProps<typeof Input>) {
+}: { label: string; hideLabel?: boolean; width?: number; help?: ReactNode; error?: boolean } & ComponentProps<typeof Input>) {
   const id = useId();
   return (
     <div className={cn("grid gap-1", className)} style={width ? { width } : undefined}>
-      <Label htmlFor={id} className="text-xs font-normal text-muted-foreground">
+      <Label htmlFor={id} className={cn("text-xs font-normal text-muted-foreground", hideLabel && "sr-only")}>
         {label}
       </Label>
       <Input id={id} aria-invalid={error || undefined} {...input} />
@@ -61,6 +63,7 @@ export function Field({
  * shows it's invalid; leaving it shows the last valid value again. Changes made elsewhere (e.g. a reset) show too.
  */
 export function NumberField({
+  decimals,
   label,
   value,
   onChange,
@@ -75,21 +78,26 @@ export function NumberField({
   ...input
 }: {
   label: string;
+  hideLabel?: boolean;
   value: number;
   onChange: (value: number) => void;
   min?: number;
   max?: number;
   /** Whole numbers only. */
   integer?: boolean;
+  /** Shows the value rounded to this many decimals (but text with more, as it's typed). */
+  decimals?: number;
   width?: number;
   help?: ReactNode;
 } & Omit<ComponentProps<typeof Input>, "value" | "onChange" | "type" | "min" | "max">) {
-  const [text, setText] = useState(String(value));
+  const rounded = () => String(decimals === undefined ? value : Number(value.toFixed(decimals)));
+  const [text, setText] = useState(rounded);
   // Follow changes made elsewhere, while keeping what's being typed (adjusted during render, not in an effect).
   const [shown, setShown] = useState(value);
   if (value !== shown) {
     setShown(value);
-    if (parse(text) !== value) setText(String(value));
+    const typed = parse(text);
+    if (typed === null || (decimals === undefined ? typed !== value : Math.abs(typed - value) > 0.5 / 10 ** decimals)) setText(rounded());
   }
   function parse(t: string): number | null {
     if (t.trim() === "") return null;
@@ -115,7 +123,7 @@ export function NumberField({
         if (v !== null) onChange(v);
       }}
       onBlur={(e) => {
-        setText(String(value));
+        setText(rounded());
         onBlur?.(e);
       }}
       {...input}

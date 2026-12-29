@@ -4,20 +4,26 @@
 //! subscription, sorts each event into the pending frame of every viewer that wants it, and at each viewer's
 //! frame deadline encodes the frame within the viewer's byte budget: exact spikes if they fit, else spike counts
 //! per neuron, else per spatial cell. A viewer that reads too slowly loses frames (counted in the next one it
-//! gets); the simulation never waits. Viewers survive rebuilds: the hub just switches to the new runtime's events.
+//! gets), but no weights: those wait for the next one. The simulation never waits. Viewers survive rebuilds: the hub
+//! just switches to the new runtime's events. The weights that change aren't among the events unless the run is
+//! recorded: the hub has them looked at for the viewers (see [`crate::weights`]). On a cluster the other nodes sort
+//! their events themselves (see [`crate::watching`]), and the hub adds their parts.
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use spikes_api::frame::{FrameBuilder, FrameHeader, Lod};
-use spikes_model::Transition;
 use spikes_network::{Event, Runtime};
 use tempo_runtime::{ClockHandle, Emitted, EventStream, SimTime};
 
+use crate::cluster::Coordinator;
 use crate::network::NetworkInfo;
+use crate::watching::{Masks, Part, Pending, Spikes, WEIGHT_BYTES, Wanted};
+use crate::weights::WeightWatch;
 
 /// Frames a viewer may have waiting before newer ones are dropped.
 const VIEWER_QUEUE: usize = 3;
@@ -27,7 +33,7 @@ const SUBSCRIPTION_BATCHES: usize = 4096;
 const TICK: Duration = Duration::from_millis(2);
 
 /// Which neurons a viewer wants data for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Selection {
     /// Every neuron.
     All,
@@ -38,15 +44,7 @@ pub enum Selection {
 }
 
 impl Selection {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::All => false,
-            Self::Neurons(list) => list.is_empty(),
-            Self::Nothing => true,
-        }
-    }
-
-    fn mask(&self, n: usize) -> Option<Vec<bool>> {
+    pub(crate) fn mask(&self, n: usize) -> Option<Vec<bool>> {
         match self {
             Self::All => Some(vec![true; n]),
             Self::Nothing => None,
@@ -64,7 +62,7 @@ impl Selection {
 }
 
 /// What a viewer wants, and how much.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewSettings {
     /// Wall-clock time between frames.
     pub frame: Duration,
@@ -74,7 +72,8 @@ pub struct ViewSettings {
     pub spikes: Selection,
     /// Membrane potential, on every update, of these neurons (they are observed for as long as the session lives).
     pub membrane: Vec<u32>,
-    /// Weight changes of synapses onto these neurons (the latest value per synapse per frame).
+    /// Weight changes of synapses onto these neurons: the latest value per synapse, every frame or as often as the bytes
+    /// per second allow.
     pub weights: Selection,
 }
 
@@ -90,54 +89,31 @@ impl Default for ViewSettings {
     }
 }
 
-/// Events waiting for a viewer's next frame. Times are ns.
-#[derive(Default)]
-struct Pending {
-    spikes: Vec<(u32, u64)>,
-    membrane: Vec<(u32, u64, f32)>,
-    /// Weight changes `(neuron, synapse, weight)` in arrival order; a frame sends the latest per synapse. (Appending
-    /// is cheap: a learning network makes far more weight changes than spikes, a million a second or more.)
-    weights: Vec<(u32, u32, f32)>,
-    transitions: Vec<(u32, u64, bool)>,
-    t_min: Option<u64>,
-    t_max: Option<u64>,
-}
-
-impl Pending {
-    fn time(&mut self, t: u64) {
-        self.t_min = Some(self.t_min.map_or(t, |m| m.min(t)));
-        self.t_max = Some(self.t_max.map_or(t, |m| m.max(t)));
-    }
-
-    fn is_empty(&self) -> bool {
-        self.spikes.is_empty() && self.membrane.is_empty() && self.weights.is_empty() && self.transitions.is_empty()
-    }
-}
-
 struct Slot {
     id: u64,
     settings: ViewSettings,
-    spike_mask: Option<Vec<bool>>,
-    membrane_mask: Vec<bool>,
-    weight_mask: Option<Vec<bool>>,
+    masks: Masks,
     tx: SyncSender<Vec<u8>>,
+    /// How many frames the viewer has waiting.
+    waiting: Arc<AtomicUsize>,
     seq: u32,
     dropped_frames: u32,
     deadline: Instant,
     pending: Pending,
     last_t1: u64,
-    /// The latest frame didn't fit in the viewer's queue: until one does, the viewer doesn't know the present time.
+    /// There was no room for the latest frame in the viewer's queue: until there is, it doesn't know the present time.
     missed: bool,
 }
 
 impl Slot {
     fn configure(&mut self, settings: ViewSettings, n: usize) {
-        self.spike_mask = settings.spikes.mask(n);
-        self.weight_mask = settings.weights.mask(n);
-        self.membrane_mask = Selection::Neurons(settings.membrane.clone())
-            .mask(n)
-            .unwrap_or_default();
+        self.masks = Masks::new(&settings, n);
         self.settings = settings;
+    }
+
+    /// The bytes a frame can take.
+    fn room(&self) -> usize {
+        (self.settings.budget_bytes_per_s as f64 * self.settings.frame.as_secs_f64()) as usize
     }
 }
 
@@ -166,14 +142,29 @@ pub(crate) struct Hub {
     running: AtomicBool,
     /// The lag of the latest frame made while running (f32 bits, ms): what frames show once the run has ended.
     lag_bits: AtomicU32,
-    /// The built network's switch for weight-change events: on only while a viewer shows weights or the run is recorded.
-    /// (Taken after `slots`.)
-    weight_events: Mutex<Option<Arc<AtomicBool>>>,
+    /// What the built network is told to report. (Taken after `slots`.)
+    reports: Mutex<Option<Reports>>,
     recording: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Has a network report only what is used: weight changes for a recording or a viewer that shows weights (see
+/// [`crate::weights`]), and on a cluster, of the other nodes' events what the viewers show (see [`crate::watching`]).
+pub(crate) struct Reports {
+    weights: Arc<WeightWatch>,
+    cluster: Weak<Coordinator>,
+}
+
+impl Reports {
+    pub(crate) fn new(weights: WeightWatch, cluster: Option<&Arc<Coordinator>>) -> Self {
+        Self {
+            weights: Arc::new(weights),
+            cluster: cluster.map_or_else(Weak::new, Arc::downgrade),
+        }
+    }
 }
 
 impl Hub {
@@ -189,7 +180,7 @@ impl Hub {
             running: AtomicBool::new(false),
             lag_bits: AtomicU32::new(0f32.to_bits()),
             stats: FrameStatsCell::default(),
-            weight_events: Mutex::new(None),
+            reports: Mutex::new(None),
             recording: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&hub);
@@ -200,23 +191,40 @@ impl Hub {
         hub
     }
 
-    /// Has the network report weight changes only if someone uses them. Call with the slots locked, after changing them.
-    fn switch_weight_events(&self, slots: &[Slot]) {
-        if let Some(switch) = &*lock(&self.weight_events) {
-            let wanted = self.recording.load(Ordering::Relaxed) || slots.iter().any(|s| !s.settings.weights.is_empty());
-            switch.store(wanted, Ordering::Relaxed);
+    /// Tells the network what is wanted of it. Call with the slots locked, after changing them.
+    fn tell_network(&self, slots: &[Slot]) {
+        if let Some(reports) = &*lock(&self.reports) {
+            let recording = self.recording.load(Ordering::Relaxed);
+            reports
+                .weights
+                .follow(recording, slots.iter().map(|s| (s.id, &s.settings)));
+            if let Some(cluster) = reports.cluster.upgrade() {
+                cluster.want(Wanted {
+                    recording,
+                    views: slots.iter().map(|s| (s.id, s.settings.clone())).collect(),
+                    seq: 0, // the coordinator's to give
+                });
+            }
         }
     }
 
-    /// Whether the run is being recorded: a recording gets every weight change.
+    /// Whether the run is being recorded: a recording gets every event.
     pub(crate) fn set_recording(&self, on: bool) {
         let slots = lock(&self.slots);
         self.recording.store(on, Ordering::Relaxed);
-        self.switch_weight_events(&slots);
+        self.tell_network(&slots);
     }
 
-    /// Switches to a newly built runtime's events. `weight_events` is its network's switch for them (none for a replay).
-    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>, weight_events: Option<Arc<AtomicBool>>) {
+    /// `rt`'s run has ended: tells the viewers what weights it ended with.
+    pub(crate) fn tell_weights(&self, rt: &mut Runtime) {
+        let weights = lock(&self.reports).as_ref().map(|r| Arc::clone(&r.weights));
+        if let Some(weights) = weights {
+            weights.run_ended(rt);
+        }
+    }
+
+    /// Switches to a newly built runtime's events. `reports` is where to say what is wanted (nowhere for a replay).
+    pub(crate) fn connect(&self, rt: &Runtime, network: Arc<NetworkInfo>, reports: Option<Reports>) {
         let n = network.neurons.len();
         // Swap the source and reset the viewers together, holding both locks in the aggregator's order (source,
         // then slots), so it never makes a frame from the old run's clock with the new run's bookkeeping.
@@ -232,8 +240,8 @@ impl Hub {
             // time (a rebuilt network starts at 0; a replay can start anywhere).
             slot.last_t1 = u64::MAX;
         }
-        *lock(&self.weight_events) = weight_events;
-        self.switch_weight_events(&slots);
+        *lock(&self.reports) = reports;
+        self.tell_network(&slots);
         self.known_ns.store(0, Ordering::Relaxed);
         self.lag_bits.store(0f32.to_bits(), Ordering::Relaxed);
         *source = Some(Source {
@@ -241,6 +249,14 @@ impl Hub {
             clock: rt.clock(),
             network,
         });
+    }
+
+    /// A node of the cluster sent what its neurons add to a viewer's next frame.
+    pub(crate) fn part(&self, viewer: u64, part: Part) {
+        // (The viewer may be gone by now.)
+        if let Some(slot) = lock(&self.slots).iter_mut().find(|s| s.id == viewer) {
+            slot.pending.part(part);
+        }
     }
 
     /// The aggregator's timing so far.
@@ -293,14 +309,14 @@ impl Hub {
 
     pub(crate) fn attach(self: &Arc<Self>, settings: ViewSettings, n: usize) -> Viewer {
         let (tx, rx) = sync_channel(VIEWER_QUEUE);
+        let waiting = Arc::new(AtomicUsize::new(0));
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut slot = Slot {
             id,
             settings: settings.clone(),
-            spike_mask: None,
-            membrane_mask: Vec::new(),
-            weight_mask: None,
+            masks: Masks::default(),
             tx,
+            waiting: Arc::clone(&waiting),
             seq: 0,
             dropped_frames: 0,
             deadline: Instant::now() + settings.frame,
@@ -311,11 +327,12 @@ impl Hub {
         slot.configure(settings, n);
         let mut slots = lock(&self.slots);
         slots.push(slot);
-        self.switch_weight_events(&slots);
+        self.tell_network(&slots);
         drop(slots);
         Viewer {
             id,
             frames: rx,
+            waiting,
             hub: Arc::downgrade(self),
         }
     }
@@ -325,13 +342,13 @@ impl Hub {
         if let Some(slot) = slots.iter_mut().find(|s| s.id == id) {
             slot.configure(settings, n);
         }
-        self.switch_weight_events(&slots);
+        self.tell_network(&slots);
     }
 
     fn detach(&self, id: u64) {
         let mut slots = lock(&self.slots);
         slots.retain(|s| s.id != id);
-        self.switch_weight_events(&slots);
+        self.tell_network(&slots);
     }
 }
 
@@ -340,6 +357,7 @@ impl Hub {
 pub struct Viewer {
     id: u64,
     frames: Receiver<Vec<u8>>,
+    waiting: Arc<AtomicUsize>,
     hub: Weak<Hub>,
 }
 
@@ -351,12 +369,19 @@ impl Viewer {
 
     /// The next frame, waiting up to `timeout`.
     pub fn recv_timeout(&self, timeout: Duration) -> Option<Vec<u8>> {
-        self.frames.recv_timeout(timeout).ok()
+        self.taken(self.frames.recv_timeout(timeout).ok())
     }
 
     /// A frame if one is waiting.
     pub fn try_recv(&self) -> Option<Vec<u8>> {
-        self.frames.try_recv().ok()
+        self.taken(self.frames.try_recv().ok())
+    }
+
+    fn taken(&self, frame: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        if frame.is_some() {
+            self.waiting.fetch_sub(1, Ordering::AcqRel);
+        }
+        frame
     }
 }
 
@@ -420,76 +445,67 @@ fn aggregate(hub: &Weak<Hub>) {
             .unwrap_or_else(|_| {
                 eprintln!("spikes: a frame for session {} failed; it was dropped", hub.session);
                 slot.pending = Pending::default();
-                false
+                None
             });
-            if made {
+            // (Weights that wait for room count as well.)
+            let weights = made.as_ref().map_or(slot.pending.weights(), |made| made.weights);
+            if let Some(reports) = &*lock(&hub.reports) {
+                reports.weights.shown(slot.id, weights, slot.room());
+            }
+            if made.is_some() {
                 let ns = t.elapsed().as_nanos() as u64;
                 hub.stats.frames.fetch_add(1, Ordering::Relaxed);
                 hub.stats.encode_ns.fetch_add(ns, Ordering::Relaxed);
                 hub.stats.max_encode_ns.fetch_max(ns, Ordering::Relaxed);
             }
         }
+        if let Some(reports) = &*lock(&hub.reports) {
+            reports.weights.tick();
+        }
     }
 }
 
 fn route(e: &Emitted<Event>, network: &NetworkInfo, slots: &mut [Slot]) {
     let Some(neuron) = network.index(e.src) else { return };
-    let i = neuron as usize;
     let at = e.at.since_start().as_nanos();
     for slot in slots.iter_mut() {
-        let p = &mut slot.pending;
-        match e.event {
-            Event::Spike { at: spike } => {
-                if slot.spike_mask.as_ref().is_some_and(|m| m[i]) {
-                    let t = spike.since_start().as_nanos();
-                    p.spikes.push((neuron, t));
-                    p.time(t);
-                }
-            }
-            Event::Membrane { mv } => {
-                if slot.membrane_mask.get(i).copied().unwrap_or(false) {
-                    p.membrane.push((neuron, at, mv));
-                    p.time(at);
-                }
-            }
-            Event::Weight { synapse, after, .. } => {
-                if slot.weight_mask.as_ref().is_some_and(|m| m[i]) {
-                    p.weights.push((neuron, synapse, after));
-                    p.time(at);
-                }
-            }
-            Event::Transition(t) => {
-                p.transitions.push((neuron, at, t == Transition::StartedTonic));
-                p.time(at);
-            }
-        }
+        slot.pending.event(&slot.masks, neuron, at, &e.event);
     }
 }
 
-/// The latest weight of each synapse among `changes` (in arrival order), ordered by neuron and synapse.
-fn latest(mut changes: Vec<(u32, u32, f32)>) -> Vec<((u32, u32), f32)> {
-    // A stable sort keeps each synapse's changes in arrival order: the last of each run is the latest.
-    changes.sort_by_key(|&(n, s, _)| (n, s));
-    let mut out: Vec<((u32, u32), f32)> = Vec::with_capacity(changes.len());
-    for (n, s, w) in changes {
-        match out.last_mut() {
-            Some((key, last)) if *key == (n, s) => *last = w,
-            _ => out.push(((n, s), w)),
-        }
-    }
-    out
+/// A frame that was made.
+struct Made {
+    /// How many weights are in it.
+    weights: usize,
 }
 
-/// Encodes and sends a slot's frame; returns whether there was one.
-fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, known_ns: u64, lag_ms: f32) -> bool {
+/// Encodes and sends a slot's frame, if there is one.
+fn emit(
+    session: u32,
+    slot: &mut Slot,
+    source: &Source,
+    dropped_events: u32,
+    known_ns: u64,
+    lag_ms: f32,
+) -> Option<Made> {
     let clock = &source.clock;
     let sim = clock.sim_time().since_start().as_nanos().max(known_ns);
-    let nothing_new = slot.pending.is_empty() && sim == slot.last_t1;
-    if nothing_new && !slot.missed {
-        return false;
+    if slot.waiting.load(Ordering::Acquire) >= VIEWER_QUEUE {
+        // No room for a frame: what would be in it is lost, except for the weights.
+        if slot.pending.keep_weights() || sim != slot.last_t1 {
+            slot.last_t1 = sim;
+            slot.missed = true;
+            slot.dropped_frames = slot.dropped_frames.saturating_add(1);
+            slot.seq = slot.seq.wrapping_add(1);
+        }
+        return None;
     }
+    if slot.pending.is_empty() && sim == slot.last_t1 && !slot.missed {
+        return None;
+    }
+    slot.missed = false;
     let mut p = std::mem::take(&mut slot.pending);
-    let weights = latest(std::mem::take(&mut p.weights));
+    let weights = p.take_weights();
     // Simulation time can go back to zero (a rebuilt network): then the previous frame's end doesn't count.
     let previous = if sim < slot.last_t1 { sim } else { slot.last_t1 };
     let t0 = p.t_min.unwrap_or(previous).min(previous);
@@ -500,25 +516,15 @@ fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, kno
 
     // Spikes: exact if they fit the budget, else counts per neuron, else per cell. The budget is for section
     // payloads; the 64-byte header and 16-byte section headers are on top.
-    let budget = (slot.settings.budget_bytes_per_s as f64 * slot.settings.frame.as_secs_f64()) as usize;
-    let fixed = p.membrane.len() * 12 + weights.len() * 12 + p.transitions.len() * 9;
-    let room = budget.saturating_sub(fixed);
-    let mut lod = Lod::Exact;
-    let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
-    if column_bytes(p.spikes.len(), 4) * 2 > room {
-        lod = Lod::Counts;
-        for &(n, _) in &p.spikes {
-            *counts.entry(n).or_default() += 1;
-        }
-        if column_bytes(counts.len(), 4) + column_bytes(counts.len(), 2) > room {
-            lod = Lod::Binned;
-            let mut cells: BTreeMap<u32, u32> = BTreeMap::new();
-            for (&n, &c) in &counts {
-                *cells.entry(source.network.cells[n as usize]).or_default() += c;
-            }
-            counts = cells;
-        }
-    }
+    let made = Made { weights: weights.len() };
+    let fixed = p.membrane.len() * 12 + weights.len() * WEIGHT_BYTES + p.transitions.len() * 9;
+    let room = slot.room().saturating_sub(fixed);
+    let spikes = p.take_spikes(room, &source.network.cells);
+    let lod = match spikes {
+        Spikes::Exact(_) => Lod::Exact,
+        Spikes::Counts(_) => Lod::Counts,
+        Spikes::Cells(_) => Lod::Binned,
+    };
 
     let speed = match clock.time_factor() {
         _ if clock.is_paused() => 0.0,
@@ -544,21 +550,22 @@ fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, kno
         ..FrameHeader::default()
     };
     let mut b = FrameBuilder::new(&header);
-    match lod {
-        Lod::Exact if !p.spikes.is_empty() => {
-            let (n, t): (Vec<u32>, Vec<u32>) = p.spikes.iter().map(|&(n, t)| (n, offset(t))).unzip();
-            b.spikes(&n, &t);
+    match spikes {
+        Spikes::Exact(spikes) => {
+            if !spikes.is_empty() {
+                let (n, t): (Vec<u32>, Vec<u32>) = spikes.iter().map(|&(n, t)| (n, offset(t))).unzip();
+                b.spikes(&n, &t);
+            }
         }
-        Lod::Exact => {}
-        Lod::Counts => {
+        Spikes::Counts(counts) => {
             let (n, c): (Vec<u32>, Vec<u16>) = counts
                 .iter()
                 .map(|(&n, &c)| (n, u16::try_from(c).unwrap_or(u16::MAX)))
                 .unzip();
             b.spike_counts(&n, &c);
         }
-        Lod::Binned => {
-            let (cell, c): (Vec<u32>, Vec<u32>) = counts.into_iter().unzip();
+        Spikes::Cells(cells) => {
+            let (cell, c): (Vec<u32>, Vec<u32>) = cells.into_iter().unzip();
             b.spike_bins(&cell, &c);
         }
     }
@@ -579,15 +586,10 @@ fn emit(session: u32, slot: &mut Slot, source: &Source, dropped_events: u32, kno
         let tonic: Vec<bool> = p.transitions.iter().map(|x| x.2).collect();
         b.transitions(&n, &t, &tonic);
     }
-    slot.missed = matches!(slot.tx.try_send(b.finish()), Err(TrySendError::Full(_)));
-    if slot.missed && nothing_new {
-        return false; // still no room: no data was lost
-    }
-    if slot.missed {
-        slot.dropped_frames = slot.dropped_frames.saturating_add(1);
-    }
+    slot.waiting.fetch_add(1, Ordering::AcqRel);
+    let _ = slot.tx.try_send(b.finish()); // (fails only if the viewer is going)
     slot.seq = slot.seq.wrapping_add(1);
-    true
+    Some(made)
 }
 
 #[derive(Debug, Default)]
@@ -612,28 +614,4 @@ pub struct FrameStats {
     pub encoding: Duration,
     /// The longest a single frame took to encode.
     pub slowest_frame: Duration,
-}
-
-/// A column's size in a frame: `count × width`, padded to 8 bytes.
-fn column_bytes(count: usize, width: usize) -> usize {
-    (count * width).div_ceil(8) * 8
-}
-
-#[cfg(test)]
-mod tests {
-    use super::latest;
-
-    #[test]
-    fn a_frame_sends_each_synapses_latest_weight_in_order() {
-        let changes = vec![
-            (2, 0, 0.1),
-            (1, 5, 0.2),
-            (2, 0, 0.3),
-            (1, 1, 0.4),
-            (1, 5, 0.5),
-            (2, 0, 0.6),
-        ];
-        assert_eq!(latest(changes), vec![((1, 1), 0.4), ((1, 5), 0.5), ((2, 0), 0.6)]);
-        assert!(latest(Vec::new()).is_empty());
-    }
 }

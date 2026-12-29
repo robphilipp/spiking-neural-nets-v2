@@ -11,19 +11,27 @@
 //! The control protocol between coordinator and agents is a request/response exchange of length-prefixed
 //! `postcard` frames over TCP, one connection per coordinator session.
 
-use std::io::{self, Read, Write};
+use std::cell::Cell;
+use std::io::{self, Read, Seek, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use spikes_network::{Event, SimMsg};
+use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
-use tempo_cluster::{StrictLink, TcpTransport, field_codec};
-use tempo_runtime::{ClockHandle, ClockSchedule, EventPublisher, EventStream, Jitter, SimDuration, SimTime};
+use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
+use tempo_runtime::{
+    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
+};
 
+use crate::overview::{Counted, OverviewQuery};
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
+use crate::viewer::Hub;
+use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
 
 /// How long nodes have to connect to each other (building a large network on a slow node counts too).
@@ -75,28 +83,84 @@ pub(crate) enum RouteChange {
     Prune { post: u32, edge: u32 },
 }
 
+/// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
+/// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
+/// either. Nodes of different versions refuse to work together.
+const PROTOCOL: u32 = 15;
+
+/// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+pub(crate) struct ClockOrder {
+    /// Goes up whenever the clock jumps, or whoever is at the controls changes it: what a node reported before says
+    /// nothing about how far behind this clock it is. (And the coordinator says it both when a run starts and, over the
+    /// mesh, whenever it changes, and the two can overtake each other: an order from an earlier run doesn't count.)
+    moves: u64,
+    schedule: ClockSchedule,
+    /// The clock is slowed down when a node can't keep up.
+    auto_slowdown: bool,
+}
+
+/// A node's clock, and the last [`ClockOrder`] it follows.
+pub(crate) struct Follower {
+    clock: ClockHandle,
+    moves: Mutex<u64>,
+}
+
+impl Follower {
+    pub(crate) fn new(clock: ClockHandle) -> Arc<Self> {
+        Arc::new(Self {
+            clock,
+            moves: Mutex::new(0),
+        })
+    }
+
+    pub(crate) fn follow(&self, order: &ClockOrder) {
+        let mut moves = lock(&self.moves);
+        if order.moves < *moves {
+            return; // overtaken by a later one
+        }
+        *moves = order.moves;
+        if self.clock.auto_slowdown() != order.auto_slowdown {
+            self.clock.set_auto_slowdown(order.auto_slowdown);
+        }
+        self.clock.follow(order.schedule);
+    }
+
+    /// How the node's run is doing, and by which order.
+    fn headway(&self) -> (u64, Option<Headway>) {
+        let moves = lock(&self.moves);
+        (*moves, self.clock.headway())
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 enum Request {
-    /// Open a listener for the node mesh; reply with its address.
-    Prepare,
+    /// Open a listener for the node mesh; reply with its address. The coordinator's [`PROTOCOL`].
+    Prepare {
+        protocol: u32,
+    },
     /// Build the network as node `node` and connect to the other nodes.
     Build {
         cluster: u64,
         node: u32,
         mesh: Vec<SocketAddr>,
-        shards: u32,
+        /// How many shards and partitions each node runs.
+        shards_per_node: Vec<u32>,
+        partitions_per_node: Vec<u32>,
         /// The description's source text (for recordings) and the description itself (a generated network has
         /// no text to parse).
         text: String,
         description: Box<spikes_dna::NetworkDescription>,
         seed: u64,
         min_delay_ns: u64,
+        /// The shortest delay between nodes ([`crate::Session::set_node_delay`]).
+        node_delay_ns: u64,
         jitter: WireJitter,
         record_weights: bool,
         /// The description's node names, and which node each is (`main` is 0).
         node_names: Vec<(String, u32)>,
     },
-    /// Add a synthetic input starting at `start_ns` (every node spawns it, so the directories stay identical).
+    /// Add a synthetic input starting at `start_ns` (every node spawns it, and drives its own neurons with it).
     AddInput {
         input: InputSpec,
         start_ns: u64,
@@ -104,9 +168,12 @@ enum Request {
     /// Run until `end_ns`, following the coordinator's windows.
     Run {
         end_ns: u64,
-        /// Every window waits for every node (exact); otherwise follow `schedule` (best effort).
+        /// Every window waits for every node (exact); otherwise follow `clock` (best effort).
         lockstep: bool,
-        schedule: Option<ClockSchedule>,
+        clock: ClockOrder,
+        wanted: Wanted,
+        /// The run is recorded: the node writes its neurons' events to its own disk.
+        record: bool,
     },
     Observe {
         neurons: Vec<u32>,
@@ -144,21 +211,47 @@ enum Request {
         from: u32,
         routes: Vec<(u32, u64)>,
     },
+    /// After a recorded run: the size of each table of the node's part of the recording ([`Response::Recorded`]; just
+    /// [`Response::Ok`] while the node is still writing them).
+    Recorded,
+    /// The next bytes of one of them, at most so many.
+    Read {
+        table: EventTable,
+        from: u64,
+        most: u32,
+    },
+    /// The coordinator has the node's part of the recording: delete it.
+    Collected,
     /// The node's part of a snapshot of the run (see `tempo_runtime::Snapshot::merge`).
     SaveState,
     /// Restore a whole run's snapshot (the node takes its part).
     RestoreState(Box<tempo_runtime::Snapshot>),
     /// Done: drop the network.
     Close,
+    /// What the node's neurons add to an overview of the run.
+    Overview(OverviewQuery),
+    /// Answer at once: measures how long the way there and back takes.
+    Ping,
+    /// How many shards suit the node's machine (see [`tempo_runtime::fast_cores`]).
+    Cores,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 enum Response {
     Ok,
-    Prepared(SocketAddr),
+    /// The mesh listener's address, and the node's [`PROTOCOL`].
+    Prepared(SocketAddr, u32),
+    /// How many fast cores the node's machine has.
+    Cores(u32),
     Snapshot(NeuronSnapshot),
+    Counted(Counted),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
+    /// The recorded run started: where the node writes its part.
+    Recording(String),
+    /// The recorded tables, and their sizes in bytes.
+    Recorded(Vec<(EventTable, u64)>),
+    Bytes(Vec<u8>),
     /// The node's synapse count, and the routes owned on other nodes that reach it, by owner node.
     Reach {
         synapses: u64,
@@ -181,11 +274,19 @@ fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// Why a request failed. (The system calls running out of time something else, like "resource temporarily unavailable".)
+fn what_happened(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "it didn't answer in time".into(),
+        _ => e.to_string(),
+    }
+}
+
 /// What nodes send the coordinator over the mesh, after (and in order with) their spikes.
 #[derive(Serialize, Deserialize, Debug)]
 enum AppMsg {
-    /// Emitted events (`tempo_cluster::encode_events`).
-    Events(Vec<u8>),
+    /// What the node's neurons add to a viewer's next frame.
+    View(u64, Part),
     /// The node's run ended at this time; every event it emitted has been sent before this.
     RunEnded { now_ns: u64 },
     /// A system event (a warning or notice about the runtime) at this simulation time.
@@ -195,15 +296,28 @@ enum AppMsg {
     },
     /// How timely the events from each node have been: (events, late, max ns, p99 ns), per sending node.
     Arrivals(Vec<(u64, u64, u64, u64)>),
+    /// How the node's shards spend their run: its wall time so far and how much of it each has waited, in ns.
+    Activity {
+        run_ns: u64,
+        waited_ns: Vec<u64>,
+        /// How many events each of its partitions had in the run.
+        events: Vec<u64>,
+        cores: usize,
+    },
+    /// How the node's best-effort run is doing against the clock ([`ClockOrder::moves`] says which); nothing when it has
+    /// ended.
+    Headway { moves: u64, headway: Option<Headway> },
 }
 
-/// What the coordinator sends a node over the mesh during a best-effort run.
+/// What the coordinator sends a node over the mesh (the clock and the stop only during a best-effort run).
 #[derive(Serialize, Deserialize, Debug)]
 enum ToNode {
-    /// The coordinator's clock changed (speed, pause, resume, step): follow it.
-    Clock(ClockSchedule),
+    /// The coordinator's clock changed (speed, pause, resume, step, or slowed down because a node was behind): follow it.
+    Clock(ClockOrder),
     /// The run is stopped.
     Stop,
+    /// This is wanted of its events now (in any mode).
+    Wanted(Wanted),
 }
 
 // ----- the coordinator's side -----
@@ -213,12 +327,121 @@ enum ToNode {
 pub struct ClusterStatus {
     /// The node agents' addresses (nodes 1, 2, …; the coordinator is node 0).
     pub nodes: Vec<String>,
-    /// The coordinator's link: traffic, waiting, failure.
-    pub link: tempo_cluster::LinkStats,
+    /// The coordinator's link in the current (or last) run: traffic and waiting; failure.
+    pub link: LinkStats,
     /// How timely events are on each link: (from node, to node, arrivals).
     pub links: Vec<(u32, u32, Arrivals)>,
+    /// How busy each node's shards are in the current (or last) run, and how many events each of its partitions had,
+    /// the coordinator first; the others' as they last reported (every half second, and at the run's end; none yet: no
+    /// shards).
+    pub activity: Vec<ActivityReading>,
+    /// How far each node is behind the clock, in wall time, the coordinator first; the others' as they last reported.
+    /// `None` when they don't follow it on their own: in lockstep, or not running.
+    pub behind: Vec<Option<Duration>>,
     /// The current (or last) run kept every node in lockstep.
     pub lockstep: bool,
+    /// The current (or last) run went as fast as possible from its start to its end, without a pause: its shards
+    /// waited only for each other and for other nodes, never for the clock.
+    pub flat_out: bool,
+    /// The shortest delay between nodes it was built with ([`crate::Session::set_node_delay`]; zero: as described).
+    pub node_delay: SimDuration,
+    /// How many of the network's partitions (64, each expected to be about equal work) each node runs, the coordinator first.
+    pub partitions: Vec<u32>,
+    /// How much of the network's expected work is pinned to each node (0 to 1), whatever its share.
+    pub pinned: Vec<f64>,
+}
+
+/// How a cluster's work is divided between its nodes (see [`crate::Session::set_split`]). By default each node gets an
+/// equal share, on as many shards as the coordinator has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeSplit {
+    /// Each node agent's shards, in the order the agents were given; empty: as many as the coordinator's.
+    pub shards: Vec<usize>,
+    /// Each node's share of the network, the coordinator's first: numbers relative to each other (3 and 1, or 75 and
+    /// 25). Empty: equal shares.
+    pub shares: Vec<f64>,
+}
+
+impl NodeSplit {
+    /// Where node 0 of a cluster with these node agents runs what, with `shards` shards here.
+    fn placement(&self, agents: &[NodeEntry], shards: usize) -> Result<tempo_runtime::NodePlacement, SessionError> {
+        let invalid = |message: String| Err(SessionError::Invalid(message));
+        let nodes = agents.len() + 1;
+        if !self.shards.is_empty() && self.shards.len() != agents.len() {
+            return invalid(format!(
+                "{} shard counts for {} node agents",
+                self.shards.len(),
+                agents.len()
+            ));
+        }
+        if !self.shares.is_empty() && self.shares.len() != nodes {
+            return invalid(format!(
+                "{} shares for {nodes} nodes (this machine's comes first)",
+                self.shares.len()
+            ));
+        }
+        if self.shares.iter().any(|s| !(s.is_finite() && *s > 0.0)) {
+            return invalid("every node's share must be above 0: leave a node out instead".into());
+        }
+        if !self.shares.iter().sum::<f64>().is_finite() {
+            return invalid("the nodes' shares are too large to add up".into());
+        }
+        let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+        let mut shards_per_node = vec![shards];
+        if self.shards.is_empty() {
+            shards_per_node.resize(nodes, shards);
+        } else {
+            shards_per_node.extend(&self.shards);
+        }
+        let placement = tempo_runtime::NodePlacement {
+            node: 0,
+            shards_per_node,
+            partitions_per_node: if self.shares.is_empty() {
+                Vec::new()
+            } else {
+                tempo_runtime::share_out(&self.shares, partitions)
+            },
+        };
+        for (k, &shards) in placement.shards_per_node.iter().enumerate() {
+            let (first, end) = placement.partitions_of(k as u32, partitions);
+            let count = (end - first) as usize;
+            let node = match k {
+                0 => "this machine",
+                _ => agents[k - 1].0.as_deref().unwrap_or(&agents[k - 1].1),
+            };
+            if shards == 0 {
+                return invalid(format!("{node} needs at least one shard"));
+            }
+            if count < shards {
+                return invalid(format!(
+                    "{node} gets {count} of the network's {partitions} partitions, too few for its {shards} shards: \
+                     give it a larger share or fewer shards"
+                ));
+            }
+        }
+        Ok(placement)
+    }
+}
+
+/// Whether `placement`, from a build request, is one for a cluster of `nodes` nodes that this node can build.
+fn check_placement(placement: &tempo_runtime::NodePlacement, nodes: usize) -> Result<(), SessionError> {
+    let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+    let counts = &placement.partitions_per_node;
+    let total = counts.iter().try_fold(0u32, |sum, &count| sum.checked_add(count));
+    let fits = placement.shards_per_node.len() == nodes
+        && (1..nodes).contains(&(placement.node as usize))
+        && (counts.is_empty() || counts.len() == nodes && total == Some(partitions))
+        && placement.shards_per_node.iter().enumerate().all(|(k, &shards)| {
+            let (first, end) = placement.partitions_of(k as u32, partitions);
+            (1..=crate::session::MAX_SHARDS.min((end - first) as usize)).contains(&shards)
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err(SessionError::Invalid(format!(
+            "a division that can't be built: {placement:?}"
+        )))
+    }
 }
 
 /// A connection to one node agent.
@@ -229,17 +452,20 @@ struct NodeClient {
 
 impl NodeClient {
     fn connect(address: &str) -> Result<Self, SessionError> {
+        Self::connect_within(address, Duration::from_secs(5), REQUEST_TIMEOUT)
+    }
+
+    /// `connect`: how long that may take; `answer`: how long each answer may.
+    fn connect_within(address: &str, connect: Duration, answer: Duration) -> Result<Self, SessionError> {
         let unreachable = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {address}: {e}"));
         let addr = address
             .to_socket_addrs()
             .map_err(|e| unreachable(&e))?
             .next()
             .ok_or_else(|| unreachable(&"no address"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| unreachable(&e))?;
+        let stream = TcpStream::connect_timeout(&addr, connect).map_err(|e| unreachable(&e))?;
         stream.set_nodelay(true).map_err(|e| unreachable(&e))?;
-        stream
-            .set_read_timeout(Some(REQUEST_TIMEOUT))
-            .map_err(|e| unreachable(&e))?;
+        stream.set_read_timeout(Some(answer)).map_err(|e| unreachable(&e))?;
         Ok(Self {
             address: address.to_string(),
             stream: Mutex::new(stream),
@@ -251,20 +477,101 @@ impl NodeClient {
     }
 
     fn call(&self, request: &Request) -> Result<Response, SessionError> {
-        let failed = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {}: {e}", self.address));
+        self.exchange(&mut lock(&self.stream), request)
+    }
+
+    /// Like [`Self::call`], with a time limit of its own for the answer. (After one that didn't come in time, the node
+    /// can't be asked anything else.)
+    fn call_within(&self, request: &Request, answer: Duration) -> Result<Response, SessionError> {
+        let failed = |e: io::Error| SessionError::Invalid(format!("node {}: {e}", self.address));
         let mut stream = lock(&self.stream);
+        let usual = stream.read_timeout().map_err(failed)?;
+        stream.set_read_timeout(Some(answer)).map_err(failed)?;
+        let response = self.exchange(&mut stream, request)?;
+        stream.set_read_timeout(usual).map_err(failed)?;
+        Ok(response)
+    }
+
+    fn exchange(&self, stream: &mut TcpStream, request: &Request) -> Result<Response, SessionError> {
+        let failed = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {}: {e}", self.address));
         let bytes = postcard::to_stdvec(request).map_err(|e| failed(&e))?;
-        write_frame(&mut stream, &bytes).map_err(|e| failed(&e))?;
-        let reply = read_frame(&mut stream).map_err(|e| failed(&e))?;
+        write_frame(stream, &bytes).map_err(|e| failed(&e))?;
+        let reply = read_frame(stream).map_err(|e| failed(&what_happened(&e)))?;
         match postcard::from_bytes(&reply).map_err(|e| failed(&e))? {
             Response::Err(message) => Err(failed(&message)),
             response => Ok(response),
         }
     }
 
+    /// Asks the node to get ready. (A version that didn't check answers with something unreadable, or hangs up.)
+    fn prepare(&self) -> Result<Response, SessionError> {
+        let request = postcard::to_stdvec(&Request::Prepare { protocol: PROTOCOL }).expect("encodes");
+        let mut stream = lock(&self.stream);
+        let reply = write_frame(&mut stream, &request)
+            .and_then(|()| read_frame(&mut stream))
+            .map_err(|e| SessionError::Invalid(format!("node {}: {}", self.address, what_happened(&e))))?;
+        match postcard::from_bytes(&reply) {
+            Ok(Response::Err(message)) => Err(SessionError::Invalid(format!("node {}: {message}", self.address))),
+            Ok(response) => Ok(response),
+            Err(_) => Err(self.other_version()),
+        }
+    }
+
+    fn other_version(&self) -> SessionError {
+        SessionError::Invalid(format!(
+            "node {} runs another version of spikes: install the same version on every machine",
+            self.address
+        ))
+    }
+
     fn ok(&self, request: &Request) -> Result<(), SessionError> {
         self.call(request).map(|_| ())
     }
+}
+
+/// What checking a node agent found (see [`check_node`]): how long a message to it and its answer took, and its cores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeCheck {
+    /// On average: what each check-in of a run in lockstep takes at least.
+    pub average: Duration,
+    /// The slowest.
+    pub slowest: Duration,
+    /// Each one, in order.
+    pub times: Vec<Duration>,
+    /// How many shards suit its machine: its fast cores (see [`tempo_runtime::fast_cores`]).
+    pub cores: u32,
+}
+
+/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, asks how many
+/// cores it has, and measures the network to it. Takes up to 2 s (200 messages, if they take less), or a few
+/// seconds if there's no answer.
+pub fn check_node(node: &str) -> Result<NodeCheck, SessionError> {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    let (_, address) = &node_entries(&[node.to_string()])[0];
+    let client = NodeClient::connect_within(address, PATIENCE, PATIENCE)?;
+    if !matches!(client.prepare()?, Response::Prepared(_, PROTOCOL)) {
+        return Err(client.other_version());
+    }
+    let Response::Cores(cores) = client.call(&Request::Cores)? else {
+        return Err(client.other_version());
+    };
+    let ping = || {
+        let started = Instant::now();
+        client.ok(&Request::Ping).map(|()| started.elapsed())
+    };
+    ping()?; // (The first can take longer.)
+    // Back to back, as in a run, so that a wireless network doesn't go to sleep in between.
+    let started = Instant::now();
+    let mut took = Vec::new();
+    while took.len() < 5 || (took.len() < 200 && started.elapsed() < Duration::from_secs(2)) {
+        took.push(ping()?);
+    }
+    Ok(NodeCheck {
+        average: took.iter().sum::<Duration>() / took.len() as u32,
+        slowest: took.iter().copied().max().unwrap_or_default(),
+        times: took,
+        cores,
+    })
 }
 
 /// A coordinator's view of its cluster.
@@ -277,8 +584,32 @@ pub(crate) struct Coordinator {
     ended: Mutex<Vec<Option<SimTime>>>,
     /// Each node's latest report of how timely the events it receives are, per sending node.
     arrivals: Mutex<Vec<Vec<Arrivals>>>,
+    /// The coordinator's own shards' activity (once the runtime exists), and each node's latest report of its own.
+    here: OnceLock<Activity>,
+    activity: Mutex<Vec<ActivityReading>>,
+    /// Best effort: each node's latest report of how it is doing against the clock, and by which order.
+    headways: Mutex<Vec<(u64, Option<Headway>)>>,
+    /// The number of the latest order to follow the clock ([`ClockOrder::moves`]). Held while sending one, so that the
+    /// last one the nodes get is the latest.
+    moves: Mutex<u64>,
+    /// Changes when a best-effort run starts (its clock is adjusted from then on, see [`Self::keep_together`]) and
+    /// whenever a run ends.
+    paced: AtomicU64,
     /// The current (or last) run waits for every node at every window.
     lockstep: AtomicBool,
+    /// See [`ClusterStatus::flat_out`].
+    flat_out: AtomicBool,
+    /// The link's traffic and waiting when the current (or last) run started.
+    before: Mutex<LinkStats>,
+    /// The shortest delay between nodes.
+    node_delay: SimDuration,
+    /// How many partitions each node runs, and how much of the expected work is pinned to it.
+    partitions: Vec<u32>,
+    pinned: Vec<f64>,
+    /// What is wanted of the nodes' events.
+    wanted: Mutex<Wanted>,
+    /// Where each node writes its part of the recording, during a recorded run.
+    parts: Mutex<Vec<String>>,
     ended_changed: Condvar,
     closed: AtomicBool,
 }
@@ -313,21 +644,30 @@ pub(crate) struct NodeSetup {
     pub(crate) placement: tempo_runtime::NodePlacement,
     /// The description's node names, and which node each is (`main`, the coordinator, is 0).
     pub(crate) node_names: std::collections::HashMap<String, u32>,
+    pub(crate) node_delay: SimDuration,
     pub(crate) link: StrictLink<SimMsg>,
     /// Connects the mesh once the runtime is built (blocks until every node has connected).
     pub(crate) connect: MeshConnect,
 }
 
-impl Coordinator {
-    /// Connects to the node agents and asks them to build (in the background; [`NodeSetup::connect`] waits for
-    /// them). The coordinator is node 0.
-    pub(crate) fn start(
+/// What runs where on a cluster to be built.
+pub(crate) struct ClusterPlan {
+    agents: Vec<NodeEntry>,
+    placement: tempo_runtime::NodePlacement,
+    node_names: std::collections::HashMap<String, u32>,
+}
+
+impl ClusterPlan {
+    /// The plan for `nodes`, divided by `split`, with `shards` shards here. Refuses what can't be built, before
+    /// anything is connected.
+    pub(crate) fn new(
         nodes: &[String],
-        text: &str,
+        split: &NodeSplit,
         description: &spikes_dna::NetworkDescription,
-        settings: &BuildSettings,
-    ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
+        shards: usize,
+    ) -> Result<Self, SessionError> {
         let entries = node_entries(nodes);
+        let placement = split.placement(&entries, shards)?;
         // Node names: `main` is the coordinator, a named entry is its node (in the order given).
         let mut node_names: std::collections::HashMap<String, u32> =
             std::collections::HashMap::from([("main".into(), 0)]);
@@ -346,12 +686,35 @@ impl Coordinator {
                 .any(|n| n.as_deref() == Some(name.as_str()));
             if pinned && !node_names.contains_key(name) {
                 return Err(SessionError::Invalid(format!(
-                    "the network pins neurons to node '{name}': name one of the node agents '{name}' (e.g. \
-                     {name}=host:port in Settings)"
+                    "the network pins neurons to node '{name}': give one of the node agents that name in \
+                     Settings › Cluster ({name}=host:port in the API)"
                 )));
             }
         }
-        let clients = entries
+        Ok(Self {
+            agents: entries,
+            placement,
+            node_names,
+        })
+    }
+}
+
+impl Coordinator {
+    /// Connects to the node agents and asks them to build (in the background; [`NodeSetup::connect`] waits for
+    /// them). The coordinator is node 0.
+    pub(crate) fn start(
+        plan: ClusterPlan,
+        node_delay: SimDuration,
+        text: &str,
+        description: &spikes_dna::NetworkDescription,
+        settings: &BuildSettings,
+    ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
+        let ClusterPlan {
+            agents,
+            placement,
+            node_names,
+        } = plan;
+        let clients = agents
             .iter()
             .map(|(_, address)| NodeClient::connect(address))
             .collect::<Result<Vec<_>, _>>()?;
@@ -367,22 +730,42 @@ impl Coordinator {
                 .map_err(|e| SessionError::Invalid(e.to_string()))?,
         ];
         for client in &clients {
-            match client.call(&Request::Prepare)? {
-                Response::Prepared(addr) => mesh.push(addr),
+            match client.prepare()? {
+                Response::Prepared(addr, PROTOCOL) => mesh.push(addr),
+                Response::Prepared(..) => return Err(client.other_version()),
                 other => return Err(SessionError::Invalid(format!("node {}: {other:?}", client.address))),
             }
         }
         let n = mesh.len() as u32;
-        let shards = settings.shards;
         let cluster: u64 = rand::random();
-        let link = StrictLink::new(0, n, shards, vec![field_codec::<spikes_network::ModulatorField>()]);
+        let link = StrictLink::new(
+            0,
+            n,
+            settings.shards,
+            vec![field_codec::<spikes_network::ModulatorField>()],
+        );
         let coordinator = Arc::new(Self {
             clients,
             link: link.clone(),
             owners: Mutex::new(Vec::new()),
             ended: Mutex::new(vec![None; n as usize]),
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
+            here: OnceLock::new(),
+            activity: Mutex::new(vec![ActivityReading::default(); n as usize]),
+            headways: Mutex::new(vec![(0, None); n as usize]),
+            moves: Mutex::default(),
+            paced: AtomicU64::new(0),
             lockstep: AtomicBool::new(true),
+            flat_out: AtomicBool::new(false),
+            before: Mutex::default(),
+            node_delay,
+            partitions: (0..n)
+                .map(|k| placement.partitions_of(k, tempo_runtime::RuntimeConfig::default().partitions))
+                .map(|(first, end)| end - first)
+                .collect(),
+            pinned: spikes_network::pinned_work(description, &node_names, n as usize),
+            wanted: Mutex::default(),
+            parts: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
@@ -395,11 +778,13 @@ impl Coordinator {
                 cluster,
                 node: i as u32 + 1,
                 mesh: mesh.clone(),
-                shards: shards as u32,
+                shards_per_node: placement.shards_per_node.iter().map(|&s| s as u32).collect(),
+                partitions_per_node: placement.partitions_per_node.clone(),
                 text: text.to_string(),
                 description: Box::new(description.clone()),
                 seed: settings.seed,
                 min_delay_ns: settings.min_delay.as_nanos(),
+                node_delay_ns: node_delay.as_nanos(),
                 jitter: settings.jitter.into(),
                 record_weights: settings.record_weights,
                 node_names: node_names.iter().map(|(k, v)| (k.clone(), *v)).collect(),
@@ -412,11 +797,9 @@ impl Coordinator {
         drop(done_tx);
         let mesh_for_connect = mesh.clone();
         let setup = NodeSetup {
-            placement: tempo_runtime::NodePlacement {
-                node: 0,
-                shards_per_node: vec![shards; n as usize],
-            },
+            placement,
             node_names,
+            node_delay,
             link,
             connect: Box::new(move |link| {
                 let transport =
@@ -446,14 +829,16 @@ impl Coordinator {
     }
 
     /// Takes in the other nodes' events and run ends. Call once the runtime exists.
-    pub(crate) fn listen(self: &Arc<Self>, publisher: EventPublisher<Event>, system: tempo_runtime::SystemPublisher) {
-        let weak = Arc::downgrade(self);
+    pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime, hub: &Arc<Hub>) {
+        let system = rt.system_publisher();
+        let _ = self.here.set(rt.activity());
+        let (weak, hub) = (Arc::downgrade(self), Arc::downgrade(hub));
         self.link.on_app(Arc::new(move |from, bytes| {
             let Some(me) = weak.upgrade() else { return };
             match postcard::from_bytes::<AppMsg>(bytes) {
-                Ok(AppMsg::Events(events)) => {
-                    if let Some(batch) = tempo_cluster::decode_events::<Event>(&events) {
-                        publisher.publish(batch);
+                Ok(AppMsg::View(viewer, part)) => {
+                    if let Some(hub) = hub.upgrade() {
+                        hub.part(viewer, part);
                     }
                 }
                 Ok(AppMsg::System { at_ns, event }) => system.publish(SimTime::from_nanos(at_ns), event),
@@ -470,7 +855,30 @@ impl Coordinator {
                             .collect();
                     }
                 }
+                Ok(AppMsg::Activity {
+                    run_ns,
+                    waited_ns,
+                    events,
+                    cores,
+                }) => {
+                    if let Some(slot) = lock(&me.activity).get_mut(from as usize) {
+                        *slot = ActivityReading {
+                            run: Duration::from_nanos(run_ns),
+                            waited: waited_ns.into_iter().map(Duration::from_nanos).collect(),
+                            events,
+                            cores,
+                        };
+                    }
+                }
+                Ok(AppMsg::Headway { moves, headway }) => {
+                    if let Some(slot) = lock(&me.headways).get_mut(from as usize) {
+                        *slot = (moves, headway);
+                    }
+                }
                 Ok(AppMsg::RunEnded { now_ns }) => {
+                    if let Some(slot) = lock(&me.headways).get_mut(from as usize) {
+                        slot.1 = None;
+                    }
                     if let Some(slot) = lock(&me.ended).get_mut(from as usize) {
                         *slot = Some(SimTime::from_nanos(now_ns));
                     }
@@ -498,30 +906,140 @@ impl Coordinator {
         self.clients.iter().try_for_each(|c| c.ok(request))
     }
 
-    /// Every node runs until `end` (they wait for the coordinator's windows).
     /// Every node runs until `end`: in lockstep with the coordinator's windows, or (best effort) following
-    /// `schedule`, the coordinator's clock.
+    /// `clock`, the coordinator's. If the run is recorded (in the directory `record`), every node records its part.
     pub(crate) fn run(
-        &self,
+        self: &Arc<Self>,
         end: SimTime,
         lockstep: bool,
-        schedule: Option<ClockSchedule>,
+        clock: Option<&ClockHandle>,
+        record: Option<&Path>,
     ) -> Result<(), SessionError> {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
+        lock(&self.activity).fill(ActivityReading::default());
+        lock(&self.headways).fill((0, None));
+        *lock(&self.before) = self.link.stats();
         self.lockstep.store(lockstep, Ordering::Release);
         self.link.set_lockstep(lockstep);
-        self.each(&Request::Run {
+        let order = {
+            let mut moves = lock(&self.moves);
+            *moves += 1;
+            ClockOrder {
+                moves: *moves,
+                schedule: clock.map_or(ClockSchedule::Unpaced, ClockHandle::schedule),
+                auto_slowdown: clock.is_some_and(ClockHandle::auto_slowdown),
+            }
+        };
+        let request = Request::Run {
             end_ns: end.as_nanos(),
             lockstep,
-            schedule,
-        })
+            clock: order,
+            wanted: lock(&self.wanted).clone(),
+            record: record.is_some(),
+        };
+        let mut parts = Vec::new();
+        for client in &self.clients {
+            if let Response::Recording(place) = client.call(&request)? {
+                parts.push(format!("{place} on {}", client.address));
+            }
+        }
+        if let Some(dir) = record {
+            note_missing(dir, &parts).map_err(|e| SessionError::Record(e.to_string()))?;
+        }
+        *lock(&self.parts) = parts;
+        match clock {
+            Some(clock) => self.keep_together(clock.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// During a best-effort run: slows the clock down when a node can't keep up with it, if it has auto slowdown on, and
+    /// speeds it up again when they all can.
+    fn keep_together(self: &Arc<Self>, clock: ClockHandle) -> Result<(), SessionError> {
+        let run = self.paced.fetch_add(1, Ordering::AcqRel) + 1;
+        let weak = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("spikes-pace".into())
+            .spawn(move || {
+                while let Some(me) = weak.upgrade().filter(|me| me.paced.load(Ordering::Acquire) == run) {
+                    me.adjust(&clock);
+                    drop(me);
+                    std::thread::sleep(PACE_EVERY);
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| SessionError::Invalid(format!("couldn't start the pace thread: {e}")))
+    }
+
+    fn adjust(&self, clock: &ClockHandle) {
+        clock.measure_pace();
+        let mut moves = lock(&self.moves);
+        let Some((set, now)) = clock.speeds() else { return };
+        let change = if clock.auto_slowdown() {
+            let own = clock.headway().map(|h| (Some(h.behind), h.speed));
+            let nodes: Vec<(Option<Duration>, f64)> = own
+                .into_iter()
+                .chain(
+                    lock(&self.headways)
+                        .iter()
+                        .filter_map(|(by, h)| h.map(|h| ((*by == *moves).then_some(h.behind), h.speed))),
+                )
+                .collect();
+            steer(set, now, nodes.into_iter())
+        } else {
+            // Switched off while it was slowed down.
+            (now < set).then_some(Steer {
+                back: SimDuration::ZERO,
+                speed: set,
+            })
+        };
+        if let Some(change) = change
+            && clock.govern(change.back, change.speed)
+        {
+            *moves += u64::from(change.back > SimDuration::ZERO);
+            self.order(*moves, clock);
+        }
+    }
+
+    /// The run has ended everywhere.
+    pub(crate) fn run_ended(&self) {
+        self.paced.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// How far each node is behind the clock (see [`ClusterStatus::behind`]).
+    pub(crate) fn behind(&self, own: Option<Headway>) -> Vec<Option<Duration>> {
+        let mut all: Vec<Option<Headway>> = lock(&self.headways).iter().map(|(_, h)| *h).collect();
+        if let Some(first) = all.first_mut() {
+            *first = own;
+        }
+        all.into_iter().map(|h| h.map(|h| h.behind)).collect()
+    }
+
+    /// Tells every node what is wanted of its events (but for its number), if that has changed.
+    pub(crate) fn want(&self, new: Wanted) {
+        let mut wanted = lock(&self.wanted);
+        let seq = wanted.seq;
+        if (Wanted { seq, ..new.clone() }) != *wanted {
+            *wanted = Wanted { seq: seq + 1, ..new };
+            self.to_nodes(&ToNode::Wanted(wanted.clone()));
+        }
     }
 
     /// The coordinator's clock changed during a best-effort run: the nodes follow.
     pub(crate) fn clock_changed(&self, clock: &ClockHandle) {
         if !self.lockstep.load(Ordering::Acquire) {
-            self.to_nodes(&ToNode::Clock(clock.schedule()));
+            let mut moves = lock(&self.moves);
+            *moves += 1;
+            self.order(*moves, clock);
         }
+    }
+
+    fn order(&self, moves: u64, clock: &ClockHandle) {
+        self.to_nodes(&ToNode::Clock(ClockOrder {
+            moves,
+            schedule: clock.schedule(),
+            auto_slowdown: clock.auto_slowdown(),
+        }));
     }
 
     /// A best-effort run is stopped: the nodes stop too (in lockstep they stop with the coordinator's windows).
@@ -554,9 +1072,38 @@ impl Coordinator {
         links
     }
 
+    /// How busy every node's shards are, the coordinator first.
+    pub(crate) fn activity(&self) -> Vec<ActivityReading> {
+        let mut all = lock(&self.activity).clone();
+        if let (Some(own), Some(here)) = (all.first_mut(), self.here.get()) {
+            *own = here.read();
+        }
+        all
+    }
+
     /// Whether the current (or last) run is in lockstep.
     pub(crate) fn lockstep(&self) -> bool {
         self.lockstep.load(Ordering::Acquire)
+    }
+
+    /// Whether the run goes as fast as possible: said at its start, and no longer once it's paused or paced.
+    pub(crate) fn set_flat_out(&self, flat_out: bool) {
+        self.flat_out.store(flat_out, Ordering::Release);
+    }
+
+    /// See [`ClusterStatus::flat_out`].
+    pub(crate) fn flat_out(&self) -> bool {
+        self.flat_out.load(Ordering::Acquire)
+    }
+
+    /// See [`ClusterStatus::link`].
+    pub(crate) fn traffic(&self) -> LinkStats {
+        self.link.stats().since(&lock(&self.before))
+    }
+
+    /// The shortest delay between nodes it was built with.
+    pub(crate) fn node_delay(&self) -> SimDuration {
+        self.node_delay
     }
 
     /// Waits until every other node has reported its run's end (and so sent all its events). Returns the first
@@ -591,6 +1138,65 @@ impl Coordinator {
         }
     }
 
+    /// Adds the nodes' parts to the recording of the run that has just ended (or `failed`), and tells `progress` how many
+    /// bytes of how many have come (none of none while the nodes finish writing them). A node whose part doesn't come,
+    /// because it's lost or `leave` is set, keeps it; the recording then says where it is ([`note_missing`]).
+    pub(crate) fn collect(
+        &self,
+        recording: &mut spikes_record::Stopped,
+        failed: bool,
+        leave: &AtomicBool,
+        progress: &dyn Fn(u64, u64),
+    ) -> Result<(), String> {
+        let parts = std::mem::take(&mut *lock(&self.parts));
+        let give_up = failed.then(|| Instant::now() + FAILED_RUN_PATIENCE);
+        let sizes: Vec<_> = self
+            .clients
+            .iter()
+            .map(|client| recorded_tables(client, give_up, leave, progress))
+            .collect();
+        let total = sizes.iter().flatten().flatten().map(|(_, bytes)| bytes).sum();
+        let done = Cell::new(0);
+        progress(0, total);
+        let (mut missing, mut reasons) = (Vec::new(), Vec::new());
+        for ((client, sizes), part) in self.clients.iter().zip(sizes).zip(parts) {
+            let collected = sizes.and_then(|sizes| {
+                recording
+                    .add_part(|table| RemoteTable {
+                        client,
+                        table,
+                        size: sizes.iter().find(|(t, _)| *t == table).map_or(0, |(_, bytes)| *bytes),
+                        from: 0,
+                        buffer: Vec::new(),
+                        read: 0,
+                        leave,
+                        progress: |bytes| {
+                            done.set(done.get() + bytes);
+                            progress(done.get(), total);
+                        },
+                    })
+                    .map_err(|e| SessionError::Record(e.to_string()))
+            });
+            match collected {
+                // (If it can't be deleted, it only takes space there.)
+                Ok(()) => drop(client.ok(&Request::Collected)),
+                Err(e) => {
+                    missing.push(part);
+                    reasons.push(e.to_string());
+                }
+            }
+        }
+        note_missing(recording.dir(), &missing).map_err(|e| e.to_string())?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "it lacks what these machines recorded, which is still there: {} ({})",
+            missing.join(", "),
+            reasons.join("; ")
+        ))
+    }
+
     pub(crate) fn add_input(&self, input: &InputSpec, start: SimTime) -> Result<(), SessionError> {
         self.each(&Request::AddInput {
             input: input.clone(),
@@ -623,6 +1229,24 @@ impl Coordinator {
             Response::Snapshot(s) => Ok(s),
             other => Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
         }
+    }
+
+    /// What every other node adds to an overview of the run, in node order. They are asked at the same time.
+    pub(crate) fn counted(&self, query: &OverviewQuery) -> Result<Vec<Counted>, SessionError> {
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = self
+                .clients
+                .iter()
+                .map(|client| scope.spawn(|| client.call(&Request::Overview(*query))))
+                .collect();
+            asked
+                .into_iter()
+                .map(|answer| match answer.join().expect("no panic")? {
+                    Response::Counted(counted) => Ok(counted),
+                    other => Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
+                })
+                .collect()
+        })
     }
 
     /// Adds a synapse on node agent `node` (which has its receiving neuron); returns its index there.
@@ -696,6 +1320,16 @@ impl Coordinator {
         Ok(all)
     }
 
+    /// How many partitions each node runs.
+    pub(crate) fn partitions(&self) -> Vec<u32> {
+        self.partitions.clone()
+    }
+
+    /// How much of the network's expected work is pinned to each node.
+    pub(crate) fn pinned(&self) -> Vec<f64> {
+        self.pinned.clone()
+    }
+
     /// The node agents' addresses.
     pub(crate) fn addresses(&self) -> Vec<String> {
         self.clients.iter().map(|c| c.address.clone()).collect()
@@ -719,14 +1353,118 @@ impl Drop for Coordinator {
     }
 }
 
+/// The most bytes of a recording to ask a node for at once. (Other requests to the node wait that long.)
+const READ_AT_ONCE: u32 = 4 << 20;
+
+/// Why a part wasn't collected when it was to be left.
+const LEFT: &str = "collecting it was stopped";
+
+/// After a run that failed: how long to wait for a node to end it too, and for its answers.
+const FAILED_RUN_PATIENCE: Duration = Duration::from_secs(10);
+
+/// Asks a node for the sizes of the tables it recorded, once it has finished writing them. After a run that failed, it's
+/// given until `give_up` to end.
+fn recorded_tables(
+    client: &NodeClient,
+    give_up: Option<Instant>,
+    leave: &AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<Vec<(EventTable, u64)>, SessionError> {
+    loop {
+        match client.call_within(
+            &Request::Recorded,
+            give_up.map_or(REQUEST_TIMEOUT, |_| FAILED_RUN_PATIENCE),
+        )? {
+            Response::Recorded(tables) => return Ok(tables),
+            Response::Ok if leave.load(Ordering::Acquire) => return Err(SessionError::Invalid(LEFT.into())),
+            Response::Ok if give_up.is_some_and(|t| Instant::now() >= t) => {
+                return Err(SessionError::Invalid(format!(
+                    "node {}: its run hasn't ended",
+                    client.address
+                )));
+            }
+            Response::Ok => progress(0, 0), // not yet
+            _ => return Err(client.other_version()),
+        }
+    }
+}
+
+/// The file in a recording's directory that says which parts of it are still on other machines.
+const MISSING: &str = "incomplete.txt";
+
+/// Says in the recording in `dir` that these parts of it are missing: during the run too, so a recording can tell even if
+/// this process doesn't get to collect them. If none are missing, there's no such file.
+fn note_missing(dir: &Path, parts: &[String]) -> io::Result<()> {
+    let file = dir.join(MISSING);
+    if parts.is_empty() {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let text = format!(
+        "This recording lacks what other machines of the cluster recorded. Their parts have the same event tables\n\
+         (spikes.arrows, weights.arrows, ...), and are collected after the run. If that didn't happen, they are still in:\n\n\
+         {}\n",
+        parts.join("\n")
+    );
+    std::fs::write(file, text)
+}
+
+/// A table of a node's part of a recording, read over the network.
+struct RemoteTable<'a, P> {
+    client: &'a NodeClient,
+    table: EventTable,
+    size: u64,
+    /// Breaks off when it's set.
+    leave: &'a AtomicBool,
+    /// Where the bytes after `buffer` begin.
+    from: u64,
+    buffer: Vec<u8>,
+    /// How much of the buffer has been read.
+    read: usize,
+    /// Told how many bytes came.
+    progress: P,
+}
+
+impl<P: Fn(u64)> io::Read for RemoteTable<'_, P> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.read == self.buffer.len() && self.from < self.size {
+            if self.leave.load(Ordering::Acquire) {
+                return Err(io::Error::other(LEFT));
+            }
+            let request = Request::Read {
+                table: self.table,
+                from: self.from,
+                most: READ_AT_ONCE,
+            };
+            let Response::Bytes(bytes) = self.client.call(&request).map_err(io::Error::other)? else {
+                return Err(io::Error::other(self.client.other_version()));
+            };
+            if bytes.is_empty() {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.from += bytes.len() as u64;
+            (self.progress)(bytes.len() as u64);
+            (self.buffer, self.read) = (bytes, 0);
+        }
+        let n = out.len().min(self.buffer.len() - self.read);
+        out[..n].copy_from_slice(&self.buffer[self.read..self.read + n]);
+        self.read += n;
+        Ok(n)
+    }
+}
+
 // ----- a node's side -----
 
-/// Forwards a node's emitted events to the coordinator, in order with its run-end reports. Its thread owns the
-/// event stream and is the only sender of either, so a run's end always follows the run's events.
+/// Sends the coordinator what it wants of a node's events (see [`crate::watching`]), in order with its run-end reports.
+/// Its thread owns the event stream and is the only sender of either, so a run's end always follows the run's events.
 pub(crate) struct Forwarder {
     ends: Mutex<std::sync::mpsc::Sender<SimTime>>,
     link: StrictLink<SimMsg>,
     stop: Arc<AtomicBool>,
+    wishes: Arc<Wishes>,
+    clock: Arc<Follower>,
 }
 
 impl Forwarder {
@@ -734,30 +1472,50 @@ impl Forwarder {
         stream: EventStream<Event>,
         system: tempo_runtime::SystemEvents,
         link: StrictLink<SimMsg>,
+        wishes: Arc<Wishes>,
+        mut views: NodeViews,
+        activity: Activity,
+        clock: Arc<Follower>,
     ) -> Arc<Self> {
         let (ends_tx, ends) = std::sync::mpsc::channel::<SimTime>();
         let stop = Arc::new(AtomicBool::new(false));
         let (l, s) = (link.clone(), Arc::clone(&stop));
+        let follower = Arc::clone(&clock);
         std::thread::Builder::new()
             .name("spikes-forward".into())
             .spawn(move || {
                 let mut reported = Instant::now();
+                let (mut told, mut running) = (Instant::now(), false);
                 while !s.load(Ordering::Acquire) {
                     match stream.recv_timeout(Duration::from_millis(2)) {
-                        Ok(Some(batch)) => send_events(&l, &batch),
+                        Ok(Some(batch)) => views.add(&batch),
                         Ok(None) => {}
                         Err(_) => break,
                     }
+                    send_views(&l, &mut views, false);
                     send_system(&l, &system);
+                    if told.elapsed() >= PACE_EVERY {
+                        told = Instant::now();
+                        let (moves, headway) = clock.headway();
+                        // (And once more when it has none any longer.)
+                        if headway.is_some() || running {
+                            let msg = AppMsg::Headway { moves, headway };
+                            l.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+                        }
+                        running = headway.is_some();
+                    }
                     if reported.elapsed() >= Duration::from_millis(500) {
                         send_arrivals(&l);
+                        send_activity(&l, &activity);
                         reported = Instant::now();
                     }
                     while let Ok(now) = ends.try_recv() {
                         // Everything the run emitted is in the stream by now: send it, then the end.
-                        send_events(&l, &stream.drain());
+                        views.add(&stream.drain());
+                        send_views(&l, &mut views, true);
                         send_system(&l, &system);
                         send_arrivals(&l);
+                        send_activity(&l, &activity);
                         let msg = AppMsg::RunEnded { now_ns: now.as_nanos() };
                         l.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
                     }
@@ -768,6 +1526,8 @@ impl Forwarder {
             ends: Mutex::new(ends_tx),
             link,
             stop,
+            wishes,
+            clock: follower,
         })
     }
 
@@ -783,6 +1543,14 @@ impl Forwarder {
     pub(crate) fn link(&self) -> &StrictLink<SimMsg> {
         &self.link
     }
+
+    pub(crate) fn wishes(&self) -> &Wishes {
+        &self.wishes
+    }
+
+    pub(crate) fn clock(&self) -> &Follower {
+        &self.clock
+    }
 }
 
 fn send_arrivals(link: &StrictLink<SimMsg>) {
@@ -796,11 +1564,24 @@ fn send_arrivals(link: &StrictLink<SimMsg>) {
     link.send_app(0, postcard::to_stdvec(&AppMsg::Arrivals(list)).expect("encodes"));
 }
 
-/// Has a node's clock follow the coordinator's during best-effort runs.
-pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: ClockHandle) {
+fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
+    let now = activity.read();
+    let ns = |d: Duration| d.as_nanos() as u64;
+    let msg = AppMsg::Activity {
+        run_ns: ns(now.run),
+        waited_ns: now.waited.into_iter().map(ns).collect(),
+        events: now.events,
+        cores: now.cores,
+    };
+    link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+}
+
+/// Has a node's clock follow the coordinator's during best-effort runs, and its reports what is wanted.
+pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: Arc<Follower>, wishes: Arc<Wishes>) {
     link.on_app(Arc::new(move |_, bytes| match postcard::from_bytes::<ToNode>(bytes) {
-        Ok(ToNode::Clock(schedule)) => clock.follow(schedule),
-        Ok(ToNode::Stop) => clock.stop(),
+        Ok(ToNode::Clock(order)) => clock.follow(&order),
+        Ok(ToNode::Stop) => clock.clock.stop(),
+        Ok(ToNode::Wanted(wanted)) => wishes.set(wanted),
         Err(_) => {}
     }));
 }
@@ -815,37 +1596,53 @@ fn send_system(link: &StrictLink<SimMsg>, system: &tempo_runtime::SystemEvents) 
     }
 }
 
-fn send_events(link: &StrictLink<SimMsg>, batch: &[tempo_runtime::Emitted<Event>]) {
-    if batch.is_empty() {
-        return;
-    }
-    let msg = AppMsg::Events(tempo_cluster::encode_events(batch));
-    link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+fn send_views(link: &StrictLink<SimMsg>, views: &mut NodeViews, ended: bool) {
+    views.send(ended, |viewer, part| {
+        let msg = AppMsg::View(viewer, part);
+        link.send_app(0, postcard::to_stdvec(&msg).expect("encodes"));
+    });
 }
 
 /// Serves as a node agent: each connection is one coordinator session, for which this process builds and runs its
-/// share of the network. Runs until the listener fails.
-pub fn serve_node(listener: TcpListener) -> io::Result<()> {
+/// share of the network. While a run is recorded, its part of the recording is in a directory of its own in `parts`,
+/// until the coordinator has collected it. Runs until the listener fails.
+pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
+    let parts = std::path::absolute(parts)?; // as others are told where they are
     let mut next = 0u32;
     loop {
         let (stream, peer) = listener.accept()?;
         next += 1;
-        let id = SessionId(u32::MAX - next);
+        let agent = NodeAgent {
+            id: SessionId(u32::MAX - next),
+            mesh: None,
+            session: None,
+            parts: parts.clone(),
+            part: None,
+        };
         std::thread::Builder::new()
             .name(format!("node-{next}"))
             .spawn(move || {
-                if let Err(e) = serve_coordinator(stream, id) {
+                if let Err(e) = serve_coordinator(stream, agent) {
                     eprintln!("spikes node: coordinator {peer}: {e}");
                 }
             })?;
     }
 }
 
+/// What a node agent has for one coordinator.
+struct NodeAgent {
+    id: SessionId,
+    /// Where the other nodes will connect.
+    mesh: Option<TcpListener>,
+    session: Option<crate::Session>,
+    /// Where parts of recordings go, and the last recorded run's until it's collected.
+    parts: PathBuf,
+    part: Option<PathBuf>,
+}
+
 /// The node's session for one coordinator.
-fn serve_coordinator(mut stream: TcpStream, id: SessionId) -> io::Result<()> {
+fn serve_coordinator(mut stream: TcpStream, mut agent: NodeAgent) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    let mut mesh: Option<TcpListener> = None;
-    let mut session: Option<crate::Session> = None;
     let result = loop {
         let bytes = match read_frame(&mut stream) {
             Ok(b) => b,
@@ -857,32 +1654,40 @@ fn serve_coordinator(mut stream: TcpStream, id: SessionId) -> io::Result<()> {
             Err(e) => break Err(io::Error::new(io::ErrorKind::InvalidData, e)),
         };
         let close = matches!(request, Request::Close);
-        let response =
-            handle(request, &stream, &mut mesh, &mut session, id).unwrap_or_else(|e| Response::Err(e.to_string()));
+        let response = handle(request, &stream, &mut agent).unwrap_or_else(|e| Response::Err(e.to_string()));
         write_frame(&mut stream, &postcard::to_stdvec(&response).expect("encodes"))?;
         if close {
             break Ok(());
         }
     };
-    if let Some(session) = session {
+    if let Some(session) = agent.session {
         session.leave_cluster();
     }
     result
 }
 
-fn handle(
-    request: Request,
-    control: &TcpStream,
-    mesh: &mut Option<TcpListener>,
-    session: &mut Option<crate::Session>,
-    id: SessionId,
-) -> Result<Response, SessionError> {
+fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Result<Response, SessionError> {
+    let NodeAgent {
+        id,
+        mesh,
+        session,
+        parts,
+        part,
+    } = agent;
+    let record_error = |e: io::Error| SessionError::Record(e.to_string());
     let built = |s: &Option<crate::Session>| {
         s.clone()
             .ok_or_else(|| SessionError::Invalid("this node has no network yet".into()))
     };
     Ok(match request {
-        Request::Prepare => {
+        Request::Prepare { protocol } => {
+            if protocol != PROTOCOL {
+                return Err(SessionError::Invalid(
+                    "this node runs another version of spikes than the coordinator: install the same version on every \
+                     machine"
+                        .into(),
+                ));
+            }
             let ip = control
                 .local_addr()
                 .map_err(|e| SessionError::Invalid(e.to_string()))?
@@ -892,17 +1697,19 @@ fn handle(
                 .local_addr()
                 .map_err(|e| SessionError::Invalid(e.to_string()))?;
             *mesh = Some(listener);
-            Response::Prepared(addr)
+            Response::Prepared(addr, PROTOCOL)
         }
         Request::Build {
             cluster,
             node,
             mesh: addresses,
-            shards,
+            shards_per_node,
+            partitions_per_node,
             text,
             description,
             seed,
             min_delay_ns,
+            node_delay_ns,
             jitter,
             record_weights,
             node_names,
@@ -913,8 +1720,14 @@ fn handle(
             let listener = mesh
                 .take()
                 .ok_or_else(|| SessionError::Invalid("build before prepare".into()))?;
-            let s = crate::Session::described(id, format!("node {node}"), text, *description);
-            let shards = shards as usize;
+            let placement = tempo_runtime::NodePlacement {
+                node,
+                shards_per_node: shards_per_node.iter().map(|&s| s as usize).collect(),
+                partitions_per_node,
+            };
+            check_placement(&placement, addresses.len())?;
+            let shards = placement.shards_per_node[node as usize];
+            let s = crate::Session::described(*id, format!("node {node}"), text, *description);
             let link = StrictLink::new(
                 node,
                 addresses.len() as u32,
@@ -922,11 +1735,9 @@ fn handle(
                 vec![field_codec::<spikes_network::ModulatorField>()],
             );
             let setup = NodeSetup {
-                placement: tempo_runtime::NodePlacement {
-                    node,
-                    shards_per_node: vec![shards; addresses.len()],
-                },
+                placement,
                 node_names: node_names.into_iter().collect(),
+                node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
                 connect: Box::new(move |link| {
                     let transport =
@@ -956,9 +1767,47 @@ fn handle(
         Request::Run {
             end_ns,
             lockstep,
-            schedule,
+            clock,
+            wanted,
+            record,
         } => {
-            built(session)?.run_member(SimTime::from_nanos(end_ns), lockstep, schedule)?;
+            let session = built(session)?;
+            // (Another recording's part that wasn't collected stays where it is.)
+            *part = record.then(|| parts.join(part_name(*id)));
+            session.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, wanted, part.as_deref())?;
+            match part {
+                Some(place) => Response::Recording(place.display().to_string()),
+                None => Response::Ok,
+            }
+        }
+        Request::Recorded => {
+            // Its files are complete once the run has ended here. If that takes long, as with a slow disk: not yet.
+            if !built(session)?.wait_for_run(Duration::from_secs(1)) {
+                return Ok(Response::Ok);
+            }
+            built(session)?.recorded_part()?;
+            let place = recorded(part)?;
+            let sizes: io::Result<Vec<_>> = EventTable::ALL
+                .iter()
+                .map(|&table| Ok((table, std::fs::metadata(place.join(table.file()))?.len())))
+                .collect();
+            Response::Recorded(sizes.map_err(record_error)?)
+        }
+        Request::Read { table, from, most } => {
+            let read = || {
+                let mut file = std::fs::File::open(recorded(part)?.join(table.file())).map_err(record_error)?;
+                file.seek(io::SeekFrom::Start(from)).map_err(record_error)?;
+                let mut bytes = Vec::new();
+                file.take(u64::from(most))
+                    .read_to_end(&mut bytes)
+                    .map_err(record_error)?;
+                Ok(bytes)
+            };
+            Response::Bytes(read()?)
+        }
+        Request::Collected => {
+            std::fs::remove_dir_all(recorded(part)?).map_err(record_error)?;
+            *part = None;
             Response::Ok
         }
         Request::Observe { neurons, on } => {
@@ -1004,6 +1853,9 @@ fn handle(
             built(session)?.restore_here(&snapshot)?;
             Response::Ok
         }
+        Request::Overview(query) => Response::Counted(built(session)?.counted_here(&query)?.1),
+        Request::Ping => Response::Ok,
+        Request::Cores => Response::Cores(tempo_runtime::fast_cores() as u32),
         Request::Close => {
             if let Some(s) = session.take() {
                 s.leave_cluster();
@@ -1013,8 +1865,24 @@ fn handle(
     })
 }
 
+fn recorded(part: &Option<PathBuf>) -> Result<&Path, SessionError> {
+    part.as_deref()
+        .ok_or_else(|| SessionError::Invalid("the last run wasn't recorded".into()))
+}
+
+/// A name that no other part of a recording has.
+fn part_name(id: SessionId) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("part-{}-{}-{}", now.as_micros(), std::process::id(), id.0)
+}
+
+/// A node agent: its name, if it has one, and its address.
+pub(crate) type NodeEntry = (Option<String>, String);
+
 /// Node agents as given: `host:port`, or `name=host:port` for a node a description can pin neurons to.
-pub(crate) fn node_entries(nodes: &[String]) -> Vec<(Option<String>, String)> {
+pub(crate) fn node_entries(nodes: &[String]) -> Vec<NodeEntry> {
     nodes
         .iter()
         .map(|entry| match entry.split_once('=') {
@@ -1022,4 +1890,34 @@ pub(crate) fn node_entries(nodes: &[String]) -> Vec<(Option<String>, String)> {
             None => (None, entry.trim().to_string()),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A node takes only a division it can build, whatever it's sent.
+    #[test]
+    fn a_node_refuses_a_division_that_cant_be_built() {
+        let check = |node: u32, shards: &[usize], partitions: &[u32], nodes: usize| {
+            let placement = tempo_runtime::NodePlacement {
+                node,
+                shards_per_node: shards.to_vec(),
+                partitions_per_node: partitions.to_vec(),
+            };
+            check_placement(&placement, nodes).is_ok()
+        };
+        assert!(check(1, &[8, 4], &[48, 16], 2));
+        assert!(check(1, &[8, 4], &[], 2));
+        assert!(!check(1, &[1, 4], &[], 1), "more nodes than addresses");
+        assert!(!check(0, &[8, 4], &[48, 16], 2), "the coordinator's own number");
+        assert!(!check(2, &[8, 4], &[48, 16], 2));
+        assert!(!check(1, &[8, 0], &[48, 16], 2));
+        assert!(!check(1, &[8, 65], &[], 2));
+        assert!(!check(1, &[8, 17], &[48, 16], 2), "a shard without a partition");
+        assert!(!check(1, &[8, 4], &[48, 15], 2));
+        assert!(!check(1, &[8, 4], &[u32::MAX, 65], 2));
+        assert!(!check(1, &[8, 4], &[64], 2));
+        assert!(!check(1, &[8], &[], 2));
+    }
 }

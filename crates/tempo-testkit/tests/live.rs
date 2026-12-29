@@ -147,6 +147,67 @@ impl Actor<Msg, SimTime> for Nothing {
     fn on_message(&mut self, _: &mut Ctx<'_, Msg, SimTime>, _: ActorId, _: Msg) {}
 }
 
+/// Visits every actor of a type, on its own shard, while running, paused and between runs. What it emits for them comes
+/// in order with the events around it.
+#[test]
+fn a_visit_goes_through_all_actors_of_a_type() {
+    let mut rt: Runtime<Msg, SimTime> = Runtime::new(paced(2));
+    let mut counters: Vec<ActorId> = Vec::new();
+    for _ in 0..3 {
+        counters.extend((0..4).map(|_| rt.spawn(Counter::default())));
+        rt.spawn(Nothing);
+    }
+    counters.sort_unstable();
+    let (control, clock) = (rt.control(), rt.clock());
+    drop(control.observe(counters[0], true));
+    let events = rt.subscribe(4096);
+    // Their ticks, and when that was; each emits an event for it.
+    type Seen = (usize, SimTime, Vec<(ActorId, u64)>);
+    let look = |visit: &mut tempo_runtime::Visit<'_, Counter, Msg, SimTime>| -> Seen {
+        let mut seen = Vec::new();
+        visit.each(|counter: &Counter, visited| {
+            seen.push((visited.id(), counter.ticks));
+            visited.emit(SimTime::ZERO);
+        });
+        (visit.shard(), visit.at(), seen)
+    };
+    let check = |seen: Vec<Seen>| {
+        assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
+        for (_, at, seen) in &seen {
+            assert!(!seen.is_empty() && seen.is_sorted_by_key(|s| s.0));
+            // Each has had every tick before that time and none after.
+            let due = (at.as_nanos().saturating_sub(1)) / 1_000_000;
+            assert!(seen.iter().all(|s| s.1 == due), "{at}: {seen:?}");
+        }
+        let mut all: Vec<ActorId> = seen.iter().flat_map(|s| s.2.iter().map(|s| s.0)).collect();
+        all.sort_unstable();
+        assert_eq!(all, counters);
+        seen[0].1
+    };
+    let answers = |visit: Vec<tempo_runtime::Reply<Seen>>| visit.into_iter().map(|r| r.wait().unwrap()).collect();
+    std::thread::scope(|s| {
+        let runner = s.spawn(|| {
+            rt.run();
+            &mut rt
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        let running = check(answers(control.visit(look)));
+        assert!(running > ms(5));
+        clock.pause();
+        std::thread::sleep(Duration::from_millis(5));
+        let paused = check(answers(control.visit(look)));
+        assert_eq!(check(answers(control.visit(look))), paused, "time stands still");
+        clock.stop();
+        let rt = runner.join().unwrap();
+        assert!(check(rt.visit(look)) >= paused);
+    });
+    let events = events.drain();
+    let told = |e: &&tempo_runtime::Emitted<SimTime>| e.event == SimTime::ZERO;
+    assert_eq!(events.iter().filter(told).count(), 4 * counters.len());
+    let first: Vec<SimTime> = events.iter().filter(|e| e.src == counters[0]).map(|e| e.at).collect();
+    assert!(first.is_sorted(), "{first:?}");
+}
+
 #[test]
 fn live_input_is_prompt_even_when_the_next_event_is_far_away() {
     // Nothing is scheduled for a whole second: unpaced shards would jump straight there. Paced, they follow the

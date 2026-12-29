@@ -6,9 +6,11 @@
 //! per-node outbox and leaves at the end of the window, through a [`Link`]: the transport and the cross-node window
 //! protocol, implemented outside this crate (`tempo-cluster`).
 //!
-//! With a link, the window barrier spans the cluster: each node's last shard to arrive reports to the link, which
-//! returns the next window for everyone (in strict mode, the coordinator decides it from every node's report, and
-//! a node only goes on once every message sent to it has arrived). Since event order never depends on where an
+//! With a link, the nodes agree on **epochs**: as long as the shortest delay between nodes, so nothing sent in one can
+//! reach another node before it ends. Each node goes through an epoch by itself, in its own shards' windows. At the end
+//! its last shard to arrive at the barrier reports to the link, which returns the next epoch for everyone (in strict
+//! mode, the coordinator decides it from every node's report, and a node only goes on once every message sent to it has
+//! arrived). Since event order never depends on where an
 //! actor runs, a strict cluster run gives exactly the results of a single-process run.
 
 use std::any::Any;
@@ -17,13 +19,16 @@ use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
 use crate::{EdgeIdx, GroupId, RouteId, SpatialBroadcast, TopologyOp};
 
-/// Where this runtime sits in a cluster: its node index and every node's shard count (in node order).
+/// Where this runtime sits in a cluster: its node index, and every node's shard and partition counts (in node order).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodePlacement {
     /// This node.
     pub node: u32,
     /// How many shards each node runs.
     pub shards_per_node: Vec<usize>,
+    /// How many partitions each node runs (all of them together: every partition); empty for equal numbers: see
+    /// [`share_out`] to give a faster node more. Results don't depend on it, if which partition an actor is in doesn't.
+    pub partitions_per_node: Vec<u32>,
 }
 
 impl NodePlacement {
@@ -32,6 +37,7 @@ impl NodePlacement {
         Self {
             node: 0,
             shards_per_node: vec![shards],
+            partitions_per_node: Vec::new(),
         }
     }
 
@@ -42,6 +48,10 @@ impl NodePlacement {
 
     /// The partitions node `node` runs: `[first, end)`.
     pub fn partitions_of(&self, node: u32, partitions: u32) -> (u32, u32) {
+        if let Some(&count) = self.partitions_per_node.get(node as usize) {
+            let first = self.partitions_per_node[..node as usize].iter().sum();
+            return (first, first + count);
+        }
         let n = u64::from(self.nodes());
         let p = u64::from(partitions);
         let first = |k: u64| (k * p).div_ceil(n) as u32;
@@ -50,12 +60,31 @@ impl NodePlacement {
 
     /// The node and shard that run `partition`.
     pub fn home_of(&self, partition: u32, partitions: u32) -> (u32, u16) {
-        let node = (u64::from(partition) * u64::from(self.nodes()) / u64::from(partitions)) as u32;
+        let node = (0..self.nodes())
+            .find(|&node| partition < self.partitions_of(node, partitions).1)
+            .expect("a partition below `partitions`");
         let (first, end) = self.partitions_of(node, partitions);
         let shards = self.shards_per_node[node as usize] as u64;
         let shard = (u64::from(partition - first) * shards / u64::from(end - first)) as u16;
         (node, shard)
     }
+}
+
+/// Divides `partitions` over nodes in proportion to `shares` (each ≥ 0, and not all 0), as closely as whole partitions
+/// allow: for [`NodePlacement::partitions_per_node`]. A node whose share is well below one partition gets none.
+pub fn share_out(shares: &[f64], partitions: u32) -> Vec<u32> {
+    let total: f64 = shares.iter().sum();
+    let exact: Vec<f64> = shares.iter().map(|s| s / total * f64::from(partitions)).collect();
+    let mut counts: Vec<u32> = exact.iter().map(|e| e.floor() as u32).collect();
+    // What's left goes to the largest remainders (the first nodes, of equal ones).
+    let mut order: Vec<usize> = (0..shares.len()).collect();
+    let remainder = |i: usize| exact[i] - exact[i].floor();
+    order.sort_by(|&a, &b| remainder(b).total_cmp(&remainder(a)));
+    let left = partitions.saturating_sub(counts.iter().sum()) as usize;
+    for &i in order.iter().cycle().take(left) {
+        counts[i] += 1;
+    }
+    counts
 }
 
 /// A broadcast's target, as sent to another node.
@@ -140,26 +169,26 @@ pub struct Remote<M> {
     pub item: RemoteItem<M>,
 }
 
-/// One node's report at the end of a window: its earliest pending event, the lookahead it proposes, and whether it
+/// One node's report at the end of an epoch: its earliest pending event, the lookahead it proposes, and whether it
 /// wants the run to stop.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WindowReport {
     /// The earliest event this node knows of (pending, or just sent elsewhere); `SimTime::MAX` for none.
     pub next: SimTime,
-    /// The shortest delay of any edge leaving a shard on this node.
+    /// The shortest delay of anything from another node to this one.
     pub lookahead: SimDuration,
     /// This node's clock asks to stop.
     pub stop: bool,
 }
 
-/// The next window, as agreed by every node.
+/// The next epoch, as agreed by every node.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WindowDecision {
-    /// Start of the window.
+    /// Its start.
     pub start: SimTime,
-    /// End of the window (exclusive).
+    /// Its end (exclusive).
     pub end: SimTime,
-    /// The agreed lookahead.
+    /// The agreed lookahead between nodes.
     pub lookahead: SimDuration,
     /// End the run.
     pub stop: bool,
@@ -178,17 +207,23 @@ impl WindowDecision {
 /// A runtime's connection to the other nodes of its cluster. See the module documentation.
 ///
 /// Calls come from shard threads: `send` from any shard at the end of each window, `receive` from each shard after
-/// each barrier, `decide` from one shard per window (the node's last to arrive) while the others wait.
+/// each barrier, `decide` from one shard per epoch (the node's last to arrive) while the others wait.
 pub trait Link<M>: Send + Sync {
     /// Sends events produced in the window just finished to `node`. They must reach it before `decide` lets the next
-    /// window start there.
+    /// epoch start there.
     fn send(&self, node: u32, events: Vec<Remote<M>>);
 
     /// Hands `shard` (a shard of this node) every event that has arrived for it, in any order. The sink returns how
     /// late each one was (zero if on time), for the link's statistics.
     fn receive(&self, shard: u16, sink: &mut dyn FnMut(OrderKey, RemoteItem<M>) -> SimDuration);
 
-    /// The window barrier across the cluster: given this node's report, returns the next window. On the node that
+    /// Whether the nodes keep in step (the default): each epoch starts only once every node is done with the last.
+    /// Otherwise each node goes by its own clock, and an epoch is one window. It doesn't change during a run.
+    fn is_lockstep(&self) -> bool {
+        true
+    }
+
+    /// The barrier across the cluster: given this node's report, returns the next epoch. On the node that
     /// decides (the coordinator), `decide` turns the cluster's reduced report into the decision, using that node's
     /// clock. While waiting, call `idle` regularly: it applies control commands, so a paused cluster can still be
     /// inspected. Return [`WindowDecision::STOP`] if the cluster has failed.

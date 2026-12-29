@@ -3,17 +3,18 @@
 A cluster runs **one** simulation over several processes or hosts ("nodes"). `tempo-runtime` knows how to split
 actors over nodes and when to hand messages to another node. `tempo-cluster` supplies the [`Link`] between them: the
 transport and the cross-node window protocol. `spikes-session` adds the application side: a coordinator, node agents,
-and forwarding of events to the coordinator. For running a cluster, see [cluster.md](../cluster.md).
+and what the nodes tell the coordinator of their events. For running a cluster, see [cluster.md](../cluster.md).
 
 ## Deployment
 
 ![One simulation over several machines](img/cluster-deployment.png)
 
 Two kinds of connection:
-- **Control** (coordinator → each agent): request/response for building, running and per-neuron requests.
+- **Control** (coordinator → each agent): request/response for building, running and per-neuron requests, and for
+  collecting a recording after its run.
 - **Mesh** (every pair of nodes): the simulation's own traffic. Spikes go straight from node to node, not through
-  the coordinator. Window reports and decisions go between each node and the coordinator. Emitted events and system
-  notices go to the coordinator.
+  the coordinator. Window reports and decisions go between each node and the coordinator. What viewers show of a node's
+  events, and its system notices, go to the coordinator.
 
 ## Placement across nodes
 
@@ -49,6 +50,11 @@ between machines show up as lateness, which is why NTP or PTP matters here.
 
 ![Seeing the whole network from the coordinator](img/cluster-events.png)
 
+What a node sends is limited by the viewers' budgets, not by how much its neurons do, so the coordinator doesn't become
+the bottleneck of a large network. For the picture of the whole run each node counts its own neurons' spikes, and is asked
+only for the rows and columns that are drawn. A recording has every event, and stays on the nodes' own disks until the run is over.
+If the coordinator then can't get a node's part, the recording's `incomplete.txt` says where it is.
+
 ## Code map
 
 | Concern | Where |
@@ -56,7 +62,9 @@ between machines show up as lateness, which is why NTP or PTP matters here.
 | Node placement, `Link` trait, window report/decision | `crates/tempo-runtime/src/cluster.rs` |
 | Strict protocol, best effort, arrival statistics | `crates/tempo-cluster/src/link.rs` |
 | Memory and TCP transports | `crates/tempo-cluster/src/transport.rs` |
-| Wire format (postcard), field codecs, event forwarding | `crates/tempo-cluster/src/wire.rs`, `lib.rs` |
-| Coordinator, node agent, control protocol | `crates/spikes-session/src/cluster.rs` |
+| Wire format (postcard), field codecs | `crates/tempo-cluster/src/wire.rs` |
+| Coordinator, node agent, control protocol, collecting recordings | `crates/spikes-session/src/cluster.rs` |
+| What viewers want of a node's events, and its part of their frames | `crates/spikes-session/src/watching.rs` |
+| The spikes of the whole run, counted on each node | `crates/spikes-session/src/overview.rs` |
 
 [`Link`]: ../../crates/tempo-runtime/src/cluster.rs

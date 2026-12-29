@@ -248,6 +248,7 @@ mod tests {
         let three = NodePlacement {
             node: 0,
             shards_per_node: vec![2, 1, 3],
+            partitions_per_node: Vec::new(),
         };
         let homes: Vec<(u32, u16)> = (0..12).map(|p| three.home_of(p, 12)).collect();
         assert_eq!(
@@ -269,6 +270,34 @@ mod tests {
             .map(|(n, s)| (n, s as u16))
         );
         assert_eq!(three.partitions_of(1, 12), (4, 8));
+        // Uneven shares: still contiguous ranges, in node order.
+        let uneven = NodePlacement {
+            partitions_per_node: vec![7, 2, 3],
+            ..three
+        };
+        assert_eq!(uneven.partitions_of(1, 12), (7, 9));
+        let homes: Vec<(u32, u16)> = (0..12).map(|p| uneven.home_of(p, 12)).collect();
+        assert_eq!(homes[..7], [0, 0, 0, 0, 1, 1, 1].map(|s| (0, s)));
+        assert_eq!(homes[7..], [(1, 0), (1, 0), (2, 0), (2, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn partitions_are_shared_out_in_proportion() {
+        use crate::share_out;
+        assert_eq!(share_out(&[75.0, 25.0], 64), [48, 16]);
+        assert_eq!(share_out(&[3.0, 1.0], 64), [48, 16]);
+        assert_eq!(share_out(&[80.0, 20.0], 64), [51, 13]);
+        assert_eq!(share_out(&[1.0, 1.0, 1.0], 64), [22, 21, 21]);
+        assert_eq!(share_out(&[48.0, 16.0], 64), [48, 16]);
+        assert_eq!(share_out(&[1.0], 64), [64]);
+        assert_eq!(share_out(&[99.9, 0.1], 64), [64, 0]);
+        // Every partition is given out, whatever the shares.
+        for a in 1..40 {
+            for b in 1..40 {
+                let counts = share_out(&[f64::from(a), f64::from(b) * 0.37, 7.7], 64);
+                assert_eq!(counts.iter().sum::<u32>(), 64, "{counts:?}");
+            }
+        }
     }
 
     #[test]

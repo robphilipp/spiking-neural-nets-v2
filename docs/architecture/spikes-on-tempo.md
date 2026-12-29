@@ -8,6 +8,26 @@ viewed live and recorded. `spikes-server` (or the desktop app) exposes sessions 
 
 ![A session's parts](img/session-parts.png)
 
+## What a connection takes
+
+Connections are nearly all of a large network, so each keeps only what its parameters use. Nothing is rounded for that:
+results are those of a network that keeps everything.
+
+| Part of a connection | Bytes | Where |
+| --- | --- | --- |
+| Synapse, fixed | 4 | `Synapses` in `crates/spikes-model/src/synapses.rs` |
+| Synapse with stochastic release | 20 | |
+| Synapse with STDP | 16 | |
+| Synapse with both | 24 | |
+| Sender | 4 | `Senders` in `crates/spikes-network/src/senders.rs` |
+| Place in the sender's route | 8 | `Edges` in `crates/tempo-runtime/src/route.rs` |
+
+The alpha rule, three-factor learning, and weight decay, noise or normalization add 4 or 8 bytes each. A neuron's
+synapses are numbered in the order they were made, and stored in *runs* with the same parameters: a new kind of synapse
+starts a run. So a neuron with a few kinds, one after the other, has a few runs. If kinds alternate from synapse to
+synapse, each of them is a run (12 to 24 bytes more). The weight that a synapse relaxes toward or is normalized to, its
+equilibrium, is kept once per run while it is the same for all, or 4 bytes each.
+
 ## Starting and running
 
 ![Starting, running and stopping a run](img/run-sequence.png)
@@ -20,13 +40,34 @@ The frame header's **behind the clock** (`lag_ms`) is the clock's horizon minus 
 reaches. It is measured only while a run goes. A run's clock keeps its mapping after the simulation stops, so after
 the end, frames carry the lag the run last had.
 
+**Weights** go another way at first. Learning changes them a million times a second or more, and to emit an event for each
+change takes longer than the change itself. Only a recording has the neurons do that. For charts of the weights, each shard
+compares its synapses' weights with a copy of what was last told, between two windows, and emits an event for each that is
+different. It does so as often as a chart takes frames, less often if they don't fit in its bytes per second, for at most a
+twentieth of the time, and once more when a run ends. So a chart shows where the weights have come to, not each step on the
+way. The copy takes 4 bytes per synapse and is there only while such a chart is open.
+
+**The whole run** doesn't come in frames at all. Frames have the last moments, in as much detail as fits. Beside them,
+every spike is counted on the shard that made it, from the run's start, whether anyone looks or not: by tile (a few
+neighbors of one population; a network has about 256 tiles, or more so that none has over 1,000 neurons) and by 10 ms.
+The counts stay in memory, packed, as long as the built network. A chart asks for as many rows and columns as it draws
+(`getOverview`), of the whole run or a part, and the counts are added up to those. On a cluster each node keeps and adds
+up its own neurons' counts, so what crosses the network depends on the size of the picture, not on that of the network or
+the length of the run. The narrowest counts may take 256 MB on each node, which is hours of a network of thousands of
+neurons; then the oldest go, and that long ago 100 ms is the finest there is. A replay's counts are made from its
+recording.
+
 ## Code map
 
 | Concern | Where |
 | --- | --- |
 | Building actors from a description | `crates/spikes-network/src/build.rs` |
 | Neuron and input actors, messages, events | `crates/spikes-network/src/{neuron,inputs,messages}.rs` |
+| Synapses in memory, and what happens at a spike | `crates/spikes-model/src/{synapses,synapse,neuron,at_spike}.rs` |
+| Signals at a neuron, many in a row | `crates/spikes-model/src/signals.rs` |
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
+| Weights for viewers, without an event per change | `crates/spikes-session/src/weights.rs` |
+| The whole run at a glance, counted as it goes | `crates/spikes-session/src/overview.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
-| UI side | `apps/spikes-ui/src/{live,runGate,chartSettings}.ts` |
+| UI side | `apps/spikes-ui/src/{live,overview,runGate,chartSettings}.ts` |

@@ -5,7 +5,10 @@
 //! spikes run network.boo --for 10s --speed max --poisson input:40:3 --record runs/x --parquet
 //! spikes run network.boo --inputs background.inputs.toml --for 10s
 //! spikes parquet runs/x
+//! spikes measure
 //! ```
+
+mod measure;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,6 +42,9 @@ enum Command {
         /// The run directory.
         dir: PathBuf,
     },
+    /// Measures this machine: the memory of a connection and of a neuron, and the time for a signal (a spike arriving at
+    /// one connection), for three kinds of networks. Takes about 20 s.
+    Measure(measure::MeasureArgs),
     /// Converts descriptions in the older form (NRN, CON, …) to the current one, printing the result (or, with
     /// `--write`, replacing each file).
     Migrate {
@@ -90,6 +96,10 @@ struct RunArgs {
     /// total, MV each. Repeatable.
     #[arg(long, value_name = "PREFIX:HZ:MV")]
     poisson: Vec<String>,
+    /// Poisson input like `--poisson`, but drawn inside each neuron instead of sent to it: `PREFIX:HZ:MV` (repeatable).
+    /// The same random process, and much less to compute at hundreds of events per second and neuron.
+    #[arg(long, value_name = "PREFIX:HZ:MV")]
+    background: Vec<String>,
     /// Periodic input `PREFIX:MS:MV`: every matching neuron gets MV every MS milliseconds. Repeatable.
     #[arg(long, value_name = "PREFIX:MS:MV")]
     periodic: Vec<String>,
@@ -129,6 +139,7 @@ fn main() -> ExitCode {
         Command::Check { files } => check(&files),
         Command::Run(args) => run(&args),
         Command::Parquet { dir } => parquet(&dir),
+        Command::Measure(args) => measure::measure(&args).map(|()| ExitCode::SUCCESS),
         Command::Migrate { files, write } => migrate(&files, write),
     };
     match result {
@@ -319,6 +330,15 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     for spec in &args.poisson {
         let [prefix, hz, mv] = fields::<3>(spec, "--poisson")?;
         session.add_input(InputSpec::Poisson {
+            targets: matching(&session, &prefix)?,
+            rate_hz: number(&hz, spec)?,
+            mv: number(&mv, spec)?,
+            duration: args.duration,
+        })?;
+    }
+    for spec in &args.background {
+        let [prefix, hz, mv] = fields::<3>(spec, "--background")?;
+        session.add_input(InputSpec::Background {
             targets: matching(&session, &prefix)?,
             rate_hz: number(&hz, spec)?,
             mv: number(&mv, spec)?,

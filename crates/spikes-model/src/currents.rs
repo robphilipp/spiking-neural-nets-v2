@@ -147,16 +147,26 @@ pub fn contribution(currents: &[Current], tau_m: f64, dt: f64, u_mv: f64) -> f64
 
 /// Advances the currents by `dt` ms from potential `u_mv` and returns what they added to the potential meanwhile
 /// (gates held at `u_mv`). Negligible ones are dropped.
+#[inline(always)]
 pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f64 {
     if currents.is_empty() || dt <= 0.0 {
         return 0.0;
     }
+    advance_some(currents, tau_m, dt, u_mv)
+}
+
+fn advance_some(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f64 {
     let added = contribution(currents, tau_m, dt, u_mv);
     for c in currents.iter_mut() {
         c.level *= decay(dt, c.tau_ms);
     }
-    currents.retain(|c| (c.level * c.tau_ms).abs() > NEGLIGIBLE_MV);
+    drop_negligible(currents);
     added
+}
+
+/// Drops the currents that have faded.
+pub(crate) fn drop_negligible(currents: &mut Vec<Current>) {
+    currents.retain(|c| (c.level * c.tau_ms).abs() > NEGLIGIBLE_MV);
 }
 
 /// Whether a voltage-gated excitatory current is flowing.

@@ -18,7 +18,8 @@
 //! | `trials.arrow` | Arrow IPC file | one per trial of the run's input protocol: number, condition, start, end (if it has trials) |
 //!
 //! Streams are written in batches while the run goes on, so a crashed run still leaves everything up to its
-//! last batch. Rows from different shards interleave, so streams are in time order only per shard; [`to_parquet`]
+//! last batch. Rows from different shards interleave, and other cluster nodes' come after the coordinator's, so
+//! streams are in time order only per shard; [`to_parquet`]
 //! converts a run to Parquet (zstd-compressed, several times smaller), sorted by time.
 //!
 //! Times are `t_ns` (nanoseconds of simulation time, `u64`), potentials mV, positions µm. Neurons are
@@ -29,8 +30,10 @@ mod recorder;
 mod tables;
 
 pub use parquet::{PART_ROWS, read_table, to_parquet, to_parquet_in_parts};
-pub use recorder::{RecordOptions, Recorder, RunInfo, Summary, SynapseRow, TrialRow, synapse_rows, write_trials};
-pub use tables::{Counts, SensorLog};
+pub use recorder::{
+    RecordOptions, Recorder, RunInfo, Stopped, Summary, SynapseRow, TrialRow, synapse_rows, write_trials,
+};
+pub use tables::{Counts, EventTable, SensorLog};
 
 /// A recording failure.
 #[derive(Debug)]
