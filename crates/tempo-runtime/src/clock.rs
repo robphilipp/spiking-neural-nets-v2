@@ -577,7 +577,8 @@ impl ClockHandle {
         self.lock().time_factor()
     }
 
-    /// How far the simulation has progressed: the start of the most recent window.
+    /// How far the simulation has progressed: the start of the most recent window, or where the run ended. All that
+    /// happened before is done, on every shard.
     pub fn sim_time(&self) -> SimTime {
         SimTime::from_nanos(self.shared.progress.load(Ordering::Acquire))
     }

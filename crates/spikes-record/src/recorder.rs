@@ -16,8 +16,9 @@ use arrow::ipc::writer::FileWriter;
 use spikes_dna::NetworkDescription;
 use spikes_model::Sign;
 use spikes_network::{Network, NeuronActor, Runtime};
+use tempo_runtime::{ActorId, SimTime};
 
-use crate::tables::{Counts, EventTable, Streams, schema};
+use crate::tables::{Counts, EventTable, Streams, schema, t_ns};
 use crate::{RecordError, Result};
 
 /// Recording settings.
@@ -94,7 +95,7 @@ impl Recorder {
     ) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir)?;
-        write_run(&dir, rt, run)?;
+        write_run(&dir, rt.shards(), run, (rt.now(), None))?;
         let neurons = write_neurons(&dir, network, description)?;
         let synapses = write_synapses(&dir, synapses)?;
 
@@ -223,6 +224,62 @@ impl Stopped {
     }
 }
 
+/// Writes a recording of a moment of a run after it happened, from spikes that were kept. It's a recording like any other
+/// (its weight, membrane and other tables are empty), so whatever reads those reads it.
+pub struct MomentRecorder {
+    dir: PathBuf,
+    neurons: u64,
+    streams: Streams,
+}
+
+impl std::fmt::Debug for MomentRecorder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MomentRecorder")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MomentRecorder {
+    /// Creates `dir` (and its parents), and lists the network's neurons there.
+    pub fn create(dir: impl AsRef<Path>, network: &Network, description: &NetworkDescription) -> Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self {
+            neurons: write_neurons(&dir, network, description)?,
+            streams: Streams::create(&dir, RecordOptions::default().batch_rows, false)?,
+            dir,
+        })
+    }
+
+    /// Adds spikes: each neuron's actor ID, and when.
+    pub fn spikes(&mut self, spikes: impl IntoIterator<Item = (u64, SimTime)>) -> Result<()> {
+        for (neuron, at) in spikes {
+            self.streams.spike(neuron, at)?;
+        }
+        Ok(())
+    }
+
+    /// Closes the files. The moment was from `from` until `until`, of `run` on so many shards; `synapses` are as they are
+    /// now, `None` if they aren't to be in it.
+    pub fn finish(
+        self,
+        run: RunInfo<'_>,
+        shards: usize,
+        (from, until): (SimTime, SimTime),
+        synapses: Option<&[SynapseRow]>,
+    ) -> Result<Summary> {
+        write_run(&self.dir, shards, run, (from, Some(until)))?;
+        let synapses = synapses.map_or(Ok(0), |rows| write_synapses(&self.dir, rows))?;
+        Ok(Summary {
+            dir: self.dir,
+            neurons: self.neurons,
+            synapses,
+            rows: self.streams.finish()?,
+        })
+    }
+}
+
 fn write_table(dir: &Path, name: &str, fields: Vec<Field>, columns: Vec<ArrayRef>) -> Result<()> {
     let schema = schema(fields);
     let batch = RecordBatch::try_new(schema.clone(), columns)?;
@@ -236,7 +293,8 @@ fn col(name: &str, data_type: DataType) -> Field {
     Field::new(name, data_type, false)
 }
 
-fn write_run(dir: &Path, rt: &Runtime, run: RunInfo<'_>) -> Result<()> {
+/// `span` is when the recording begins and, if that is known, ends.
+fn write_run(dir: &Path, shards: usize, run: RunInfo<'_>, span: (SimTime, Option<SimTime>)) -> Result<()> {
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
@@ -249,16 +307,20 @@ fn write_run(dir: &Path, rt: &Runtime, run: RunInfo<'_>) -> Result<()> {
             col("started_unix_ns", DataType::Int64),
             col("recorder", DataType::Utf8),
             col("description", DataType::Utf8),
+            col("from_ns", DataType::UInt64),
+            Field::new("to_ns", DataType::UInt64, true),
         ],
         vec![
             Arc::new(UInt64Array::from(vec![run.seed])),
-            Arc::new(UInt32Array::from(vec![rt.shards() as u32])),
+            Arc::new(UInt32Array::from(vec![shards as u32])),
             Arc::new(Int64Array::from(vec![started])),
             Arc::new(StringArray::from(vec![concat!(
                 "spikes-record ",
                 env!("CARGO_PKG_VERSION")
             )])),
             Arc::new(StringArray::from(vec![run.description])),
+            Arc::new(UInt64Array::from(vec![t_ns(span.0)])),
+            Arc::new(UInt64Array::from(vec![span.1.map(t_ns)])),
         ],
     )
 }
@@ -354,23 +416,23 @@ pub struct SynapseRow {
 
 /// The synapses of the neurons stored in `rt` (on a node of a cluster, only its own).
 pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
-    let mut rows = Vec::new();
-    for neuron in &network.neurons {
-        let Some(actor) = rt.actor::<NeuronActor>(neuron.id()) else {
-            continue;
-        };
-        for (i, (syn, from)) in actor.synapses.iter().zip(actor.pre.iter()).enumerate() {
-            rows.push(SynapseRow {
-                post: neuron.id().raw(),
-                synapse: i as u32,
-                pre: from.raw(),
-                weight: syn.weight,
-                equilibrium: syn.equilibrium,
-                inhibitory: syn.sign == Sign::Inhibitory,
-            });
-        }
-    }
-    rows
+    let ids = network.neurons.iter().map(|n| n.id());
+    ids.filter_map(|id| Some((id, rt.actor::<NeuronActor>(id)?)))
+        .flat_map(|(id, neuron)| synapse_rows_of(id, neuron))
+        .collect()
+}
+
+/// One neuron's synapses, for example of a network that runs (see `tempo_runtime::Control::visit`).
+pub fn synapse_rows_of(id: ActorId, neuron: &NeuronActor) -> impl Iterator<Item = SynapseRow> + '_ {
+    let synapses = neuron.synapses.iter().zip(neuron.pre.iter());
+    synapses.enumerate().map(move |(i, (syn, from))| SynapseRow {
+        post: id.raw(),
+        synapse: i as u32,
+        pre: from.raw(),
+        weight: syn.weight,
+        equilibrium: syn.equilibrium,
+        inhibitory: syn.sign == Sign::Inhibitory,
+    })
 }
 
 fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {

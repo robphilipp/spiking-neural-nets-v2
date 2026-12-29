@@ -403,3 +403,89 @@ fn node_agents_can_be_checked_before_building_on_them() {
     let many = json!({ "type": "checkNodes", "nodes": vec!["nowhere"; 65] });
     assert!(matches!(client.call(many), Outcome::Error(_)));
 }
+
+#[test]
+fn moments_through_the_protocol() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("connection-moments");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut c = Client::new(&dir);
+    let Response::Session { session } = c.ok(json!({"type": "createSession", "name": "ring", "description": ring()}))
+    else {
+        panic!()
+    };
+    let s = session.id;
+    let trigger = |of: Value| {
+        json!({"type": "setTrigger", "session": s,
+               "trigger": {"aboveHz": 5.0, "of": of, "beforeMs": 100.0, "afterMs": 200.0}})
+    };
+    c.ok(json!({"type": "build", "session": s, "settings": {}}));
+    let everyone: Vec<u32> = (0..25).collect();
+    // (One spike each within 100 ms is 10 Hz.)
+    c.ok(json!({"type": "addInput", "session": s,
+                "input": {"type": "pulses", "targets": everyone, "atMs": [450.0], "mv": 25.0}}));
+    let refused = c.call(trigger(json!({"type": "population", "name": "nobody"})));
+    assert!(matches!(refused, Outcome::Error(_)), "{refused:?}");
+    c.ok(trigger(json!({"type": "network"})));
+    c.ok(json!({"type": "start", "session": s, "speed": null, "durationMs": 1000.0, "record": false}));
+    let mut waits = 0;
+    while !c.notices.iter().any(|(_, n)| matches!(n, Notice::RunEnded { .. })) {
+        assert!(waits < 100, "{:?}", c.notices);
+        waits += 1;
+        c.drain(100);
+    }
+    let of_moments = c.notices.iter().filter_map(|(_, n)| match n {
+        Notice::MomentDue { at_ms, until_ms } => Some((*at_ms, *until_ms, 0)),
+        Notice::MomentSaved {
+            at_ms,
+            moment,
+            last: false,
+        } => Some((*at_ms, moment.until_ms, moment.spikes)),
+        _ => None,
+    });
+    let of_moments: Vec<_> = of_moments.collect();
+    let [(400.0, 600.0, 0), (400.0, 600.0, made)] = of_moments[..] else {
+        panic!("{of_moments:?}")
+    };
+    assert!(made >= 25, "{made}");
+
+    // The same, asked for: one by one, and as a recording.
+    let of = |ty: &str, more: Value| {
+        let mut request = json!({"type": ty, "session": s, "fromMs": 300.0, "toMs": 600.0});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        request
+    };
+    let Response::Spikes { spikes } = c.ok(of("getSpikes", json!({"most": 1000}))) else {
+        panic!()
+    };
+    assert_eq!((spikes.from_ms, spikes.until_ms, spikes.count), (300.0, 600.0, made));
+    let lengths = [spikes.neurons.len(), spikes.places.len(), spikes.times_ms.len()];
+    assert_eq!(lengths, [made as usize; 3]);
+    assert!(spikes.times_ms.is_sorted());
+    let Response::Spikes { spikes } = c.ok(of("getSpikes", json!({"most": 3}))) else {
+        panic!()
+    };
+    assert_eq!((spikes.count, spikes.neurons.len()), (made, 0));
+    let Response::Moment { moment } = c.ok(of("saveMoment", json!({}))) else {
+        panic!()
+    };
+    assert_eq!((moment.from_ms, moment.until_ms, moment.spikes), (300.0, 600.0, made));
+
+    let Response::Recordings { recordings } = c.ok(json!({"type": "listRecordings"})) else {
+        panic!()
+    };
+    assert_eq!(recordings.len(), 2);
+    assert!(recordings.iter().any(|r| r.id == moment.recording));
+    let opened = c.ok(json!({"type": "openRecording", "id": moment.recording}));
+    let Response::Session { session } = opened else {
+        panic!("{opened:?}")
+    };
+    assert_eq!(
+        (session.replay_start_ms, session.replay_end_ms),
+        (Some(300.0), Some(600.0))
+    );
+    let backwards = json!({"type": "saveMoment", "session": s, "fromMs": 600.0, "toMs": 300.0});
+    assert!(matches!(c.call(backwards), Outcome::Error(_)));
+}

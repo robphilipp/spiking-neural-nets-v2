@@ -292,6 +292,38 @@ pub enum Request {
         /// The most rows, up to 2000 (but each population has one at least).
         rows: u32,
     },
+    /// The spikes of a stretch of time one by one. A run keeps the latest ones, some 30 million on each node; a replay has
+    /// all of its recording. Allowed once built, also while running. Replies `spikes`.
+    GetSpikes {
+        /// The session.
+        session: u32,
+        /// From when, simulated ms.
+        from_ms: f64,
+        /// Until when (without it).
+        to_ms: f64,
+        /// The most to list, up to 100000. If there are more, the reply says only how many.
+        most: u32,
+    },
+    /// Saves a stretch of the run after it happened, as a recording with its spikes, as long as they are kept (see
+    /// `getSpikes`). Allowed once built, also while running; not for a replay. Replies `moment`.
+    SaveMoment {
+        /// The session.
+        session: u32,
+        /// From when, simulated ms.
+        from_ms: f64,
+        /// Until when (without it).
+        to_ms: f64,
+    },
+    /// Has runs save moments by themselves, when neurons fire faster than this (`null`: no more): the current run from now
+    /// on, and later ones. Each is told of with the notices `momentDue` and
+    /// then `momentSaved` or `momentFailed`. After one, the rate has to be
+    /// lower for a second before there's another, and a run saves 20 at most. Not for a replay.
+    SetTrigger {
+        /// The session.
+        session: u32,
+        /// When to save one.
+        trigger: Option<Trigger>,
+    },
     /// Runs the session's network with these inputs for a few simulated seconds in a throwaway network of its own,
     /// as fast as possible, and counts the spikes of the whole network and of groups of neurons per time bin. The
     /// session itself (its state, time, inputs) is not touched; it needs only its description (built or not). The
@@ -812,6 +844,16 @@ pub enum Response {
         /// It.
         overview: Overview,
     },
+    /// The spikes of a stretch of time.
+    Spikes {
+        /// They.
+        spikes: Spikes,
+    },
+    /// A moment was saved.
+    Moment {
+        /// It.
+        moment: Moment,
+    },
     /// A run's trials.
     Trials {
         /// In order.
@@ -905,6 +947,9 @@ pub struct SessionSummary {
     pub neurons: u32,
     /// A replay of a recording: the recording's last event time; `null` for a live session.
     pub replay_end_ms: Option<f64>,
+    /// For a replay: when the recording begins (0, unless it's of a later part of a run).
+    #[serde(default)]
+    pub replay_start_ms: Option<f64>,
     /// Nodes the session runs on: 1 for this server alone.
     pub nodes: u32,
 }
@@ -1177,6 +1222,74 @@ pub struct OverviewRow {
     pub neurons: u32,
 }
 
+/// The spikes of a stretch of simulated time, one by one, in the order of time: the first neuron, place and time are the
+/// first spike's, and so on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Spikes {
+    /// All of them are known from here on: as asked, or later if older ones aren't kept any more.
+    pub from_ms: f64,
+    /// And until here (without it): as asked, or as far as the run has come.
+    pub until_ms: f64,
+    /// How many there are.
+    #[ts(type = "number")]
+    pub count: u64,
+    /// Which neuron, by index. This and the others are empty if there are more than were to be listed.
+    pub neurons: Vec<u32>,
+    /// The neuron's place in the order that an overview's rows are in: those of its first row come first.
+    pub places: Vec<u32>,
+    /// When, simulated ms.
+    pub times_ms: Vec<f64>,
+}
+
+/// When a run saves a moment by itself: as soon as the mean rate, over 100 ms, is at least so high.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Trigger {
+    /// Hz per neuron.
+    pub above_hz: f64,
+    /// Whose rate.
+    pub of: TriggerOf,
+    /// The moment begins so many simulated ms before that.
+    pub before_ms: f64,
+    /// And ends so many after it.
+    pub after_ms: f64,
+}
+
+/// Whose rate a trigger looks at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum TriggerOf {
+    /// That of all neurons.
+    Network,
+    /// Each population's: one is enough.
+    AnyPopulation,
+    /// One population's.
+    Population {
+        /// Its name.
+        name: String,
+    },
+}
+
+/// A moment of a run that was saved as a recording.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Moment {
+    /// The recording's id.
+    pub recording: String,
+    /// When it begins: as asked, or later if older spikes weren't kept any more.
+    pub from_ms: f64,
+    /// When it ends: as asked, or where the run was.
+    pub until_ms: f64,
+    /// Its spikes.
+    #[ts(type = "number")]
+    pub spikes: u64,
+}
+
 /// A named set of neurons from the network description.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1320,6 +1433,30 @@ pub enum Notice {
     /// Recording failed, or a part of it is missing (the run went on).
     RecordingFailed {
         /// Why.
+        message: String,
+    },
+    /// A rate got as high as the session's trigger says (see `setTrigger`): the moment is saved once the run gets to its
+    /// end.
+    MomentDue {
+        /// Since when it's so high, simulated ms.
+        at_ms: f64,
+        /// Where the moment ends.
+        until_ms: f64,
+    },
+    /// A moment was saved by itself.
+    MomentSaved {
+        /// When it was due, simulated ms.
+        at_ms: f64,
+        /// It.
+        moment: Moment,
+        /// This run saves no more by itself.
+        last: bool,
+    },
+    /// One couldn't be saved.
+    MomentFailed {
+        /// When it was due, simulated ms.
+        at_ms: f64,
+        /// Why not.
         message: String,
     },
     /// Connections were added or pruned: fetch the network again.

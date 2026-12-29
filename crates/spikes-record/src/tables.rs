@@ -338,12 +338,7 @@ impl Streams {
     pub(crate) fn event(&mut self, e: &Emitted<Event>) -> Result<()> {
         let neuron = e.src.raw();
         match e.event {
-            Event::Spike { at } => {
-                let b = &mut self.spikes.builders;
-                b.t_ns.append_value(t_ns(at));
-                b.neuron.append_value(neuron);
-                self.spikes.row_added(self.batch_rows)
-            }
+            Event::Spike { at } => self.spike(neuron, at),
             Event::Weight {
                 synapse,
                 pre,
@@ -374,6 +369,13 @@ impl Streams {
                 self.transitions.row_added(self.batch_rows)
             }
         }
+    }
+
+    pub(crate) fn spike(&mut self, neuron: u64, at: SimTime) -> Result<()> {
+        let b = &mut self.spikes.builders;
+        b.t_ns.append_value(t_ns(at));
+        b.neuron.append_value(neuron);
+        self.spikes.row_added(self.batch_rows)
     }
 
     pub(crate) fn notice(&mut self, n: &SystemNotice) -> Result<()> {

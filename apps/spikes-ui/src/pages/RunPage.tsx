@@ -26,6 +26,7 @@ import { bytes, ClusterPanel } from "../components/ClusterPanel";
 import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
+import { MomentsRow } from "../components/MomentsRow";
 import { Network3D } from "../components/Network3D";
 import { ViewLegend } from "../components/ViewLegend";
 import { ChartLegend } from "../components/ChartLegend";
@@ -40,6 +41,7 @@ import { useWidth } from "../hooks/useWidth";
 import { useRealtime } from "../realtime";
 import { liveDetail } from "../components/inputs/SourceList";
 import { ChartControls } from "../components/ChartControls";
+import { setColors } from "../setColors";
 import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectLive, useLive } from "../live";
@@ -49,6 +51,7 @@ import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { clusterSettings } from "../machines";
+import { DEFAULT_MOMENTS, type MomentSettings, savedText, triggerFrom } from "../moments";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -64,10 +67,11 @@ import {
 import { LayoutEditor } from "../components/layout/LayoutEditor";
 import { drawnStyles } from "../layoutGroups";
 import { NewLayoutForm } from "../components/layout/NewLayoutForm";
-import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
+import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, MAX_NEURON_SIZE, MIN_NEURON_SIZE, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
 import { OverviewChart } from "../components/OverviewChart";
+import type { Range } from "../overview";
 import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
 import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
@@ -89,8 +93,18 @@ const speedLabel = (v: number) => (v >= 0 ? `×${speedOf(v)}` : `×1/${2 ** -v}`
 /** How many raster rows at most. */
 const MAX_ROWS = 300;
 
-/** Room the 3D view's color key takes under the full-window view. */
-const KEY_HEIGHT = 28;
+/** About how much room the 3D view's color key takes under the full-window view, `width` px wide: its entries wrap. */
+function keyHeight(entries: { name: string }[], width: number): number {
+  let rows = 1;
+  let x = 0;
+  for (const { name } of entries) {
+    // (A mark, the name in small text, and the gaps.)
+    const w = 34 + 6.5 * name.length;
+    if (x > 0 && x + w > width) [rows, x] = [rows + 1, 0];
+    x += w;
+  }
+  return 8 + 20 * rows;
+}
 
 /** Room a legend on a chart's right takes (its host's width and the gap: see ChartStack). */
 const RIGHT_LEGEND = 176 + 12;
@@ -109,11 +123,12 @@ const RATE_UNIT = { mean: "Hz per neuron", sum: "spikes/s", count: "cells" } as 
 const exactly = (names: string[]) => new RegExp(`^(?:${names.map((n) => n.replace(/[.*+?^$|()[\]{}\\]/g, "\\$&")).join("|")})$`);
 
 /** The 3D view's color modes, as the page names and explains them. */
-const COLOR_LABELS: Record<ColorBy, string> = { none: "Type", style: "Layout", population: "Population" };
+const COLOR_LABELS: Record<ColorBy, string> = { none: "Type", style: "Layout", population: "Population", set: "Sets" };
 const COLOR_TIPS: Record<ColorBy, string> = {
   none: "Excitatory and inhibitory neurons in their own colors",
   style: "The layout's color rules (the first that matches; others gray), with inhibitory neurons as rings",
   population: "A color per population, with inhibitory neurons as rings",
+  set: "A color per set in the network file (a neuron in several has its smallest one's; those in none are gray), with inhibitory neurons as rings",
 };
 /** An entry of the 3D view's color key: a color (a ring for inhibitory neurons), and the neurons it stands for. */
 interface KeyGroup {
@@ -168,7 +183,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, colorBy, windowMs, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, connections, neuronSize, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -186,6 +201,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setPicked = viewSetter("run", "picked");
   const setShow3d = viewSetter("run", "show3d");
   const setColorBy = viewSetter("run", "colorBy");
+  const setConnections = viewSetter("run", "connections");
+  const setNeuronSize = viewSetter("run", "neuronSize");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
   const tooltips = useSettings((s) => s.tooltips);
@@ -369,10 +386,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   }, [live, membraneSpecs]);
   const membraneSources = useBehavior(live?.membranes);
   // The 3D view's colors: by type (excitatory or inhibitory), or by the layout's color rules (the first matching
-  // rule; neurons no rule matches in a neutral gray) or population. Then inhibitory neurons are rings, so the type
+  // rule; neurons no rule matches in a neutral gray), population or the network's sets (see setColors.ts). Then inhibitory neurons are rings, so the type
   // still shows. The key under the view names each color's neurons; hovering an entry picks them out.
   const styles = useMemo(() => drawnStyles({ styles: view.styles, groups: view.groups }), [view.styles, view.groups]);
-  const colorMode: ColorBy = colorBy === "style" && styles.length === 0 ? "none" : colorBy;
+  /** Whether there's something to color by. */
+  const canColorBy = (by: ColorBy) => (by === "style" ? styles.length > 0 : by === "set" ? !!network?.sets.length : true);
+  const colorMode: ColorBy = canColorBy(colorBy) ? colorBy : "none";
   const colorKey = useMemo(() => {
     const none = { neuronColors: null as string[] | null, groups: [] as KeyGroup[] };
     if (!network || colorMode === "none") return none;
@@ -402,6 +421,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       });
       const unmatched = new Set(ruleOf.flatMap((r, i) => (r < 0 ? [i] : [])));
       if (unmatched.size) groups.push({ name: "no color rule", color: neutral, members: unmatched });
+    } else if (colorMode === "set") {
+      const by = setColors(neurons.length, network.sets, neutral);
+      neuronColors = by.colors;
+      groups.push(...by.sets);
+      if (by.rest.size) groups.push({ name: "in no set", color: neutral, members: by.rest });
     } else {
       neuronColors = populationColors(neurons);
       const byPopulation = new Map<string, KeyGroup>();
@@ -414,8 +438,10 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       groups.push(...[...byPopulation.values()].slice(0, 24));
     }
     const kind = (inhibitory: boolean) => new Set(neurons.flatMap((n, i) => (n.inhibitory === inhibitory ? [i] : [])));
-    groups.push({ name: "excitatory", color: "var(--muted-foreground)", members: kind(false) });
-    groups.push({ name: "inhibitory", color: "var(--muted-foreground)", ring: true, members: kind(true) });
+    // (A set or population may have the same name.)
+    const kindName = (name: string) => (groups.some((g) => g.name === name) ? `${name} neurons` : name);
+    groups.push({ name: kindName("excitatory"), color: "var(--muted-foreground)", members: kind(false) });
+    groups.push({ name: kindName("inhibitory"), color: "var(--muted-foreground)", ring: true, members: kind(true) });
     return { neuronColors, groups };
   }, [network, colorMode, styles, view.styles.length, view.groups, dark, rateSpecs]);
   const neuronColors = colorKey.neuronColors;
@@ -469,6 +495,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const speed = asFastAsPossible ? null : speedOf(speedLog);
 
   const running = state === "running" || state === "paused";
+  const moments = run.moments ?? DEFAULT_MOMENTS;
+  // During a run a change applies at once, or rather when a number has been typed.
+  const applying = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setMoments = (settings: MomentSettings) => {
+    runSettingsChanged({ moments: settings });
+    clearTimeout(applying.current);
+    if (running) applying.current = setTimeout(act(() => client!.setTrigger(id!, triggerFrom(settings))), settings.on === moments.on ? 700 : 0);
+  };
   // No spikes for a (simulated) second: a toast, once per silent stretch, gone when spikes return, the run stops or
   // the page is left. Measured in simulated time, so a slow run waits proportionally longer in wall time.
   const silent = running && stats !== null && stats.quietMs >= QUIET_WARNING_MS;
@@ -565,6 +599,24 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       title="Show the name, position and state of the neuron under the pointer"
     />
   );
+  /** How large the 3D view draws the neurons: by half powers of 2. */
+  const sizeSlider = (testId: string) => (
+    <div className="flex items-center gap-1.5 text-sm" title={`Neurons ${Number(neuronSize.toFixed(2))} times their usual size`} data-testid={testId}>
+      <span className="text-muted-foreground">Size</span>
+      <Slider
+        className="w-20"
+        min={Math.log2(MIN_NEURON_SIZE)}
+        max={Math.log2(MAX_NEURON_SIZE)}
+        step={0.5}
+        value={[Math.log2(neuronSize)]}
+        aria-label="Size of the neurons"
+        onValueChange={([v]) => setNeuronSize(Number((2 ** v!).toFixed(2)))}
+      />
+    </div>
+  );
+  const connectionsToggle = (testId: string) => (
+    <Toggle label="Connections" checked={connections} onChange={setConnections} testId={testId} title="Draw a line for each connection (a hovered neuron's are drawn either way)" />
+  );
   /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
   const colorChoice = (testId: string) => (
     <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
@@ -575,7 +627,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         </SelectTrigger>
         <SelectContent>
           {COLOR_BY_CHOICES.map((c) => (
-            <SelectItem key={c} value={c} disabled={c === "style" && styles.length === 0} title={COLOR_TIPS[c]}>
+            <SelectItem key={c} value={c} disabled={!canColorBy(c)} title={COLOR_TIPS[c]}>
               {COLOR_LABELS[c]}
             </SelectItem>
           ))}
@@ -612,6 +664,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         colors={neuronColors}
         inhibitoryRings={colorMode !== "none"}
         emphasis={emphasis}
+        connections={connections}
+        neuronSize={neuronSize}
         viewKey="run"
       />
     );
@@ -935,12 +989,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           ownHeader: true,
           content: network && live && (
             <>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="flex-1" data-testid={chart.title ? "view-chart-title" : undefined}>
                 <Heading>{chart.title ?? "Network"}</Heading>
               </div>
               <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
               {show3d && colorChoice("color-by")}
+              {show3d && sizeSlider("neuron-size")}
+              {show3d && connectionsToggle("show-connections")}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -970,6 +1026,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   actions={
                     <>
                       {colorChoice("color-by-full")}
+                      {sizeSlider("neuron-size-full")}
+                      {connectionsToggle("show-connections-full")}
                       {tooltipsToggle("Tooltips")}
                     </>
                   }
@@ -978,7 +1036,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   {(w, h) => (
                     <>
                       {/* (Room for the key under the view, when there is one.) */}
-                      {view3d(w, colorMode !== "none" ? h - KEY_HEIGHT : h)}
+                      {view3d(w, colorMode !== "none" ? h - keyHeight(colorKey.groups, w) : h)}
                       {colorKeyLegend("color-key-full")}
                     </>
                   )}
@@ -1024,7 +1082,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       case "overview":
         return {
           ...common,
-          title: chart.title ?? (replay ? "The whole recording" : "The whole run"),
+          title: chart.title ?? (replay ? "The whole recording" : "Overview"),
           legend: false,
           framed: true,
           content: network && client && (
@@ -1034,7 +1092,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               network={network}
               running={running && state !== "paused"}
               simMs={session.simMs}
-              {...(replay ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) } : {})}
+              windowMs={windowMs}
+              whole={wholeRun}
+              onWhole={viewSetter("run", "wholeRun")}
+              {...(chart.cadence === undefined ? {} : { cadence: chart.cadence })}
+              {...(replay
+                ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) }
+                : { onSave: (part: Range) => void act(async () => setSavedNote(savedText(await client.saveMoment(id, part.fromMs, part.toMs), part.fromMs)))() })}
               width={width}
               height={chart.height ?? 180}
               labelWidth={labelWidth}
@@ -1145,15 +1209,20 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               disabled={!network || running || building}
               data-testid="start"
               title="Start a run from the current state and time (with the speed, duration and recording set now)"
-              onClick={act(() =>
-                client!.start(id, {
+              onClick={act(async () => {
+                const trigger = replay ? null : triggerFrom(moments);
+                const set = replay ? null : client!.setTrigger(id, trigger);
+                // (If the bursts can't be saved, the run doesn't start.)
+                if (trigger) await set;
+                const start = client!.start(id, {
                   speed,
                   durationMs: run.durationS === null ? null : run.durationS * 1000,
                   autoSlowdown: run.autoSlowdown,
                   record: record && !replay,
                   ...(builtNodes.length > 0 ? { lockstep } : {}),
-                }),
-              )}
+                });
+                await Promise.all([set, start]);
+              })}
             >
               <Play data-icon="inline-start" />
               Start
@@ -1314,13 +1383,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             />
           )}
         </Row>
+        {!replay && <MomentsRow settings={moments} saved={session.moments} network={network} onChange={setMoments} />}
         {replay && (
           <div className="flex items-center gap-4" data-testid="seek">
             <span className="text-sm whitespace-nowrap">Replay · seek</span>
             <Slider
               className="flex-1"
-              min={0}
-              max={Math.max(session.replayEndMs ?? 0, 1)}
+              min={session.replayStartMs}
+              max={Math.max(session.replayEndMs ?? 0, session.replayStartMs + 1)}
               value={[running ? session.simMs : seekMs]}
               disabled={running || !network}
               aria-label="Seek"

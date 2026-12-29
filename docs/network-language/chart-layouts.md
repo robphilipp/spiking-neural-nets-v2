@@ -285,7 +285,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `weights` | The weight histogram and synapse traces |
 | `network3d` | The network in 3D |
 | `modulators` | The neuromodulator concentrations, and the buttons that release them |
-| `overview` | The whole run at a glance, from its start |
+| `overview` | The whole network at a glance, in the time window or over the whole run |
 
 Charts appear in the order written, with two exceptions:
 
@@ -303,7 +303,7 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis; on a heatmap (`activity`, or a `learning` chart's matrix), a strip above the cells |
 
-`weights`, `modulators` and `overview` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
+`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
 `synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a color bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
@@ -530,27 +530,60 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 
 | Key | Default | What it is |
 | --- | --- | --- |
-| `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), or `"population"` (**Population**: a color per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
+| `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), `"population"` (**Population**: a color per population), or `"set"` (**Sets**: a color per [set](reference-network.md#record-set) in the network file; a neuron in several has the color of its smallest set, which says most about it, and neurons in none are gray). With all but `"none"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
+| `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
+| `neuron_size` | `1` | How large the neurons are drawn, times their usual size (which goes by how far apart they are): 0.25 to 16. The 3D view's **Size** slider starts from it |
 
 ### `overview`
 
-The other time charts show the last seconds. An overview shows the whole run, from its start, however long it is: a
-row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each stretch of time.
+| Key | Default | What it is |
+| --- | --- | --- |
+| `cadence` | as the other charts | `true`: scroll the time window smoothly between updates, a moment behind the run; `false`: move it with each update. Left out, it follows the page's **Cadence** setting. Like that setting, it has no effect as fast as possible; nor on **Whole run**, on a part that is looked at closer, or in a replay |
 
+The whole network at a glance: a row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each
+stretch of time.
+
+- **Last … s** shows the page's **Time window**, in step with the other time charts. It also follows their **Update rate**,
+  **Freeze charts** and **Reset zoom**.
+- **Whole run** shows everything from the run's start, however long it is.
 - **The rows** go population by population, and within a population from one end to the other along its longest side.
   So activity that travels through the network shows as a slope. A row stands for 1 neuron in a network of up to 256, for
   about 20 in one of 5,000, and for more if the chart isn't high enough for all of them.
-- **The columns** are as narrow as fits, from 10 ms. As the run gets longer they get wider.
+- **The columns** are as narrow as fits, from 10 ms. Over the whole run they get wider as it gets longer.
 - **The colors** end at the rate that 99% of the cells above 0 stay below, so a short burst doesn't leave the rest dark.
-- **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. **Whole run**, or a double
-  click, goes back.
-- **In a replay** it shows the whole recording at once, with a line where the replay is. A click goes there (stop it
+- **Drag across a part** to look at it more closely, down to 10 ms, however long ago it was. The chart holds still
+  meanwhile. **Last … s**, **Whole run** or a double click goes back.
+- **Single spikes** take the place of the cells once a part has no more than 50,000 of them: a dot for each, at its exact
+  time. Point at one to see which neuron it is. Drag again for less than 10 ms, down to 1 ms.
+- **Save this part** keeps the part shown as a recording of its spikes, though the run wasn't recorded. It's then on the
+  Recordings page, to replay or export.
+- **In a replay** it always shows the whole recording, with a line where the replay is. A click goes there (stop it
   first).
 
 The engine always counts every spike for it, whatever the other charts show and however fast the run is; that costs
 next to nothing. The counts stay until the network is built again or reset. To keep a run for longer, record it. After
 hours of a run the oldest detail goes: then it is 100 ms at best that long ago.
+
+The single spikes are the last 30 million or so (on a cluster, of each machine). In a network of 5,000 neurons that fire
+10 times a second that is 10 minutes. The chart says so if you look at a time that is too long ago.
+
+### Saving bursts
+
+You don't have to watch for a seizure, or record everything, to have it in detail. With **Save bursts** on (in the run
+panel) a run saves a recording of the spikes around each burst by itself:
+
+| Setting | In `project.toml`, under `[run.moments]` | Usual |
+| --- | --- | --- |
+| Save bursts | `on` | `false` |
+| Above (Hz): a burst begins when the mean rate per neuron, over 100 ms, gets this high | `above_hz` | 50 |
+| Rate of: the whole network, any population (whichever fires fastest), or one | `population` (none, `"*"`, or a name) | whole network |
+| Before (s), After (s): how much is saved from before the burst, and from its beginning on | `before_s`, `after_s` | 2, 2 |
+
+After a burst the rate has to stay below for a second before the next one counts, and a run saves 20 at most. You can
+change the settings during a run. The recordings are on the Recordings page, named after the network and the time of the
+burst. They have the spikes, and up to 5 million connections with the weights they had when it was saved, but no
+membrane potentials and no weights over time.
 
 ## The default layout
 
@@ -629,14 +662,14 @@ line and column. Every other error names the setting by its key path instead: `c
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
 lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view and sets its
-**Color** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+**Color** choice (from `color_by`) its **Connections** switch (from `connections`) and its **Size** (from `neuron_size`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
 
 Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
-hovering a line highlights its entry. Under the 3D view, a key explains its colors (one entry per color rule and per group, or per
-population, then "no color rule" for the gray neurons, and the excitatory and inhibitory marks); hovering an entry
-picks out its neurons and fades the rest. The full-window 3D view has the same Color choice, in its figures' strip,
+hovering a line highlights its entry. Under the 3D view, a key explains its colors (one entry per color rule and per group, per
+population or per set, then "no color rule" or "in no set" for the gray neurons, and the excitatory and inhibitory marks); hovering an entry
+picks out its neurons (all of a set's, also those with a smaller set's color) and fades the rest. The full-window 3D view has the same Color choice, in its figures' strip,
 and the same key; it and the panel share one setting.
 
 ### Modified, and Revert
@@ -644,8 +677,8 @@ and the same key; it and the panel share one setting.
 The layout note, at the foot of the run panel (open the panel with its arrow, if it's collapsed), reads **Layout:
 assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
-these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown and its Color
-choice, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
+these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, its Color
+choice, Connections switch and Size, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
 until they're saved or discarded.
 
 While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
@@ -654,7 +687,7 @@ you leave the page and come back; the view file is unchanged until you save.
 ### Save layout
 
 **Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
-`filter` when the layout or the page has one, and the 3D view's `shown` and `color_by` (its Color choice). The charts, styles and other keys are the
+`filter` when the layout or the page has one, and the 3D view's `shown`, `color_by` (its Color choice), `connections` and `neuron_size`. The charts, styles and other keys are the
 file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
 controls).
 

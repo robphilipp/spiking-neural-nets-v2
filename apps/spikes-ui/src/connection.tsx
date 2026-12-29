@@ -11,7 +11,8 @@ import {
   useEffect,
   useState,
 } from "react";
-import { collecting, networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
+import { withDue, withoutDue, withSaved } from "./moments";
+import { collecting, momentsChanged, networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
 import { inTauri, TauriClient } from "./tauriClient";
 
 interface Connection {
@@ -143,6 +144,12 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       if (session !== sessionId) return;
       if (notice.type === "stateChanged") stateChanged(notice.state);
       if (notice.type === "collecting") collecting(notice.doneBytes, notice.totalBytes);
+      if (notice.type === "momentDue") momentsChanged((m) => withDue(m, notice));
+      if (notice.type === "momentSaved") momentsChanged((m) => withSaved(m, notice.atMs, notice.moment, notice.last));
+      if (notice.type === "momentFailed") {
+        momentsChanged((m) => withoutDue(m, notice.atMs));
+        report(`the moment at ${(notice.atMs / 1000).toFixed(1)} s wasn't saved: ${notice.message}`);
+      }
       // The run itself went on, so nothing else would say so.
       if (notice.type === "recordingFailed") report(`the recording: ${notice.message}`);
       if (notice.type === "networkChanged") {

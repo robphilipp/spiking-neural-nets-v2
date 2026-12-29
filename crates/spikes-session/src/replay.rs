@@ -18,6 +18,7 @@ use tempo_runtime::{Actor, ActorId, Ctx, RuntimeConfig, SimDuration, SimTime};
 
 use crate::SessionError;
 use crate::network::{NetworkInfo, NeuronInfo, SynapseInfo};
+use crate::recent::SpikeList;
 
 /// How much simulated time the replayer schedules at once.
 const STRETCH: SimDuration = SimDuration::from_millis(50);
@@ -45,7 +46,8 @@ pub(crate) struct ReplayData {
     pub(crate) synapses: Vec<SynapseInfo>,
     /// (time, neuron index, event), in time order.
     events: Vec<(SimTime, u32, Recorded)>,
-    /// The last event's time.
+    /// When the recording begins and ends (a moment of a run as it was asked for, any other with its last event).
+    pub(crate) began: SimTime,
     pub(crate) end: SimTime,
     /// The run's trials, if it had a trial schedule (`trials.arrow`).
     pub(crate) trials: Vec<crate::Trial>,
@@ -100,12 +102,16 @@ impl ReplayData {
         };
         let (x, y, z) = (axis("x")?, axis("y")?, axis("z")?);
         let index: HashMap<u64, u32> = ids.iter().enumerate().map(|(i, &id)| (id, i as u32)).collect();
-        let description = read(dir, "run.arrow")?
-            .and_then(|t| {
-                t.column_by_name("description")
-                    .map(|c| c.as_string::<i32>().value(0).to_string())
-            })
-            .unwrap_or_default();
+        let run = read(dir, "run.arrow")?;
+        let of_run = |name: &str| {
+            run.as_ref()
+                .and_then(|t| t.column_by_name(name))
+                .filter(|c| c.is_valid(0))
+        };
+        let description = of_run("description").map_or(String::new(), |c| c.as_string::<i32>().value(0).to_string());
+        // (Older recordings don't say when they begin.)
+        let time_of = |name| of_run(name).map(|c| SimTime::from_nanos(c.as_primitive::<UInt64Type>().value(0)));
+        let (began, ended) = (time_of("from_ns").unwrap_or(SimTime::ZERO), time_of("to_ns"));
         // Each neuron's spike potential, from the recorded description (neurons are recorded in its order); 1 mV
         // (the default) if it can't be read.
         let spike_mv: Vec<f32> = spikes_dna::parse(&description)
@@ -193,7 +199,7 @@ impl ReplayData {
             }
         }
         events.sort_by_key(|e| e.0); // stable: same-time events keep their recorded order
-        let end = events.last().map_or(SimTime::ZERO, |e| e.0);
+        let end = ended.unwrap_or_else(|| events.last().map_or(began, |e| e.0));
 
         // The engine names recordings `<unix ms>-<session name>-s<session id>`; show the session name.
         let folder = dir
@@ -227,6 +233,7 @@ impl ReplayData {
             neurons,
             synapses,
             events,
+            began,
             end,
             trials,
         })
@@ -238,6 +245,27 @@ impl ReplayData {
             .iter()
             .filter(|(_, _, e)| *e == Recorded::Spike)
             .map(|&(at, neuron, _)| (neuron, at))
+    }
+
+    /// The spikes from `from` until `until` (without it, and at most the recording's end), if there are no more than `most`.
+    pub(crate) fn recent(&self, from: SimTime, until: SimTime, most: u64) -> SpikeList {
+        // (The end is that of the last event, which is part of the recording.)
+        let until = until.min(self.end.saturating_add(SimDuration::from_nanos(1)));
+        let from = from.max(self.began).min(until);
+        let place = |at: SimTime| self.events.partition_point(|e| e.0 < at);
+        let spikes = || {
+            let events = self.events[place(from)..place(until)].iter();
+            events
+                .filter(|e| e.2 == Recorded::Spike)
+                .map(|&(at, neuron, _)| (neuron, at))
+        };
+        let count = spikes().count() as u64;
+        SpikeList {
+            from,
+            until,
+            count,
+            spikes: if count > most { Vec::new() } else { spikes().collect() },
+        }
     }
 
     /// A runtime that replays the recording from `from` on: ghosts in neuron order, the replayer, and the clock
