@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { DocTip } from "../components/DocTip";
-import { ClusterPanel } from "../components/ClusterPanel";
+import { bytes, ClusterPanel } from "../components/ClusterPanel";
 import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
@@ -143,7 +143,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const colors = useChartColors();
   const { client } = useConnection();
   const session = useSession();
-  const { id, network, state } = session;
+  const { id, network, state, collecting } = session;
 
   // Run settings belong to the project (saved in project.toml).
   const run = useProject((s) => s.project.run);
@@ -1140,7 +1140,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           )}
           <Button
             variant="outline"
-            disabled={state !== "running"}
+            disabled={state !== "running" || collecting !== null}
             onClick={act(() => client!.pause(id))}
             data-testid="pause"
             title="Hold the run at this moment, to look, step or fire a pulse; Resume continues the same run"
@@ -1162,7 +1162,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             disabled={!running}
             onClick={act(() => client!.stop(id))}
             data-testid="stop"
-            title="End the run: its recording is finished, and the network can be changed or rebuilt. Start continues from here, as a new run."
+            title={
+              collecting
+                ? "Leave the rest of the recording on the other machines (it says where)"
+                : "End the run: its recording is finished, and the network can be changed or rebuilt. Start continues from here, as a new run."
+            }
           >
             <Square data-icon="inline-start" />
             Stop
@@ -1229,6 +1233,12 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             {panelCollapsed ? <ChevronDown /> : <ChevronUp />}
           </Button>
         </Row>
+        {collecting && (
+          <div className="text-sm text-muted-foreground tabular-nums" data-testid="collecting">
+            The run is over. Collecting its recording from the other machines
+            {collecting.totalBytes > 0 ? `: ${bytes(collecting.doneBytes)} of ${bytes(collecting.totalBytes)}.` : "…"} Stop leaves the rest there.
+          </div>
+        )}
         {!panelCollapsed && (
           <>
         <Row>

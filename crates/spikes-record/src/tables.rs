@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -11,7 +11,10 @@ use arrow::array::{
     ArrayRef, BooleanBuilder, Float32Builder, Int64Builder, RecordBatch, StringBuilder, UInt32Builder, UInt64Builder,
 };
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
-use arrow::ipc::writer::StreamWriter;
+use arrow::error::ArrowError;
+use arrow::ipc::CompressionType;
+use arrow::ipc::reader::StreamReader;
+use arrow::ipc::writer::{IpcWriteOptions, StreamWriter};
 use spikes_model::Transition;
 use spikes_network::Event;
 use tempo_runtime::{Emitted, SimTime, SystemNotice};
@@ -49,15 +52,24 @@ struct Stream<B> {
     total: u64,
 }
 
+/// A length of a table.
+#[derive(Copy, Clone)]
+struct Mark {
+    bytes: u64,
+    rows: u64,
+}
+
 trait Columns: Default {
     fn finish(&mut self) -> Vec<ArrayRef>;
 }
 
 impl<B: Columns> Stream<B> {
-    fn create(dir: &Path, name: &str, schema: SchemaRef) -> Result<Self> {
+    fn create(dir: &Path, name: &str, compressed: bool, schema: SchemaRef) -> Result<Self> {
         let file = BufWriter::new(File::create(dir.join(format!("{name}.arrows")))?);
+        let compression = compressed.then_some(CompressionType::LZ4_FRAME);
+        let options = IpcWriteOptions::default().try_with_compression(compression)?;
         Ok(Self {
-            writer: StreamWriter::try_new(file, &schema)?,
+            writer: StreamWriter::try_new_with_options(file, &schema, options)?,
             schema,
             builders: B::default(),
             rows: 0,
@@ -80,6 +92,44 @@ impl<B: Columns> Stream<B> {
             self.writer.write(&batch)?;
             self.writer.flush()?;
             self.rows = 0;
+        }
+        Ok(())
+    }
+
+    /// How long the table is now, to go [`back_to`](Self::back_to).
+    fn mark(&mut self) -> Result<Mark> {
+        self.flush()?;
+        let out = self.writer.get_mut();
+        out.flush()?;
+        Ok(Mark {
+            bytes: out.stream_position()?,
+            rows: self.total,
+        })
+    }
+
+    /// Takes back the rows added since `mark`.
+    fn back_to(&mut self, mark: Mark) -> Result<()> {
+        let out = self.writer.get_mut();
+        let mut file = out.get_ref().try_clone()?;
+        // (What the old writer still held must not be written anymore: on a full disk it couldn't be.)
+        drop(std::mem::replace(out, BufWriter::new(file.try_clone()?)).into_parts());
+        file.set_len(mark.bytes)?;
+        file.seek(SeekFrom::Start(mark.bytes))?;
+        self.total = mark.rows;
+        Ok(())
+    }
+
+    /// Adds the rows of the same table of another recording.
+    fn append(&mut self, table: impl Read) -> Result<()> {
+        self.flush()?;
+        let reader = StreamReader::try_new(table, None)?;
+        if reader.schema() != self.schema {
+            return Err(ArrowError::SchemaError("the tables have different columns".into()).into());
+        }
+        for batch in reader {
+            let batch = batch?;
+            self.writer.write(&batch)?;
+            self.total += batch.num_rows() as u64;
         }
         Ok(())
     }
@@ -196,6 +246,34 @@ pub struct Counts {
     pub system: u64,
 }
 
+/// A table of the neurons' events.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum EventTable {
+    /// Every spike.
+    Spikes,
+    /// Every weight change.
+    Weights,
+    /// Every membrane update of observed neurons.
+    Membrane,
+    /// Starts and stops of tonic firing.
+    Transitions,
+}
+
+impl EventTable {
+    /// All of them.
+    pub const ALL: [Self; 4] = [Self::Spikes, Self::Weights, Self::Membrane, Self::Transitions];
+
+    /// Its file in a recording's directory.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Spikes => "spikes.arrows",
+            Self::Weights => "weights.arrows",
+            Self::Membrane => "membrane.arrows",
+            Self::Transitions => "transitions.arrows",
+        }
+    }
+}
+
 /// All streaming tables of a run.
 pub(crate) struct Streams {
     spikes: Stream<Spikes>,
@@ -207,13 +285,19 @@ pub(crate) struct Streams {
 }
 
 impl Streams {
-    pub(crate) fn create(dir: &Path, batch_rows: usize) -> Result<Self> {
+    pub(crate) fn create(dir: &Path, batch_rows: usize, compressed: bool) -> Result<Self> {
         use DataType::{Boolean, Float32, Int64, UInt32, UInt64, Utf8};
         Ok(Self {
-            spikes: Stream::create(dir, "spikes", schema(vec![col("t_ns", UInt64), col("neuron", UInt64)]))?,
+            spikes: Stream::create(
+                dir,
+                "spikes",
+                compressed,
+                schema(vec![col("t_ns", UInt64), col("neuron", UInt64)]),
+            )?,
             weights: Stream::create(
                 dir,
                 "weights",
+                compressed,
                 schema(vec![
                     col("t_ns", UInt64),
                     col("post", UInt64),
@@ -226,16 +310,19 @@ impl Streams {
             membrane: Stream::create(
                 dir,
                 "membrane",
+                compressed,
                 schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("mv", Float32)]),
             )?,
             transitions: Stream::create(
                 dir,
                 "transitions",
+                compressed,
                 schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("tonic", Boolean)]),
             )?,
             system: Stream::create(
                 dir,
                 "system",
+                compressed,
                 schema(vec![
                     col("t_ns", UInt64),
                     col("wall_unix_ns", Int64),
@@ -303,6 +390,42 @@ impl Streams {
         b.kind.append_value(&debug[..kind_end]);
         b.detail.append_value(debug[kind_end..].trim());
         self.system.row_added(self.batch_rows)
+    }
+
+    /// Adds the event tables another recorder wrote: all of them, written to the files, or, if one fails, none.
+    pub(crate) fn add_part<R: Read>(&mut self, open: impl Fn(EventTable) -> R) -> Result<()> {
+        let before = self.marks()?;
+        let added = EventTable::ALL
+            .into_iter()
+            .try_for_each(|table| self.append(table, open(table)))
+            .and_then(|()| self.marks());
+        if let Err(e) = added {
+            self.spikes.back_to(before[0])?;
+            self.weights.back_to(before[1])?;
+            self.membrane.back_to(before[2])?;
+            self.transitions.back_to(before[3])?;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// How long the event tables are now, with all of it written to their files.
+    fn marks(&mut self) -> Result<[Mark; 4]> {
+        Ok([
+            self.spikes.mark()?,
+            self.weights.mark()?,
+            self.membrane.mark()?,
+            self.transitions.mark()?,
+        ])
+    }
+
+    fn append(&mut self, table: EventTable, rows: impl Read) -> Result<()> {
+        match table {
+            EventTable::Spikes => self.spikes.append(rows),
+            EventTable::Weights => self.weights.append(rows),
+            EventTable::Membrane => self.membrane.append(rows),
+            EventTable::Transitions => self.transitions.append(rows),
+        }
     }
 
     pub(crate) fn finish(self) -> Result<Counts> {
@@ -382,6 +505,7 @@ impl SensorLog {
             samples: Stream::create(
                 dir,
                 "sensor_samples",
+                false,
                 schema(vec![
                     col("sensor", UInt32),
                     col("channel", UInt32),
@@ -393,6 +517,7 @@ impl SensorLog {
             inputs: Stream::create(
                 dir,
                 "sensor_inputs",
+                false,
                 schema(vec![
                     col("t_ns", UInt64),
                     col("neuron", UInt64),

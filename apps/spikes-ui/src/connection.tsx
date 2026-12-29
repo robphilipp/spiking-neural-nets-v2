@@ -6,11 +6,12 @@ import {
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useState,
 } from "react";
-import { networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
+import { collecting, networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
 import { inTauri, TauriClient } from "./tauriClient";
 
 interface Connection {
@@ -119,31 +120,38 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     };
   }, [connection.client]);
 
+  const report = useCallback(
+    (message: string) =>
+      setEngineError((prev) =>
+        prev?.message === message
+          ? { message, count: prev.count + 1 }
+          : { message, count: 1 },
+      ),
+    [],
+  );
+
   // Errors outside any request: until now they went nowhere, so input the engine rejected failed silently.
   useEffect(() => {
     if (!connection.client) return;
     Object.assign(window, { __spikesClient: connection.client }); // for tests and the browser console
-    return connection.client.onError((e) =>
-      setEngineError((prev) =>
-        prev?.message === e.message
-          ? { message: e.message, count: prev.count + 1 }
-          : { message: e.message, count: 1 },
-      ),
-    );
-  }, [connection.client]);
+    return connection.client.onError((e) => report(e.message));
+  }, [connection.client, report]);
 
   useEffect(() => {
     if (!connection.client || sessionId === null) return;
     return connection.client.onNotice((session, notice) => {
       if (session !== sessionId) return;
       if (notice.type === "stateChanged") stateChanged(notice.state);
+      if (notice.type === "collecting") collecting(notice.doneBytes, notice.totalBytes);
+      // The run itself went on, so nothing else would say so.
+      if (notice.type === "recordingFailed") report(`the recording: ${notice.message}`);
       if (notice.type === "networkChanged") {
         void connection
           .client!.getNetwork(session)
           .then((n) => networkUpdated(n));
       }
     });
-  }, [connection.client, sessionId]);
+  }, [connection.client, sessionId, report]);
 
   return (
     <ConnectionContext value={connection}>

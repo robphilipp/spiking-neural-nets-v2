@@ -196,7 +196,7 @@ fn the_run_is_the_same_on_other_shards_and_nodes_and_after_being_saved() {
             .map(|_| {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                 let address = listener.local_addr().unwrap().to_string();
-                std::thread::spawn(move || spikes_session::cluster::serve_node(listener));
+                std::thread::spawn(move || spikes_session::cluster::serve_node(listener, std::env::temp_dir()));
                 address
             })
             .collect()

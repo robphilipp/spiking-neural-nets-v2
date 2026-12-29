@@ -16,7 +16,15 @@ simMs: number,
 /**
  * The recording's id, if recorded.
  */
-recording: string | null, } | { "type": "recordingFailed", 
+recording: string | null, } | { "type": "collecting", 
+/**
+ * How many bytes have come.
+ */
+doneBytes: number, 
+/**
+ * Of so many.
+ */
+totalBytes: number, } | { "type": "recordingFailed", 
 /**
  * Why.
  */

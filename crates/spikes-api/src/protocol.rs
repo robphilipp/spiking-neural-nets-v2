@@ -225,7 +225,8 @@ pub enum Request {
         /// On or off.
         on: bool,
     },
-    /// Stops a run.
+    /// Stops a run. Answered once it has ended; if it was recorded on a cluster, its recording may still be being
+    /// collected from the other nodes then ([`Notice::Collecting`]): stopping again leaves the rest there.
     Stop {
         /// The session.
         session: u32,
@@ -1252,7 +1253,17 @@ pub enum Notice {
         /// The recording's id, if recorded.
         recording: Option<String>,
     },
-    /// Recording failed (the run went on).
+    /// The run is over, and its recording is being collected from the cluster's other nodes. (The state is still
+    /// `running` meanwhile. Sent only if it takes a while.)
+    Collecting {
+        /// How many bytes have come.
+        #[ts(type = "number")]
+        done_bytes: u64,
+        /// Of so many.
+        #[ts(type = "number")]
+        total_bytes: u64,
+    },
+    /// Recording failed, or a part of it is missing (the run went on).
     RecordingFailed {
         /// Why.
         message: String,

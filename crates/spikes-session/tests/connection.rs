@@ -378,7 +378,7 @@ fn inputs_carry_their_data_files_as_base64() {
 fn node_agents_can_be_checked_before_building_on_them() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let agent = listener.local_addr().unwrap().to_string();
-    std::thread::spawn(move || spikes_session::cluster::serve_node(listener));
+    std::thread::spawn(move || spikes_session::cluster::serve_node(listener, std::env::temp_dir()));
     let mut client = Client::new(Path::new(env!("CARGO_TARGET_TMPDIR")));
     let request = json!({ "type": "checkNodes", "nodes": [format!("helper={agent}"), "nowhere"] });
     let Outcome::Ok(Response::NodeChecks { checks, cores }) = client.call(request) else {

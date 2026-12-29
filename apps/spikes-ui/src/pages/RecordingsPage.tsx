@@ -107,6 +107,11 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
           <div className="flex items-center gap-3">
             <Heading className="flex-1">
               {r.id.split("-").slice(1, -1).join("-") || r.id} <span className="font-normal text-muted-foreground">{made(r.id)}</span>
+              {r.files.some((f) => f.name === "incomplete.txt") && (
+                <span className="ml-2 font-normal text-destructive" title="What other machines of the cluster recorded isn't here (yet): incomplete.txt says where it is">
+                  incomplete
+                </span>
+              )}
             </Heading>
             <Button
               data-testid="replay"

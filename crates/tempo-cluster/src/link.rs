@@ -68,6 +68,8 @@ pub struct LinkStats {
     pub received: u64,
     /// Bytes sent to each node.
     pub bytes_sent: Vec<u64>,
+    /// Bytes of application data ([`StrictLink::send_app`]) received from all nodes.
+    pub app_received: u64,
     /// Windows agreed with the cluster.
     pub rounds: u64,
     /// Total wall time spent waiting at the cluster barrier (for the other nodes, and for events in flight).
@@ -92,6 +94,7 @@ impl LinkStats {
         less(&mut self.sent, &before.sent);
         less(&mut self.bytes_sent, &before.bytes_sent);
         self.received = self.received.saturating_sub(before.received);
+        self.app_received = self.app_received.saturating_sub(before.app_received);
         self.rounds = self.rounds.saturating_sub(before.rounds);
         self.waited = self.waited.saturating_sub(before.waited);
         self.network = self.network.saturating_sub(before.network);
@@ -132,6 +135,7 @@ struct Inner<M> {
     inbound: Vec<Inbound<M>>,
     sent: Vec<AtomicU64>,
     bytes_sent: Vec<AtomicU64>,
+    app_received: AtomicU64,
     /// Events received from each node.
     received: Vec<AtomicU64>,
     round: AtomicU64,
@@ -188,6 +192,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
                 inbound: (0..shards).map(|_| Mutex::new(Vec::new())).collect(),
                 sent: (0..nodes).map(|_| AtomicU64::new(0)).collect(),
                 bytes_sent: (0..nodes).map(|_| AtomicU64::new(0)).collect(),
+                app_received: AtomicU64::new(0),
                 received: (0..nodes).map(|_| AtomicU64::new(0)).collect(),
                 round: AtomicU64::new(0),
                 waited_ns: AtomicU64::new(0),
@@ -244,6 +249,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
             sent: i.sent.iter().map(|c| c.load(Ordering::Relaxed)).collect(),
             received: i.received.iter().map(|r| r.load(Ordering::Relaxed)).sum(),
             bytes_sent: i.bytes_sent.iter().map(|c| c.load(Ordering::Relaxed)).collect(),
+            app_received: i.app_received.load(Ordering::Relaxed),
             rounds: i.round.load(Ordering::Relaxed),
             waited: Duration::from_nanos(i.waited_ns.load(Ordering::Relaxed)),
             network: Duration::from_nanos(i.network_ns.load(Ordering::Relaxed)),
@@ -556,6 +562,7 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
                 inner.changed.notify_all();
             }
             Frame::App(bytes) => {
+                inner.app_received.fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 if let Some(app) = inner.app.get() {
                     app(from, &bytes);
                 }

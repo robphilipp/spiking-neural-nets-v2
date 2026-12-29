@@ -424,7 +424,7 @@ impl Connection {
                 self.session(session)?.set_auto_slowdown(on);
                 Ok(Response::Done)
             }
-            Request::Stop { session } => self.session(session)?.stop().map(done).map_err(api_error),
+            Request::Stop { session } => self.session(session)?.stop_or_leave().map(done).map_err(api_error),
             Request::Stimulate { session, neurons, mv } => self
                 .session(session)?
                 .stimulate(&neurons, mv)
@@ -854,6 +854,10 @@ fn notice_dto(notice: SessionNotice) -> Notice {
         SessionNotice::RunEnded { at, recording } => Notice::RunEnded {
             sim_ms: ms_of(at),
             recording: recording.and_then(|r| r.dir.file_name().map(|n| n.to_string_lossy().to_string())),
+        },
+        SessionNotice::Collecting { done, total } => Notice::Collecting {
+            done_bytes: done,
+            total_bytes: total,
         },
         SessionNotice::RecordingFailed(message) => Notice::RecordingFailed { message },
         SessionNotice::Failed(message) => Notice::Failed { message },

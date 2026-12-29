@@ -26,9 +26,16 @@ Every machine must run the same version of Spikes.
   node.
 - Synthetic inputs (background input, pulses, signals) don't cross between nodes: every node runs its own copy of each
   input, with the same random stream, and drives its own neurons, which get exactly what one source would send them.
-- Weight changes are sent to the coordinator only while a viewer shows weights or the run is recorded.
-- Every node's spikes, membrane traces, weight changes and system notices are forwarded to the coordinator, so the
-  usual views and recordings show the whole network.
+- **Views**: each node sends the coordinator only what is looked at, already in the detail the view can show: every spike
+  while that fits, else counts per neuron or per region, and each weight's latest value. So watching a network takes about
+  as much of the connection however large it is, and none if nobody watches.
+- **Recordings** need everything, so every node records its own neurons' spikes, membrane traces and weight changes, on its
+  own disk (in `--recordings`, by default the folder `recordings` where the agent was started). After the run, the
+  coordinator collects these parts into the one recording, and the nodes delete them. The Run page shows how far that is;
+  **Stop** then leaves the rest on the nodes. If a part doesn't come, because of that, or because a machine or the network
+  failed, the recording is complete but for that machine's neurons, and its `incomplete.txt` says where the missing part
+  is. Its tables have the same columns, so they can be read together, and the machine keeps
+  it until you delete it.
 - The cluster panel shows how busy each node is: how much of the time its shards worked rather than waited (for other
   shards or nodes, or for the clock), on average and for its busiest shard; over the last second while running, over the
   whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
