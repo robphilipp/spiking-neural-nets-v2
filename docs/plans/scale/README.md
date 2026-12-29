@@ -237,8 +237,10 @@ On the branch `claude/several-at-once`. Again every spike and every change of a 
 - **A cell takes the signals of a turn in a row**, without going through everything for each one.
 - **A spike waits as one entry** and goes along its connections day by day. Before, it was copied for each receiver.
 - **A cell's own spike changes its learning connections 16 at a time.**
-- **Exponentials turned out not to matter much.** With ones that cost almost nothing, a seizure takes only 3-5% less time, and calm
-  activity 1-2%. Most of the time was bookkeeping around each signal.
+- **A bit less memory, too.** The place in the route takes 8 bytes, also where a sender's connections have different
+  delays (12 before). While running, fixed connections take 26 bytes in all instead of 31, neurons and signals included.
+- **Exponentials turned out not to matter much.** With ones that cost almost nothing, a seizure takes only 3-5% less
+  time, and calm activity 1-2%. Most of the time was bookkeeping around each signal.
 - **Calm sheets gain nothing**, as a cell there gets few signals at a time. Most of the work is drawing the outside input.
 - **What is left on processors is small steps.** Going further needs calculations whose last digits differ, or GPUs.
 
@@ -261,8 +263,8 @@ Each phase is useful by itself, and stops if its test fails.
 
 **Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
 outside input. The prototype of 4 came early because speed is what matters most. 3 and 4 are built together, as the way
-connections are stored decides how fast events are. Both are done, so 1 is next. 2 is needed from about 10⁷ neurons, 5 from about 16 nodes, 6 before
-the first long run on many machines.
+connections are stored decides how fast events are. Both are done, so 1 is next. 2 is needed from about 10⁷ neurons, 5
+from about 16 nodes, 6 before the first long run on many machines.
 
 **Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
 area. That puts neurons in other places than today. So existing networks keep the present way, and large ones ask for
