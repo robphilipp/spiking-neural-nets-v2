@@ -27,9 +27,9 @@ today's engine. What can be dropped from today's calculations is in [pruning.md]
 | --- | --- |
 | Spikes | 5·10⁹ per simulated second |
 | Connection events (a spike arriving at one connection) | 5·10¹² per simulated second |
-| Memory for connections, today (72 bytes each, 108 while building) | 72 TB, 108 TB while building |
-| The same at 12 bytes each | 12 TB |
-| Computing, today (0.5 µs per connection event) | 2.5 million core-seconds per simulated second |
+| Memory for connections, at the start of this plan (72 bytes each, 108 while building) | 72 TB, 108 TB while building |
+| The same [now](#connections-are-small): 20 bytes for a fixed one, 38 on average like `h6-a` | 20-38 TB |
+| Computing, at the start of this plan (0.5 µs per connection event) | 2.5 million core-seconds per simulated second |
 | The same at 0.1 µs | 0.5 million |
 
 Time for one simulated second:
@@ -75,7 +75,7 @@ et al. 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC5820465/)).
 | --- | --- | --- | --- |
 | 1. Events | All spikes go to the coordinator, which shows and records them | 80 GB per simulated second into one machine | `Forwarder` in `spikes-session/src/cluster.rs`, `spikes-record` |
 | 2. Building | Every node goes through all neurons, whatever its share | About 260 GB on every node (measured: 270 MB on a node with 1.6% of a million neurons) | `spikes-network/src/build.rs`, positions in `spikes-dna` |
-| 3. Connections | 72 bytes each: 48 of state, 8 for the sender, 16 for the route | 72 TB | `spikes-model/src/synapse.rs`, routes in `tempo-runtime` |
+| 3. Connections ([smaller now](#connections-are-small)) | 72 bytes each: 48 of state, 8 for the sender, 16 for the route | 72 TB | `spikes-model/src/synapse.rs`, routes in `tempo-runtime` |
 | 4. Computing | One event at a time in time order, so nearly each one waits for memory | 2.5 million core-seconds | `tempo-runtime/src/shard.rs`, `spikes-model/src/neuron.rs` |
 | 5. Check-ins | The coordinator collects a report from every node and answers each one, at every check-in. One connection between every two nodes | 128 nodes: 16,384 numbers per check-in, about 1,000 check-ins per simulated second, 8,128 connections | `tempo-cluster/src/link.rs`, `transport.rs` |
 | 6. Failures | A node that fails ends the run. Snapshots are put together on the coordinator | A long run on 128 machines will meet a failure; a snapshot is over 12 TB | `Request::SaveState` |
@@ -185,6 +185,40 @@ same as before, in all recordings compared. Time needed (2026-12-29):
 - **One thing looks different**: a watched cell that draws its own outside input shows its potential at each of these
   events, not only when it checks on itself. That gives more points on the chart, on the same curve.
 
+## Connections are small
+
+On the branch `claude/small-connections`, each connection keeps only what its parameters use, and nothing is rounded: every
+spike and every change of a weight is the same as before, in the recordings of 48 sample networks and 18 larger runs.
+
+| Bytes per connection | Before | Now |
+| --- | --- | --- |
+| Fixed | 72 | 20 |
+| Fixed, with signals that can fail (`h6-a`: those onto inhibitory cells) | 72 | 36 |
+| Learning by pairs of spikes | 72 | 32 |
+| Learning by triplets, with signals that can fail (`h6-a`: those onto excitatory cells) | 72 | 40 |
+
+(4 less where all of a sender's connections have the same delay.) Building takes no more than running any more. Release build,
+2026-12-29:
+
+| | Before | Now |
+| --- | --- | --- |
+| Memory of a run with 10 million fixed connections | 867 MB | 255 MB |
+| The same, learning by pairs | 866 MB | 375 MB |
+| `h6-a`, 1.07 million connections | 136 MB | 77 MB |
+| Fixed connections (1,000 per cell), 1 thread, 0.2 s | 1.73 s | 1.21 s: 0.077 µs per signal |
+| The same, 4 threads | 0.50 s | 0.36 s |
+| Learning by pairs, 1 thread, 0.1 s | 1.01 s | 0.89 s |
+| t10 in its lessons, 4 threads, 1 s | 0.59 s | 0.58 s |
+
+- **More than the 8 to 16 bytes hoped for.** Of the 40 bytes, 24 are the synapse: its weight, the time it was last touched
+  (8), two numbers for failing signals and one for learning. The sender takes 4 and the place in the route 12. Going under
+  about 30 needs rounded numbers, and then spikes come at other times than today.
+- **Smaller connections made fixed ones 18% faster, not twice as fast.** The test machine has an unusually large cache
+  (480 MB), so waiting for memory was a small part of the time there. Processors with less, like a Mac's, may gain more.
+  The rest of the 30% came from leaving out work that a cell has no use for.
+- **What is left is mostly arithmetic**: exponentials, sorting signals by receiver, the cell's own equations. So speed now
+  depends less on bytes, and more on computing several connections at once (one instruction for 4 to 8 numbers), and GPUs.
+
 ## Phases
 
 Each phase is useful by itself, and stops if its test fails.
@@ -194,7 +228,7 @@ Each phase is useful by itself, and stops if its test fails.
 | **0. Prune and measure** | [pruning.md](pruning.md). Benchmarks for time per event, bytes per neuron and per connection, run with the tests | The numbers above come out of one command |
 | **1. Observation path** | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
 | **2. Nothing on a node grows with the whole network** | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
-| **3. Small connections** | Fixed ones 8 bytes, learning ones 12-16. Which ones learn is set for each type of connection, as now. State that a network doesn't use isn't stored | Same spikes and weights as before for all example networks, or the differences listed (smaller numbers round differently) |
+| **3. Small connections** ([built](#connections-are-small), without rounding) | State that a network doesn't use isn't stored: 20 bytes for a fixed one, 32-40 for a learning one. Which ones learn is set for each type of connection, as now. Rounded numbers could make it 8 and 12-16 | Same spikes and weights as before for all example networks |
 | **4. Cheap events** ([built](#cheap-events-are-built)) | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
 | **5. Communication** | Check-ins through a tree. Connections only between nodes that exchange spikes | 128 simulated nodes: check-ins take less than 5% of the time |
 | **6. Checkpoints** | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
@@ -213,12 +247,12 @@ the new one.
 
 At 5 Hz and 1,000 connections per neuron, with phases 0-4 done:
 
-| Neurons / connections | Connections' memory | Machine | One simulated second |
+| Neurons / connections | Connections' memory: fixed, or like `h6-a` | Machine | One simulated second |
 | --- | --- | --- | --- |
-| 10⁶ / 10⁹ | 12 GB (today 72, 108 while building) | One Mac, 8 cores | About 1 min (today 5) |
-| 10⁷ / 10¹⁰ | 120 GB | 4 machines of 32 cores | About 40 s |
-| 10⁸ / 10¹¹ | 1.2 TB | 16 machines of 64 cores | About 50 s |
-| 10⁹ / 10¹² | 12 TB | 128 machines of 64 cores | About 1 min |
+| 10⁶ / 10⁹ | 20-38 GB (before: 72, and 108 while building) | One Mac, 8 cores | About 1 min (before: 5) |
+| 10⁷ / 10¹⁰ | 200-380 GB | 4 machines of 32 cores | About 40 s |
+| 10⁸ / 10¹¹ | 2-3.8 TB | 16 machines of 64 cores | About 50 s |
+| 10⁹ / 10¹² | 20-38 TB | 128 machines of 64 cores | About 1 min |
 
 **Cost of the last one:** at an assumed $3.50 per machine and hour (prices not checked), 128 machines cost about $450
 per hour. That is about one simulated minute.
@@ -248,17 +282,17 @@ with 8 cores:
   neurons today, 16,000 at the first goal, 32,000 at 0.05 µs.
 
 **Proposed next goal: half of what the prototype needs.** 0.05 µs per event for fixed connections and 0.09 µs for those
-of `h6-a`, on one core. That is about 30 and 70 s for 10⁶ neurons on one Mac, and the same for 10⁹ on 128 machines. The
-way there is phase 3: 8 to 16 bytes per connection instead of 64 in the prototype. The test program with 8 bytes needed
-0.04-0.07 µs. Beyond that, GPUs.
+of `h6-a`, on one core. That is about 30 and 70 s for 10⁶ neurons on one Mac, and the same for 10⁹ on 128 machines. Fixed
+connections are at [0.077 µs](#connections-are-small) now, with small connections. The rest of the way is computing several
+connections at once. Beyond that, GPUs.
 
 ## Risks
 
 - **Half the prototype's cost is a target, not a measurement.** The test program that came close is simpler than our
   cells.
 - **Learning costs more** than fixed connections, in memory and time. Not all will learn. With the mix of `h6-a`,
-  where 58% do (those onto excitatory cells), 10¹² connections take about 12.6 TB at 16 bytes for a learning one,
-  instead of 16 TB if all did.
+  where 58% do (those onto excitatory cells), 10¹² connections take about 38 TB at today's exact sizes: 300 GB on each of
+  128 machines. Rounded to 8 and 16 bytes it would be about 12.6 TB.
 - **Activity decides the price.** A seizure at 200 Hz costs 40 times as much as 5 Hz. A run needs a limit at which it
   stops or saves its state.
 - **Slow experiments.** A setting that needs many tries should be found in small networks first.
@@ -280,3 +314,5 @@ Still open:
 
 5. **The next speed goal:** [half of what the prototype needs](#faster-than-that)?
 6. **ClickHouse as an option for summaries, files as the default:** agreed?
+7. **Rounded numbers for even smaller connections?** They would save about two thirds of the memory again, but spikes would
+   no longer come at exactly the same times. Suggested: not now, as time is the tighter limit, not memory.
