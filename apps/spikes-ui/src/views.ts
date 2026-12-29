@@ -26,8 +26,10 @@ export interface Views {
     show3d: boolean;
     /** The 3D view's colors (see chartView.ts's `ColorBy`). */
     colorBy: ColorBy;
-    /** The raster's time window, ms. */
+    /** The time charts' time window, ms. */
     windowMs: number;
+    /** The overview shows the whole run instead. */
+    wholeRun: boolean;
     /** Distributed runs: shards step in lockstep. */
     lockstep: boolean;
     /** Record the next run. */
@@ -68,7 +70,7 @@ export interface Views {
 }
 
 const initial: Views = {
-  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, colorBy: "none", windowMs: 20_000, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
+  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, colorBy: "none", windowMs: 20_000, wholeRun: false, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
   inputs: { source: 0, channels: "" },
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },

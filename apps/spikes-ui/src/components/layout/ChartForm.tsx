@@ -18,7 +18,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   weights: "Weights",
   network3d: "3D view",
   modulators: "Modulators",
-  overview: "Whole run",
+  overview: "Overview",
 };
 
 export const CHART_HELP: Record<ChartSpec["type"], string> = {
@@ -32,7 +32,8 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   weights: "The weight histogram and synapse traces.",
   network3d: "The network in 3D, optionally colored by the color rules.",
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
-  overview: "The whole run at a glance, from its start: a row per few neighboring neurons, colored by their mean rate. Drag across it to look closer, however long ago it was.",
+  overview:
+    "The whole network at a glance: a row per few neighboring neurons, colored by their mean rate, in the time window or over the whole run. Drag across it to look closer, however long ago it was.",
 };
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);

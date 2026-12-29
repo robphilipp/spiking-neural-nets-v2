@@ -4,6 +4,8 @@ import { Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ColorBar } from "stream-charts";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useChartSettings } from "../chartSettings";
 import { type Block, chosen, columnsOf, dotSize, meanRate, nearestSpike, populationsOf, type Range, ratesOf, spanOf, timeOf, topOf, useOverview, useSpikes } from "../overview";
 
 /** The room around the cells, px: on the right as the time charts', below for the axis. */
@@ -21,6 +23,8 @@ const REACH = 8;
 /** What a drag chooses, ms: whole columns, but any part of what is shown spike by spike. */
 const BY_COLUMN = { step: 10, least: 20 };
 const BY_SPIKE = { step: 0.1, least: 1 };
+/** A part that the run is still in fills up; its spikes are asked for again so often, ms. */
+const PART_PERIOD = 1000;
 
 /** The colors of 0 to 1, in 256 steps, as an image's pixels (red in the lowest byte). */
 const COLORS = Uint32Array.from({ length: 256 }, (_, i) => {
@@ -39,6 +43,10 @@ export interface OverviewChartProps {
   network: Network;
   running: boolean;
   simMs: number;
+  /** The time charts' time window, ms (a replay shows the whole recording), and whether to show the whole run instead. */
+  windowMs: number;
+  whole: boolean;
+  onWhole: (whole: boolean) => void;
   /** For a replay: how long the recording is, and what a click does (nothing while it plays). */
   replayEndMs?: number;
   onSeek?: (ms: number) => void;
@@ -51,27 +59,43 @@ export interface OverviewChartProps {
 }
 
 /**
- * The whole run at a glance, from its start: a row per few neighboring neurons, population by population, colored by
- * their mean rate in each stretch of time. Dragging across it looks at that part in more detail (as far back as the run
- * goes), and once that is short enough, at its spikes one by one (of the last while, as they aren't all kept). What is
- * shown can be saved as a recording. In a replay it shows the whole recording, and a click goes there.
+ * The network at a glance: a row per few neighboring neurons, population by population, colored by their mean rate in each
+ * stretch of time. It shows the time window as the time charts do, keeping up with the run, or the whole run from its
+ * start. Dragging across it looks at that part in more detail (as far back as the run goes), and once that is short enough,
+ * at its spikes one by one (of the last while, as they aren't all kept). What is shown can be saved as a recording. In a
+ * replay it shows the whole recording, and a click goes there.
  */
-export function OverviewChart({ client, session, network, running, simMs, replayEndMs, onSeek, onSave, width, height, labelWidth }: OverviewChartProps) {
+export function OverviewChart({ client, session, network, running, simMs, windowMs, whole, onWhole, replayEndMs, onSeek, onSave, width, height, labelWidth }: OverviewChartProps) {
+  const { updateMs, frozen, zoomResets } = useChartSettings();
   const [range, setRange] = useState<Range | null>(null);
-  useEffect(() => setRange(null), [network]);
+  useEffect(() => setRange(null), [network, zoomResets]);
+  // (It holds still while a part is being chosen.)
+  const [choosing, setChoosing] = useState(false);
+  const replay = replayEndMs !== undefined;
   const w = Math.max(0, Math.floor(width - labelWidth - RIGHT));
   const h = Math.max(ROW, height - TOP - BOTTOM);
   // (By fifties, so that the engine isn't asked anew at each step of a window's edge being dragged.)
-  const overview = useOverview(client, session, { range, columns: w - (w % 50), rows: Math.floor(h / ROW), running, simMs: replayEndMs ?? simMs, network });
+  const shown = useOverview(client, session, {
+    range,
+    windowMs: whole || replay ? null : windowMs,
+    columns: w - (w % 50),
+    rows: Math.floor(h / ROW),
+    running,
+    frozen: frozen || choosing,
+    periodMs: range ? PART_PERIOD : updateMs,
+    simMs: replayEndMs ?? simMs,
+    network,
+  });
+  const overview = shown?.overview ?? null;
   const { spikes, keptFromMs } = useSpikes(client, session, range, overview);
-  const replay = replayEndMs !== undefined;
   const columns = overview ? columnsOf(overview) : 0;
-  const time = overview && timeOf(overview, spikes, range);
+  const time = overview && timeOf(overview, spikes, range, shown!.windowMs);
   return (
-    <div className="relative grid gap-1" data-testid="overview" data-columns={columns} data-column-ms={overview?.binMs} data-from-ms={time?.fromMs} data-until-ms={time?.toMs} data-spikes={spikes?.count} style={{ width }}>
-      {overview && columns > 0 ? (
+    <div className="relative grid gap-1" data-testid="overview" data-columns={columns} data-column-ms={overview?.binMs} data-from-ms={time?.fromMs} data-until-ms={time && Math.min(time.toMs, overview.untilMs)} data-spikes={spikes?.count} style={{ width }}>
+      {overview && time && columns > 0 ? (
         <Cells
           overview={overview}
+          time={time}
           spikes={spikes}
           keptFromMs={keptFromMs}
           network={network}
@@ -80,13 +104,14 @@ export function OverviewChart({ client, session, network, running, simMs, replay
           left={labelWidth}
           range={range}
           onRange={setRange}
-          {...(replay ? { atMs: simMs } : {})}
+          onChoosing={setChoosing}
+          {...(replay ? { atMs: simMs } : { windowMs, whole, onWhole })}
           {...(onSeek ? { onSeek } : {})}
           {...(onSave ? { onSave } : {})}
         />
       ) : (
         <p className="text-sm text-muted-foreground" style={{ height }}>
-          The run from its start, once it runs.
+          The network's activity, once it runs.
         </p>
       )}
     </div>
@@ -95,6 +120,7 @@ export function OverviewChart({ client, session, network, running, simMs, replay
 
 function Cells({
   overview,
+  time: { fromMs: from, toMs: until },
   spikes,
   keptFromMs,
   network,
@@ -103,11 +129,17 @@ function Cells({
   left,
   range,
   onRange,
+  onChoosing,
+  windowMs,
+  whole,
+  onWhole,
   atMs,
   onSeek,
   onSave,
 }: {
   overview: Overview;
+  /** The time that is shown. */
+  time: Range;
   /** The spikes one by one, instead of the counts. */
   spikes: Spikes | null;
   /** They would be shown, but are kept only from here on. */
@@ -118,6 +150,12 @@ function Cells({
   left: number;
   range: Range | null;
   onRange: (range: Range | null) => void;
+  /** A drag begins or ends. */
+  onChoosing: (choosing: boolean) => void;
+  /** The time window, and whether the whole run is shown instead (not in a replay). */
+  windowMs?: number;
+  whole?: boolean;
+  onWhole?: (whole: boolean) => void;
   /** Where a replay is. */
   atMs?: number;
   onSeek?: (ms: number) => void;
@@ -130,7 +168,6 @@ function Cells({
   const n = overview.rows.length;
   const neurons = useMemo(() => overview.rows.reduce((sum, r) => sum + r.neurons, 0), [overview]);
   const columns = columnsOf(overview);
-  const { fromMs: from, toMs: until } = timeOf(overview, spikes, range);
   const x = scaleLinear().domain([from, until]).range([0, width]);
   // Each row takes the same room; but spike by spike, each neuron does.
   const before = useMemo(() => overview.rows.reduce<number[]>((sums, r) => [...sums, sums.at(-1)! + r.neurons], [0]), [overview]);
@@ -170,39 +207,41 @@ function Cells({
     ctx.drawImage(cells, (overview.fromMs - from) * perMs, 0, columns * overview.binMs * perMs, target.height);
   }, [rates, top, columns, n, width, height, overview, from, until, spikes, neurons]);
 
-  const [near, setNear] = useState<{ column: number; row: number; px: number; py: number } | null>(null);
-  const [drag, setDrag] = useState<{ start: number; to: number } | null>(null);
+  const [pointer, setPointer] = useState<{ px: number; py: number } | null>(null);
+  // (It starts at a time, as the chart may still move on once.)
+  const [drag, setDrag] = useState<{ startMs: number; start: number; to: number } | null>(null);
   const place = (e: React.PointerEvent) => {
     const box = e.currentTarget.getBoundingClientRect();
     return { px: Math.min(Math.max(e.clientX - box.left, 0), width), py: Math.min(Math.max(e.clientY - box.top, 0), height - 1) };
   };
-  const cellAt = ({ px, py }: { px: number; py: number }) => ({
-    column: Math.min(columns - 1, Math.floor((x.invert(px) - overview.fromMs) / overview.binMs)),
-    row: Math.min(n - 1, Math.floor((py / height) * n)),
-    px,
-    py,
-  });
+  /** The cell there; none where the time window has nothing (yet). */
+  const cellAt = ({ px, py }: { px: number; py: number }) => {
+    const ms = x.invert(px);
+    if (ms < overview.fromMs || ms > overview.untilMs) return null;
+    return { column: Math.min(columns - 1, Math.floor((ms - overview.fromMs) / overview.binMs)), row: Math.min(n - 1, Math.floor((py / height) * n)) };
+  };
   const placeOf = (list: Spikes, i: number) => ({ x: x(list.timesMs[i]!), y: ((list.places[i]! + 0.5) / neurons) * height });
   const release = () => {
     if (!drag) return;
     setDrag(null);
-    const [a, b] = [drag.start, drag.to].sort((p, q) => p - q) as [number, number];
-    if (b - a < CLICK) return onSeek?.(x.invert(drag.to));
-    onRange(chosen(x.invert(a), x.invert(b), spikes ? BY_SPIKE : BY_COLUMN));
+    onChoosing(false);
+    if (Math.abs(drag.to - drag.start) < CLICK) return onSeek?.(x.invert(drag.to));
+    const [a, b] = [drag.startMs, x.invert(drag.to)].sort((p, q) => p - q) as [number, number];
+    // (Where the run hasn't been yet there is nothing to look at.)
+    if (a < overview.untilMs) onRange(chosen(a, Math.min(b, overview.untilMs), spikes ? BY_SPIKE : BY_COLUMN));
   };
 
   const ticks = x.ticks(Math.max(2, Math.floor(width / 90)));
   const step = ticks.length > 1 ? ticks[1]! - ticks[0]! : 1000;
-  // (A new network's overview can be smaller than where the pointer last was.)
-  const shown = near && near.column < columns && near.row < n && !drag ? near : null;
-  const cell = spikes ? null : shown;
-  const spike = spikes && shown ? nearestSpike(spikes, (i) => placeOf(spikes, i), { x: shown.px, y: shown.py }, REACH) : null;
+  const near = drag ? null : pointer;
+  const cell = near && !spikes ? cellAt(near) : null;
+  const spike = spikes && near ? nearestSpike(spikes, (i) => placeOf(spikes, i), { x: near.px, y: near.py }, REACH) : null;
   const busiest = useMemo(() => {
     let best = 0;
     for (let c = 1; c < columns; c++) if (meanRate(overview, c) > meanRate(overview, best)) best = c;
     return best;
   }, [overview, columns]);
-  const label = `The run from ${seconds(from, 100)} to ${seconds(until, 100)} s: busiest at ${seconds(spanOf(overview, busiest).fromMs, overview.binMs)} s, with ${hz(meanRate(overview, busiest))} per neuron`;
+  const label = `The run from ${seconds(Math.max(from, overview.beganMs), 100)} to ${seconds(Math.min(until, overview.untilMs), 100)} s: busiest at ${seconds(spanOf(overview, busiest).fromMs, overview.binMs)} s, with ${hz(meanRate(overview, busiest))} per neuron`;
   return (
     <>
       <div className="flex min-h-7 items-center justify-end gap-4 pr-5 text-muted-foreground">
@@ -217,10 +256,31 @@ function Cells({
             Save this part
           </Button>
         )}
-        {range && (
+        {range && !onWhole && (
           <Button variant="outline" size="sm" onClick={() => onRange(null)} data-testid="overview-whole">
-            Whole run
+            Whole recording
           </Button>
+        )}
+        {onWhole && (
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={range ? "" : whole ? "whole" : "window"}
+            onValueChange={(v) => {
+              if (!v) return;
+              onRange(null);
+              onWhole(v === "whole");
+            }}
+            aria-label="How much of the run to show"
+          >
+            <ToggleGroupItem value="window" title="The time window, as in the other charts" data-testid="overview-window">
+              Last {windowMs! / 1000} s
+            </ToggleGroupItem>
+            <ToggleGroupItem value="whole" title="All of the run, from its start" data-testid="overview-whole">
+              Whole run
+            </ToggleGroupItem>
+          </ToggleGroup>
         )}
         {spikes ? (
           <span className="flex items-center gap-2 text-xs tabular-nums">
@@ -262,7 +322,7 @@ function Cells({
             )}
             {cell && <rect x={x(spanOf(overview, cell.column).fromMs)} width={Math.max(1, x(spanOf(overview, cell.column).toMs) - x(spanOf(overview, cell.column).fromMs))} height={height} fill="white" fillOpacity={0.25} />}
             {spikes && spike !== null && <circle cx={placeOf(spikes, spike).x} cy={placeOf(spikes, spike).y} r={4} fill="none" stroke="white" strokeWidth={2} />}
-            {drag && <rect x={Math.min(drag.start, drag.to)} width={Math.abs(drag.to - drag.start)} height={height} fill="white" fillOpacity={0.35} data-testid="overview-drag" />}
+            {drag && <rect x={Math.max(0, Math.min(x(drag.startMs), drag.to))} width={Math.abs(drag.to - Math.max(0, x(drag.startMs)))} height={height} fill="white" fillOpacity={0.35} data-testid="overview-drag" />}
           </g>
         </svg>
         <div
@@ -274,16 +334,20 @@ function Cells({
             if (e.button !== 0) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             const { px } = place(e);
-            setDrag({ start: px, to: px });
+            setDrag({ startMs: x.invert(px), start: px, to: px });
+            onChoosing(true);
           }}
           onPointerMove={(e) => {
             const at = place(e);
-            setNear(cellAt(at));
+            setPointer(at);
             if (drag) setDrag({ ...drag, to: at.px });
           }}
           onPointerUp={release}
-          onPointerCancel={() => setDrag(null)}
-          onPointerLeave={() => setNear(null)}
+          onPointerCancel={() => {
+            setDrag(null);
+            onChoosing(false);
+          }}
+          onPointerLeave={() => setPointer(null)}
           onDoubleClick={() => onRange(null)}
         />
         {cell && <CellTooltip overview={overview} rates={rates} blocks={blocks} column={cell.column} row={cell.row} at={left + x((spanOf(overview, cell.column).fromMs + spanOf(overview, cell.column).toMs) / 2)} right={x(spanOf(overview, cell.column).fromMs) > width / 2} />}

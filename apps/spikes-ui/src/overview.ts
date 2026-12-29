@@ -1,6 +1,6 @@
-// The whole run at a glance (see the engine's `getOverview`): how many spikes each group of neighboring neurons made in
-// each stretch of time, from the run's start. The engine counts always; the page asks for as many columns and rows as it
-// can draw, and while the run goes on, only for what is new.
+// The network at a glance (see the engine's `getOverview`): how many spikes each group of neighboring neurons made in each
+// stretch of time, in the last while or from the run's start. The engine counts always; the page asks for as many columns
+// and rows as it can draw, and while the run goes on, only for what is new.
 
 import type { Overview, ProtocolClient, Spikes } from "@spikes/client";
 import { useEffect, useRef, useState } from "react";
@@ -51,6 +51,12 @@ export function extended(before: Overview, next: Overview): Overview | null {
   return { ...next, fromMs: before.fromMs, counts: before.counts.slice(0, kept * before.rows.length).concat(next.counts) };
 }
 
+/** `o` without the columns that end before `fromMs`. */
+export function since(o: Overview, fromMs: number): Overview {
+  const gone = Math.min(columnsOf(o), Math.floor((fromMs - o.fromMs) / o.binMs));
+  return gone > 0 ? { ...o, fromMs: o.fromMs + gone * o.binMs, counts: o.counts.slice(gone * o.rows.length) } : o;
+}
+
 /** Each row's mean rate in each column, Hz per neuron: all rows of the first column, then of the next. */
 export function ratesOf(o: Overview): Float32Array {
   const rates = new Float32Array(o.counts.length);
@@ -65,10 +71,31 @@ export function ratesOf(o: Overview): Float32Array {
 }
 
 /** The rate at the top of the colors: one that 99% of the rates above 0 don't exceed. So a short burst doesn't leave the
- *  rest dark. */
+ *  rest dark. (Found by counting: sorting takes several times as long, and it's needed with every update.) */
 export function topOf(rates: Float32Array): number {
-  const above = rates.filter((r) => r > 0).sort();
-  return above.length ? above[Math.ceil(above.length * 0.99) - 1]! : 1;
+  let most = 0;
+  let above = 0;
+  for (let i = 0; i < rates.length; i++) {
+    const r = rates[i]!;
+    if (r > 0) above++;
+    if (r > most) most = r;
+  }
+  if (!above) return 1;
+  const STEPS = 4096;
+  const perHz = STEPS / most;
+  // How many there are in each step up to the highest, and the highest of each.
+  const count = new Uint32Array(STEPS);
+  const highest = new Float32Array(STEPS);
+  for (let i = 0; i < rates.length; i++) {
+    const r = rates[i]!;
+    if (r <= 0) continue;
+    const step = Math.min(STEPS - 1, (r * perHz) | 0);
+    count[step]!++;
+    if (r > highest[step]!) highest[step] = r;
+  }
+  let step = 0;
+  for (let below = count[0]!; below < above * 0.99; below += count[step]!) step++;
+  return highest[step]!;
 }
 
 /** Rows `first` to `end` (without it) that belong together: a population's. */
@@ -106,8 +133,10 @@ export function meanRate(o: Overview, column: number, first = 0, end = o.rows.le
 type Client = Pick<ProtocolClient, "getOverview">;
 
 export interface Asked {
-  /** Null: the whole run. */
+  /** A part of the run. */
   range: Range | null;
+  /** Without a part: its last so long; null: all of it. */
+  windowMs: number | null;
   /** The most there is room for. */
   columns: number;
   rows: number;
@@ -118,15 +147,24 @@ export interface Asked {
 }
 
 /** Asks the engine for an overview; if what was known goes on in the same columns, only for the rest. */
-export async function ask(client: Client, session: number, { range, columns, rows, before, simMs }: Asked): Promise<Overview> {
+export async function ask(client: Client, session: number, { range, windowMs, columns, rows, before, simMs }: Asked): Promise<Overview> {
   const get = (fromMs: number, binMs: number) => client.getOverview(session, { fromMs, toMs: range?.toMs ?? null, binMs, rows });
+  // (Its last column may not have been full.)
+  const lastOf = (o: Overview) => o.fromMs + Math.max(columnsOf(o) - 1, 0) * o.binMs;
+  if (!range && windowMs !== null) {
+    const binMs = columnMs(windowMs, columns);
+    const start = (untilMs: number) => Math.max(0, Math.floor((untilMs - windowMs) / binMs) * binMs);
+    // (The run may be further than the page knows: then there is more than the window, to be cut off.)
+    const from = start(Math.max(simMs, before?.untilMs ?? 0));
+    const next = await get(before?.binMs === binMs ? Math.max(from, lastOf(before)) : from, binMs);
+    const all = before ? extended(before, next) : next;
+    return since(all ?? (await get(start(next.untilMs), binMs)), start(next.untilMs));
+  }
   const fromMs = range?.fromMs ?? before?.beganMs ?? 0;
   const toMs = range?.toMs ?? Math.max(simMs, before?.untilMs ?? 0);
   const binMs = columnMs(toMs - fromMs, columns);
   if (before?.binMs === binMs) {
-    // (Its last column may not have been full.)
-    const last = Math.max(columnsOf(before) - 1, 0);
-    const more = extended(before, await get(before.fromMs + last * binMs, binMs));
+    const more = extended(before, await get(lastOf(before), binMs));
     if (more) return more;
   }
   const whole = await get(fromMs, binMs);
@@ -163,10 +201,15 @@ export function useSpikes(client: Pick<ProtocolClient, "getSpikes">, session: nu
   return { spikes: got.spikes, keptFromMs: null };
 }
 
-/** The time that is shown: of the spikes one by one, if there are any; else of the overview, without what is in its first
- *  column from before the run or before what was asked for. */
-export function timeOf(overview: Overview, spikes: Spikes | null, range: Range | null): Range {
+/** The time that is shown: of the spikes one by one, if there are any; the time window, as long as the time charts', also
+ *  if the run is shorter; else that of the overview, without what is in its first column from before the run or before what
+ *  was asked for. */
+export function timeOf(overview: Overview, spikes: Spikes | null, range: Range | null, windowMs: number | null = null): Range {
   if (spikes) return { fromMs: spikes.fromMs, toMs: spikes.untilMs };
+  if (windowMs !== null) {
+    const toMs = Math.max(overview.untilMs, windowMs);
+    return { fromMs: toMs - windowMs, toMs };
+  }
   // (Just after a part was chosen the overview is still that of before.)
   const asked = range && range.fromMs < overview.fromMs + overview.binMs ? range.fromMs : 0;
   return { fromMs: Math.max(overview.fromMs, overview.beganMs, asked), toMs: overview.untilMs };
@@ -187,46 +230,64 @@ export function nearestSpike(spikes: Spikes, at: (i: number) => { x: number; y: 
   return nearest;
 }
 
-/** The overview of a session's run, kept up to date once a second while it runs. */
+/** An overview, and the time window it's of (null: the whole run, or a part of it). */
+export interface Shown {
+  overview: Overview;
+  windowMs: number | null;
+}
+
+/** The overview of a session's run, kept up to date while it runs: every `periodMs`, or a little later if the answers take
+ *  longer. Frozen, it stays as it is, until something else is asked for. */
 export function useOverview(
   client: Client,
   session: number,
-  { range, columns, rows, running, simMs, network }: { range: Range | null; columns: number; rows: number; running: boolean; simMs: number; network: unknown },
-): Overview | null {
-  const [shown, setShown] = useState<{ of: unknown; overview: Overview } | null>(null);
+  {
+    range,
+    windowMs,
+    columns,
+    rows,
+    running,
+    frozen,
+    periodMs,
+    simMs,
+    network,
+  }: { range: Range | null; windowMs: number | null; columns: number; rows: number; running: boolean; frozen: boolean; periodMs: number; simMs: number; network: unknown },
+): Shown | null {
+  const [shown, setShown] = useState<(Shown & { of: unknown }) | null>(null);
   const now = useRef(simMs);
   now.current = simMs;
   // While nothing runs, a step still moves the time.
   const at = running ? null : simMs;
   const latest = useRef<{ key: string; of: unknown; overview: Overview } | null>(null);
-  const key = JSON.stringify([session, range, columns, rows]);
+  const key = JSON.stringify([session, range, windowMs, columns, rows]);
   useEffect(() => {
     if (!network || columns < 1 || rows < 1) return;
     let gone = false;
     let asking = false;
+    const known = () => (latest.current?.key === key && latest.current.of === network ? latest.current.overview : null);
     const refresh = async () => {
       if (asking) return;
-      const before = latest.current?.key === key && latest.current.of === network ? latest.current.overview : null;
+      const before = known();
       // (All of a part that is over is known already.)
       if (range && before && before.untilMs >= range.toMs) return;
       asking = true;
       try {
-        const overview = await ask(client, session, { range, columns, rows, before, simMs: now.current });
+        const overview = await ask(client, session, { range, windowMs, columns, rows, before, simMs: now.current });
         if (gone) return;
         latest.current = { key, of: network, overview };
-        setShown({ of: network, overview });
+        setShown({ of: network, overview, windowMs: range ? null : windowMs });
       } catch {
         // (Being built again, or a node doesn't answer: what is shown stays.)
       } finally {
         asking = false;
       }
     };
-    void refresh();
-    const timer = running ? setInterval(() => void refresh(), 1000) : undefined;
+    if (!frozen || !known()) void refresh();
+    const timer = running && !frozen ? setInterval(() => void refresh(), periodMs) : undefined;
     return () => {
       gone = true;
       clearInterval(timer);
     };
-  }, [client, session, key, running, at, network]);
-  return shown && shown.of === network ? shown.overview : null;
+  }, [client, session, key, running, frozen, periodMs, at, network]);
+  return shown && shown.of === network ? shown : null;
 }
