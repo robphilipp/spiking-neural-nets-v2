@@ -93,6 +93,32 @@ impl Background {
         self.0.as_ref().map_or(SimTime::MAX, |own| own.way.to)
     }
 
+    /// What it keeps elsewhere in memory.
+    #[doc(hidden)]
+    pub fn boxed(&self) -> Option<&impl Sized> {
+        self.0.as_deref()
+    }
+
+    /// For a neuron that has been taken through its input ([`Model::run_background`](crate::Model::run_background)):
+    /// nothing happens to it before this time, unless something comes from elsewhere.
+    #[inline]
+    pub fn quiet_until(&self) -> Option<SimTime> {
+        let way = &self.0.as_ref()?.way;
+        // (On its way to the next point, the potential goes over the threshold only if it is over it there, which has
+        // been looked at if `u_to` is known.)
+        Some(if way.rises && way.refractory_until.is_none() && way.u_to.is_none() {
+            SimTime::ZERO
+        } else {
+            way.to
+        })
+    }
+
+    /// The potential of the neuron at `at`, if it draws its own input: no earlier than where it has been taken to, and no
+    /// later than the next signal.
+    pub fn potential(&self, at: SimTime, neuron: &NeuronParams) -> Option<f64> {
+        self.0.as_ref().map(|own| own.way.potential_at(at, neuron))
+    }
+
     /// Adds signals of `mv` at `hz` on average, from `now` on, with the random numbers `seed`.
     pub fn start(&mut self, hz: f32, mv: f32, now: SimTime, seed: u64) {
         let mut stream = Stream {
@@ -291,6 +317,7 @@ impl Own {
                     // The currents carry it over on the way there.
                     let at = self.way.first_over(threshold);
                     if at >= limit {
+                        self.way.u_to = None; // (see `Background::quiet_until`)
                         return Stop::Limit;
                     }
                     self.way.go(at);

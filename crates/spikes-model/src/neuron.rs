@@ -567,8 +567,15 @@ impl Model<'_> {
         if let Some(own) = &mut st.background.0 {
             own.begin(self.neuron, &st.currents, now, st.u, refractory_until);
             outcome.wakeup = self.look_ahead(st, now);
+            outcome
+        } else {
+            // From now on it needs to be woken as any other neuron.
+            let plain = self.on_modulation(st, syns, now, rng, changes);
+            Outcome {
+                spike: outcome.spike.or(plain.spike),
+                ..plain
+            }
         }
-        outcome
     }
 
     /// A modulator has just reached the neuron (for modulators with direct-potential receptors): re-evaluates the
@@ -1121,6 +1128,12 @@ impl Model<'_> {
                 }
             }
         }
+    }
+
+    /// For a neuron that draws its own random input and has been taken through it up to `now` without looking ahead
+    /// ([`Self::wakes`]): when it has to be woken, if nothing else happens.
+    pub fn next_wakeup(&self, st: &mut NeuronState, now: SimTime) -> Wakeup {
+        self.look_ahead(st, now)
     }
 
     /// The spike of a neuron that draws its own random input, whose potential went from `before` to `after`.
