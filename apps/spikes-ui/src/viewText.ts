@@ -104,6 +104,11 @@ export const KEYS: Record<string, Docs> = {
     color_by:
       "How neurons are colored, and the 3D view's Color choice to start with: `none` (Type: excitatory and inhibitory in their own colors, the default), `style` (Layout: the color rules, the first that matches, others gray; inhibitory neurons as rings) or `population` (a color per population; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
+    connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
+  },
+  "chart.overview": {
+    ...COMMON,
+    cadence: "Whether the overview scrolls smoothly between updates while it shows the time window (default: as the other charts, `[stream]`'s `cadence`).",
   },
   "chart.groups": {
     name: "The group's name: its line's name, in the legend and for color rules.",
@@ -135,7 +140,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "auto", "show", "relative", "scale_auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {

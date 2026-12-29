@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
 import type { ChartSpec, ChartView, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
 import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_ROWS, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
+import { useChartSettings } from "../../chartSettings";
 import type { LayoutWarning, Neurons } from "../../layoutHelpers";
 import { OptionalNumberField, Row, Unlabeled } from "./formRow";
 import { GroupsField } from "./GroupFields";
@@ -60,6 +61,7 @@ export function ChartForm({
   warnings: LayoutWarning[];
 }) {
   const chart = view.charts[index]!;
+  const pageCadence = useChartSettings((s) => s.cadence);
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
   const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview";
@@ -158,7 +160,31 @@ export function ChartForm({
           <Unlabeled>
             <Toggle label="Shown at first" checked={chart.shown} onChange={(shown) => set({ shown })} />
           </Unlabeled>
+          <Unlabeled>
+            <Toggle label="Connections" checked={chart.connections} onChange={(connections) => set({ connections })} title="Draw a line for each connection (a hovered neuron's are drawn either way)" testId="layout-connections" />
+          </Unlabeled>
         </Row>
+      )}
+      {chart.type === "overview" && (
+        <Row>
+          <Choice
+            label="Cadence"
+            width={210}
+            value={chart.cadence === undefined ? "charts" : chart.cadence ? "on" : "off"}
+            options={[
+              { value: "charts", label: `As the other charts (${pageCadence ? "on" : "off"})` },
+              { value: "on", label: "On" },
+              { value: "off", label: "Off" },
+            ]}
+            onChange={(v) => set({ cadence: v === "charts" ? undefined : v === "on" })}
+            testId="layout-overview-cadence"
+          />
+        </Row>
+      )}
+      {chart.type === "overview" && (
+        <p className="text-xs text-muted-foreground">
+          With cadence, the time window scrolls smoothly between updates, a moment behind the run. (Not for the whole run, nor as fast as possible.)
+        </p>
       )}
       {chart.type === "network3d" && (
         <p className="text-xs text-muted-foreground" data-testid="layout-color-by-help">

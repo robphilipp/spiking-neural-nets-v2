@@ -174,9 +174,9 @@ export type ChartSpec =
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
-  | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean })
+  | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean; /** Lines for the connections. */ connections: boolean })
   | (Common & { type: "modulators" })
-  | (Common & { type: "overview" });
+  | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean });
 
 export type ChartType = ChartSpec["type"];
 
@@ -241,7 +241,7 @@ export const DEFAULT_VIEW: ChartView = {
   stream: {},
   styles: [],
   charts: [
-    { type: "network3d", colorBy: "none", shown: true },
+    { type: "network3d", colorBy: "none", shown: true, connections: true },
     { type: "overview" },
     { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
     { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
@@ -567,11 +567,19 @@ class Reader {
         return { ...common, type, neurons };
       }
       case "network3d":
-        this.keys(t, at, [...COMMON, "color_by", "shown"]);
-        return { ...common, type, colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"), shown: this.boolean(t.shown, `${at}.shown`) ?? true };
+        this.keys(t, at, [...COMMON, "color_by", "shown", "connections"]);
+        return {
+          ...common,
+          type,
+          colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"),
+          shown: this.boolean(t.shown, `${at}.shown`) ?? true,
+          connections: this.boolean(t.connections, `${at}.connections`) ?? true,
+        };
+      case "overview":
+        this.keys(t, at, [...COMMON, "cadence"]);
+        return { ...common, type, ...opt("cadence", this.boolean(t.cadence, `${at}.cadence`)) };
       case "weights":
       case "modulators":
-      case "overview":
         this.keys(t, at, COMMON);
         return { ...common, type };
     }
@@ -644,6 +652,10 @@ function chartToml(c: ChartSpec): Table {
     case "network3d":
       if (c.colorBy !== "none") t.color_by = c.colorBy;
       if (!c.shown) t.shown = false;
+      if (!c.connections) t.connections = false;
+      break;
+    case "overview":
+      if (c.cadence !== undefined) t.cadence = c.cadence;
       break;
   }
   return t;
@@ -955,12 +967,14 @@ export interface PageSettings {
   show3d: boolean;
   /** The 3D view's colors: by type (none), the layout's color rules (style), or population. */
   colorBy: ColorBy;
+  /** The 3D view draws the connections. */
+  connections: boolean;
   stream: Required<StreamSettings>;
 }
 
 /**
  * `view` with the page's settings in it (what Save layout writes): the window and stream settings always; the filter
- * when the view had one or the page has one; the 3D chart's `shown` and `color_by`. Its charts and styles are the
+ * when the view had one or the page has one; the 3D chart's `shown`, `color_by` and `connections`. Its charts and styles are the
  * view's.
  */
 export function withPageSettings(view: ChartView, page: PageSettings): ChartView {
@@ -971,7 +985,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     windowMs: page.windowMs,
     ...(keepFilter ? { filter: page.filter } : {}),
     stream: { ...page.stream },
-    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy } : c)),
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections } : c)),
   };
 }
 
@@ -994,7 +1008,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":
-      return { type, colorBy: "none", shown: true };
+      return { type, colorBy: "none", shown: true, connections: true };
     case "weights":
     case "modulators":
     case "overview":

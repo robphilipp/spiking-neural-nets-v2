@@ -310,6 +310,9 @@ interface Props {
   inhibitoryRings?: boolean;
   /** Neurons to pick out (e.g. a hovered legend entry's): the others fade into the background. */
   emphasis?: ReadonlySet<number> | null;
+  /** Draw the connections: all of them faintly, and the selected neurons' (default on). The hovered neuron's are drawn
+   *  either way. */
+  connections?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -337,7 +340,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, connections = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -675,6 +678,14 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
   }, [selected, network, built]);
 
+  useEffect(() => {
+    const s = scene.current;
+    if (!s) return;
+    s.faint.visible = connections;
+    s.lines.visible = connections;
+    s.invalidate();
+  }, [connections, built]);
+
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
   const shape = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
@@ -762,6 +773,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         highlightColors: () => {
           const v = signColors("highlight");
           return { excitatory: `#${v.excitatory.getHexString()}`, inhibitory: `#${v.inhibitory.getHexString()}` };
+        },
+        // Whether they're drawn at all: [all, the selection's].
+        connectionsShown: () => {
+          const s = scene.current;
+          return s && [s.faint.visible, s.lines.visible];
         },
         // The other connections' opacity: [all, the selection's].
         dimmed: () => {

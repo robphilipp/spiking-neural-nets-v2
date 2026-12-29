@@ -63,7 +63,7 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":
-      return { type, colorBy: "style", shown: true };
+      return { type, colorBy: "style", shown: true, connections: true };
     default:
       return { type };
   }

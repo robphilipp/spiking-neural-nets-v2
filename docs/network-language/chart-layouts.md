@@ -303,7 +303,7 @@ Every chart takes these keys too, all optional:
 | `legend` | the view's `legend` | This chart's legend: `true`, `false`, or [a table](#legends). What the table leaves out is the view's |
 | `bands` | `false` | Shade the input sources' on-times (or the trials) behind the time axis; on a heatmap (`activity`, or a `learning` chart's matrix), a strip above the cells |
 
-`weights`, `modulators` and `overview` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
+`weights` and `modulators` take only these. `bands` applies to the time charts: `raster`, `rate`, `activity`,
 `synchrony`, `learning` and `membrane`. An `activity` chart has no legend (it has a color bar instead), so it ignores `legend`.
 
 **Input bands.** Each enabled source of the selected input file gives a band for every stretch of time it is on,
@@ -532,8 +532,13 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | --- | --- | --- |
 | `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), or `"population"` (**Population**: a color per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
+| `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
 
 ### `overview`
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `cadence` | as the other charts | `true`: scroll the time window smoothly between updates, a moment behind the run; `false`: move it with each update. Left out, it follows the page's **Cadence** setting. Like that setting, it has no effect as fast as possible; nor on **Whole run**, on a part that is looked at closer, or in a replay |
 
 The whole network at a glance: a row per few neighboring neurons, colored by their mean rate (Hz per neuron) in each
 stretch of time.
@@ -656,7 +661,7 @@ line and column. Every other error names the setting by its key path instead: `c
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
 lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view and sets its
-**Color** choice (from `color_by`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+**Color** choice (from `color_by`) and its **Connections** switch (from `connections`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
 
@@ -671,8 +676,8 @@ and the same key; it and the panel share one setting.
 The layout note, at the foot of the run panel (open the panel with its arrow, if it's collapsed), reads **Layout:
 assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
-these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown and its Color
-choice, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
+these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, its Color
+choice and Connections switch, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
 until they're saved or discarded.
 
 While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
@@ -681,7 +686,7 @@ you leave the page and come back; the view file is unchanged until you save.
 ### Save layout
 
 **Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
-`filter` when the layout or the page has one, and the 3D view's `shown` and `color_by` (its Color choice). The charts, styles and other keys are the
+`filter` when the layout or the page has one, and the 3D view's `shown`, `color_by` (its Color choice) and `connections`. The charts, styles and other keys are the
 file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
 controls).
 

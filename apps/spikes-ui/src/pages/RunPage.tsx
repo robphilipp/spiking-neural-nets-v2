@@ -171,7 +171,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, colorBy, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, connections, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -189,6 +189,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setPicked = viewSetter("run", "picked");
   const setShow3d = viewSetter("run", "show3d");
   const setColorBy = viewSetter("run", "colorBy");
+  const setConnections = viewSetter("run", "connections");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
   const tooltips = useSettings((s) => s.tooltips);
@@ -576,6 +577,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       title="Show the name, position and state of the neuron under the pointer"
     />
   );
+  const connectionsToggle = (testId: string) => (
+    <Toggle label="Connections" checked={connections} onChange={setConnections} testId={testId} title="Draw a line for each connection (a hovered neuron's are drawn either way)" />
+  );
   /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
   const colorChoice = (testId: string) => (
     <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
@@ -623,6 +627,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         colors={neuronColors}
         inhibitoryRings={colorMode !== "none"}
         emphasis={emphasis}
+        connections={connections}
         viewKey="run"
       />
     );
@@ -952,6 +957,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               </div>
               <Toggle label="3D view" checked={show3d} onChange={setShow3d} />
               {show3d && colorChoice("color-by")}
+              {show3d && connectionsToggle("show-connections")}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -981,6 +987,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   actions={
                     <>
                       {colorChoice("color-by-full")}
+                      {connectionsToggle("show-connections-full")}
                       {tooltipsToggle("Tooltips")}
                     </>
                   }
@@ -1048,6 +1055,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               windowMs={windowMs}
               whole={wholeRun}
               onWhole={viewSetter("run", "wholeRun")}
+              {...(chart.cadence === undefined ? {} : { cadence: chart.cadence })}
               {...(replay
                 ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) }
                 : { onSave: (part: Range) => void act(async () => setSavedNote(savedText(await client.saveMoment(id, part.fromMs, part.toMs), part.fromMs)))() })}
