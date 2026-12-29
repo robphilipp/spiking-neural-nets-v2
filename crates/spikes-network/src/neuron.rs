@@ -1,12 +1,13 @@
 //! The neuron actor: turns messages into model updates, and model outcomes into sends, timers and events.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rand::{RngExt, SeedableRng};
 use spikes_model::{
     Input, Model, Modulators, NeuronParams, NeuronState, NoModulators, Outcome, Receptor, Synapse, SynapseParams,
-    Wakeup, WeightChange,
+    Synapses, Wakeup, WeightChange,
 };
 use tempo_runtime::{
     Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, RouteId, SimDuration, SimTime, Timer, Turn, fetch_ahead,
@@ -14,6 +15,7 @@ use tempo_runtime::{
 
 use crate::messages::{Event, NeuronMsg, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorKind, release};
+use crate::senders::Senders;
 
 /// Parameters shared by every neuron in a network: population and synapse tables, and recording options.
 #[derive(Clone, Debug)]
@@ -38,6 +40,13 @@ pub struct NetworkParams {
 }
 
 impl NetworkParams {
+    /// Whether neurons of this population have receptors for three-factor learning.
+    pub fn is_gated(&self, population: u32) -> bool {
+        self.receptors[population as usize]
+            .iter()
+            .any(|r| r.three_factor.is_some())
+    }
+
     /// Whether this network's neurons may draw their random outside input themselves, as far as its synapses go (see
     /// [`spikes_model::Model::draws_background`] for the neuron itself): not with more kinds of slow currents than a
     /// neuron can look ahead with.
@@ -57,10 +66,10 @@ impl NetworkParams {
 pub struct NeuronActor {
     /// Dynamic state.
     pub state: NeuronState,
-    /// Incoming synapses; a route edge's index is its position here.
-    pub synapses: Vec<Synapse>,
-    /// The sending neuron of each incoming synapse.
-    pub pre: Vec<ActorId>,
+    /// Incoming synapses; a route edge's index is its number here.
+    pub synapses: Synapses,
+    /// The sending neuron of each incoming synapse. (Rarely needed, so not in the way of what each turn reads.)
+    pub pre: Box<Senders>,
     /// Shared parameter tables.
     pub params: Arc<NetworkParams>,
     /// This neuron's parameter set.
@@ -70,26 +79,33 @@ pub struct NeuronActor {
     /// Soma position in µm (where modulator concentrations are evaluated, and where releases happen).
     pub position: [f64; 3],
     pub(crate) timer: Timer,
-    changes: Vec<WeightChange>,
+}
+
+thread_local! {
+    /// The weight changes of the event being handled. One list serves all neurons, or each would keep one as long as its
+    /// synapses.
+    static CHANGES: Cell<Vec<WeightChange>> = const { Cell::new(Vec::new()) };
 }
 
 impl NeuronActor {
     /// Adds an incoming synapse from `pre`; returns its index (the route edge's `EdgeIdx`).
     pub fn add_synapse(&mut self, pre: ActorId, synapse: Synapse) -> u32 {
-        self.synapses.push(synapse);
+        let gated = self.params.is_gated(self.population);
+        self.synapses.push(&self.params.synapses, gated, &synapse);
         self.pre.push(pre);
-        u32::try_from(self.synapses.len() - 1).expect("fewer than 2³² synapses")
+        self.synapses.len() as u32 - 1
     }
 
     /// Prunes the (first live) synapse from `pre`: it keeps its slot, so other synapses keep their indices, but
     /// has no sender and no weight. Returns its index.
     pub fn prune_synapse(&mut self, pre: ActorId) -> Option<u32> {
-        let i = self.pre.iter().position(|&p| p == pre)?;
-        self.pre[i] = ActorId::WORLD;
-        let s = &mut self.synapses[i];
+        let i = self.pre.iter().position(|p| p == pre)?;
+        self.pre.set(i, ActorId::WORLD);
+        let mut s = self.synapses.get(i as u32)?;
         s.weight = 0.0;
         s.equilibrium = 0.0;
         s.eligibility = 0.0;
+        self.synapses.set(i as u32, &s);
         Some(i as u32)
     }
 
@@ -98,14 +114,13 @@ impl NeuronActor {
         let state = NeuronState::at_rest(&params.neurons[population as usize]);
         Self {
             state,
-            synapses: Vec::new(),
-            pre: Vec::new(),
+            synapses: Synapses::default(),
+            pre: Box::default(),
             params,
             population,
             out: None,
             position,
             timer: Timer::default(),
-            changes: Vec::new(),
         }
     }
 
@@ -119,7 +134,7 @@ impl NeuronActor {
             out: self.out,
             pre: &self.pre,
             synapses: &mut self.synapses,
-            changes: &mut self.changes,
+            changes: CHANGES.take(),
         };
         (works, &mut self.state, &mut self.timer)
     }
@@ -133,7 +148,7 @@ impl NeuronActor {
             let model = Model::new(neuron, &self.params.synapses);
             // (It doesn't spike before `now`, or it would have: that takes no random numbers.)
             let mut rng = ActorRng::seed_from_u64(0);
-            model.run_background(&mut state, &mut [], now, &mut rng, &mut Vec::new());
+            model.run_background(&mut state, &mut Synapses::default(), now, &mut rng, &mut Vec::new());
             state.u = state.background.potential(now, neuron).unwrap_or(state.u);
         }
         state
@@ -172,9 +187,15 @@ struct Works<'a> {
     population: usize,
     position: [f64; 3],
     out: Option<RouteId>,
-    pre: &'a [ActorId],
-    synapses: &'a mut [Synapse],
-    changes: &'a mut Vec<WeightChange>,
+    pre: &'a Senders,
+    synapses: &'a mut Synapses,
+    changes: Vec<WeightChange>,
+}
+
+impl Drop for Works<'_> {
+    fn drop(&mut self) {
+        CHANGES.set(std::mem::take(&mut self.changes));
+    }
 }
 
 impl Works<'_> {
@@ -202,7 +223,7 @@ impl Works<'_> {
         }
         .with_modulation(&params.receptors[self.population], modulators)
         .with_schedule(&params.plasticity_schedule);
-        let (synapses, changes) = (&mut *self.synapses, &mut *self.changes);
+        let (synapses, changes) = (&mut *self.synapses, &mut self.changes);
         match what {
             Update::Input(input) => model.on_input(state, synapses, now, input, rng, changes),
             Update::Wake => model.on_wakeup(state, synapses, now, rng, changes),
@@ -235,7 +256,7 @@ impl Works<'_> {
         Model::new(&params.neurons[self.population], &params.synapses)
             .with_modulation(&params.receptors[self.population], modulators)
             .with_schedule(&params.plasticity_schedule)
-            .run_background(state, self.synapses, limit, rng, self.changes)
+            .run_background(state, self.synapses, limit, rng, &mut self.changes)
     }
 
     /// Sends and emits what came of an update, except for the wake-up.
@@ -282,7 +303,7 @@ impl Works<'_> {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
                     synapse: change.synapse,
-                    pre: self.pre[change.synapse as usize],
+                    pre: self.pre.get(change.synapse as usize),
                     before: change.before,
                     after: change.after,
                 });
@@ -430,9 +451,7 @@ impl Actor<SimMsg, Event> for NeuronActor {
     /// A large network's synapses don't fit in the processor's cache, and spikes arrive at them in no order.
     #[inline]
     fn prefetch(&self, edge: EdgeIdx) {
-        if let Some(synapse) = self.synapses.get(edge.0 as usize) {
-            fetch_ahead(synapse);
-        }
+        fetch_ahead(self.synapses.memory(edge.0));
     }
 
     #[inline]

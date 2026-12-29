@@ -304,16 +304,26 @@ impl Synapse {
 
     /// Brings the synapse up to `now`: weight noise and decay toward equilibrium, release sums and STDP traces.
     pub fn advance<R: Rng + ?Sized>(&mut self, p: &SynapseParams, now: SimTime, rng: &mut R) {
-        self.advance_with(p, now, 0.0, rng);
+        self.advance_with(p, now, 0.0, &mut Factors::default(), rng);
     }
 
     /// As [`advance`](Self::advance), with the weight decaying as if `extra_ms` more had passed (a receptor's
-    /// `decay` speeding it up: `∫ α_δ·c(s) ds` over the interval).
-    pub fn advance_with<R: Rng + ?Sized>(&mut self, p: &SynapseParams, now: SimTime, extra_ms: f64, rng: &mut R) {
+    /// `decay` speeding it up: `∫ α_δ·c(s) ds` over the interval). `factors` are only for synapses with these
+    /// parameters.
+    #[inline]
+    pub(crate) fn advance_with<R: Rng + ?Sized>(
+        &mut self,
+        p: &SynapseParams,
+        now: SimTime,
+        extra_ms: f64,
+        factors: &mut Factors,
+        rng: &mut R,
+    ) {
         let dt = since_ms(now, self.last);
         if dt <= 0.0 {
             return;
         }
+        factors.over(dt);
         // Weight: w ← w_eq + (w − w_eq)·d + noise, then bounded (paper eq. for w(t), without the learning term).
         // Without decay or noise that is just w, bounded: skip the arithmetic (and stickiness's exp).
         if matches!(p.decay, WeightDecay::None) && p.weight_noise == 0.0 {
@@ -328,18 +338,20 @@ impl Synapse {
             self.weight = p.limit.apply(w) as f32;
         }
         // Release sums decay with their own time constants.
-        if let Some(r) = &p.release {
-            self.facilitation *= decay(dt, r.facilitation_tau_ms) as f32;
-            self.depletion *= decay(dt, r.depletion_tau_ms) as f32;
-        } else if let Some(s) = &p.short_term {
-            self.facilitation *= decay(dt, s.facilitation_tau_ms) as f32;
-            self.depletion *= decay(dt, s.recovery_tau_ms) as f32;
+        let time_constants = match (&p.release, &p.short_term) {
+            (Some(r), _) => Some((r.facilitation_tau_ms, r.depletion_tau_ms)),
+            (None, Some(s)) => Some((s.facilitation_tau_ms, s.recovery_tau_ms)),
+            (None, None) => None,
+        };
+        if let Some((facilitation_ms, depletion_ms)) = time_constants {
+            let (facilitation, depletion) = factors.release(facilitation_ms, depletion_ms);
+            self.facilitation *= facilitation;
+            self.depletion *= depletion;
         }
         // STDP traces: every signal is dt older. T1 = Σ d·e^(−d/τ) needs T0 before it decays. (The triplet rule
         // keeps its trace across receiver spikes, after `count` is cleared.)
         if self.count > 0 || self.trace[0] != 0.0 {
-            let tau = p.learning.trace_time_constant_ms();
-            let k = decay(dt, tau);
+            let k = factors.trace(&p.learning);
             let [t0, t1] = self.trace;
             self.trace = [t0 * k as f32, ((f64::from(t1) + dt * f64::from(t0)) * k) as f32];
         }
@@ -399,6 +411,49 @@ impl Synapse {
     pub fn reset_traces(&mut self) {
         self.trace = [0.0, 0.0];
         self.count = 0;
+    }
+}
+
+/// How much a synapse's sums and traces decay over some time: kept for the next synapse with the same parameters, which has
+/// often been left alone for as long (since the receiver's previous spike).
+#[derive(Copy, Clone, Debug, Default)]
+pub(crate) struct Factors {
+    /// The time in ms.
+    dt: f64,
+    release: Option<(f32, f32)>,
+    trace: Option<f64>,
+}
+
+impl Factors {
+    /// Those over `dt` ms from now on.
+    #[inline(always)]
+    fn over(&mut self, dt: f64) {
+        if self.dt != dt {
+            *self = Self {
+                dt,
+                release: None,
+                trace: None,
+            };
+        }
+    }
+
+    #[inline(always)]
+    fn release(&mut self, facilitation_ms: f64, depletion_ms: f64) -> (f32, f32) {
+        *self.release.get_or_insert_with(|| {
+            let facilitation = decay(self.dt, facilitation_ms) as f32;
+            if depletion_ms == facilitation_ms {
+                (facilitation, facilitation)
+            } else {
+                (facilitation, decay(self.dt, depletion_ms) as f32)
+            }
+        })
+    }
+
+    #[inline(always)]
+    fn trace(&mut self, rule: &LearningRule) -> f64 {
+        *self
+            .trace
+            .get_or_insert_with(|| decay(self.dt, rule.trace_time_constant_ms()))
     }
 }
 

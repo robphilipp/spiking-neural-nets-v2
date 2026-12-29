@@ -1568,7 +1568,7 @@ impl Session {
                 continue;
             };
             let keys = net.synapse_connections(i, actor.synapses.len());
-            for ((synapse, &from), key) in actor.synapses.iter().zip(&actor.pre).zip(keys) {
+            for ((synapse, from), key) in actor.synapses.iter().zip(actor.pre.iter()).zip(keys) {
                 let Some(pre) = net.index(from) else { continue };
                 let c = *connection_index.entry(key).or_insert_with(|| {
                     connections.push(key);
@@ -1687,8 +1687,11 @@ impl Session {
             let keys = net.synapse_connections(i, actor.synapses.len());
             let params = Arc::clone(&actor.params);
             nth.clear();
-            for ((synapse, &from), key) in actor.synapses.iter_mut().zip(&actor.pre).zip(keys) {
-                let Some(pre) = net.index(from) else {
+            for (at, key) in (0u32..).zip(keys) {
+                let Some(mut synapse) = actor.synapses.get(at) else {
+                    break;
+                };
+                let Some(pre) = net.index(actor.pre.get(at as usize)) else {
                     loaded.unsaved += 1;
                     continue;
                 };
@@ -1706,6 +1709,7 @@ impl Session {
                         if !eq.is_nan() {
                             synapse.equilibrium = eq;
                         }
+                        actor.synapses.set(at, &synapse);
                         loaded.set += 1;
                     }
                     None => loaded.unsaved += 1,
@@ -2675,8 +2679,8 @@ fn snapshot(actor: &NeuronActor, now: SimTime, network: &NetworkInfo) -> NeuronS
         synapses: actor
             .synapses
             .iter()
-            .zip(&actor.pre)
-            .map(|(s, pre)| (network.index(*pre).unwrap_or(u32::MAX), s.weight, s.eligibility))
+            .zip(actor.pre.iter())
+            .map(|(s, pre)| (network.index(pre).unwrap_or(u32::MAX), s.weight, s.eligibility))
             .collect(),
     }
 }
@@ -2894,7 +2898,11 @@ fn load_weights_by_id(
         while let Some(&&(p, i, _, w)) = rows.peek()
             && p == post
         {
-            actor.synapses[i as usize].weight = w;
+            let Some(mut synapse) = actor.synapses.get(i) else {
+                return Err(misfit(format!("no synapse {i} on neuron {post}")));
+            };
+            synapse.weight = w;
+            actor.synapses.set(i, &synapse);
             set += 1;
             rows.next();
         }

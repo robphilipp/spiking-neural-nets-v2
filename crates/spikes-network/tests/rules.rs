@@ -34,10 +34,10 @@ fn synapses(rt: &Runtime, net: &Network) -> BTreeMap<(ActorId, u32), (ActorId, u
     let mut all = BTreeMap::new();
     for n in &net.neurons {
         if let Some(a) = rt.actor::<NeuronActor>(n.id()) {
-            for (i, (s, pre)) in a.synapses.iter().zip(&a.pre).enumerate() {
+            for (i, (s, pre)) in a.synapses.iter().zip(a.pre.iter()).enumerate() {
                 all.insert(
                     (n.id(), i as u32),
-                    (*pre, s.weight.to_bits(), s.sign == spikes_model::Sign::Inhibitory),
+                    (pre, s.weight.to_bits(), s.sign == spikes_model::Sign::Inhibitory),
                 );
             }
         }
@@ -54,7 +54,7 @@ fn rules_give_each_receiver_its_inputs() {
     let mut probability_inputs = 0usize;
     for (i, n) in net.neurons.iter().enumerate() {
         let a = rt.actor::<NeuronActor>(n.id()).unwrap();
-        let pres: Vec<usize> = a.pre.iter().map(|&p| index(p)).collect();
+        let pres: Vec<usize> = a.pre.iter().map(&index).collect();
         let distinct: BTreeSet<usize> = pres.iter().copied().collect();
         assert_eq!(distinct.len(), pres.len(), "neuron {i}: no repeated sender");
         assert!(!pres.contains(&i), "neuron {i}: no autapse");
@@ -64,8 +64,9 @@ fn rules_give_each_receiver_its_inputs() {
             let from_inh = pres[30..].iter().filter(|&&p| p >= 400).count();
             assert_eq!(from_inh, pres.len() - 30);
             assert!(
-                a.synapses[30..]
+                a.synapses
                     .iter()
+                    .skip(30)
                     .all(|s| s.sign == spikes_model::Sign::Inhibitory)
             );
             probability_inputs += from_inh;

@@ -36,7 +36,7 @@ pub fn preview(text: &str) -> Result<Preview, SessionError> {
         let Some(actor) = rt.actor::<NeuronActor>(neuron.id()) else {
             continue;
         };
-        for (synapse, &from) in actor.synapses.iter().zip(&actor.pre) {
+        for (synapse, from) in actor.synapses.iter().zip(actor.pre.iter()) {
             let inhibitory = u32::from(synapse.sign == Sign::Inhibitory);
             incoming[post].0 += 1;
             incoming[post].1 += inhibitory;

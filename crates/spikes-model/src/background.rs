@@ -585,7 +585,7 @@ mod tests {
 
     use super::*;
     use crate::currents::{Adaptation, SynapticCurrent, VoltageGate};
-    use crate::{Input, Model, NeuronState, Sign, Synapse, SynapseParams, Wakeup};
+    use crate::{Input, Model, NeuronState, Sign, Synapse, SynapseParams, Synapses, Wakeup};
 
     fn cell(adaptation: Option<Adaptation>) -> NeuronParams {
         NeuronParams {
@@ -648,13 +648,12 @@ mod tests {
     ) -> (Vec<SimTime>, usize) {
         let model = Model::new(p, table);
         let mut st = NeuronState::at_rest(p);
-        let mut syns: Vec<Synapse> = (0..table.len())
-            .map(|i| {
-                let inhibits = i == 1 && p.inhibitory_reversal_mv.is_some();
-                let sign = if inhibits { Sign::Inhibitory } else { Sign::Excitatory };
-                Synapse::new(1.0, 1.0, sign, i as u16)
-            })
-            .collect();
+        let synapses = (0..table.len()).map(|i| {
+            let inhibits = i == 1 && p.inhibitory_reversal_mv.is_some();
+            let sign = if inhibits { Sign::Inhibitory } else { Sign::Excitatory };
+            Synapse::new(1.0, 1.0, sign, i as u16)
+        });
+        let mut syns = Synapses::new(table, false, synapses);
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
         let mut outside = Background::default();
         for (hz, mv, seed) in STREAMS {
@@ -810,7 +809,8 @@ mod tests {
         let p = cell(None);
         let table = [slow(100.0, Some(gate), Some(20.0)), SynapseParams::fixed()];
         let model = Model::new(&p, &table);
-        let mut syns = [0, 1].map(|i| Synapse::new(1.0, 1.0, Sign::Excitatory, i));
+        let synapses = [0, 1].map(|i| Synapse::new(1.0, 1.0, Sign::Excitatory, i));
+        let mut syns = Synapses::new(&table, false, synapses);
         let mut st = NeuronState::at_rest(&p);
         let (mut rng, mut changes) = (Xoshiro256PlusPlus::seed_from_u64(1), Vec::new());
         // (Signals too rare and small to matter.)

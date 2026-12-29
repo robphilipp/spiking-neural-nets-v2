@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
+use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
 use crate::activity::{Activity, EventCounts};
@@ -27,7 +27,7 @@ use crate::ctx::ActorMeta;
 use crate::events::EventOut;
 use crate::field::AnyField;
 use crate::metrics::{PacingStats, Stats};
-use crate::route::{Edge, Jitter};
+use crate::route::{Edge, Edges, Jitter};
 use crate::system::{SystemBus, SystemEvent};
 use crate::turns::{
     Calendar, Cursor, Home, Limit, Mail, Part, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn,
@@ -60,7 +60,7 @@ pub struct TraceEntry {
 /// A shard's slices of routes: for each route that reaches actors on this shard, the edges to them. A route's edges
 /// live with their targets, so a send crosses to another shard or node once, not once per edge (see
 /// [`crate::Ctx::fanout`]).
-pub(crate) type Routes = HashMap<RouteId, Vec<Edge>>;
+pub(crate) type Routes = HashMap<RouteId, Edges>;
 
 /// Deliveries in transit between shards.
 pub(crate) type Batch<M> = Vec<(OrderKey, Item<M>)>;
@@ -350,6 +350,8 @@ pub(crate) struct Core<M, E> {
     pub(crate) node: u32,
     pub(crate) shard: u16,
     pub(crate) queue: Queue<Item<M>>,
+    /// The block of IDs that each store of actors is for.
+    pub(crate) blocks: Vec<BlockId>,
     pub(crate) events: EventOut<E>,
     pub(crate) stats: Stats,
     /// This shard's copy of each field, indexed like `World::field_types`.
@@ -555,7 +557,7 @@ impl<M, E> Core<M, E> {
     pub(crate) fn spread(
         &mut self,
         world: &World,
-        edges: &[Edge],
+        edges: &Edges,
         jitter: Jitter,
         (src, seq): (ActorId, u64),
         base: SimTime,
@@ -566,25 +568,29 @@ impl<M, E> Core<M, E> {
     {
         let send = self.by_actor.then(|| self.calendar.note_send(src, seq, msg.clone()));
         let earliest = earliest.max(self.round_end);
-        for e in edges {
-            let mut at = base + jitter.apply(e.delay(), world.seed, src, seq, e.target, e.edge.0);
+        self.stats.routed_sends += edges.len() as u64;
+        // (By far the most common.)
+        if let Some(send) = send
+            && jitter == Jitter::None
+            && let Some((delay, alike)) = edges.alike()
+            && base + delay >= earliest
+            && self.calendar.add_signals(base + delay, alike, send)
+        {
+            return;
+        }
+        for e in edges.iter() {
+            let target = self.actor_at(e.to);
+            let mut at = base + jitter.apply(e.delay(), world.seed, src, seq, target, e.edge.0);
             if at < earliest {
                 // Shorter than the window (or round) it was sent in: a connection added during a run, or jitter beyond
                 // its allowance. As for any message between shards, delivered as soon as it can be, and counted.
                 self.note_violation(earliest - at);
                 at = earliest;
             }
-            if let Some(send) = send {
-                let Some(slot) = world.locate(e.target) else {
-                    self.stats.dropped_unknown += 1;
-                    continue;
-                };
-                if self
-                    .calendar
-                    .add_signal(at, Place::new(slot.store, slot.index), e.edge, send)
-                {
-                    continue;
-                }
+            if let Some(send) = send
+                && self.calendar.add_signal(at, e.to, e.edge, send)
+            {
+                continue;
             }
             let key = OrderKey {
                 at,
@@ -593,13 +599,18 @@ impl<M, E> Core<M, E> {
                 sub: e.edge.0,
             };
             let item = Item::Routed {
-                dst: e.target,
+                dst: target,
                 edge: e.edge,
                 msg: msg.clone(),
             };
             self.queue.push(key, item);
         }
-        self.stats.routed_sends += edges.len() as u64;
+    }
+
+    /// The actor at `place`.
+    #[inline(always)]
+    pub(crate) fn actor_at(&self, place: Place) -> ActorId {
+        ActorId::from_parts(self.blocks[place.store()], place.index() as u16)
     }
 
     /// When this shard's next event is.
@@ -623,7 +634,7 @@ impl<M, E> Core<M, E> {
         M: Clone,
     {
         for Mail { key, to, edge, msg } in self.calendar.drain() {
-            let dst = self.homes[to.store()].id(to);
+            let dst = self.actor_at(to);
             let item = match edge {
                 Some(edge) => Item::Routed { dst, edge, msg },
                 None => Item::Message { dst, msg },
@@ -1035,6 +1046,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 node: settings.node,
                 shard: index,
                 queue,
+                blocks: Vec::new(),
                 events,
                 stats: Stats::default(),
                 fields: Vec::new(),
@@ -1160,22 +1172,21 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     self.core.round = self.core.round.min(delay.max(SimDuration::NANOSECOND));
                 }
                 world.reach.add_slice(route, shard);
-                self.routes.entry(route).or_default().push(Edge::new(edge));
+                let Some(slot) = world.locate(edge.target) else {
+                    return false;
+                };
+                let edge = Edge::new(edge, Place::new(slot.store, slot.index));
+                self.routes.entry(route).or_default().push(edge);
                 self.core.topology_added += 1;
                 true
             }
             TopologyOp::Prune { target, edge } => {
-                let Some(edges) = self.routes.get_mut(&route) else {
+                let (Some(edges), Some(slot)) = (self.routes.get_mut(&route), world.locate(target)) else {
                     return false;
                 };
-                match edges.iter().position(|e| e.target == target && e.edge == edge) {
-                    Some(position) => {
-                        edges.remove(position);
-                        self.core.topology_pruned += 1;
-                        true
-                    }
-                    None => false,
-                }
+                let found = edges.remove(Place::new(slot.store, slot.index), edge);
+                self.core.topology_pruned += u64::from(found);
+                found
             }
         }
     }
@@ -1328,20 +1339,12 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         };
         let core = &mut self.core;
         core.round = day;
-        core.homes = vec![
-            Home {
-                block: tempo_core::BlockId::new(0),
-                counted: 0,
-                before: 0
-            };
-            self.stores.len()
-        ];
+        core.homes = vec![Home { counted: 0, before: 0 }; self.stores.len()];
         core.actors = 0;
         let here = |e: &&BlockEntry| e.node == world.dir.node && e.shard == core.shard;
-        for (block, entry) in world.dir.blocks.iter().enumerate() {
+        for entry in &world.dir.blocks {
             if let Some(entry) = entry.as_ref().filter(here) {
                 core.homes[entry.store as usize] = Home {
-                    block: tempo_core::BlockId::new(block as u64),
                     counted: entry.counted,
                     before: entry.count,
                 };
@@ -1372,7 +1375,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         self.core.empty_calendar();
         self.core.by_actor = false;
         for place in self.restless.take() {
-            let me = self.core.homes[place.store()].id(place);
+            let me = self.core.actor_at(place);
             self.stores[place.store()].end_turns(place.index(), &mut self.core, &self.routes, world, now, me);
         }
     }
@@ -1524,9 +1527,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 }
             }
             let part = round.part(&mut cursor, place, limit);
-            let home = core.homes[place.store()];
+            let (home, me) = (core.homes[place.store()], core.actor_at(place));
             let before = core.stats.delivered;
-            let next = stores[place.store()].turn(place.index(), core, routes, world, from, home.id(place), part);
+            let next = stores[place.store()].turn(place.index(), core, routes, world, from, me, part);
             // (Only this shard writes it: no need for an atomic addition. What it did by itself counts as an event.)
             let events = core.stats.delivered - before + u64::from(own == Some(place));
             let count = &handled[home.counted as usize];

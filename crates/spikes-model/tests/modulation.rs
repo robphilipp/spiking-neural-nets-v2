@@ -5,7 +5,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_model::modulation::{pulse_integral, pulse_level};
 use spikes_model::{
     ExponentialStdp, InhibitoryStdp, Input, LearningRule, Model, Modulators, NeuronParams, NeuronState, Pulse,
-    Receptor, Sign, Synapse, SynapseParams, ThreeFactor, WeightChange,
+    Receptor, Sign, Synapse, SynapseParams, Synapses, ThreeFactor, WeightChange,
 };
 use tempo_core::{SimDuration, SimTime};
 
@@ -54,6 +54,15 @@ struct Rig {
 }
 
 impl Rig {
+    /// Handles an event with the synapses stored as in a network, and only for it: what isn't kept would be lost.
+    fn stored<T>(&mut self, handle: impl FnOnce(&mut Self, &mut Synapses) -> T) -> T {
+        let gated = self.receptors.iter().any(|r| r.three_factor.is_some());
+        let mut stored = Synapses::new(&self.synapse_params, gated, self.synapses.drain(..));
+        let outcome = handle(self, &mut stored);
+        self.synapses = stored.iter().collect();
+        outcome
+    }
+
     fn new(receptor: Receptor, modulators: Pulses) -> Self {
         let params = NeuronParams {
             decay_ms: f64::INFINITY,
@@ -72,26 +81,24 @@ impl Rig {
     }
 
     fn modulation(&mut self, at_ms: f64) -> spikes_model::Outcome {
-        let model = Model::new(&self.params, &self.synapse_params).with_modulation(&self.receptors, &self.modulators);
-        model.on_modulation(
-            &mut self.state,
-            &mut self.synapses,
-            ms(at_ms),
-            &mut self.rng,
-            &mut self.changes,
-        )
+        self.stored(|rig, synapses| {
+            let model = Model::new(&rig.params, &rig.synapse_params).with_modulation(&rig.receptors, &rig.modulators);
+            model.on_modulation(&mut rig.state, synapses, ms(at_ms), &mut rig.rng, &mut rig.changes)
+        })
     }
 
     fn input(&mut self, at_ms: f64, input: Input) -> spikes_model::Outcome {
-        let model = Model::new(&self.params, &self.synapse_params).with_modulation(&self.receptors, &self.modulators);
-        model.on_input(
-            &mut self.state,
-            &mut self.synapses,
-            ms(at_ms),
-            input,
-            &mut self.rng,
-            &mut self.changes,
-        )
+        self.stored(|rig, synapses| {
+            let model = Model::new(&rig.params, &rig.synapse_params).with_modulation(&rig.receptors, &rig.modulators);
+            model.on_input(
+                &mut rig.state,
+                synapses,
+                ms(at_ms),
+                input,
+                &mut rig.rng,
+                &mut rig.changes,
+            )
+        })
     }
 
     fn synaptic(&mut self, at_ms: f64, mv: f64) -> spikes_model::Outcome {

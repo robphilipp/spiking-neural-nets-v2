@@ -59,7 +59,12 @@ fn reward_run(shards: usize, dopamine: bool) -> f32 {
     rt.inject(pre.id(), ms(600.0), NeuronMsg::External { mv: 10.0 }.into());
     rt.run_until(ms(700.0));
     assert_eq!(rt.stats().lookahead_violations, 0);
-    rt.actor::<NeuronActor>(post.id()).unwrap().synapses[0].weight
+    rt.actor::<NeuronActor>(post.id())
+        .unwrap()
+        .synapses
+        .get(0)
+        .unwrap()
+        .weight
 }
 
 #[test]
