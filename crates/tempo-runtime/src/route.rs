@@ -1,9 +1,11 @@
 //! Fan-out routes: one send that reaches many actors, each after its own delay.
 
+use std::sync::Arc;
+
 use tempo_core::{ActorId, SimDuration};
 
 use crate::EdgeIdx;
-use crate::turns::Place;
+use crate::turns::{Place, fetch_ahead};
 
 /// One connection in a route.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -72,40 +74,54 @@ impl Edge {
     pub(crate) fn delay(self) -> SimDuration {
         SimDuration::from_nanos(u64::from(self.delay_ns))
     }
+
+    /// The same edge with another delay, if a route can hold it.
+    pub(crate) fn with_delay(self, delay: SimDuration) -> Option<Self> {
+        let delay_ns = u32::try_from(delay.as_nanos()).ok()?;
+        Some(Self { delay_ns, ..self })
+    }
 }
 
-/// A route's edges to the actors on one shard, in the order they were added. A network has billions of them across a
-/// cluster, so they are small: 8 bytes each if they all have the same delay, otherwise 12.
+/// A route's edges to the actors on one shard, those with the shortest delays first. A network has billions of them
+/// across a cluster, so they are small: 8 bytes each if they all have the same delay, otherwise 12.
+///
+/// Sends that are on their way share them. So a change to a route makes a new list, and what was sent before goes on
+/// along the old one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Edges {
     /// For each edge where its target is, its index there and, unless `same`, its delay in ns.
-    words: Vec<u32>,
+    words: Arc<[u32]>,
     /// The delay of all of them in ns (0 if there are none).
     same: Option<u32>,
 }
 
 impl Edges {
-    fn stride(&self) -> usize {
-        if self.same.is_some() || self.words.is_empty() {
-            2
-        } else {
-            3
+    /// These edges. (Those with the same delay stay in this order.)
+    pub(crate) fn new(mut edges: Vec<Edge>) -> Self {
+        if !edges.is_sorted_by_key(|e| e.delay_ns) {
+            edges.sort_by_key(|e| e.delay_ns);
         }
+        let ends = edges.first().zip(edges.last());
+        let same = ends.and_then(|(a, b)| (a.delay_ns == b.delay_ns).then_some(a.delay_ns));
+        let mut words = Vec::with_capacity(edges.len() * if same.is_some() { 2 } else { 3 });
+        for e in edges {
+            words.extend([e.to.raw(), e.edge.0]);
+            if same.is_none() {
+                words.push(e.delay_ns);
+            }
+        }
+        Self {
+            words: words.into(),
+            same,
+        }
+    }
+
+    fn stride(&self) -> usize {
+        if self.same.is_some() { 2 } else { 3 }
     }
 
     pub(crate) fn len(&self) -> usize {
         self.words.len() / self.stride()
-    }
-
-    /// The edges as (target, its index there) with the delay they share, if they do.
-    #[inline(always)]
-    pub(crate) fn alike(&self) -> Option<(SimDuration, impl ExactSizeIterator<Item = (Place, EdgeIdx)> + '_)> {
-        let delay = SimDuration::from_nanos(u64::from(self.same?));
-        let edges = self
-            .words
-            .chunks_exact(2)
-            .map(|w| (Place::from_raw(w[0]), EdgeIdx(w[1])));
-        Some((delay, edges))
     }
 
     #[inline]
@@ -118,54 +134,67 @@ impl Edges {
         })
     }
 
-    /// The shortest and the longest delay, if there are any edges.
-    pub(crate) fn delays(&self) -> Option<(SimDuration, SimDuration)> {
-        let ns = |ns: u32| SimDuration::from_nanos(u64::from(ns));
-        match self.same {
-            Some(same) => Some((ns(same), ns(same))),
-            None => {
-                let all = || self.words.chunks_exact(3).map(|w| w[2]);
-                Some((ns(all().min()?), ns(all().max()?)))
-            }
-        }
+    /// The delay in ns of the edge with this number.
+    #[inline]
+    pub(crate) fn delay_ns(&self, number: usize) -> u32 {
+        self.same.unwrap_or_else(|| self.words[3 * number + 2])
     }
 
-    pub(crate) fn push(&mut self, e: Edge) {
-        if self.words.is_empty() {
-            self.same = Some(e.delay_ns);
-        } else if self.same.is_some_and(|same| same != e.delay_ns) {
-            let edges: Vec<Edge> = self.iter().collect();
-            self.words = Vec::with_capacity(3 * (edges.len() + 1));
-            self.same = None;
-            for e in edges {
-                self.words.extend([e.to.raw(), e.edge.0, e.delay_ns]);
+    /// Passes the edges from number `from` on whose delay is under `before` ns to `each`, with their delays. Returns the
+    /// number of the first one after them.
+    #[inline(always)]
+    pub(crate) fn each_before(&self, from: usize, before: u64, mut each: impl FnMut(Place, EdgeIdx, u32)) -> usize {
+        if let Some(same) = self.same {
+            if u64::from(same) >= before {
+                return from;
             }
+            for w in self.words[2 * from..].chunks_exact(2) {
+                each(Place::from_raw(w[0]), EdgeIdx(w[1]), same);
+            }
+            return self.len();
         }
-        self.words.extend([e.to.raw(), e.edge.0]);
-        if self.same.is_none() {
-            self.words.push(e.delay_ns);
+        let mut next = from;
+        for w in self.words[3 * from..].chunks_exact(3) {
+            if u64::from(w[2]) >= before {
+                break;
+            }
+            each(Place::from_raw(w[0]), EdgeIdx(w[1]), w[2]);
+            next += 1;
         }
+        next
+    }
+
+    /// Fetches the edges from this number on ahead: the first lines, by which the processor sees that it goes on.
+    #[inline]
+    pub(crate) fn fetch(&self, number: usize) {
+        let words = &self.words[number * self.stride()..];
+        fetch_ahead(&words[..words.len().min(32)]);
+    }
+
+    /// The shortest and the longest delay, if there are any edges.
+    pub(crate) fn delays(&self) -> Option<(SimDuration, SimDuration)> {
+        let last = self.len().checked_sub(1)?;
+        let delay = |number| SimDuration::from_nanos(u64::from(self.delay_ns(number)));
+        Some((delay(0), delay(last)))
+    }
+
+    pub(crate) fn add(&mut self, more: impl IntoIterator<Item = Edge>) {
+        *self = Self::new(self.iter().chain(more).collect());
     }
 
     /// Removes the edge to `to` with this index there. Returns whether there was one.
     pub(crate) fn remove(&mut self, to: Place, edge: EdgeIdx) -> bool {
-        let stride = self.stride();
-        let Some(i) = self.iter().position(|e| (e.to, e.edge) == (to, edge)) else {
+        let mut edges: Vec<Edge> = self.iter().collect();
+        let Some(i) = edges.iter().position(|e| (e.to, e.edge) == (to, edge)) else {
             return false;
         };
-        self.words.drain(i * stride..(i + 1) * stride);
-        if self.words.is_empty() {
-            self.same = None;
-        }
+        edges.remove(i);
+        *self = Self::new(edges);
         true
     }
 
-    pub(crate) fn shrink_to_fit(&mut self) {
-        self.words.shrink_to_fit();
-    }
-
     pub(crate) fn memory_bytes(&self) -> usize {
-        self.words.capacity() * size_of::<u32>()
+        size_of_val(&*self.words)
     }
 }
 
@@ -265,26 +294,38 @@ mod tests {
         let mut edges = Edges::default();
         assert_eq!((edges.len(), edges.delays(), edges.iter().count()), (0, None, 0));
         let mut all: Vec<Edge> = (0..5).map(|i| edge(i, 70)).collect();
-        all.iter().for_each(|&e| edges.push(e));
+        edges.add(all.iter().copied());
         assert_eq!((edges.words.len(), edges.delays()), (10, Some((ns(70), ns(70)))));
         assert_eq!(edges.iter().collect::<Vec<_>>(), all);
-        assert!(edges.alike().is_some());
-        // One with another delay: from then on, each keeps its own.
+        // Others with other delays: from then on, each keeps its own, the shortest first.
+        let sent = edges.clone();
+        edges.add([edge(5, u64::from(u32::MAX)), edge(6, 40)]);
+        all.insert(0, edge(6, 40));
         all.push(edge(5, u64::from(u32::MAX)));
-        edges.push(all[5]);
-        assert_eq!((edges.len(), edges.words.len()), (6, 18));
-        assert_eq!(edges.delays(), Some((ns(70), MAX_ROUTE_DELAY)));
-        assert!(edges.alike().is_none());
+        assert_eq!((edges.len(), edges.words.len(), sent.len()), (7, 21, 5));
+        assert_eq!(edges.delays(), Some((ns(40), MAX_ROUTE_DELAY)));
         assert_eq!(edges.iter().collect::<Vec<_>>(), all);
+        // Those from one on, before some time.
+        let before = |edges: &Edges, from, before| {
+            let mut found = Vec::new();
+            let next = edges.each_before(from, before, |to, _, delay| found.push((to.index(), delay)));
+            (found, next)
+        };
+        assert_eq!(before(&edges, 0, 70), (vec![(6, 40)], 1));
+        assert_eq!(before(&edges, 1, 70), (vec![], 1));
+        assert_eq!(before(&edges, 4, 71), (vec![(3, 70), (4, 70)], 6));
+        assert_eq!(before(&edges, 6, 1 << 32), (vec![(5, u32::MAX)], 7));
+        assert_eq!(before(&sent, 3, 71), (vec![(3, 70), (4, 70)], 5));
+        assert_eq!(before(&sent, 3, 70), (vec![], 3));
         assert!(!edges.remove(Place::new(3, 2), EdgeIdx(103)));
         assert!(edges.remove(Place::new(3, 2), EdgeIdx(102)));
-        all.remove(2);
+        all.remove(3);
         assert_eq!(edges.iter().collect::<Vec<_>>(), all);
         for e in all {
             assert!(edges.remove(e.to, e.edge));
         }
         assert_eq!((edges.len(), edges.delays()), (0, None));
-        edges.push(edge(1, 5));
+        edges.add([edge(1, 5)]);
         assert_eq!(edges.delays(), Some((ns(5), ns(5))));
     }
 
