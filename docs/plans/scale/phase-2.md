@@ -1,13 +1,16 @@
 # Phase 2: a machine holds only its own share
 
-Status: **proposed**, 2026-12-29. Part of [the plan for a billion neurons](README.md). Nothing of it is built. The numbers
-are measured on a 4-core machine unless marked otherwise.
+Status: **started**, 2026-12-29, with step 1. Part of [the plan for a billion neurons](README.md). The numbers are measured
+on a 4-core machine unless marked otherwise.
 
 ## In short
 
 - **Today every machine knows every neuron**, about 250 bytes for each, whatever its own share is. That is nothing for 5,000
   neurons, 250 MB for a million and 250 GB for a billion.
-- **The idea:** a neuron's place, its type and its machine are computed from its number, so nobody needs a list.
+- **The idea:** a machine owns an area of space, and works out by itself which neurons are in it and near it. So nobody
+  needs a list of all of them.
+- **Neurons stay where the file puts them.** Only `random=` leaves the places open, and only there a new way to draw them is
+  needed.
 - **It works in a test:** 40,000 neurons with 1,000 connections each take 1.2 s to connect, both as part of a million neurons
   and as part of a billion.
 - **At today's sizes you wouldn't notice it.** From about 100,000 neurons building gets faster. From about 10 million it is
@@ -42,7 +45,24 @@ Other things that grow:
   simplest kind) if they come from nearby. Each sender has its own entry in a table.
 - **Fixed limits:** 64 machines, 64 shards on each, and 64 partitions in all.
 
-## The idea: places by number
+## The idea: a machine owns an area
+
+Space is divided into areas, about as many neurons in each, and a machine gets some neighboring ones. To build its share it asks
+each population two questions: **which neurons are in this area?** and **where is neuron number 340?** How they are answered
+depends on how the file places the population:
+
+| In the file | Which neurons are in an area, and where they are |
+| --- | --- |
+| `grid`, `line`, `ring` | A formula, both ways. The places are exactly today's |
+| `positions=[…]`, and neurons listed one by one | Each machine reads the list and keeps the ones in its areas and in reach of them. The places are exactly today's |
+| `random=` in a box or a ball | Drawn anew, tile by tile (below), as today's draws go through all neurons in order |
+
+- **The number of partitions follows from the network's size,** about one per 16,000 neurons and at least 64. So it doesn't
+  depend on the machines, and neither do the results.
+- **Every machine must come to the same places.** So they are computed only with operations that give the same bits on Intel
+  and Apple processors: no logarithms or sines. (A ring needs an own sine.)
+
+### Random places, by number
 
 ```
  a population's box, cut in halves           numbers run tile by tile
@@ -59,16 +79,12 @@ Other things that grow:
  └─────┴─────┴─────┴─────┘
 ```
 
-- **From number to place:** a division gives the tile. The place inside it is drawn at random from the number alone. That takes
-  0.1 µs, so places needn't be kept.
-- **From place to number:** a neuron that looks for partners goes through the tiles in reach. It never looks at the rest of the
-  network.
-- **From number to machine:** neighboring numbers are neighbors in space, so a machine gets a few ranges of numbers. A table of
-  a few MB says which.
-- **Every machine must come to the same places.** So they are computed only with operations that give the same bits on Intel and
-  Apple processors: no logarithms or sines.
-- **The number of partitions follows from the network's size,** about one per 16,000 neurons and at least 64. So it doesn't
-  depend on the machines, and neither do the results.
+- **From number to place:** a division gives the tile. The place inside it is drawn at random from the number alone. That
+  takes 0.1 µs, so places needn't be kept.
+- **From place to number:** a neuron that looks for partners goes through the tiles in reach. It never looks at the rest of
+  the network.
+- **From number to machine:** neighboring numbers are neighbors in space, so an area is a few ranges of numbers. A table of a
+  few MB says whose they are.
 
 ### The test
 
@@ -97,11 +113,11 @@ The order puts first what also helps networks of 100,000 to a million neurons. *
 
 | Step | What changes | Test |
 | --- | --- | --- |
-| **1. Ranges instead of lists** | "From `exc` to `inh`" is kept, and sent, as two ranges of numbers | Same spikes and weights in all sample networks. t10's description takes 24 bytes per neuron instead of 115 |
+| **1. Ranges instead of lists** (built, on the branch `claude/own-share`) | "From `exc` to `inh`" is kept, and sent, as two ranges of numbers | Same spikes and weights in all sample networks. t10's description takes 24 bytes per neuron instead of 115 |
 | **2. Build only the own share, on all cores** | Other machines' neurons are only counted. A route is found by its neuron, not in a list. Machines tell each other directly where routes lead. No limit of 64 machines | Same results on 1 and 2 machines. A share takes the same memory whatever the network's size, except for places. 4 cores build at least 3 times as fast as one. A million neurons with 10 connections each take under 15 s here instead of 49 |
 | **3. The app asks for what it shows** | Above 50,000 neurons the app gets the populations, and single neurons when it needs them. The 3D view shows a sample | A million neurons without connections open in under 5 s instead of 14, and the page doesn't stop |
 | **4. Senders with few connections** | A sorted list instead of a table | Under 30 bytes per connection from anywhere, instead of 78. Not slower |
-| **5. Places by number** | The new placement, for boxes and grids | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB |
+| **5. A machine owns an area** | Areas for every kind of placement: formulas, lists, and the new random places | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB, on a grid and at random. A list of 10 million places: each machine keeps only its part. Neurons that aren't placed at random are where they were |
 | **6. The rest goes by share, too** | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app |
 | **7. The whole phase's test** | | 100 million neurons on 8 machines: each uses memory only for its share |
 
@@ -122,12 +138,13 @@ goes as in the test, instead of 4 minutes or more. (Calculated, too. The connect
 
 - **A large network's file says so,** for example `placement=by_area`, as `wiring=by_name` does today. Without it everything
   stays as it is. The app suggests it above a million neurons.
-- **The same network with and without it is two different networks**: the neurons are in other places. Both are as good a
-  sample of the same description.
-- **Neurons are spread a little more evenly.** Each tile has the same number of them, and they are at random within it. How
-  many others a neuron has within 500 µm varies by 3.1% instead of 3.6% in a sheet like t10's, and by 1.6% instead of 3.7%
-  if all of its neurons are one population.
-- **Neighboring numbers are neighbors in space.** So a chart ordered by number also shows how activity travels.
+- **With `random=`, the same network with and without it is two different networks**: the neurons are in other places. Both
+  are as good a sample of the same description. All other neurons stay where they are.
+- **Random neurons are spread a little more evenly.** Each tile has the same number of them, and they are at random within
+  it. How many others a neuron has within 500 µm varies by 3.1% instead of 3.6% in a sheet like t10's, and by 1.6% instead
+  of 3.7% if all of its neurons are one population.
+- **Neighboring numbers are neighbors in space,** for random places. So a chart ordered by number also shows how activity
+  travels.
 - **Pinning with `node=` doesn't go together with it.** Giving machines different shares does.
 
 ## Not in this phase
@@ -139,7 +156,8 @@ goes as in the test, instead of 4 minutes or more. (Calculated, too. The connect
 
 ## Decisions needed
 
-1. **Evenly spread, or purely at random?** Suggested: evenly. It is simple and exact, and all shares are equally large. Purely
-   random is possible, but needs random numbers that all machines must agree on for every tile.
-2. **Up to where?** Suggested: steps 1 to 4 now, then decide about 5 to 7. They pay off once a network has 10 million neurons,
-   which needs large machines anyway: 200 to 380 GB for its connections, with 1,000 for each neuron.
+1. **For `random=` only: evenly spread, or purely at random?** Suggested: evenly. It is simple and exact, and all shares are
+   equally large. Purely random is possible, but needs random numbers that all machines must agree on for every tile.
+2. **Up to where?** Decided: phase 2 is started, with steps 1 to 4 first. Then decide about 5 to 7. They pay off once a
+   network has 10 million neurons, which needs large machines anyway: 200 to 380 GB for its connections, with 1,000 for each
+   neuron.
