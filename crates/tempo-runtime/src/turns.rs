@@ -476,6 +476,34 @@ fn begin_counts(counts: &mut Vec<u32>, homes: &[Home], actors: u32, places: impl
     }
 }
 
+/// Appends the item for each of the at most `N` keys to `sorted`, in the order of the keys' higher halves. Returns whether
+/// that is an order, with no two alike.
+///
+/// It counts for each how many come before it. That takes more comparisons than sorting them, but the processor makes
+/// several at once and none sends it the wrong way, as half of them would do otherwise.
+#[inline(always)]
+fn put_in_order<const N: usize, T: Copy + Default>(keys: &[u64], item: impl Fn(u64) -> T, sorted: &mut Vec<T>) -> bool {
+    let mut at = [u32::MAX; N];
+    for (at, key) in at.iter_mut().zip(keys) {
+        *at = (key >> 32) as u32;
+    }
+    let mut before = [0u32; N];
+    for &other in &at[..keys.len()] {
+        for (n, &at) in before.iter_mut().zip(&at) {
+            *n += u32::from(other < at);
+        }
+    }
+    let first = sorted.len();
+    sorted.resize(first + keys.len(), T::default());
+    let sorted = &mut sorted[first..];
+    let mut sum = 0;
+    for (&key, n) in keys.iter().zip(before) {
+        sorted[n as usize] = item(key);
+        sum += n as usize;
+    }
+    sum == keys.len() * (keys.len() - 1) / 2
+}
+
 /// An actor's number among all of the shard's.
 #[inline(always)]
 fn number(homes: &[Home], place: Place) -> usize {
@@ -559,18 +587,31 @@ impl<M: Clone> Round<M> {
         for &end in &self.counts {
             let own = &mut self.keys[start..end as usize];
             start = end as usize;
-            let Some(&first) = own.first() else { continue };
-            if own.len() > 1 {
+            let Some(&one) = own.first() else { continue };
+            let first = self.signals.len();
+            self.runs.push(Run {
+                to: group[one as u32 as usize].0,
+                first: first as u32,
+            });
+            let signal = |key: u64| group[key as u32 as usize].1;
+            let sorted = match own.len() {
+                1 => {
+                    self.signals.push(signal(one));
+                    true
+                }
+                2..=8 => put_in_order::<8, _>(own, signal, &mut self.signals),
+                9..=16 => put_in_order::<16, _>(own, signal, &mut self.signals),
+                17..=32 => put_in_order::<32, _>(own, signal, &mut self.signals),
+                _ => false,
+            };
+            if !sorted {
                 own.sort_unstable();
                 if own.windows(2).any(|w| w[0] >> 32 == w[1] >> 32) {
-                    own.sort_unstable_by_key(|k| place(&group[*k as u32 as usize].1));
+                    own.sort_unstable_by_key(|&key| place(&signal(key)));
                 }
+                self.signals.truncate(first);
+                self.signals.extend(own.iter().map(|&key| signal(key)));
             }
-            self.runs.push(Run {
-                to: group[first as u32 as usize].0,
-                first: self.signals.len() as u32,
-            });
-            self.signals.extend(own.iter().map(|k| group[*k as u32 as usize].1));
         }
         group.clear();
     }
