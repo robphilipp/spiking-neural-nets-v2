@@ -24,7 +24,8 @@
 //   width = 1.5                  # line width (optional)
 //
 //   [[chart]]                    # the charts, in layout order
-//   type = "raster"              # raster | rate | activity | synchrony | learning | membrane | weights | network3d | modulators
+//   type = "raster"              # raster | rate | activity | synchrony | learning | membrane | weights | network3d | modulators |
+//                                # overview (the whole run at a glance)
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -174,7 +175,8 @@ export type ChartSpec =
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
   | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean })
-  | (Common & { type: "modulators" });
+  | (Common & { type: "modulators" })
+  | (Common & { type: "overview" });
 
 export type ChartType = ChartSpec["type"];
 
@@ -215,7 +217,7 @@ export const MAX_ROWS = 300;
 export const Y_DEFAULT = { min: -1, max: 10, auto: true };
 
 /** Each setting's choices, in the order editors offer them (the first is the default). */
-export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators"];
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators", "overview"];
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
@@ -231,8 +233,8 @@ export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, 
 export type ColorBy = "none" | "style" | "population";
 export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
 
-/** Today's Run page as a view: the raster (its rows from the filter), the whole network's rate, the 3D view, the
- *  weights and the modulators. */
+/** Today's Run page as a view: the 3D view, the whole run at a glance, the raster (its rows from the filter), the whole
+ *  network's rate, the weights and the modulators. */
 export const DEFAULT_VIEW: ChartView = {
   name: "Default",
   legend: false,
@@ -240,6 +242,7 @@ export const DEFAULT_VIEW: ChartView = {
   styles: [],
   charts: [
     { type: "network3d", colorBy: "none", shown: true },
+    { type: "overview" },
     { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
     { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
     { type: "weights" },
@@ -568,6 +571,7 @@ class Reader {
         return { ...common, type, colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"), shown: this.boolean(t.shown, `${at}.shown`) ?? true };
       case "weights":
       case "modulators":
+      case "overview":
         this.keys(t, at, COMMON);
         return { ...common, type };
     }
@@ -993,6 +997,7 @@ export function newChart(type: ChartType): ChartSpec {
       return { type, colorBy: "none", shown: true };
     case "weights":
     case "modulators":
+    case "overview":
       return { type };
   }
 }

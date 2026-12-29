@@ -37,7 +37,8 @@ test("save a run, then continue it from the Recordings page", async ({ page }) =
   await expect(page.getByTestId("state")).toHaveText("ready");
   await expect(page.getByText("3 neurons")).toBeVisible();
   const simulated = async () => Number((await page.getByTestId("timing").textContent())!.match(/Simulated time\s*([\d.]+) s/)![1]);
-  await expect.poll(simulated, { timeout: 5000 }).toBeCloseTo(savedAt, 1); // shown to 0.1 s
+  // (Shown to 0.1 s here, and to 0.01 s above.)
+  await expect.poll(async () => Math.abs((await simulated()) - savedAt), { timeout: 5000 }).toBeLessThan(0.056);
   await page.getByTestId("start").click();
   await expect(page.getByTestId("timing")).toContainText(/Spikes\s*[1-9][\d,]*\s*\/\s*s/, { timeout: 5000 });
   await page.getByTestId("stop").click();

@@ -28,7 +28,8 @@ test("record a run, replay it in the same views, seek, export and download", asy
 
   // The recording is listed; replay it.
   await page.getByTestId("nav-recordings").click();
-  const recording = page.getByTestId("recording").first();
+  // (Other tests record too, at the same time.)
+  const recording = page.getByTestId("recording").filter({ hasText: "reward" }).first();
   await expect(recording).toContainText("spikes.arrows");
   await recording.getByTestId("replay").click();
   await expect(page.getByTestId("build")).toHaveText(/Load/);
@@ -55,10 +56,10 @@ test("record a run, replay it in the same views, seek, export and download", asy
 
   // Export to Parquet, and download a table.
   await page.getByTestId("nav-recordings").click();
-  await page.getByTestId("recording").first().getByRole("button", { name: "Export to Parquet" }).click();
+  await recording.getByRole("button", { name: "Export to Parquet" }).click();
   await expect(page.getByText(/Exported .* to Parquet/)).toBeVisible();
-  await expect(page.getByTestId("recording").first()).toContainText("spikes.parquet");
-  const href = (await page.getByTestId("recording").first().locator("a", { hasText: "spikes.parquet" }).getAttribute("href"))!;
+  await expect(recording).toContainText("spikes.parquet");
+  const href = (await recording.locator("a", { hasText: "spikes.parquet" }).getAttribute("href"))!;
   expect(href).toMatch(new RegExp(`^${baseURL}/api/recordings/[^/]+/spikes.parquet$`));
   const download = await fetch(href);
   expect(download.ok).toBe(true);

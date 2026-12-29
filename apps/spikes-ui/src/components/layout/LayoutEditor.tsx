@@ -44,6 +44,7 @@ const HELP_ANCHOR: Record<string, string> = {
   network3d: "network3d",
   weights: "charts-chart",
   modulators: "charts-chart",
+  overview: "overview",
 };
 
 /** A new chart of a type, with its usual settings. */
