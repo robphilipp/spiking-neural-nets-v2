@@ -353,6 +353,7 @@ mod tests {
                 depression_ms: 34.0,
                 triplet_ms: 114.0,
                 sliding: Some((8.0, 1_000.0)),
+                by_weight: None,
             }),
             release: Some(Release::V1_DEFAULT),
             scaling: Some(Scaling {

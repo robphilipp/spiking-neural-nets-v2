@@ -38,7 +38,7 @@ pub use neuron::{
     Input, Model, NeuronKind, NeuronParams, NeuronState, Outcome, Phase, Resonance, Transition, Wakeup, WeightChange,
 };
 pub use signals::Signals;
-pub use stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, LearningRule, PostTrace, TripletStdp};
+pub use stdp::{AlphaStdp, ByWeight, ExponentialStdp, InhibitoryStdp, LearningRule, PostTrace, TripletStdp};
 pub use synapse::{
     Normalization, Release, Scaling, ShortTerm, Sign, Stickiness, Synapse, SynapseParams, WeightDecay, WeightLimit,
 };

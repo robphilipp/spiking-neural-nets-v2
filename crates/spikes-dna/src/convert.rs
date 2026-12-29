@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use spikes_model::{
-    Adaptation, AlphaStdp, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
-    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Normalization, Receptor, Release, Resonance, ShortTerm, Sign, Stickiness,
-    SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
+    Adaptation, AlphaStdp, ByWeight, ExponentialStdp, Homeostasis, InhibitoryStdp, IntrinsicParams, LearningRule,
+    MAX_TARGETED_RECEPTORS, NeuronKind, NeuronParams, Normalization, Receptor, Release, Resonance, ShortTerm, Sign,
+    Stickiness, SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
 };
 
 use crate::Neurons;
@@ -1035,7 +1035,30 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
             if !(e.inhibition_period_ms > 0.0 && e.excitation_period_ms > 0.0 && triplet_ms > 0.0)
                 || sliding.is_some_and(|(r, w)| !(r > 0.0 && w > 0.0))
             {
-                errors.add(rec.span, "the triplet rule's times and 'homeostatic_rate' must be above 0");
+                errors.add(
+                    rec.span,
+                    "the triplet rule's times and 'homeostatic_rate' must be above 0",
+                );
+            }
+            let power = |key, default, errors: &mut Errors| {
+                if rec.get(key).is_some() && rec.get("reference_weight").is_none() {
+                    errors.add(rec.span_of(key), format!("'{key}' needs a 'reference_weight'"));
+                }
+                rec.quantity(key, Quantity::Dimensionless, Some(default), errors)
+            };
+            let (potentiation, depression) = (
+                power("potentiation_power", 0.4, errors),
+                power("depression_power", 1.0, errors),
+            );
+            let by_weight = rec
+                .optional("reference_weight", Quantity::Dimensionless, errors)
+                .map(|reference| ByWeight {
+                    reference,
+                    potentiation,
+                    depression,
+                });
+            if by_weight.is_some_and(|b| !(b.reference > 0.0 && b.potentiation >= 0.0 && b.depression >= 0.0)) {
+                errors.add(rec.span, "'reference_weight' must be above 0, and the powers 0 or more");
             }
             LearningRule::Triplet(TripletStdp {
                 pair_potentiation: e.excitation_amplitude,
@@ -1045,6 +1068,7 @@ fn learning_rule(node: &Node, errors: &mut Errors) -> Option<(String, LearningRu
                 depression_ms: e.inhibition_period_ms,
                 triplet_ms,
                 sliding,
+                by_weight,
             })
         }
         "istdp" => LearningRule::Inhibitory(InhibitoryStdp {

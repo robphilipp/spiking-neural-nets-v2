@@ -15,7 +15,7 @@ use std::ops::Range;
 use tempo_core::SimTime;
 
 use crate::neuron::WeightChange;
-use crate::stdp::{LearningRule, PostTrace, hard_gate, mu_gate, soft_gate};
+use crate::stdp::{LearningRule, PostTrace, hard_gate, mu_gate, soft_gate, weight_gate};
 use crate::synapse::{SynapseParams, WeightLimit};
 use crate::synapses::{Synapses, TOP};
 use crate::units::{decay, since_ms};
@@ -124,7 +124,13 @@ impl Synapses {
         match &p.learning {
             LearningRule::HardLimit(e) => self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, hard),
             LearningRule::Inhibitory(i) => self.at_spike_by::<false>(r, spike, i.learning_rate, changes, hard),
-            LearningRule::Triplet(t) => self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, hard),
+            LearningRule::Triplet(t) => match &t.by_weight {
+                None => self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, hard),
+                Some(by) => {
+                    let gate = |dw, w| weight_gate(dw, w, min, max, by);
+                    self.at_spike_by::<true>(r, spike, t.amplitude(spike.trace), changes, gate);
+                }
+            },
             LearningRule::SoftLimit(e) => {
                 let soft = |dw, w| soft_gate(dw, w, min, max);
                 self.at_spike_by::<false>(r, spike, e.excitation_amplitude, changes, soft);
@@ -321,7 +327,7 @@ mod tests {
 
     use super::*;
     use crate::neuron::{Input, Model, NeuronParams, NeuronState};
-    use crate::stdp::{AlphaStdp, ExponentialStdp, InhibitoryStdp, TripletStdp};
+    use crate::stdp::{AlphaStdp, ByWeight, ExponentialStdp, InhibitoryStdp, TripletStdp};
     use crate::synapse::{Release, Scaling, ShortTerm, Sign, Synapse};
 
     /// Synapses that learn by each rule, with and without release, short-term plasticity, scaling and limits.
@@ -340,6 +346,7 @@ mod tests {
             depression_ms: 27.0,
             triplet_ms: 114.0,
             sliding: Some((15.0, 1000.0)),
+            by_weight: None,
         };
         let rules = [
             LearningRule::HardLimit(e),
@@ -358,6 +365,14 @@ mod tests {
             LearningRule::Triplet(triplet),
             LearningRule::Triplet(TripletStdp {
                 sliding: None,
+                ..triplet
+            }),
+            LearningRule::Triplet(TripletStdp {
+                by_weight: Some(ByWeight {
+                    reference: 0.5,
+                    potentiation: 0.4,
+                    depression: 1.0,
+                }),
                 ..triplet
             }),
             LearningRule::Alpha(AlphaStdp::new(-0.1, 20.0, 0.1)),

@@ -1012,6 +1012,27 @@ pub static RECORDS: &[RecordSchema] = &[
             key("homeostatic_window", "Sliding depression: the window over which the receiver's rate is averaged.", MS)
                 .only(&["stdp_triplet"])
                 .default("1 s"),
+            key(
+                "reference_weight",
+                "Makes changes depend on the weight, so that strong synapses gain relatively less and settle without a \
+                 limit: at this weight they are as given (default: the same changes at any weight).",
+                Value::Number,
+            )
+            .only(&["stdp_triplet"]),
+            key(
+                "potentiation_power",
+                "With `reference_weight`: potentiation scales with (weight/reference_weight) to this power.",
+                Value::Number,
+            )
+            .only(&["stdp_triplet"])
+            .default("0.4"),
+            key(
+                "depression_power",
+                "With `reference_weight`: depression scales with (weight/reference_weight) to this power.",
+                Value::Number,
+            )
+            .only(&["stdp_triplet"])
+            .default("1"),
         ],
     },
     RecordSchema {

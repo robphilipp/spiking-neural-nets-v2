@@ -529,7 +529,13 @@ $$
 
 - $A_2^+$: `potentiation`; $A_3^+$: `triplet_potentiation`; $A_2^-$: `depression`
 - $\tau_+$, $\tau_-$, $\tau_y$: `potentiation_time`, `depression_time`, `triplet_time`; $o_2$ is taken just before the spike
-- $\bar\nu$: the receiver's rate averaged over `homeostatic_window`; $\nu_0$: `homeostatic_rate` (without it, the factor is 1)"#,
+- $\bar\nu$: the receiver's rate averaged over `homeostatic_window`; $\nu_0$: `homeostatic_rate` (without it, the factor is 1)
+
+With $w_0$ (`reference_weight`), potentiation is also multiplied by $(w/w_0)^{p_+}$ and depression by $(w/w_0)^{p_-}$ ($p_+$: `potentiation_power`, $p_-$: `depression_power`; van Rossum et al. 2000, Morrison et al. 2007). If gains are $g$ times the losses at $w_0$, the weight settles at
+
+$$
+w = w_0\, g^{1/(p_- - p_+)}
+$$"#,
     ),
     (
         "stickiness",

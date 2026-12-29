@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use spikes_dna::{Pattern, WeightSpec, parse};
-use spikes_model::{LearningRule, NeuronKind, Sign, Stickiness, WeightDecay, WeightLimit};
+use spikes_model::{ByWeight, LearningRule, NeuronKind, Sign, Stickiness, WeightDecay, WeightLimit};
 
 fn network_file(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data").join(name);
@@ -405,6 +405,44 @@ neurons=[
         errors.iter().any(|e| e.message.contains("at most 4 receptors")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn a_triplet_rule_can_depend_on_the_weight() {
+    let rule = |keys: &str| {
+        parse(&format!(
+            "(learning_rules=[(name=t, rule=stdp_triplet, potentiation=0, triplet_potentiation=0.02, depression=0.02, \
+             potentiation_time=17 ms, depression_time=34 ms{keys})], neurons=[(name=a, position=[0, 0, 0])])"
+        ))
+    };
+    let by_weight = |keys: &str| match &rule(keys).unwrap().learning["t"] {
+        LearningRule::Triplet(t) => t.by_weight,
+        other => panic!("{other:?}"),
+    };
+    // Off unless asked for, and then by default as measured.
+    assert_eq!(by_weight(""), None);
+    let measured = ByWeight {
+        reference: 0.8,
+        potentiation: 0.4,
+        depression: 1.0,
+    };
+    assert_eq!(by_weight(", reference_weight=0.8"), Some(measured));
+    assert_eq!(
+        by_weight(", reference_weight=0.8, potentiation_power=0, depression_power=0.5"),
+        Some(ByWeight {
+            potentiation: 0.0,
+            depression: 0.5,
+            ..measured
+        })
+    );
+    for (bad, says) in [
+        ("reference_weight=0", "'reference_weight' must be above 0"),
+        ("reference_weight=1, depression_power=-1", "the powers 0 or more"),
+        ("depression_power=1", "'depression_power' needs a 'reference_weight'"),
+    ] {
+        let errors = rule(&format!(", {bad}")).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
+    }
 }
 
 #[test]

@@ -70,6 +70,30 @@ pub struct TripletStdp {
     pub triplet_ms: f64,
     /// Sliding depression: (target rate `ν₀` in Hz, averaging window in ms).
     pub sliding: Option<(f64, f64)>,
+    /// How much the changes depend on the weight (not at all without it).
+    pub by_weight: Option<ByWeight>,
+}
+
+/// How much changes depend on the weight `w`: potentiation is scaled by `(w/w₀)^p₊` and depression by `(w/w₀)^p₋`. With
+/// `p₋ > p₊`, a strong synapse gains relatively less than a weak one, so weights settle where the two balance instead of
+/// at a limit. `p₊ = 0`, `p₋ = 1` is van Rossum et al. (2000); `p₊ = 0.4`, `p₋ = 1` is Morrison et al.'s (2007) fit to
+/// Bi & Poo (1998).
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ByWeight {
+    /// `w₀`: the weight at which the rule's amplitudes hold.
+    pub reference: f64,
+    /// `p₊`.
+    pub potentiation: f64,
+    /// `p₋`.
+    pub depression: f64,
+}
+
+impl ByWeight {
+    /// The factor on a change by `dw` of a synapse of this weight.
+    pub(crate) fn factor(&self, dw: f64, weight: f64) -> f64 {
+        let power = if dw < 0.0 { self.depression } else { self.potentiation };
+        (weight.max(0.0) / self.reference).powf(power)
+    }
 }
 
 /// A neuron's postsynaptic traces for one triplet rule, as of its last spike.
@@ -104,7 +128,7 @@ impl TripletStdp {
 
     /// The change at a postsynaptic spike, from the presynaptic trace `r1` and the traces just before the spike.
     pub fn potentiation(&self, r1: f64, before: PostTrace, weight: f64, min: f64, max: f64) -> f64 {
-        hard_gate(r1 * self.amplitude(before), weight, min, max)
+        self.gate(r1 * self.amplitude(before), weight, min, max)
     }
 
     /// The change at a postsynaptic spike per unit of the presynaptic trace, from the traces just before the spike.
@@ -123,7 +147,15 @@ impl TripletStdp {
                 1.0
             }
         });
-        hard_gate(-self.depression * scale * o1, weight, min, max)
+        self.gate(-self.depression * scale * o1, weight, min, max)
+    }
+
+    /// A change as it is for a synapse of this weight.
+    fn gate(&self, dw: f64, weight: f64, min: f64, max: f64) -> f64 {
+        match &self.by_weight {
+            Some(by) => weight_gate(dw, weight, min, max, by),
+            None => hard_gate(dw, weight, min, max),
+        }
     }
 }
 
@@ -336,6 +368,11 @@ pub(crate) fn mu_gate(dw: f64, weight: f64, min: f64, max: f64, mu: f64) -> f64 
     dw * fraction.powf(mu)
 }
 
+/// A change that depends on the weight, and is hard-limited.
+pub(crate) fn weight_gate(dw: f64, weight: f64, min: f64, max: f64, by: &ByWeight) -> f64 {
+    hard_gate(dw * by.factor(dw, weight), weight, min, max)
+}
+
 /// How much room a soft-limited weight has before its bound. With an infinite bound (an unbounded weight), the
 /// factor is 1, so soft limits behave like hard limits (v1 multiplied by `f64::MAX` here).
 fn soft_room(distance: f64) -> f64 {
@@ -529,6 +566,7 @@ mod tests {
             depression_ms: 33.7,
             triplet_ms: 114.0,
             sliding: None,
+            by_weight: None,
         };
         // A post spike 10 ms after a pre spike, with an earlier post spike 50 ms before.
         let before = t.decayed(t.spiked(PostTrace::default()), 50.0);
@@ -543,5 +581,69 @@ mod tests {
         let s = TripletStdp { sliding: Some((5.0, 1_000.0)), ..t };
         let fast = PostTrace { o1: 1.0, o2: 0.0, rate_hz: 10.0 };
         assert!((s.depression(fast, 0.0, 1.0, 0.0, 10.0) + 4.0 * 0.007).abs() < 1e-15);
+    }
+
+    #[test]
+    fn a_triplet_rule_by_weight_strengthens_strong_synapses_relatively_less() {
+        let plain = TripletStdp {
+            pair_potentiation: 0.0,
+            triplet_potentiation: 0.006,
+            depression: 0.007,
+            potentiation_ms: 16.8,
+            depression_ms: 33.7,
+            triplet_ms: 114.0,
+            sliding: None,
+            by_weight: None,
+        };
+        let by = ByWeight {
+            reference: 0.5,
+            potentiation: 0.4,
+            depression: 1.0,
+        };
+        let rule = TripletStdp {
+            by_weight: Some(by),
+            ..plain
+        };
+        let trace = PostTrace {
+            o1: 1.0,
+            o2: 1.0,
+            rate_hz: 0.0,
+        };
+        let up = |t: &TripletStdp, w| t.potentiation(1.0, trace, w, 0.0, 10.0);
+        let down = |t: &TripletStdp, w| t.depression(trace, 0.0, w, 0.0, 10.0);
+        // At the reference weight, as without.
+        assert!((up(&rule, 0.5) - up(&plain, 0.5)).abs() < 1e-15);
+        assert!((down(&rule, 0.5) - down(&plain, 0.5)).abs() < 1e-15);
+        // Four times as strong: 4^0.4 times the gain, 4 times the loss.
+        assert!((up(&rule, 2.0) - 0.006 * 4.0f64.powf(0.4)).abs() < 1e-15);
+        assert!((down(&rule, 2.0) + 0.007 * 4.0).abs() < 1e-15);
+        // Relative to the weight, gains shrink and losses don't.
+        assert!(up(&rule, 2.0) / 2.0 < up(&rule, 0.5) / 0.5);
+        assert!((down(&rule, 2.0) / 2.0 - down(&rule, 0.5) / 0.5).abs() < 1e-15);
+        // Limits hold as ever, and at 0 nothing is lost (nor, with a power above 0, gained).
+        assert_eq!(up(&rule, 10.0), 0.0);
+        assert_eq!(down(&rule, 0.0), 0.0);
+        assert_eq!(up(&rule, 0.0), 0.0);
+        let additive = TripletStdp {
+            by_weight: Some(ByWeight {
+                potentiation: 0.0,
+                ..by
+            }),
+            ..plain
+        };
+        assert_eq!(up(&additive, 0.0), 0.006);
+        // As many gains as losses in turn: the weight settles where the two balance, from below and from above. (In small
+        // steps, a tenth of the rule's: the formula holds for those.)
+        let settled = 0.5 * (0.006f64 / 0.007).powf(1.0 / 0.6);
+        for start in [0.05, 5.0] {
+            let w = (0..20_000).fold(start, |w, _| {
+                let w = w + 0.1 * up(&rule, w);
+                w + 0.1 * down(&rule, w)
+            });
+            assert!(
+                (w - settled).abs() < 0.005 * settled,
+                "from {start} to {w}, not {settled}"
+            );
+        }
     }
 }

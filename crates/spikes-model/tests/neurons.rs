@@ -792,6 +792,7 @@ fn the_triplet_rule_pairs_every_spike_and_keeps_its_traces() {
         depression_ms: 33.7,
         triplet_ms: 114.0,
         sliding: None,
+        by_weight: None,
     };
     let mut rig = learning_rig();
     rig.synapse_params[0].learning = LearningRule::Triplet(t);

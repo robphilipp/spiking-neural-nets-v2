@@ -1558,7 +1558,7 @@ The rules differ in their timing windows and in how they treat the weight limits
 - `stdp_soft`: like `stdp_hard`, but changes shrink as the weight approaches a limit, so weights settle smoothly. Without `limits` it behaves like `stdp_hard`.
 - `stdp_alpha`: an alpha-shaped window (`baseline`, `time`, `rate`).
 - `stdp_mu`: Gütig et al.'s (2003) **μ soft bounds**: each change is scaled by the room left before the limit it moves toward, as a fraction of the range between the limits, to the power `mu`. `mu=0` is `stdp_hard`; `mu=1` is multiplicative; values in between (0.02 to 0.1 in the paper) let weights spread out instead of piling up at the limits. Unlike `stdp_soft`, the scale doesn't depend on the units of the weights. Needs finite `limits` (without them it behaves like `stdp_hard`).
-- `stdp_triplet`: the **triplet rule** (Pfister & Gerstner 2006), all-to-all: potentiation grows with how much the receiver fired recently (`triplet_potentiation`, `triplet_time`), which captures the frequency dependence of real STDP. With `homeostatic_rate`, depression scales with the square of the receiver's recent rate over that rate, so a learning neuron settles near it (sliding threshold, as in Clopath et al. 2010). Changes stop at the `limits`.
+- `stdp_triplet`: the **triplet rule** (Pfister & Gerstner 2006), all-to-all: potentiation grows with how much the receiver fired recently (`triplet_potentiation`, `triplet_time`), which captures the frequency dependence of real STDP. With `homeostatic_rate`, depression scales with the square of the receiver's recent rate over that rate, so a learning neuron settles near it (sliding threshold, as in Clopath et al. 2010). With `reference_weight`, strong synapses gain relatively less than weak ones, so they settle without a limit. Changes stop at the `limits`.
 - `istdp`: **inhibitory plasticity** (Vogels et al. 2011), for inhibitory synapses onto excitatory neurons (`time`, `rate`, `target_rate`). It holds the receiver near a target rate: a receiver that fires too much gets more inhibition, one that fires too little gets less. Spike order doesn't matter: inhibition that arrives close to a receiver spike, before or after, strengthens, and every arriving spike also weakens the synapse by a fixed amount. With an excitatory synapse it would do the opposite of what's wanted.
 
 **Note:** a receiver's `plasticity_gain` scales the changes. With three-factor learning, they become marks for reward-based learning instead. Both apply to `istdp` like any rule; a receptor with `rules` that doesn't name it leaves it alone.",
@@ -1620,6 +1620,42 @@ so a neuron firing above this rate depresses its inputs more, and one firing bel
         r"For `stdp_triplet` with `homeostatic_rate`: the time over which the receiver's rate is averaged. Long windows (seconds) are stable; short ones make depression follow every burst.
 
 **Values:** default 1 s.",
+    ),
+    (
+        "learningRule",
+        "reference_weight",
+        r"For `stdp_triplet`: makes changes depend on the weight. Potentiation is multiplied by
+
+`(w / reference_weight)^potentiation_power`
+
+and depression by `(w / reference_weight)^depression_power`.
+
+- `w`: the weight before the change
+
+So at this weight the rule is as given. With a `depression_power` above the `potentiation_power`, a strong synapse gains relatively less than a weak one, as in slices (Bi & Poo 1998), and weights settle where gains and losses balance: `reference_weight` times their ratio, to the power 1/(`depression_power` − `potentiation_power`). Without it, weights drift until they reach one of the `limits`. A good choice is the weight that the amplitudes were measured at, such as the connections' initial weight.
+
+The closer the two powers, the further apart weights settle, and the better a synapse holds what it learned; the further apart, the more alike weights become.
+
+**Values:** above 0, in the units of the weights. Default: none (the same changes at any weight).",
+    ),
+    (
+        "learningRule",
+        "potentiation_power",
+        r"For `stdp_triplet` with `reference_weight`: how potentiation grows with the weight, as `(w / reference_weight)^potentiation_power`.
+
+- `0.4` (with `depression_power=1`): Morrison et al.'s (2007) fit to the measurements of Bi & Poo (1998)
+- `0`: potentiation is the same at any weight, as in van Rossum et al. (2000)
+
+**Note:** above 0, a synapse whose weight is exactly 0 stays at 0.
+
+**Values:** default 0.4.",
+    ),
+    (
+        "learningRule",
+        "depression_power",
+        r"For `stdp_triplet` with `reference_weight`: how depression grows with the weight, as `(w / reference_weight)^depression_power`. `1` takes the same share of any weight.
+
+**Values:** default 1.",
     ),
     (
         "learningRule",

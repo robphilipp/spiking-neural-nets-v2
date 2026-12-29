@@ -337,6 +337,12 @@ $$
 - $\tau_+$, $\tau_-$, $\tau_y$: `potentiation_time`, `depression_time`, `triplet_time`; $o_2$ is taken just before the spike
 - $\bar\nu$: the receiver's rate averaged over `homeostatic_window`; $\nu_0$: `homeostatic_rate` (without it, the factor is 1)
 
+With $w_0$ (`reference_weight`), potentiation is also multiplied by $(w/w_0)^{p_+}$ and depression by $(w/w_0)^{p_-}$ ($p_+$: `potentiation_power`, $p_-$: `depression_power`; van Rossum et al. 2000, Morrison et al. 2007). If gains are $g$ times the losses at $w_0$, the weight settles at
+
+$$
+w = w_0\, g^{1/(p_- - p_+)}
+$$
+
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | name | *required* | Its name, for synapses' `learning`. |
@@ -354,6 +360,9 @@ $$
 | `triplet_time` | time (ms) | `114 ms` | Time constant of the receiver's slow trace for triplet potentiation. *Only for `stdp_triplet`.* |
 | `homeostatic_rate` | frequency (Hz) | – | Sliding depression: depression scales with (rate/homeostatic_rate)², so the receiver settles near this rate (default: fixed depression). *Only for `stdp_triplet`.* |
 | `homeostatic_window` | time (ms) | `1 s` | Sliding depression: the window over which the receiver's rate is averaged. *Only for `stdp_triplet`.* |
+| `reference_weight` | number | – | Makes changes depend on the weight, so that strong synapses gain relatively less and settle without a limit: at this weight they are as given (default: the same changes at any weight). *Only for `stdp_triplet`.* |
+| `potentiation_power` | number | `0.4` | With `reference_weight`: potentiation scales with (weight/reference_weight) to this power. *Only for `stdp_triplet`.* |
+| `depression_power` | number | `1` | With `reference_weight`: depression scales with (weight/reference_weight) to this power. *Only for `stdp_triplet`.* |
 
 ## Record: stickiness
 
