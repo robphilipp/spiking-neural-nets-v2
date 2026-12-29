@@ -31,6 +31,7 @@ use crate::shard::{
 };
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
+use crate::turns::SHORTEST_ROUND;
 use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId};
 
 /// Which [`TimeQueue`] implementation holds each shard's pending events.
@@ -52,6 +53,17 @@ pub struct RuntimeConfig {
     pub seed: u64,
     /// Event queue implementation.
     pub queue: QueueKind,
+    /// Handle events actor by actor instead of one by one (see [`Actor::on_turn`]): each actor goes through all its events
+    /// of a stretch of time, no longer than the shortest delay of anything between two actors, before the next one has
+    /// its turn. The results are the same, and large networks run up to three times as fast, because an actor's memory
+    /// is fetched once per turn instead of once per event.
+    ///
+    /// [`Self::min_remote_delay`] is then the shortest delay of a direct message between any two actors, not only on
+    /// different shards (without it, only routes count). Where the shortest delay is under 20 µs, the runtime goes event by event all the same.
+    ///
+    /// Emitted events reach subscribers sorted by time and actor; a callback ([`Runtime::on_event`]) gets them actor by
+    /// actor.
+    pub by_actor: bool,
     /// Record every delivery in a trace (for determinism tests; costs memory).
     pub trace: bool,
     /// Number of shards (threads). Each runs a share of the partitions.
@@ -106,6 +118,7 @@ impl Default for RuntimeConfig {
             queue: QueueKind::Wheel {
                 bucket: SimDuration::MICROSECOND,
             },
+            by_actor: false,
             trace: false,
             shards: 1,
             partitions: 64,
@@ -752,14 +765,14 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.start_pending();
         self.shards
             .iter_mut()
-            .filter_map(|s| s.core.queue.peek_key())
-            .map(|k| k.at)
+            .map(|s| s.core.next_at())
             .min()
+            .filter(|&t| t < SimTime::MAX)
     }
 
     /// Number of pending events.
     pub fn pending(&self) -> usize {
-        self.shards.iter().map(|s| s.core.queue.len()).sum()
+        self.shards.iter().map(|s| s.core.pending()).sum()
     }
 
     /// The lookahead: how far all shards can run in parallel without exchanging messages. It's the shortest delay
@@ -768,6 +781,32 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// crosses shards.
     pub fn lookahead(&self) -> SimDuration {
         self.shard_lookahead().min(self.node_lookahead())
+    }
+
+    /// While running by actor (if it does): how long a round can be, and how far ahead routes reach.
+    fn rounds(&self) -> Option<(SimDuration, SimDuration)> {
+        if !self.config.by_actor {
+            return None;
+        }
+        let mut shortest = self
+            .config
+            .min_remote_delay
+            .unwrap_or(SimDuration::MAX)
+            .min(self.config.max_paced_window)
+            .min(self.config.max_window);
+        let mut longest = shortest;
+        for (route, edges) in self.shards.iter().flat_map(|s| &s.routes) {
+            let home = &self.world.dir.routes[route.0 as usize];
+            let reduction = home.jitter.max_reduction();
+            for edge in edges {
+                longest = longest.max(edge.delay().saturating_add(reduction));
+                // (What comes from another node arrives in a window of its own.)
+                if home.node == self.placement.node {
+                    shortest = shortest.min(edge.delay().saturating_sub(reduction));
+                }
+            }
+        }
+        (shortest >= SHORTEST_ROUND).then_some((shortest, longest))
     }
 
     /// The lookahead between this node's own shards.
@@ -845,7 +884,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn take_trace(&mut self) -> Vec<TraceEntry> {
         let mut all = Vec::new();
         for shard in &mut self.shards {
-            if let Some(trace) = &mut shard.trace {
+            if let Some(trace) = &mut shard.core.trace {
                 all.append(trace);
             }
         }
@@ -871,27 +910,6 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn actor_mut<A: Actor<M, E>>(&mut self, id: ActorId) -> Option<&mut A> {
         let slot = self.world.locate(id)?;
         self.shards[usize::from(slot.shard)].actor_mut(&self.world, id)
-    }
-
-    /// The edges of `route` to actors on this node.
-    pub fn route_edges(&self, route: RouteId) -> Vec<RouteEdge> {
-        self.shards
-            .iter()
-            .filter_map(|shard| shard.routes.get(&route))
-            .flatten()
-            .map(|e| RouteEdge {
-                target: e.target,
-                delay: e.delay(),
-                edge: e.edge,
-            })
-            .collect()
-    }
-
-    /// The random-number stream of the actor with this ID as it is now, if it lives on this node.
-    pub fn actor_rng(&mut self, id: ActorId) -> Option<ActorRng> {
-        let slot = self.world.locate(id)?;
-        let store = &mut self.shards[usize::from(slot.shard)].stores[slot.store as usize];
-        store.meta_mut(slot.index).map(|meta| meta.rng.clone())
     }
 
     /// Releases unused capacity in actor storage. Runs automatically before the first run after spawning.
@@ -936,6 +954,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// On a node of a cluster: nodes only run in step with each other.
     pub fn step(&mut self) -> Option<SimTime> {
         assert!(self.placement.nodes() == 1, "a node of a cluster can't step on its own");
+        assert!(!self.config.by_actor, "there are no single steps when running by actor");
         self.start_pending();
         let (i, key) = self
             .shards
@@ -1039,6 +1058,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             end,
             lookahead: self.shard_lookahead(),
             node_lookahead: self.node_lookahead(),
+            rounds: self.rounds(),
             max_paced_window: self.config.max_paced_window,
             max_window: self.config.max_window,
             spin_threshold: self.config.spin_threshold,

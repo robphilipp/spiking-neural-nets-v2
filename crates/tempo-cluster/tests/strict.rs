@@ -28,6 +28,8 @@ fn config(shards: usize, cluster: Option<NodePlacement>) -> RuntimeConfig {
         trace: true,
         shards,
         min_remote_delay: Some(network().input_delay),
+        // (Nodes can differ in this, as in the number of their shards.)
+        by_actor: cluster.is_some() && shards != 1,
         cluster,
         ..RuntimeConfig::default()
     }

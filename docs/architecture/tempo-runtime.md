@@ -55,6 +55,28 @@ wall clock.
 Unpaced (as fast as possible), idle stretches are skipped: the next window starts at the next pending event. Paced,
 windows follow the clock through idle stretches, so input injected meanwhile is handled promptly.
 
+## Event by event, or by actor
+
+Within its window a shard can handle events in either of two ways, with the same results:
+
+- **Event by event** (the default): it takes the next event out of its queue and calls the receiver's handler, over and
+  over. In a large network, events that follow each other are for different neurons, so nearly every one has to wait for
+  that neuron's memory.
+- **By actor** (`RuntimeConfig::by_actor`, which Spikes sessions use; `turns.rs`): the window is cut into **rounds** no
+  longer than the shortest delay of anything between two actors. What one actor does in a round can't reach another
+  before the next, so the order in which *different* actors go doesn't matter. Each gets one **turn** with all its events
+  of the round, in the order of their `OrderKey`s (`Actor::on_turn`). Its memory is fetched once per turn, ahead of time.
+
+By actor, most events never enter the queue: they wait in a **calendar**, lists by the stretch of time they arrive in,
+which are sorted by actor when their time comes. What concerns no single actor (broadcasts, field updates, changes to
+routes) still waits in the queue. A change to what actors share cuts its round in two at exactly its place in the order.
+
+An actor that does things by itself, such as a neuron that draws its own random input, says when it next might
+(`Actor::restless`) instead of sending itself a message for each.
+
+With a shortest delay under 20 µs a round holds too few events to be worth it, and the shard goes event by event.
+Snapshots are the same either way: a run can be saved by one and go on by the other.
+
 ## The clock
 
 ![The clock](img/runtime-clock.png)
@@ -79,6 +101,7 @@ barrier. The clock itself keeps its mapping. That's why Spikes measures "behind 
 | Time, IDs, order keys | `crates/tempo-core/src/{time,id,envelope}.rs` |
 | Queues | `crates/tempo-queue/src/{wheel,heap}.rs` |
 | Window loop, send paths, outboxes | `crates/tempo-runtime/src/shard.rs` |
+| Running by actor: rounds, turns, the calendar | `crates/tempo-runtime/src/turns.rs`, `run_rounds` in `shard.rs` |
 | Barrier and decision | `crates/tempo-runtime/src/barrier.rs`, `decide` in `shard.rs` |
 | Partitions and placement | `crates/tempo-runtime/src/placement.rs` |
 | Clock | `crates/tempo-runtime/src/clock.rs` |

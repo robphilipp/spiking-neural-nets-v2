@@ -24,12 +24,18 @@ fn lif_config(jitter: Jitter) -> lif::LifConfig {
 
 /// Runs the LIF network on `shards` shards; returns (trace hash, spikes, lookahead violations).
 fn run_lif(shards: usize, jitter: Jitter) -> (u64, Vec<(SimTime, ActorId)>, u64) {
+    run_lif_by(false, shards, jitter)
+}
+
+/// Likewise, event by event or `by_actor`.
+fn run_lif_by(by_actor: bool, shards: usize, jitter: Jitter) -> (u64, Vec<(SimTime, ActorId)>, u64) {
     let network = lif_config(jitter);
     let mut rt = Runtime::new(RuntimeConfig {
         seed: 11,
         trace: true,
         shards,
         min_remote_delay: Some(network.input_delay),
+        by_actor,
         ..RuntimeConfig::default()
     });
     rt.buffer_events();
@@ -49,6 +55,20 @@ fn lif_results_are_identical_for_any_shard_count() {
         assert_eq!(v, 0, "{shards} shards: lookahead violations");
         assert_eq!(s, spikes, "{shards} shards: spikes differ");
         assert_eq!(h, hash, "{shards} shards: trace differs");
+    }
+}
+
+#[test]
+fn lif_results_are_identical_by_actor() {
+    let half_width = SimDuration::from_micros(30);
+    for jitter in [Jitter::None, Jitter::Uniform { half_width }] {
+        let (hash, spikes, _) = run_lif(1, jitter);
+        for shards in [1, 2, 4, 16] {
+            let (h, s, v) = run_lif_by(true, shards, jitter);
+            assert_eq!(v, 0, "{shards} shards, {jitter:?}: lookahead violations");
+            assert_eq!(s, spikes, "{shards} shards, {jitter:?}: spikes differ");
+            assert_eq!(h, hash, "{shards} shards, {jitter:?}: trace differs");
+        }
     }
 }
 
