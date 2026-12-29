@@ -530,9 +530,10 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 
 | Key | Default | What it is |
 | --- | --- | --- |
-| `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), or `"population"` (**Population**: a color per population). With `"style"` and `"population"`, inhibitory neurons are drawn as rings, excitatory ones filled |
+| `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), `"population"` (**Population**: a color per population), or `"set"` (**Sets**: a color per [set](reference-network.md#record-set) in the network file; a neuron in several has the color of its smallest set, which says most about it, and neurons in none are gray). With all but `"none"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
 | `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
+| `neuron_size` | `1` | How large the neurons are drawn, times their usual size (which goes by how far apart they are): 0.25 to 16. The 3D view's **Size** slider starts from it |
 
 ### `overview`
 
@@ -661,14 +662,14 @@ line and column. Every other error names the setting by its key path instead: `c
 
 When a view applies (on opening the project, selecting another input file, or building the network), the Run page
 lays out its charts from it, sets its time window and "Show neurons" filter, shows or hides the 3D view and sets its
-**Color** choice (from `color_by`) and its **Connections** switch (from `connections`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
+**Color** choice (from `color_by`) its **Connections** switch (from `connections`) and its **Size** (from `neuron_size`), and sets the chart settings from `[stream]`. Every setting the view leaves out (`window_s`, `filter`, each `[stream]` key) keeps
 the page's current value. If the view file is missing or doesn't parse, the page uses the default layout and the
 layout note shows the error.
 
 Legends point at what they name: hovering an entry in a rate or membrane chart's legend highlights its line, and
-hovering a line highlights its entry. Under the 3D view, a key explains its colors (one entry per color rule and per group, or per
-population, then "no color rule" for the gray neurons, and the excitatory and inhibitory marks); hovering an entry
-picks out its neurons and fades the rest. The full-window 3D view has the same Color choice, in its figures' strip,
+hovering a line highlights its entry. Under the 3D view, a key explains its colors (one entry per color rule and per group, per
+population or per set, then "no color rule" or "in no set" for the gray neurons, and the excitatory and inhibitory marks); hovering an entry
+picks out its neurons (all of a set's, also those with a smaller set's color) and fades the rest. The full-window 3D view has the same Color choice, in its figures' strip,
 and the same key; it and the panel share one setting.
 
 ### Modified, and Revert
@@ -677,7 +678,7 @@ The layout note, at the foot of the run panel (open the panel with its arrow, if
 assemblies.view.toml**, and **Layout: assemblies.view.toml ·
 modified** once the page's settings differ from what the layout set (as it was applied, or as last saved). Only
 these settings count: the time window, the "Show neurons" filter, whether the 3D view is shown, its Color
-choice and Connections switch, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
+choice, Connections switch and Size, and each `[stream]` setting. With the run panel collapsed, "layout modified" shows beside the run controls. Changing a setting back clears "modified". Changes in the [layout editor](#editing-the-layout) count too,
 until they're saved or discarded.
 
 While the page is modified, **Revert** puts those settings back as the layout set them. Your changes otherwise stay as
@@ -686,7 +687,7 @@ you leave the page and come back; the view file is unchanged until you save.
 ### Save layout
 
 **Save layout** writes the layout to its file, with the page's settings: `window_s` and every `[stream]` key always,
-`filter` when the layout or the page has one, and the 3D view's `shown`, `color_by` (its Color choice) and `connections`. The charts, styles and other keys are the
+`filter` when the layout or the page has one, and the 3D view's `shown`, `color_by` (its Color choice), `connections` and `neuron_size`. The charts, styles and other keys are the
 file's, in its order (`modulators` included where the layout lists them, though the page shows them with the run
 controls).
 

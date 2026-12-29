@@ -31,7 +31,7 @@ function grouped(name: string, title: string, specs: GroupSpec[]): ChartView {
       { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
       groupRates(title, specs.map((g) => ({ name: g.name, select: g.select, shared: true }))),
       { type: "weights" },
-      { type: "network3d", colorBy: "style", shown: true, connections: true },
+      { type: "network3d", colorBy: "style", shown: true, connections: true, neuronSize: 1 },
       { type: "modulators" },
     ],
   };

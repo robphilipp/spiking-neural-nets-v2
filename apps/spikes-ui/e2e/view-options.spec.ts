@@ -51,6 +51,39 @@ test("the 3D view's connections can be turned off, on the page and in the layout
   await expect(toggle).not.toBeChecked();
 });
 
+test("the 3D view's neurons can be drawn larger or smaller, on the page and in the layout", async ({ page }) => {
+  await ring(page);
+  const size = () => page.evaluate(() => (window as unknown as { __spikes3d?: { neuronSize: () => number } }).__spikes3d?.neuronSize());
+  /** How much of the 3D view isn't its background. */
+  const drawn = () =>
+    page.locator("canvas[data-engine]").evaluate((c: HTMLCanvasElement) => {
+      const flat = document.createElement("canvas");
+      [flat.width, flat.height] = [c.width, c.height];
+      const g = flat.getContext("2d")!;
+      g.drawImage(c, 0, 0);
+      const { data } = g.getImageData(0, 0, c.width, c.height);
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) n++;
+      return n;
+    });
+  await page.getByTestId("show-connections").click();
+  await expect.poll(size).toBe(1);
+  await page.waitForTimeout(300);
+  const usual = await drawn();
+  await page.getByTestId("neuron-size").getByRole("slider").focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(size).toBe(2);
+  await expect.poll(drawn).toBeGreaterThan(1.5 * usual);
+  await expect(page.getByTestId("view-layout")).toContainText("modified");
+
+  await edit(page, /3D view/);
+  await expect(page.getByTestId("layout-neuron-size")).toHaveValue("1");
+  await page.getByTestId("layout-neuron-size").fill("0.5");
+  await expect.poll(size).toBe(0.5);
+  await expect.poll(drawn).toBeLessThan(usual);
+});
+
 test("the overview scrolls smoothly with cadence, by itself or with the other charts", async ({ page }) => {
   await ring(page);
   await page.getByTestId("time-window").click();

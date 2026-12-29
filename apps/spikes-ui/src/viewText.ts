@@ -102,9 +102,10 @@ export const KEYS: Record<string, Docs> = {
   "chart.network3d": {
     ...COMMON,
     color_by:
-      "How neurons are colored, and the 3D view's Color choice to start with: `none` (Type: excitatory and inhibitory in their own colors, the default), `style` (Layout: the color rules, the first that matches, others gray; inhibitory neurons as rings) or `population` (a color per population; inhibitory as rings).",
+      "How neurons are colored, and the 3D view's Color choice to start with: `none` (Type: excitatory and inhibitory in their own colors, the default), `style` (Layout: the color rules, the first that matches, others gray; inhibitory neurons as rings) `population` (a color per population; inhibitory as rings) or `set` (a color per set in the network file, each neuron's smallest; those in none gray; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
     connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
+    neuron_size: "How large the 3D view draws the neurons to start with, times their usual size: 0.25 to 16 (default 1).",
   },
   "chart.overview": {
     ...COMMON,

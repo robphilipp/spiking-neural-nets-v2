@@ -174,7 +174,7 @@ export type ChartSpec =
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
-  | (Common & { type: "network3d"; colorBy: "none" | "style" | "population"; shown: boolean; /** Lines for the connections. */ connections: boolean })
+  | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** Times the usual size. */ neuronSize: number })
   | (Common & { type: "modulators" })
   | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean });
 
@@ -229,9 +229,13 @@ export const LEARNING_SHOW_CHOICES: readonly LearningShow[] = ["mean", "turnover
 export const LEARNING_DEFAULT = { binMs: 500, scaleMax: 2 };
 /** A synchrony chart's defaults (see synchrony.ts). */
 export const SYNCHRONY_CHART_DEFAULT = { binMs: 5, windowMs: 1000, stepMs: 250, sample: 300 };
-/** What colors the 3D view's neurons: their type (excitatory or inhibitory), the color rules, or their population. */
-export type ColorBy = "none" | "style" | "population";
-export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population"];
+/** How large the 3D view's neurons may be drawn, times the usual. */
+export const MIN_NEURON_SIZE = 0.25;
+export const MAX_NEURON_SIZE = 16;
+/** What colors the 3D view's neurons: their type (excitatory or inhibitory), the color rules, their population, or the
+ *  network's sets. */
+export type ColorBy = "none" | "style" | "population" | "set";
+export const COLOR_BY_CHOICES: readonly ColorBy[] = ["none", "style", "population", "set"];
 
 /** Today's Run page as a view: the 3D view, the overview, the raster (its rows from the filter), the whole
  *  network's rate, the weights and the modulators. */
@@ -241,7 +245,7 @@ export const DEFAULT_VIEW: ChartView = {
   stream: {},
   styles: [],
   charts: [
-    { type: "network3d", colorBy: "none", shown: true, connections: true },
+    { type: "network3d", colorBy: "none", shown: true, connections: true, neuronSize: 1 },
     { type: "overview" },
     { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
     { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
@@ -567,13 +571,14 @@ class Reader {
         return { ...common, type, neurons };
       }
       case "network3d":
-        this.keys(t, at, [...COMMON, "color_by", "shown", "connections"]);
+        this.keys(t, at, [...COMMON, "color_by", "shown", "connections", "neuron_size"]);
         return {
           ...common,
           type,
           colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"),
           shown: this.boolean(t.shown, `${at}.shown`) ?? true,
           connections: this.boolean(t.connections, `${at}.connections`) ?? true,
+          neuronSize: this.number(t.neuron_size, `${at}.neuron_size`, (n) => n >= MIN_NEURON_SIZE && n <= MAX_NEURON_SIZE) ?? 1,
         };
       case "overview":
         this.keys(t, at, [...COMMON, "cadence"]);
@@ -653,6 +658,7 @@ function chartToml(c: ChartSpec): Table {
       if (c.colorBy !== "none") t.color_by = c.colorBy;
       if (!c.shown) t.shown = false;
       if (!c.connections) t.connections = false;
+      if (c.neuronSize !== 1) t.neuron_size = c.neuronSize;
       break;
     case "overview":
       if (c.cadence !== undefined) t.cadence = c.cadence;
@@ -965,16 +971,18 @@ export interface PageSettings {
   windowMs: number;
   filter: NeuronMatch;
   show3d: boolean;
-  /** The 3D view's colors: by type (none), the layout's color rules (style), or population. */
+  /** The 3D view's colors: by type (none), the layout's color rules (style), population, or the network's sets. */
   colorBy: ColorBy;
   /** The 3D view draws the connections. */
   connections: boolean;
+  /** The size of its neurons, times the usual. */
+  neuronSize: number;
   stream: Required<StreamSettings>;
 }
 
 /**
  * `view` with the page's settings in it (what Save layout writes): the window and stream settings always; the filter
- * when the view had one or the page has one; the 3D chart's `shown`, `color_by` and `connections`. Its charts and styles are the
+ * when the view had one or the page has one; the 3D chart's `shown`, `color_by`, `connections` and `neuron_size`. Its charts and styles are the
  * view's.
  */
 export function withPageSettings(view: ChartView, page: PageSettings): ChartView {
@@ -985,7 +993,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     windowMs: page.windowMs,
     ...(keepFilter ? { filter: page.filter } : {}),
     stream: { ...page.stream },
-    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections } : c)),
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections, neuronSize: page.neuronSize } : c)),
   };
 }
 
@@ -1008,7 +1016,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":
-      return { type, colorBy: "none", shown: true, connections: true };
+      return { type, colorBy: "none", shown: true, connections: true, neuronSize: 1 };
     case "weights":
     case "modulators":
     case "overview":
