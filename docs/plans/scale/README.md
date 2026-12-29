@@ -180,7 +180,7 @@ same as before, in all recordings compared. Time needed (2026-12-29):
 | All cells releasing a modulator, 200 times per ms, 50 ms | 1.07 s | 0.92 s | 1.2 times |
 
 - **The more signals a cell gets, the more it gains**: its state is fetched once for all of them.
-- **Short delays gain less.** With a shortest delay of 50 µs instead of 0.5 ms, `h6-a` is 1.2 times as fast. Under 20 µs,
+- **Short delays gain less.** With a shortest delay of 50 µs instead of 0.8 ms, `h6-a` is 1.2 times as fast. Under 20 µs,
   the engine works as before.
 - **One thing looks different**: a watched cell that draws its own outside input shows its potential at each of these
   events, not only when it checks on itself. That gives more points on the chart, on the same curve.
