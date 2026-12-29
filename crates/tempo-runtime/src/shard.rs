@@ -1515,10 +1515,15 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         restless.begin(limit);
         core.to_self.limit = Some(limit.key());
         loop {
-            while let Some((place, signals)) = round.ahead(&mut cursor) {
-                stores[place.store()].prefetch_all(place.index(), signals);
-                while let Some(later) = round.beyond(&mut cursor) {
-                    stores[later.store()].fetch(later.index());
+            loop {
+                while let Some((place, signals)) = round.ahead(&mut cursor) {
+                    stores[place.store()].prefetch_all(place.index(), signals);
+                    while let Some(later) = round.beyond(&mut cursor) {
+                        stores[later.store()].fetch(later.index());
+                    }
+                }
+                if !round.sort_more(&mut cursor, &core.calendar, &core.homes, core.actors) {
+                    break;
                 }
             }
             let own = restless.next(0);

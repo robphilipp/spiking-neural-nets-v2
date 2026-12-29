@@ -431,19 +431,28 @@ struct Run {
 const GROUPS: u32 = 256;
 const GROUP: u32 = 64;
 
+/// How many bits an actor's number in its group takes, with so many actors.
+fn group_bits(actors: u32) -> u32 {
+    actors.div_ceil(GROUPS).max(GROUP).next_power_of_two().ilog2()
+}
+
 /// A round's events, sorted by actor, and room for sorting them that is kept for the next round.
 #[derive(Debug)]
 pub(crate) struct Round<M> {
     /// When its day began.
     day: SimTime,
+    /// The next signals, as far as they are sorted, and whom they are for.
     signals: Vec<Signal>,
-    /// Whom they are for.
     runs: Vec<Run>,
     mail: Vec<Mail<M>>,
     /// The mail's numbers, sorted by actor.
     order: Vec<u32>,
     /// The signals of the actors in each group, with their numbers.
     groups: Vec<Vec<(u32, Signal)>>,
+    /// So many groups are sorted.
+    sorted: usize,
+    /// The store that the last actor of those is in.
+    store: usize,
     counts: Vec<u32>,
     keys: Vec<u64>,
     /// See [`Self::split`].
@@ -459,6 +468,8 @@ impl<M> Default for Round<M> {
             mail: Vec::new(),
             order: Vec::new(),
             groups: Vec::new(),
+            sorted: 0,
+            store: 0,
             counts: Vec::new(),
             keys: Vec::new(),
             pieces: VecDeque::new(),
@@ -480,7 +491,7 @@ fn begin_counts(counts: &mut Vec<u32>, homes: &[Home], actors: u32, places: impl
     }
 }
 
-/// Puts the signals in `group` with these at most `N` keys (see [`Round::sort`]) into `sorted`, in the order of their
+/// Puts the signals in `group` with these at most `N` keys (see [`Round::sort_group`]) into `sorted`, in the order of their
 /// times. Returns whether that is an order, with no two at the same time.
 ///
 /// It counts for each how many come before it. That takes more comparisons than sorting them, but the processor makes
@@ -517,8 +528,8 @@ impl<M: Clone> Round<M> {
         self.mail.push(mail);
     }
 
-    /// Takes the calendar's events before `limit` from the day `from` is in, and sorts them all by actor (there are
-    /// `actors`), and each actor's in the order of events.
+    /// Takes the calendar's events before `limit` from the day `from` is in, and sorts them by actor (there are `actors`):
+    /// the signals only roughly, for [`Self::sort_more`].
     pub(crate) fn gather(
         &mut self,
         calendar: &mut Calendar<M>,
@@ -527,7 +538,7 @@ impl<M: Clone> Round<M> {
         homes: &[Home],
         actors: u32,
     ) {
-        let bits = actors.div_ceil(GROUPS).max(GROUP).next_power_of_two().ilog2();
+        let bits = group_bits(actors);
         self.groups.resize_with((actors >> bits) as usize + 1, Vec::new);
         let groups = &mut self.groups[..];
         self.day = calendar.take(
@@ -546,51 +557,72 @@ impl<M: Clone> Round<M> {
             }
             self.mail.append(&mut mail);
         }
+        self.signals.clear();
         self.runs.clear();
-        self.signals
-            .resize(self.groups.iter().map(Vec::len).sum(), Signal::default());
-        let mut first = 0;
-        let mut store = 0;
-        for group in 0..self.groups.len() {
-            let len = self.groups[group].len();
-            if len > 0 {
-                self.sort(group, 1 << bits, first, calendar);
-                first += len;
-            }
-        }
-        // (The runs have the actors' numbers yet.)
-        for run in &mut self.runs {
-            let number = run.to.raw();
-            while homes.get(store + 1).is_some_and(|h| h.before <= number) {
-                store += 1;
-            }
-            run.to = Place::new(store as u32, number - homes[store].before);
-        }
+        (self.sorted, self.store) = (0, 0);
         self.sort_mail(homes, actors);
     }
 
-    /// Puts the signals of a group of `actors` in order: by actor, and each actor's in the order of events. They go to
-    /// `first` and on.
+    /// Sorts the next group of signals, if the others' receivers are all fetched. Returns whether it did. (So what is
+    /// sorted is still in the processor's nearest memory when its turn comes.)
+    #[inline]
+    pub(crate) fn sort_more(
+        &mut self,
+        cursor: &mut Cursor,
+        calendar: &Calendar<M>,
+        homes: &[Home],
+        actors: u32,
+    ) -> bool {
+        if cursor.beyond < self.runs.len() || self.sorted == self.groups.len() {
+            return false;
+        }
+        self.sort_group(cursor, calendar, homes, 1 << group_bits(actors));
+        true
+    }
+
+    /// Adds the signals of the next group, of `actors`, to those sorted: by actor, and each actor's in the order of events.
     #[inline(never)]
-    fn sort(&mut self, group: usize, actors: usize, first: usize, calendar: &Calendar<M>) {
-        let group = &mut self.groups[group];
-        let sorted = &mut self.signals[first..first + group.len()];
+    fn sort_group(&mut self, cursor: &mut Cursor, calendar: &Calendar<M>, homes: &[Home], actors: usize) {
+        let group = &mut self.groups[self.sorted];
+        self.sorted += 1;
+        if group.is_empty() {
+            return;
+        }
+        // Those whose turns are over make room.
+        let over = self.runs.get(cursor.run).map_or(self.signals.len(), |r| r.first as usize);
+        if 2 * over > self.signals.len() {
+            self.signals.drain(..over);
+            self.runs.drain(..cursor.run);
+            self.runs.iter_mut().for_each(|r| r.first -= over as u32);
+            cursor.fetched -= over;
+            cursor.fetching -= cursor.run;
+            cursor.beyond -= cursor.run;
+            cursor.run = 0;
+        }
+        let first = self.signals.len();
+        self.signals.resize(first + group.len(), Signal::default());
+        let sorted = &mut self.signals[first..];
+        let mut add_run = |number: u32, start: usize| {
+            while homes.get(self.store + 1).is_some_and(|h| h.before <= number) {
+                self.store += 1;
+            }
+            self.runs.push(Run {
+                to: Place::new(self.store as u32, number - homes[self.store].before),
+                first: (first + start) as u32,
+            });
+        };
         let place = |s: &Signal| {
             let sent = calendar.sent(s.send);
             (s.at, sent.src, sent.seq, s.edge)
         };
-        let run = |actor, start| Run {
-            to: Place::from_raw(actor),
-            first: (first + start) as u32,
-        };
         // Counting takes a look at every actor; with few signals, comparing them is faster.
         if group.len() * 8 < actors {
             group.sort_unstable_by(|(a, s), (b, t)| a.cmp(b).then_with(|| place(s).cmp(&place(t))));
-            let mut last = u32::MAX;
+            let mut last = None;
             for (i, (actor, s)) in group.drain(..).enumerate() {
-                if actor != last {
-                    self.runs.push(run(actor, i));
-                    last = actor;
+                if last != Some(actor) {
+                    add_run(actor, i);
+                    last = Some(actor);
                 }
                 sorted[i] = s;
             }
@@ -621,7 +653,7 @@ impl<M: Clone> Round<M> {
             let own = &mut keys[range.clone()];
             let Some(&one) = own.first() else { continue };
             let one = group[one as u32 as usize];
-            self.runs.push(run(one.0, start));
+            add_run(one.0, start);
             start = end as usize;
             let sorted = &mut sorted[range];
             let done = match own.len() {
@@ -718,7 +750,7 @@ impl<M: Clone> Round<M> {
         self.mail.clear();
     }
 
-    /// The first actor from `cursor` on that has an event.
+    /// The first actor from `cursor` on that has an event. (Call [`Self::sort_more`] first, until it has nothing to do.)
     #[inline]
     pub(crate) fn next_place(&self, cursor: &Cursor) -> Option<Place> {
         let signal = self.runs.get(cursor.run).map(|r| r.to);
