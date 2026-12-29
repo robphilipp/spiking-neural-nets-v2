@@ -276,6 +276,22 @@ pub enum Request {
         /// The session.
         session: u32,
     },
+    /// The whole run at a glance, since the network was built (or since a saved run went on), or the whole recording for
+    /// a replay: how many spikes each group of neighboring neurons made in each stretch of time. Every spike is always
+    /// counted, whatever the views show. Allowed once built, also while running. Replies `overview`.
+    GetOverview {
+        /// The session.
+        session: u32,
+        /// From when, simulated ms (it starts with the column this is in).
+        from_ms: f64,
+        /// Until when at most; `null` for all there is.
+        #[serde(default)]
+        to_ms: Option<f64>,
+        /// The simulated ms each column covers: a multiple of 10. At most 5000 columns are possible.
+        bin_ms: f64,
+        /// The most rows, up to 2000 (but each population has one at least).
+        rows: u32,
+    },
     /// Runs the session's network with these inputs for a few simulated seconds in a throwaway network of its own,
     /// as fast as possible, and counts the spikes of the whole network and of groups of neurons per time bin. The
     /// session itself (its state, time, inputs) is not touched; it needs only its description (built or not). The
@@ -673,7 +689,8 @@ pub struct View {
     /// Membrane potential of these neurons, on every update.
     #[serde(default)]
     pub membrane: Vec<u32>,
-    /// Weight changes of synapses onto these neurons.
+    /// Weights of synapses onto these neurons that have changed: where each has come to, every frame, or less often
+    /// if that is more than the client can take.
     pub weights: Selection,
 }
 
@@ -789,6 +806,11 @@ pub enum Response {
     TestRun {
         /// The result.
         result: Box<TestRunResult>,
+    },
+    /// The whole run at a glance.
+    Overview {
+        /// It.
+        overview: Overview,
     },
     /// A run's trials.
     Trials {
@@ -1121,6 +1143,38 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+}
+
+/// How many spikes each group of neurons made in each stretch of simulated time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Overview {
+    /// When the counting began: 0, or where a saved run went on. It can be within the first column.
+    pub began_ms: f64,
+    /// When the first column starts.
+    pub from_ms: f64,
+    /// Until when the spikes are counted: so far, or until the end of what was asked for. It can be within the last
+    /// column.
+    pub until_ms: f64,
+    /// The simulated ms each column covers: as asked, or 100 or more if so much detail isn't kept any more of a time so
+    /// long ago.
+    pub bin_ms: f64,
+    /// Population by population; within one, from one end to the other along its longest side.
+    pub rows: Vec<OverviewRow>,
+    /// The spikes: all rows of the first column, then of the next.
+    pub counts: Vec<u32>,
+}
+
+/// One row of an overview: neighbors of one population.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OverviewRow {
+    /// The population's name (empty for neurons listed on their own).
+    pub population: String,
+    /// How many neurons the row stands for.
+    pub neurons: u32,
 }
 
 /// A named set of neurons from the network description.

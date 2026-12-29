@@ -11,7 +11,6 @@
 //! ([`Coordinator::collect`](crate::cluster::Coordinator::collect)).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -22,6 +21,7 @@ use tempo_runtime::Emitted;
 
 use crate::network::NetworkInfo;
 use crate::viewer::{Selection, ViewSettings};
+use crate::weights::WeightWatch;
 
 /// Which neurons a viewer wants events of, by index.
 #[derive(Default)]
@@ -86,6 +86,9 @@ pub(crate) enum Spikes {
     /// How many by spatial cell ([`NetworkInfo::cells`]).
     Cells(BTreeMap<u32, u32>),
 }
+
+/// What a weight takes up in a frame.
+pub(crate) const WEIGHT_BYTES: usize = 12;
 
 /// The fewest weight changes that are worth going through before a frame.
 const TIDY_WEIGHTS: usize = 1 << 18;
@@ -179,6 +182,24 @@ impl Pending {
         latest(std::mem::take(&mut self.weights))
     }
 
+    /// How many changes of weights there are.
+    pub(crate) fn weights(&self) -> usize {
+        self.weights.len()
+    }
+
+    /// Drops all but the weights. Returns whether there was anything else.
+    pub(crate) fn keep_weights(&mut self) -> bool {
+        let kept = Self {
+            weights: std::mem::take(&mut self.weights),
+            tidy_at: self.tidy_at,
+            ..Self::default()
+        };
+        let others = !self.is_empty();
+        *self = kept;
+        self.tidy();
+        others
+    }
+
     /// Keeps only the latest weights if many changes have come. (A frame that is long in coming would otherwise need
     /// more and more memory.)
     fn tidy(&mut self) {
@@ -253,7 +274,7 @@ impl Part {
             Spikes::Counts(counts) => counts.len() * 6,
             Spikes::Cells(cells) => cells.len() * 8,
         };
-        spikes + self.membrane.len() * 12 + self.weights.len() * 12 + self.transitions.len() * 9
+        spikes + self.membrane.len() * 12 + self.weights.len() * WEIGHT_BYTES + self.transitions.len() * 9
     }
 }
 
@@ -263,17 +284,15 @@ pub(crate) struct Wanted {
     /// Goes up with every change. (The coordinator says it both when a run starts and, over the mesh, whenever it
     /// changes, and the two can overtake each other.)
     pub(crate) seq: u64,
-    /// Weight changes, for a viewer or a recording.
-    pub(crate) weights: bool,
+    /// The run is recorded: every change of a weight.
+    pub(crate) recording: bool,
     /// What each viewer wants.
     pub(crate) views: Vec<(u64, ViewSettings)>,
 }
 
 /// What a node's coordinator wants, as it last said.
-#[derive(Debug)]
 pub(crate) struct Wishes {
-    /// The switch for the node's weight-change events.
-    weight_events: Arc<AtomicBool>,
+    weights: WeightWatch,
     latest: Mutex<Wanted>,
 }
 
@@ -283,18 +302,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Wishes {
     /// Nothing is wanted yet.
-    pub(crate) fn new(weight_events: Arc<AtomicBool>) -> Self {
-        weight_events.store(false, Ordering::Relaxed);
+    pub(crate) fn new(weights: WeightWatch) -> Self {
         Self {
-            weight_events,
+            weights,
             latest: Mutex::default(),
         }
+    }
+
+    pub(crate) fn weights(&self) -> &WeightWatch {
+        &self.weights
     }
 
     pub(crate) fn set(&self, wanted: Wanted) {
         let mut latest = lock(&self.latest);
         if wanted.seq > latest.seq {
-            self.weight_events.store(wanted.weights, Ordering::Relaxed);
+            self.weights.follow(
+                wanted.recording,
+                wanted.views.iter().map(|(id, settings)| (*id, settings)),
+            );
             *latest = wanted;
         }
     }
@@ -395,11 +420,12 @@ impl NodeViews {
         }
     }
 
-    /// Passes on the parts that are due (at a run's end all of them, unless they're huge), each with its viewer.
+    /// Passes on the parts that are due (at a run's end all of them, unless they're huge), each with its viewer. Then has
+    /// the weights looked at for the next ones.
     pub(crate) fn send(&mut self, ended: bool, mut send: impl FnMut(u64, Part)) {
         let now = Instant::now();
         for view in &mut self.views {
-            let due = view.due <= now || ended && view.pending.weights.len() * 12 <= LAST_PART;
+            let due = view.due <= now || ended && view.pending.weights.len() * WEIGHT_BYTES <= LAST_PART;
             if view.pending.is_empty() || !due {
                 continue;
             }
@@ -407,8 +433,10 @@ impl NodeViews {
             // One that took the place of several (weights have no lower detail) waits as long as they'd have.
             let frames = part.bytes().div_ceil(view.room.max(1)).max(1);
             view.due = now + view.settings.frame * u32::try_from(frames).unwrap_or(u32::MAX);
+            self.wishes.weights.shown(view.id, part.weights.len(), view.room);
             send(view.id, part);
         }
+        self.wishes.weights.tick();
     }
 }
 

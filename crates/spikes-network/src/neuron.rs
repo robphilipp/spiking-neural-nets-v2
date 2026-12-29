@@ -33,7 +33,8 @@ pub struct NetworkParams {
     /// Emit an [`Event::Weight`] for every weight change from learning.
     pub record_weights: bool,
     /// Whether anyone wants those events now (with `record_weights`; on at first). It can be switched at any time: a
-    /// learning network changes a million weights a second or more, and reporting them takes a good part of a run.
+    /// learning network changes a million weights a second or more, and reporting them takes a good part of a run. (To
+    /// follow the weights without each change, look at them now and then: [`tempo_runtime::Control::visit`].)
     pub weight_events: Arc<AtomicBool>,
     /// The run's plasticity schedule (see [`spikes_model::Model::schedule`]), sorted by time.
     pub plasticity_schedule: Vec<(tempo_runtime::SimTime, f64)>,

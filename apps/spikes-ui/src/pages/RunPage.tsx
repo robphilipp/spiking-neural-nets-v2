@@ -67,6 +67,7 @@ import { NewLayoutForm } from "../components/layout/NewLayoutForm";
 import { activityRows, ALL_SERIES, type ChartSpec, COLOR_BY_CHOICES, type ColorBy, describeSelector, legendOf, selectorTest, rasterRows, rateGroups, selectNeurons, seriesStyles, styleOf } from "../chartView";
 import { InputBands } from "../components/InputBands";
 import { MembraneChart } from "../components/MembraneChart";
+import { OverviewChart } from "../components/OverviewChart";
 import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
 import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
@@ -337,7 +338,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     [network, view],
   );
   useEffect(() => live?.setRates([...rateSpecs, ...activitySpecs, ...synchronySpecs]), [live, rateSpecs, activitySpecs, synchronySpecs]);
-  // The layout's learning charts: their own stream of every weight change (only when there are any, and the network
+  // The layout's learning charts: their own stream of the weights that change (only when there are any, and the network
   // lists its synapses, so each one's cells are known).
   const learningSpecs = useMemo(
     () =>
@@ -1017,6 +1018,26 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               windowMs={windowMs}
               title={chart.title}
               action={<ChartEditButton type="weights" onClick={() => openLayoutEditor(index)} />}
+            />
+          ),
+        };
+      case "overview":
+        return {
+          ...common,
+          title: chart.title ?? (replay ? "The whole recording" : "The whole run"),
+          legend: false,
+          framed: true,
+          content: network && client && (
+            <OverviewChart
+              client={client}
+              session={id}
+              network={network}
+              running={running && state !== "paused"}
+              simMs={session.simMs}
+              {...(replay ? { replayEndMs: session.replayEndMs ?? 0, ...(running ? {} : { onSeek: (ms: number) => void act(() => client.seek(id, ms))() }) } : {})}
+              width={width}
+              height={chart.height ?? 180}
+              labelWidth={labelWidth}
             />
           ),
         };

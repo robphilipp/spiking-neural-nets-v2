@@ -18,6 +18,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   weights: "Weights",
   network3d: "3D view",
   modulators: "Modulators",
+  overview: "Whole run",
 };
 
 export const CHART_HELP: Record<ChartSpec["type"], string> = {
@@ -31,6 +32,7 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   weights: "The weight histogram and synapse traces.",
   network3d: "The network in 3D, optionally colored by the color rules.",
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
+  overview: "The whole run at a glance, from its start: a row per few neighboring neurons, colored by their mean rate. Drag across it to look closer, however long ago it was.",
 };
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
@@ -59,7 +61,7 @@ export function ChartForm({
   const chart = view.charts[index]!;
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
-  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity";
+  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview";
   // The layout's legend, which an unset layout or position here follows.
   const layoutLegend = legendOf(view, {});
   return (

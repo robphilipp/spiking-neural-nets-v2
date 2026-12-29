@@ -209,7 +209,7 @@ export const FOLDER = "/p/layouts";
 
 /** Today's layout, in order (chartView.ts's DEFAULT_VIEW). */
 // (The modulators are controls: they sit with the run controls, above the charts, wherever the layout lists them.)
-export const DEFAULT_TYPES = ["modulators", "network3d", "raster", "rate", "weights"];
+export const DEFAULT_TYPES = ["modulators", "network3d", "overview", "raster", "rate", "weights"];
 
 /** The desktop app with the project folder in memory, and a real server as its engine. Writes land in `files` and
  *  are recorded in `window.__written`. Its git is a stand-in: `window.__git` holds its repositories (by top folder, with

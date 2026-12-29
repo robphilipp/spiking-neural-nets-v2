@@ -5,14 +5,15 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use arrow::array::AsArray;
 use spikes_api::frame::decode;
 use spikes_record::EventTable;
 use spikes_session::cluster::NodeSplit;
 use spikes_session::{
-    BuildSettings, Engine, InputSpec, RunSettings, Selection, Session, SessionNotice, Speed, State, ViewSettings,
-    Viewer,
+    BuildSettings, Engine, InputSpec, OverviewQuery, RunSettings, Selection, Session, SessionNotice, Speed, State,
+    ViewSettings, Viewer,
 };
-use tempo_runtime::SimDuration;
+use tempo_runtime::{SimDuration, SimTime};
 
 fn data(dir: &str, name: &str) -> String {
     std::fs::read_to_string(
@@ -69,6 +70,17 @@ fn collect(viewer: &Viewer, done: &std::sync::atomic::AtomicBool) -> Seen {
     seen.spikes.sort_unstable();
     seen.membrane.sort_unstable();
     seen
+}
+
+/// Leaves out weights that are as they were at first: whether a viewer hears of one that has changed and come back, or
+/// of a new connection's, depends on when the weights were looked at.
+fn only_changed(seen: &mut Seen, network: &spikes_session::NetworkInfo) {
+    let first: BTreeMap<_, _> = network
+        .synapses
+        .iter()
+        .map(|s| ((s.post, s.synapse), s.weight.to_bits()))
+        .collect();
+    seen.weights.retain(|key, weight| first.get(key) != Some(weight));
 }
 
 fn run(session: &Session, ms: u64, record: Option<PathBuf>) -> Option<spikes_record::Summary> {
@@ -149,7 +161,8 @@ fn line_sensor(
     let state = format!("{:?}", session.query_neuron(last).unwrap());
     let synapses = format!("{:?}", session.network().synapses);
     done.store(true, std::sync::atomic::Ordering::Release);
-    let seen = collector.join().unwrap();
+    let mut seen = collector.join().unwrap();
+    only_changed(&mut seen, &session.network());
     engine.close(session.id()).unwrap();
     (
         seen,
@@ -183,7 +196,7 @@ fn a_cluster_session_sees_exactly_what_one_process_sees() {
             let (alone, alone_state, alone_rows, alone_synapses) =
                 line_sensor(&engine, Vec::new(), NodeSplit::default(), tmp.join("cluster-alone"));
             assert!(
-                alone.spikes.len() > 200 && !alone.membrane.is_empty(),
+                alone.spikes.len() > 200 && !alone.membrane.is_empty() && alone.weights.len() > 100,
                 "{} spikes",
                 alone.spikes.len()
             );
@@ -1309,7 +1322,8 @@ fn nodes_report_weight_changes_only_when_used() {
                 });
                 let events = |ms: u64| {
                     let before = session.frame_stats().events;
-                    let (seen, _) = watched_run(&session, &viewer, ms, None);
+                    let (mut seen, _) = watched_run(&session, &viewer, ms, None);
+                    only_changed(&mut seen, &session.network());
                     (seen, session.frame_stats().events - before)
                 };
                 let unused = events(100);
@@ -1350,6 +1364,186 @@ fn nodes_report_weight_changes_only_when_used() {
             assert!(shown.0[2].weights.len() > 100);
             assert_eq!(run_on(agents(2), false, "weights-cluster-hidden").0, hidden);
             assert_eq!(run_on(agents(2), true, "weights-cluster-shown").0, shown);
+        },
+    );
+}
+
+/// The whole run at a glance is the same on a cluster, though each node counts only its own neurons' spikes: while it runs,
+/// afterwards, and when a saved run goes on.
+#[test]
+fn a_cluster_counts_every_nodes_spikes() {
+    let counted = |engine: &Engine, nodes: Vec<String>| {
+        let session = engine
+            .create("line", data("networks", "line-sensor-layers-wta.boo"))
+            .unwrap();
+        session.set_nodes(nodes.clone()).unwrap();
+        let network = session.build(BuildSettings::default()).unwrap();
+        session
+            .add_input(InputSpec::Poisson {
+                targets: (0..network.neurons.len() as u32).collect(),
+                rate_hz: 2_000.0,
+                mv: 6.0,
+                duration: None,
+            })
+            .unwrap();
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("counted");
+        let _ = std::fs::remove_dir_all(&dir);
+        run(&session, 1_500, Some(dir.clone()));
+        // (A few that neurons were about to make when the run ended are recorded too.)
+        let recorded = spikes_record::read_table(&dir.join("spikes.arrows")).unwrap();
+        let times = recorded["t_ns"].as_primitive::<arrow::datatypes::UInt64Type>().values();
+        let spikes = times.iter().filter(|&&t| t < 1_500_000_000).count() as u64;
+        let all = OverviewQuery {
+            from: SimTime::ZERO,
+            to: None,
+            bin: SimDuration::from_millis(10),
+            rows: 50,
+        };
+        let first = session.overview(all).unwrap();
+        assert_eq!(first.until, SimTime::from_start(SimDuration::from_millis(1_500)));
+        assert_eq!(first.counts.len(), 150 * first.rows.len());
+        assert_eq!(first.counts.iter().map(|&c| u64::from(c)).sum::<u64>(), spikes);
+        assert!(spikes > 1_000, "{spikes} spikes");
+
+        let bytes = session.save().unwrap();
+        engine.close(session.id()).unwrap();
+        let session = engine
+            .open_saved("again", &bytes, 1, nodes, NodeSplit::default(), SimDuration::ZERO)
+            .unwrap();
+        session
+            .start(RunSettings {
+                speed: Speed::Factor(1.0),
+                duration: Some(SimDuration::from_millis(400)),
+                record: None,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let during = session.overview(all).unwrap();
+        assert!(session.wait_for_run(Duration::from_secs(10)));
+        let then = session.overview(all).unwrap();
+        assert_eq!((then.began, then.from), (first.until, first.until));
+        assert!(
+            during.until > during.began && during.until < then.until,
+            "{:?}",
+            during.until
+        );
+        // (What was still going on is in the last column.)
+        let whole = during.counts.len().saturating_sub(2 * during.rows.len());
+        assert_eq!(during.counts[..whole], then.counts[..whole]);
+        engine.close(session.id()).unwrap();
+        (first, then)
+    };
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_cluster_counts_every_nodes_spikes",
+        move || {
+            let engine = Engine::new();
+            let alone = counted(&engine, Vec::new());
+            assert_eq!(counted(&engine, agents(2)), alone);
+        },
+    );
+}
+
+/// A saved run opened on a cluster shows all nodes' spikes to viewers that come later.
+#[test]
+fn a_saved_run_on_a_cluster_shows_every_nodes_spikes() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_saved_run_on_a_cluster_shows_every_nodes_spikes",
+        || {
+            let engine = Engine::new();
+            let session = engine
+                .create("line", data("networks", "line-sensor-layers-wta.boo"))
+                .unwrap();
+            session.set_nodes(agents(2)).unwrap();
+            let network = session.build(BuildSettings::default()).unwrap();
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: (0..network.neurons.len() as u32).collect(),
+                    rate_hz: 2_000.0,
+                    mv: 6.0,
+                    duration: None,
+                })
+                .unwrap();
+            run(&session, 50, None);
+            let bytes = session.save().unwrap();
+            engine.close(session.id()).unwrap();
+
+            let opened = engine
+                .open_saved("again", &bytes, 1, agents(2), NodeSplit::default(), SimDuration::ZERO)
+                .unwrap();
+            let nodes = opened.neuron_nodes().unwrap();
+            let viewer = opened.attach(ViewSettings::default());
+            run(&opened, 200, None);
+            let mut seen = [0; 3];
+            while let Some(frame) = viewer.recv_timeout(Duration::from_millis(300)) {
+                for (neuron, _) in decode(&frame).unwrap().spikes {
+                    seen[nodes[neuron as usize] as usize] += 1;
+                }
+            }
+            assert!(seen.iter().all(|&n| n > 0), "spikes by node: {seen:?}");
+            engine.close(opened.id()).unwrap();
+        },
+    );
+}
+
+/// Paused, the nodes' neurons don't move, but their weights are still looked at: the viewer has them as they are.
+#[test]
+fn a_paused_cluster_shows_the_weights_as_they_are() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_paused_cluster_shows_the_weights_as_they_are",
+        || {
+            let engine = Engine::new();
+            let session = engine
+                .create("line", data("networks", "line-sensor-layers-wta.boo"))
+                .unwrap();
+            session.set_nodes(agents(2)).unwrap();
+            let network = session.build(BuildSettings::default()).unwrap();
+            let count = network.neurons.len() as u32;
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: (0..count).collect(),
+                    rate_hz: 2_000.0,
+                    mv: 6.0,
+                    duration: None,
+                })
+                .unwrap();
+            let viewer = session.attach(ViewSettings::default());
+            session
+                .start(RunSettings {
+                    speed: Speed::Factor(1.0),
+                    duration: None,
+                    record: None,
+                })
+                .unwrap();
+            let mut weights: BTreeMap<_, _> = network
+                .synapses
+                .iter()
+                .map(|s| ((s.post, s.synapse), s.weight))
+                .collect();
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(200));
+                session.pause().unwrap();
+                let mut changed = 0;
+                while let Some(frame) = viewer.recv_timeout(Duration::from_millis(300)) {
+                    for (post, synapse, w) in decode(&frame).unwrap().weights {
+                        weights.insert((post, synapse), w);
+                        changed += 1;
+                    }
+                }
+                assert!(changed > 100, "{changed} weights in the frames");
+                for i in 0..count {
+                    let now = session.query_neuron(i).unwrap();
+                    for (synapse, &(_, w, _)) in (0..).zip(&now.synapses) {
+                        assert_eq!(weights[&(i, synapse)], w, "synapse {synapse} of neuron {i}");
+                    }
+                }
+                session.resume().unwrap();
+            }
+            session.stop().unwrap();
+            assert!(session.wait_for_run(Duration::from_secs(10)));
+            engine.close(session.id()).unwrap();
         },
     );
 }

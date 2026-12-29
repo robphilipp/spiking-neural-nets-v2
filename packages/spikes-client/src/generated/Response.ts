@@ -5,6 +5,7 @@ import type { Network } from "./Network";
 import type { NetworkPreview } from "./NetworkPreview";
 import type { NeuronState } from "./NeuronState";
 import type { NodeCheck } from "./NodeCheck";
+import type { Overview } from "./Overview";
 import type { Recording } from "./Recording";
 import type { SavedRun } from "./SavedRun";
 import type { SensorInfo } from "./SensorInfo";
@@ -55,7 +56,11 @@ deployment: Deployment, } | { "type": "testRun",
 /**
  * The result.
  */
-result: TestRunResult, } | { "type": "trials", 
+result: TestRunResult, } | { "type": "overview", 
+/**
+ * It.
+ */
+overview: Overview, } | { "type": "trials", 
 /**
  * In order.
  */

@@ -978,6 +978,8 @@ pub(crate) struct RunShared<'a, M, E> {
     /// The cluster, if this runtime is one node of several.
     pub(crate) link: Option<&'a dyn Link<M>>,
     pub(crate) activity: &'a Activity,
+    /// See [`Self::agree`].
+    pub(crate) agreed: AtomicU64,
 }
 
 impl<M, E> RunShared<'_, M, E> {
@@ -987,6 +989,17 @@ impl<M, E> RunShared<'_, M, E> {
 
     fn should_abort(&self) -> bool {
         self.stop_requested() || self.barrier.is_poisoned()
+    }
+
+    /// Whether the shards go through this window (they are counted from 1), as the first of them to ask finds. A stop can
+    /// come when one shard has gone ahead and another hasn't: if that one stayed behind, its events would be in the past
+    /// when the run goes on.
+    fn agree(&self, window: u64, goes: bool) -> bool {
+        let first = |agreed: u64| (agreed >> 1 < window).then_some(window << 1 | u64::from(goes));
+        match self.agreed.fetch_update(Ordering::AcqRel, Ordering::Acquire, first) {
+            Ok(_) => goes,
+            Err(agreed) => agreed & 1 == 1,
+        }
     }
 }
 
@@ -1839,6 +1852,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let mut agreed_once = shared.link.is_none();
         let mut behind = false;
         let mut last_end = plan.start;
+        let mut window = 0;
 
         self.core.lookahead_proposal = plan.lookahead;
         self.core.node_lookahead_proposal = plan.node_lookahead;
@@ -1906,10 +1920,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 };
             }
 
-            // If the run is stopped while waiting, skip this window. Other shards may have processed it; that is
-            // safe, since no shard goes beyond it before the next barrier. A cluster node processes it anyway, so
-            // every node stops at the same time (the stop takes effect at the next barrier).
-            if self.wait_until(&mut clock, start, shared, plan) || shared.link.is_some() {
+            // If the run is stopped while waiting, all shards skip this window, or none does. A cluster node goes
+            // through it anyway, so every node stops at the same time (the stop takes effect at the next barrier).
+            window += 1;
+            let in_time = self.wait_until(&mut clock, start, shared, plan);
+            if shared.link.is_some() || shared.agree(window, in_time) {
                 if on_its_own {
                     shared.clock.works_on(start, SimTime::from_nanos(decision.end));
                 }

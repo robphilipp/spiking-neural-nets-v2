@@ -55,6 +55,9 @@ wall clock.
 Unpaced (as fast as possible), idle stretches are skipped: the next window starts at the next pending event. Paced,
 windows follow the clock through idle stretches, so input injected meanwhile is handled promptly.
 
+A stop takes effect at the barrier. If it comes while the shards wait for the clock, the first one that knows whether it
+goes through the window decides that for all, so they have all come to the same time when the run goes on.
+
 ## Event by event, or by actor
 
 Within its window a shard can handle events in either of two ways, with the same results:
@@ -110,4 +113,5 @@ barrier. The clock itself keeps its mapping. That's why Spikes measures "behind 
 | Partitions and placement | `crates/tempo-runtime/src/placement.rs` |
 | Clock | `crates/tempo-runtime/src/clock.rs` |
 | Control plane, subscriptions, system events | `crates/tempo-runtime/src/{control,subscribe,system}.rs` |
+| Going through all actors of a type between events | `crates/tempo-runtime/src/visit.rs` |
 | Routes, broadcasts, fields | `crates/tempo-runtime/src/{route,broadcast,field}.rs` |

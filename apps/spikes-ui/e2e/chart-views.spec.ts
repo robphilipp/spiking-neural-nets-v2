@@ -263,7 +263,7 @@ test.describe("phase 4: Save layout, Revert and new views", () => {
     const view = await written(page, "/p/layouts/views/mine.view.toml");
     expect(view.window_s).toBe(20);
     // The file keeps the layout's order (DEFAULT_VIEW's); the page shows the modulators with the run controls.
-    expect((view.chart as any[]).map((c) => c.type)).toEqual(["network3d", "raster", "rate", "weights", "modulators"]);
+    expect((view.chart as any[]).map((c) => c.type)).toEqual(["network3d", "overview", "raster", "rate", "weights", "modulators"]);
 
     const project = await written(page, "/p/layouts/project.toml");
     const mappings = project.views as Array<{ network: string; inputs: string; file: string }>;

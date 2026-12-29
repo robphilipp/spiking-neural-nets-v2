@@ -1,4 +1,4 @@
-// Learning and unlearning, live: every weight change from the engine, summed over classes of synapses (within an
+// Learning and unlearning, live: how the engine's weights have changed, summed over classes of synapses (within an
 // assembly, between assemblies, into and out of them, the rest, inhibitory; or by population), as each class's mean
 // weight, its turnover (potentiation and depression per synapse per second), or a matrix of each block's change from
 // where it started.
@@ -214,7 +214,7 @@ const signature = (s: LearningSpec) => `${s.classes.names.join("\u0000")}|${s.cl
 const key = (post: number, synapse: number) => post * 4_294_967_296 + synapse;
 
 /**
- * The learning charts' view of a session: every weight change (the engine's weight stream), the current weights of
+ * The learning charts' view of a session: the weights that change (the engine's weight stream), the current weights of
  * the network's listed synapses, and a meter and data source per chart (see `setCharts`). It needs the network to
  * list its synapses (up to 500,000 of them): for a bigger one the synapses' cells aren't known, and it shows nothing.
  */
@@ -245,7 +245,8 @@ export class LearningView {
   private static view() {
     return {
       frameMs: chartSettings().updateMs,
-      budgetBytesPerS: 8 << 20,
+      // (Weights that go up and down between two frames don't show in the turnover: rather more data than fewer frames.)
+      budgetBytesPerS: 16 << 20,
       spikes: { type: "nothing" as const },
       membrane: [],
       weights: { type: "all" as const },

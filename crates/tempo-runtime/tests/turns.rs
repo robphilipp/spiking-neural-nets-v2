@@ -1,9 +1,12 @@
 //! Running by actor gives the same results as running event by event.
 
+use std::sync::{Mutex, mpsc};
+use std::time::Duration;
+
 use rand::RngExt;
 use tempo_runtime::{
-    Actor, ActorId, Arrival, Ctx, EdgeIdx, Emitted, Field, GroupId, Jitter, RouteEdge, RouteId, Runtime, RuntimeConfig,
-    SimDuration, SimTime, SpatialBroadcast, Stats, TopologyOp, TraceEntry, Turn,
+    Actor, ActorId, Arrival, Ctx, EdgeIdx, Emitted, Field, GroupId, Jitter, Pacing, RouteEdge, RouteId, Runtime,
+    RuntimeConfig, SimDuration, SimTime, SpatialBroadcast, Stats, TopologyOp, TraceEntry, Turn,
 };
 
 const fn us(n: u64) -> SimDuration {
@@ -296,12 +299,15 @@ fn turns_give_the_same_results_as_single_events() {
     assert!(delivered > 100_000, "only {delivered} events");
 }
 
+/// When, from whom, along which edge, and the field then.
+type Heard = Vec<(SimTime, ActorId, u32, u64)>;
+
 /// Sends along its route and updates the field, over and over. In between, it gets a shorter connection than any before.
 struct Beat {
     route: Option<RouteId>,
     period: SimDuration,
     connects: Option<ActorId>,
-    heard: Vec<(SimTime, ActorId, u32, u64)>,
+    heard: Heard,
 }
 
 const SHORTER: SimDuration = us(33);
@@ -330,52 +336,110 @@ impl Actor<Msg, u64> for Beat {
     }
 }
 
+/// A few of them, with what each does set by its number: run by `run`, and what each heard from `since` on.
+fn beats(config: RuntimeConfig, since: SimTime, run: impl FnOnce(&mut Runtime<Msg, u64>)) -> Vec<Heard> {
+    let mut rt: Runtime<Msg, u64> = Runtime::new(RuntimeConfig {
+        min_remote_delay: Some(us(100)),
+        partitions: 6, // (so that each shard has some)
+        ..config
+    });
+    rt.add_field(Tide::default());
+    let ids: Vec<ActorId> = (0..20)
+        .map(|i| {
+            rt.spawn(Beat {
+                route: None,
+                period: SimDuration::from_nanos(31_000 + 777 * i),
+                connects: None,
+                heard: Vec::new(),
+            })
+        })
+        .collect();
+    for (i, &id) in ids.iter().enumerate() {
+        let edges = (1..6).map(|k| RouteEdge {
+            target: ids[(i + k * k) % ids.len()],
+            delay: us(100 + 30 * k as u64),
+            edge: EdgeIdx(k as u32),
+        });
+        let route = rt.add_route(id, edges.collect(), Jitter::None);
+        let actor = rt.actor_mut::<Beat>(id).expect("lives here");
+        actor.route = Some(route);
+        actor.connects = (i % 7 == 3).then(|| ids[(i + 1) % ids.len()]);
+        rt.inject(id, SimTime::from_nanos(100 * i as u64), Msg::Timer(0));
+    }
+    run(&mut rt);
+    ids.iter()
+        .map(|&id| {
+            let heard = &rt.actor::<Beat>(id).expect("lives here").heard;
+            heard.iter().copied().filter(|h| h.0 >= since).collect()
+        })
+        .collect()
+}
+
 #[test]
 fn a_shorter_connection_cuts_rounds_short() {
     let heard = |by_actor: bool, shards: usize| {
-        let mut rt: Runtime<Msg, u64> = Runtime::new(RuntimeConfig {
+        let config = RuntimeConfig {
             shards,
             by_actor,
-            min_remote_delay: Some(us(100)),
             ..RuntimeConfig::default()
-        });
-        rt.add_field(Tide::default());
-        let ids: Vec<ActorId> = (0..20)
-            .map(|i| {
-                rt.spawn(Beat {
-                    route: None,
-                    period: SimDuration::from_nanos(31_000 + 777 * i),
-                    connects: None,
-                    heard: Vec::new(),
-                })
-            })
-            .collect();
-        for (i, &id) in ids.iter().enumerate() {
-            let edges = (1..6).map(|k| RouteEdge {
-                target: ids[(i + k * k) % ids.len()],
-                delay: us(100 + 30 * k as u64),
-                edge: EdgeIdx(k as u32),
-            });
-            let route = rt.add_route(id, edges.collect(), Jitter::None);
-            let actor = rt.actor_mut::<Beat>(id).expect("lives here");
-            actor.route = Some(route);
-            actor.connects = (i % 7 == 3).then(|| ids[(i + 1) % ids.len()]);
-            rt.inject(id, SimTime::from_nanos(100 * i as u64), Msg::Timer(0));
-        }
-        rt.run_until(SimTime::ZERO + us(6_000));
+        };
         // (The change itself takes effect after the round, or the window with several shards.)
-        let settled = SimTime::ZERO + us(2_500);
-        ids.iter()
-            .map(|&id| {
-                let heard = &rt.actor::<Beat>(id).expect("lives here").heard;
-                heard.iter().copied().filter(|h| h.0 > settled).collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
+        beats(config, SimTime::ZERO + us(2_500), |rt| {
+            rt.run_until(SimTime::ZERO + us(6_000));
+        })
     };
     let expected = heard(false, 1);
     let shorter = expected.iter().flatten().filter(|h| h.2 == 99).count();
     assert!(shorter > 200, "only {shorter}");
     for shards in [1, 2, 3] {
         assert!(heard(true, shards) == expected, "{shards} shards");
+    }
+}
+
+#[test]
+fn a_stop_that_finds_one_shard_late_loses_nothing() {
+    let end = SimTime::ZERO + us(1_900); // (before the connections change)
+    let config = |by_actor| RuntimeConfig {
+        shards: 3,
+        by_actor,
+        pacing: Pacing::RealTime { time_factor: 20.0 },
+        ..RuntimeConfig::default()
+    };
+    let expected = beats(config(false), SimTime::ZERO, |rt| {
+        rt.clock().set_as_fast_as_possible();
+        rt.run_until(end);
+    });
+    for by_actor in [false, true] {
+        let mut stops = 0;
+        let heard = beats(config(by_actor), SimTime::ZERO, |rt| {
+            let (clock, control) = (rt.clock(), rt.control());
+            while rt.now() < end {
+                let token = clock.stop_token();
+                std::thread::scope(|scope| {
+                    let running = scope.spawn(|| rt.run_until_unless_stopped(end, token));
+                    std::thread::sleep(Duration::from_millis(3));
+                    // One shard is held up. When the others are done with the next window, the run is stopped.
+                    let (held, is_held) = mpsc::channel();
+                    let (go_on, may_go_on) = mpsc::channel::<()>();
+                    let gate = Mutex::new((held, may_go_on));
+                    control.visit::<Beat, _>(move |beats| {
+                        if beats.shard() == 1 {
+                            let (held, may_go_on) = &*gate.lock().unwrap();
+                            let _ = held.send(());
+                            let _ = may_go_on.recv();
+                        }
+                    });
+                    if is_held.recv_timeout(Duration::from_millis(500)).is_ok() {
+                        std::thread::sleep(Duration::from_millis(5));
+                        clock.stop();
+                        drop(go_on);
+                        stops += 1;
+                    }
+                    running.join().expect("it goes on");
+                });
+            }
+        });
+        assert!(stops > 2, "only {stops}");
+        assert!(heard == expected, "by actor: {by_actor}");
     }
 }
