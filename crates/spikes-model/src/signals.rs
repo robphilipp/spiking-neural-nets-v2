@@ -33,7 +33,7 @@ impl Model<'_> {
     /// goes through that up to each.
     ///
     /// Returns once something has to be known elsewhere: when it happened, and what. That includes changes of weights
-    /// if they are `reported`; otherwise they are forgotten. `None`: there are no more signals, or what comes next has to
+    /// if [they are wanted](Self::reports); otherwise they are forgotten. `None`: there are no more signals, or what comes next has to
     /// be looked at by itself (which gives the same for any signal). Not told is what the potential was at each signal.
     ///
     /// Only for a neuron without receptors that isn't to look ahead ([`Self::wakes`]); for others it does nothing.
@@ -44,14 +44,13 @@ impl Model<'_> {
         syns: &mut Synapses,
         signals: &mut S,
         changes: &mut Vec<WeightChange>,
-        reported: bool,
     ) -> Option<(SimTime, Outcome)> {
         if self.wakes || !self.receptors.is_empty() || !matches!(self.neuron.kind, NeuronKind::MonostableIntegrator) {
             None
         } else if st.background.is_empty() {
-            self.without_own(st, syns, signals, changes, reported)
+            self.without_own(st, syns, signals, changes)
         } else {
-            self.with_own(st, syns, signals, changes, reported)
+            self.with_own(st, syns, signals, changes)
         }
     }
 
@@ -62,7 +61,6 @@ impl Model<'_> {
         syns: &mut Synapses,
         signals: &mut S,
         changes: &mut Vec<WeightChange>,
-        reported: bool,
     ) -> Option<(SimTime, Outcome)> {
         let p = self.neuron;
         let leak = p.leak();
@@ -71,7 +69,7 @@ impl Model<'_> {
             let mut room = None;
             let fx = self.effects(now, &mut room);
             let event = self.next_signal(st, syns, signals, now, fx, changes);
-            if !reported {
+            if !self.reports {
                 changes.clear();
             }
             let Some(event) = event else {
@@ -112,7 +110,6 @@ impl Model<'_> {
         syns: &mut Synapses,
         signals: &mut S,
         changes: &mut Vec<WeightChange>,
-        reported: bool,
     ) -> Option<(SimTime, Outcome)> {
         let p = self.neuron;
         let mut threshold = self.own_threshold(st);
@@ -139,7 +136,7 @@ impl Model<'_> {
             let mut room = None;
             let fx = self.effects(now, &mut room);
             let event = self.next_signal(st, syns, signals, now, fx, changes);
-            if !reported {
+            if !self.reports {
                 changes.clear();
             }
             if let Some(event) = event {
@@ -300,7 +297,7 @@ mod tests {
                 )
             } else if in_a_row
                 && wake.is_none()
-                && let Some(done) = model.on_signals(&mut st, &mut syns, &mut signals, &mut changes, true)
+                && let Some(done) = model.on_signals(&mut st, &mut syns, &mut signals, &mut changes)
             {
                 done
             } else if let Some(now) = signals.next_at() {

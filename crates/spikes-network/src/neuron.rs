@@ -266,6 +266,7 @@ impl Works<'_> {
         };
         let model = Model {
             wakes,
+            reports: self.reports(),
             ..Model::new(&params.neurons[self.population], &params.synapses)
         }
         .with_modulation(&params.receptors[self.population], modulators)
@@ -300,7 +301,11 @@ impl Works<'_> {
             Some(v) => v,
             None => &NoModulators,
         };
-        Model::new(&params.neurons[self.population], &params.synapses)
+        let model = Model {
+            reports: self.reports(),
+            ..Model::new(&params.neurons[self.population], &params.synapses)
+        };
+        model
             .with_modulation(&params.receptors[self.population], modulators)
             .with_schedule(&params.plasticity_schedule)
             .run_background(state, self.synapses, limit, rng, &mut self.changes)
@@ -312,23 +317,17 @@ impl Works<'_> {
         &mut self,
         turn: &mut Turn<'_, SimMsg, Event>,
         state: &mut NeuronState,
-        reports_weights: bool,
     ) -> Option<(SimTime, Outcome)> {
         let params = self.params;
         let model = Model {
             wakes: false,
+            reports: self.reports(),
             // (With receptors it does nothing: there is no need for the modulators.)
             receptors: &params.receptors[self.population],
             schedule: &params.plasticity_schedule,
             ..Model::new(&params.neurons[self.population], &params.synapses)
         };
-        model.on_signals(
-            state,
-            self.synapses,
-            &mut Coming(turn),
-            &mut self.changes,
-            reports_weights,
-        )
+        model.on_signals(state, self.synapses, &mut Coming(turn), &mut self.changes)
     }
 
     /// Sends and emits what came of an update, except for the wake-up.
@@ -370,14 +369,13 @@ impl Works<'_> {
         }
     }
 
-    /// Whether anybody wants to know of weight changes.
-    #[inline]
-    fn reports_weights(&self) -> bool {
+    /// Whether anyone wants the changes of weights now.
+    fn reports(&self) -> bool {
         self.params.record_weights && self.params.weight_events.load(Ordering::Relaxed)
     }
 
     fn report_weights(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>) {
-        if self.reports_weights() {
+        if self.reports() {
             for change in self.changes.drain(..) {
                 ctx.emit(Event::Weight {
                     synapse: change.synapse,
@@ -442,13 +440,12 @@ impl Actor<SimMsg, Event> for NeuronActor {
         // The wake-up the neuron asked for last, unless a message for it is on its way.
         let mut wake: Option<Reserved> = None;
         let watched = turn.ctx().is_observed();
-        let reports_weights = works.reports_weights();
         loop {
             // (Of one that is watched, the potential is shown at each signal.)
             if !watched
                 && wake.is_none()
                 && turn.routed_at().is_some()
-                && let Some((at, outcome)) = works.on_signals(turn, state, reports_weights)
+                && let Some((at, outcome)) = works.on_signals(turn, state)
             {
                 turn.go_to(at);
                 works.report(turn.ctx(), &outcome);

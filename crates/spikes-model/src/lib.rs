@@ -17,6 +17,7 @@
 //! The model follows the documented v1 model (wiki, `dna-defs.md`, paper), not v1's code where the two differ;
 //! the differences are listed in `docs/plans/neurons/README.md`.
 
+mod at_spike;
 pub mod background;
 pub mod crossing;
 pub mod currents;
