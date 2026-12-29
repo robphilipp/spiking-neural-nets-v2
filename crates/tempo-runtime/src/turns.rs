@@ -1244,14 +1244,16 @@ impl<M, E> std::fmt::Debug for Turn<'_, M, E> {
 #[inline(always)]
 pub fn fetch_ahead<T: ?Sized>(item: &T) {
     let start = std::ptr::from_ref(item).cast::<i8>();
-    let last = size_of_val(item).saturating_sub(1);
     fetch_line(start);
-    // (It may begin in the middle of a line.)
-    fetch_line(start.wrapping_add(last));
-    let mut line = LINE;
-    while line < last {
-        fetch_line(start.wrapping_add(line));
-        line += LINE;
+    // (What is larger than its alignment may begin in the middle of a line and end in another.)
+    let size = size_of_val(item);
+    if size > align_of_val(item) {
+        fetch_line(start.wrapping_add(size - 1));
+        let mut line = LINE;
+        while line < size - 1 {
+            fetch_line(start.wrapping_add(line));
+            line += LINE;
+        }
     }
 }
 
