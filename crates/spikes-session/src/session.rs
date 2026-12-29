@@ -22,6 +22,7 @@ use crate::cluster::{
     node_entries,
 };
 use crate::network::NetworkInfo;
+use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
 use crate::watching::{NodeViews, Wanted, Wishes};
@@ -383,6 +384,8 @@ struct Inner {
     speed: Speed,
     phase: Stage,
     network: Arc<NetworkInfo>,
+    /// The spikes since the network was built, or of the whole recording.
+    counts: Option<Arc<SpikeCounts>>,
     /// For a replay: the recording.
     replay: Option<Arc<crate::replay::ReplayData>>,
     /// The built network's wiring (routes, delays, synapse parameter sets), for connections made later.
@@ -489,6 +492,7 @@ impl Session {
                     speed: Speed::Factor(1.0),
                     phase: Stage::Loaded,
                     network: Arc::default(),
+                    counts: None,
                     wiring: None,
                     replay: None,
                     release_site: None,
@@ -606,6 +610,7 @@ impl Session {
         inner.text = text;
         inner.phase = Stage::Loaded;
         inner.network = Arc::default();
+        inner.counts = None;
         inner.wiring = None;
         inner.release_site = None;
         drop(inner);
@@ -910,6 +915,7 @@ impl Session {
             Vec::new()
         };
         let network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
+        inner.counts = Some(SpikeCounts::of_run(&mut rt, &network));
         inner.wiring = Some(Arc::new(net.clone()));
         inner.release_site =
             (!network.modulators.is_empty()).then(|| net.add_release_site(&mut rt, network.centroid()));
@@ -1634,7 +1640,51 @@ impl Session {
         built
             .rt
             .restore(&spikes_network::snapshot_codec(), snapshot)
-            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))
+            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
+        let now = built.rt.now();
+        if let Some(counts) = &inner.counts {
+            counts.begin_at(now);
+        }
+        Ok(())
+    }
+
+    /// The whole run at a glance: how many spikes each group of neighboring neurons made in each stretch of time, since
+    /// the network was built (or since a saved run went on), or in the whole recording for a replay. They are always
+    /// counted, of every neuron, on every node of a cluster. Allowed once built, also while running.
+    ///
+    /// # Errors
+    /// Before a build; for columns that aren't a multiple of 10 ms wide, or too many of them; if a node doesn't answer.
+    pub fn overview(&self, query: OverviewQuery) -> Result<Overview, SessionError> {
+        let cluster = self.coordinator();
+        let mut query = query;
+        loop {
+            let (counts, here) = self.counted_here(&query)?;
+            let mut nodes = vec![here];
+            if let Some(cluster) = &cluster {
+                nodes.extend(cluster.counted(&query)?);
+            }
+            match counts.overview(&query, &nodes) {
+                Ok(overview) => return Ok(overview),
+                Err(wider) => query.bin = wider,
+            }
+        }
+    }
+
+    /// What this process's neurons add to an overview.
+    pub(crate) fn counted_here(&self, query: &OverviewQuery) -> Result<(Arc<SpikeCounts>, Counted), SessionError> {
+        let (counts, state, end) = {
+            let inner = self.inner();
+            let end = inner.replay.as_ref().map(|r| r.end);
+            (inner.counts.clone(), state_of(&inner), end)
+        };
+        let Some(counts) = counts.filter(|_| !matches!(state, State::Loaded | State::Failed)) else {
+            return Err(SessionError::State {
+                state,
+                action: "show the activity of",
+            });
+        };
+        let counted = counts.read(query, end.unwrap_or_else(|| self.sim_time()))?;
+        Ok((counts, counted))
     }
 
     /// Every synapse's weight, to carry what a run learned into another run of the network
@@ -2068,6 +2118,10 @@ impl Session {
     ) -> Arc<NetworkInfo> {
         let (mut rt, info) = data.runtime(settings.seed, from);
         let network = Arc::new(info);
+        // (The same wherever the replay is: it's of the whole recording.)
+        inner
+            .counts
+            .get_or_insert_with(|| SpikeCounts::of_recording(&network, data.spikes()));
         self.shared.hub.connect(&rt, Arc::clone(&network), None);
         self.shared.hub.advance(rt.now());
         for i in self.shared.hub.membrane_neurons() {

@@ -28,6 +28,7 @@ use tempo_runtime::{
     Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
 };
 
+use crate::overview::{Counted, OverviewQuery};
 use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
 use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
@@ -85,7 +86,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 14;
+const PROTOCOL: u32 = 15;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -227,6 +228,8 @@ enum Request {
     RestoreState(Box<tempo_runtime::Snapshot>),
     /// Done: drop the network.
     Close,
+    /// What the node's neurons add to an overview of the run.
+    Overview(OverviewQuery),
     /// Answer at once: measures how long the way there and back takes.
     Ping,
     /// How many shards suit the node's machine (see [`tempo_runtime::fast_cores`]).
@@ -241,6 +244,7 @@ enum Response {
     /// How many fast cores the node's machine has.
     Cores(u32),
     Snapshot(NeuronSnapshot),
+    Counted(Counted),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
     /// The recorded run started: where the node writes its part.
@@ -1227,6 +1231,24 @@ impl Coordinator {
         }
     }
 
+    /// What every other node adds to an overview of the run, in node order. They are asked at the same time.
+    pub(crate) fn counted(&self, query: &OverviewQuery) -> Result<Vec<Counted>, SessionError> {
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = self
+                .clients
+                .iter()
+                .map(|client| scope.spawn(|| client.call(&Request::Overview(*query))))
+                .collect();
+            asked
+                .into_iter()
+                .map(|answer| match answer.join().expect("no panic")? {
+                    Response::Counted(counted) => Ok(counted),
+                    other => Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
+                })
+                .collect()
+        })
+    }
+
     /// Adds a synapse on node agent `node` (which has its receiving neuron); returns its index there.
     pub(crate) fn add_synapse(&self, node: usize, s: NewSynapse<'_>) -> Result<u32, SessionError> {
         match self.clients[node].call(&Request::AddSynapse {
@@ -1831,6 +1853,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             built(session)?.restore_here(&snapshot)?;
             Response::Ok
         }
+        Request::Overview(query) => Response::Counted(built(session)?.counted_here(&query)?.1),
         Request::Ping => Response::Ok,
         Request::Cores => Response::Cores(tempo_runtime::fast_cores() as u32),
         Request::Close => {

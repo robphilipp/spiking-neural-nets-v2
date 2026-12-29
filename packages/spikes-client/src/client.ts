@@ -19,6 +19,7 @@ import type { NetworkPreview } from "./generated/NetworkPreview";
 import type { NeuronState } from "./generated/NeuronState";
 import type { NodeCheck } from "./generated/NodeCheck";
 import type { Notice } from "./generated/Notice";
+import type { Overview } from "./generated/Overview";
 import type { Recording } from "./generated/Recording";
 import type { Request } from "./generated/Request";
 import type { Response } from "./generated/Response";
@@ -312,6 +313,13 @@ export abstract class ProtocolClient {
   /** The run's trials: as given with its inputs, or as recorded for a replay. */
   async getTrials(session: number): Promise<Trial[]> {
     return (await this.expect({ type: "getTrials", session }, "trials")).trials;
+  }
+
+  /** The whole run at a glance (the whole recording for a replay): how many spikes each group of neighboring neurons made
+   *  in each `binMs` (a multiple of 10), in at most `rows` rows, from `fromMs` to `toMs` (`null`: all there is). */
+  async getOverview(session: number, query: { fromMs?: number; toMs?: number | null; binMs: number; rows: number }): Promise<Overview> {
+    const { fromMs = 0, toMs = null, binMs, rows } = query;
+    return (await this.expect({ type: "getOverview", session, fromMs, toMs, binMs, rows }, "overview")).overview;
   }
 
   /** Runs the session's network with these inputs for `durationMs` of simulated time in a throwaway network of its

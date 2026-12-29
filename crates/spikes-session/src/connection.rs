@@ -20,6 +20,7 @@ use spikes_api::protocol::{
 use tempo_runtime::{SimDuration, SimTime};
 
 use crate::cluster::NodeSplit;
+use crate::overview::OverviewQuery;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
 use crate::viewer::{Selection, ViewSettings, Viewer};
@@ -513,6 +514,38 @@ impl Connection {
                     })
                     .collect(),
             }),
+            Request::GetOverview {
+                session,
+                from_ms,
+                to_ms,
+                bin_ms,
+                rows,
+            } => {
+                let query = OverviewQuery {
+                    from: SimTime::from_start(duration(from_ms)?),
+                    to: to_ms.map(|ms| duration(ms).map(SimTime::from_start)).transpose()?,
+                    bin: duration(bin_ms)?,
+                    rows: rows as usize,
+                };
+                let o = self.session(session)?.overview(query).map_err(api_error)?;
+                Ok(Response::Overview {
+                    overview: api::Overview {
+                        began_ms: ms_of(o.began),
+                        from_ms: ms_of(o.from),
+                        until_ms: ms_of(o.until),
+                        bin_ms: o.bin.as_millis_f64(),
+                        rows: o
+                            .rows
+                            .into_iter()
+                            .map(|r| api::OverviewRow {
+                                population: r.population,
+                                neurons: r.neurons,
+                            })
+                            .collect(),
+                        counts: o.counts,
+                    },
+                })
+            }
             Request::Fire { session, source } => self.session(session)?.fire(&source).map(done).map_err(api_error),
             Request::Connect {
                 session,

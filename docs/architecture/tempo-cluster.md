@@ -51,7 +51,8 @@ between machines show up as lateness, which is why NTP or PTP matters here.
 ![Seeing the whole network from the coordinator](img/cluster-events.png)
 
 What a node sends is limited by the viewers' budgets, not by how much its neurons do, so the coordinator doesn't become
-the bottleneck of a large network. A recording has every event, and stays on the nodes' own disks until the run is over.
+the bottleneck of a large network. For the picture of the whole run each node counts its own neurons' spikes, and is asked
+only for the rows and columns that are drawn. A recording has every event, and stays on the nodes' own disks until the run is over.
 If the coordinator then can't get a node's part, the recording's `incomplete.txt` says where it is.
 
 ## Code map
@@ -64,5 +65,6 @@ If the coordinator then can't get a node's part, the recording's `incomplete.txt
 | Wire format (postcard), field codecs | `crates/tempo-cluster/src/wire.rs` |
 | Coordinator, node agent, control protocol, collecting recordings | `crates/spikes-session/src/cluster.rs` |
 | What viewers want of a node's events, and its part of their frames | `crates/spikes-session/src/watching.rs` |
+| The spikes of the whole run, counted on each node | `crates/spikes-session/src/overview.rs` |
 
 [`Link`]: ../../crates/tempo-runtime/src/cluster.rs

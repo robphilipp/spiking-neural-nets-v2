@@ -47,6 +47,16 @@ different. It does so as often as a chart takes frames, less often if they don't
 twentieth of the time, and once more when a run ends. So a chart shows where the weights have come to, not each step on the
 way. The copy takes 4 bytes per synapse and is there only while such a chart is open.
 
+**The whole run** doesn't come in frames at all. Frames have the last moments, in as much detail as fits. Beside them,
+every spike is counted on the shard that made it, from the run's start, whether anyone looks or not: by tile (a few
+neighbors of one population; a network has about 256 tiles, or more so that none has over 1,000 neurons) and by 10 ms.
+The counts stay in memory, packed, as long as the built network. A chart asks for as many rows and columns as it draws
+(`getOverview`), of the whole run or a part, and the counts are added up to those. On a cluster each node keeps and adds
+up its own neurons' counts, so what crosses the network depends on the size of the picture, not on that of the network or
+the length of the run. The narrowest counts may take 256 MB on each node, which is hours of a network of thousands of
+neurons; then the oldest go, and that long ago 100 ms is the finest there is. A replay's counts are made from its
+recording.
+
 ## Code map
 
 | Concern | Where |
@@ -58,5 +68,6 @@ way. The copy takes 4 bytes per synapse and is there only while such a chart is 
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
 | Weights for viewers, without an event per change | `crates/spikes-session/src/weights.rs` |
+| The whole run at a glance, counted as it goes | `crates/spikes-session/src/overview.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
-| UI side | `apps/spikes-ui/src/{live,runGate,chartSettings}.ts` |
+| UI side | `apps/spikes-ui/src/{live,overview,runGate,chartSettings}.ts` |

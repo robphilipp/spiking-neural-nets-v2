@@ -232,6 +232,14 @@ impl ReplayData {
         })
     }
 
+    /// Every spike: which neuron, and when.
+    pub(crate) fn spikes(&self) -> impl Iterator<Item = (u32, SimTime)> {
+        self.events
+            .iter()
+            .filter(|(_, _, e)| *e == Recorded::Spike)
+            .map(|&(at, neuron, _)| (neuron, at))
+    }
+
     /// A runtime that replays the recording from `from` on: ghosts in neuron order, the replayer, and the clock
     /// already at `from`.
     pub(crate) fn runtime(self: &Arc<Self>, seed: u64, from: SimTime) -> (Runtime, NetworkInfo) {

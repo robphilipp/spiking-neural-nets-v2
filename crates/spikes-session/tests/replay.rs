@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use spikes_api::frame::decode;
 use spikes_session::{
-    BuildSettings, Engine, InputSpec, RunSettings, Selection, Session, SessionError, Speed, ViewSettings, Viewer,
+    BuildSettings, Engine, InputSpec, OverviewQuery, RunSettings, Selection, Session, SessionError, Speed,
+    ViewSettings, Viewer,
 };
 use tempo_runtime::{SimDuration, SimTime};
 
@@ -105,6 +106,37 @@ fn a_replay_shows_exactly_what_the_live_run_showed() {
     assert_eq!(replayed.spikes, live.spikes, "the same spikes at the same times");
     assert_eq!(replayed.membrane, live.membrane, "the same membrane trace");
     assert_eq!(replayed.weights, live.weights, "the same final weights");
+}
+
+/// The whole recording at a glance, wherever the replay is.
+#[test]
+fn a_replays_overview_is_the_recorded_runs() {
+    let engine = Engine::new();
+    let (dir, live) = record(&engine, "replay-overview");
+    let query = OverviewQuery {
+        from: SimTime::ZERO,
+        to: None,
+        bin: SimDuration::from_millis(50),
+        rows: 10,
+    };
+    let run = engine.sessions().last().unwrap().overview(query).unwrap();
+    assert_eq!(run.until, SimTime::from_start(SimDuration::from_secs(2)));
+    assert_eq!(run.rows.len(), 3);
+    let mut expected = vec![0; 40 * 3];
+    for (at, neuron) in live.spikes.iter().filter(|(at, _)| *at < 2_000_000_000) {
+        expected[(at / 50_000_000) as usize * 3 + *neuron as usize] += 1;
+    }
+    assert_eq!(run.counts, expected);
+
+    let replay = engine.open_recording(&dir).unwrap();
+    assert!(replay.overview(query).is_err(), "not built yet");
+    replay.build(BuildSettings::default()).unwrap();
+    let whole = replay.overview(query).unwrap();
+    assert_eq!(whole.until, replay.replay_end().unwrap());
+    assert_eq!(whole.rows, run.rows);
+    assert_eq!(whole.counts, run.counts[..whole.counts.len()]);
+    replay.seek(SimTime::from_start(SimDuration::from_secs(1))).unwrap();
+    assert_eq!(replay.overview(query).unwrap(), whole);
 }
 
 #[test]

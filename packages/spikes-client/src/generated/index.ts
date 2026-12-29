@@ -20,6 +20,8 @@ export type * from "./NeuronState";
 export type * from "./NodeCheck";
 export type * from "./Notice";
 export type * from "./Outcome";
+export type * from "./Overview";
+export type * from "./OverviewRow";
 export type * from "./Recording";
 export type * from "./RecordingFile";
 export type * from "./Request";

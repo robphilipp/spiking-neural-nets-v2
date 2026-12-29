@@ -5,14 +5,15 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use arrow::array::AsArray;
 use spikes_api::frame::decode;
 use spikes_record::EventTable;
 use spikes_session::cluster::NodeSplit;
 use spikes_session::{
-    BuildSettings, Engine, InputSpec, RunSettings, Selection, Session, SessionNotice, Speed, State, ViewSettings,
-    Viewer,
+    BuildSettings, Engine, InputSpec, OverviewQuery, RunSettings, Selection, Session, SessionNotice, Speed, State,
+    ViewSettings, Viewer,
 };
-use tempo_runtime::SimDuration;
+use tempo_runtime::{SimDuration, SimTime};
 
 fn data(dir: &str, name: &str) -> String {
     std::fs::read_to_string(
@@ -1363,6 +1364,82 @@ fn nodes_report_weight_changes_only_when_used() {
             assert!(shown.0[2].weights.len() > 100);
             assert_eq!(run_on(agents(2), false, "weights-cluster-hidden").0, hidden);
             assert_eq!(run_on(agents(2), true, "weights-cluster-shown").0, shown);
+        },
+    );
+}
+
+/// The whole run at a glance is the same on a cluster, though each node counts only its own neurons' spikes: while it runs,
+/// afterwards, and when a saved run goes on.
+#[test]
+fn a_cluster_counts_every_nodes_spikes() {
+    let counted = |engine: &Engine, nodes: Vec<String>| {
+        let session = engine
+            .create("line", data("networks", "line-sensor-layers-wta.boo"))
+            .unwrap();
+        session.set_nodes(nodes.clone()).unwrap();
+        let network = session.build(BuildSettings::default()).unwrap();
+        session
+            .add_input(InputSpec::Poisson {
+                targets: (0..network.neurons.len() as u32).collect(),
+                rate_hz: 2_000.0,
+                mv: 6.0,
+                duration: None,
+            })
+            .unwrap();
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("counted");
+        let _ = std::fs::remove_dir_all(&dir);
+        run(&session, 1_500, Some(dir.clone()));
+        // (A few that neurons were about to make when the run ended are recorded too.)
+        let recorded = spikes_record::read_table(&dir.join("spikes.arrows")).unwrap();
+        let times = recorded["t_ns"].as_primitive::<arrow::datatypes::UInt64Type>().values();
+        let spikes = times.iter().filter(|&&t| t < 1_500_000_000).count() as u64;
+        let all = OverviewQuery {
+            from: SimTime::ZERO,
+            to: None,
+            bin: SimDuration::from_millis(10),
+            rows: 50,
+        };
+        let first = session.overview(all).unwrap();
+        assert_eq!(first.until, SimTime::from_start(SimDuration::from_millis(1_500)));
+        assert_eq!(first.counts.len(), 150 * first.rows.len());
+        assert_eq!(first.counts.iter().map(|&c| u64::from(c)).sum::<u64>(), spikes);
+        assert!(spikes > 1_000, "{spikes} spikes");
+
+        let bytes = session.save().unwrap();
+        engine.close(session.id()).unwrap();
+        let session = engine
+            .open_saved("again", &bytes, 1, nodes, NodeSplit::default(), SimDuration::ZERO)
+            .unwrap();
+        session
+            .start(RunSettings {
+                speed: Speed::Factor(1.0),
+                duration: Some(SimDuration::from_millis(400)),
+                record: None,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let during = session.overview(all).unwrap();
+        assert!(session.wait_for_run(Duration::from_secs(10)));
+        let then = session.overview(all).unwrap();
+        assert_eq!((then.began, then.from), (first.until, first.until));
+        assert!(
+            during.until > during.began && during.until < then.until,
+            "{:?}",
+            during.until
+        );
+        // (What was still going on is in the last column.)
+        let whole = during.counts.len().saturating_sub(2 * during.rows.len());
+        assert_eq!(during.counts[..whole], then.counts[..whole]);
+        engine.close(session.id()).unwrap();
+        (first, then)
+    };
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_cluster_counts_every_nodes_spikes",
+        move || {
+            let engine = Engine::new();
+            let alone = counted(&engine, Vec::new());
+            assert_eq!(counted(&engine, agents(2)), alone);
         },
     );
 }

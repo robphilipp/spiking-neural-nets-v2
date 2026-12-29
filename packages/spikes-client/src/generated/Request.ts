@@ -181,7 +181,27 @@ data: Array<DataFile>, } | { "type": "getTrials",
 /**
  * The session.
  */
-session: number, } | { "type": "testRun", 
+session: number, } | { "type": "getOverview", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * From when, simulated ms (it starts with the column this is in).
+ */
+fromMs: number, 
+/**
+ * Until when at most; `null` for all there is.
+ */
+toMs: number | null, 
+/**
+ * The simulated ms each column covers: a multiple of 10. At most 5000 columns are possible.
+ */
+binMs: number, 
+/**
+ * The most rows, up to 2000 (but each population has one at least).
+ */
+rows: number, } | { "type": "testRun", 
 /**
  * The session whose description is run.
  */
