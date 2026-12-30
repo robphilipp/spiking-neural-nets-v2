@@ -1,9 +1,9 @@
 # nemotode: the C. elegans nervous system as a spiking network
 
-`test-data/examples/nemotode.boo` (in the app: Network page › Open an example › **nemotode**) is the nervous system
-of a *Caenorhabditis elegans* hermaphrodite, the worm's "female" form (the male has 385 neurons): all **302
-neurons**, at their real positions, wired as in the published connectome. This note says where it comes from, how
-it was built and tuned, how to drive it, and what it can't do.
+`test-data/examples/nemotode.boo` (in the app: Network page › Open an example › **nemotode**) is the nervous system of
+a *Caenorhabditis elegans* hermaphrodite, the worm's "female" form (the male has 385 neurons): all **302 neurons**, at
+their real positions, wired as in the published connectome, and the 95 muscles of its body. This note says where it
+comes from, how it was built and tuned, how to drive it, and what it can't do.
 
 The network is worked on in a repository of its own, `robphilipp/snn-worm`; the copies here (the example, and the
 tests' sample in `test-data/samples/worm`) are brought up to date from it, last in December 2026. Its `docs/notes.md`,
@@ -12,9 +12,10 @@ which the comments at the top of the network refer to, also has what was tried w
 | | |
 |---|---|
 | Neurons | 302 (all of the hermaphrodite's, including its sensory neurons) |
-| Synapses | 5,811: 3,638 chemical connections and 1,086 gap junction pairs (both directions) |
-| Sets | 17, by sense and role (below) |
-| File | 6,242 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
+| Muscles | 95, of the body wall: 48 along the back, 47 along the belly |
+| Synapses | 6,757: 3,652 chemical connections and 1,090 gap junction pairs (both directions) between neurons, and 924 onto muscles |
+| Sets | 19, by sense and role (below) |
+| File | 7,322 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
 
 ## Sources
 
@@ -24,6 +25,8 @@ All public, through the OpenWorm project:
   *Nature* 571:63–71, as the hermaphrodite edge list in OpenWorm's c302:
   [`c302/data/herm_full_edgelist.csv`](https://github.com/openworm/c302/blob/master/c302/data/herm_full_edgelist.csv)
   (source, target, count, `chemical` or `electrical`).
+- **PLM's connections**: the paper's own tables (SI 5, corrected July 2020), from OpenWorm's ConnectomeToolbox. The edge
+  list has none of the chemical connections of PLM, the touch neurons of the tail, and lacks some of its gap junctions.
 - **Neuron types and transmitters**: owmeta's export in c302,
   [`c302/data/owmeta_cache.json`](https://github.com/openworm/c302/blob/master/c302/data/owmeta_cache.json)
   (`neuron_info`: sensory / interneuron / motor, and neurotransmitters).
@@ -36,17 +39,22 @@ All public, through the OpenWorm project:
 
 - **Names**: the edge list zero-pads motor neuron numbers (`AS01`, `VB03`); the neuron table doesn't (`AS1`,
   `VB3`). Names were normalized to the neuron table's.
-- **Neurons only**: 1,573 of the edge list's 7,379 rows connect to muscles (`dBWML1`, …) or other end organs
-  (`anal`, `hyp`, …). There are no muscles in the network, so they were left out.
-- **Chemical synapses** (3,638 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
+- **Muscles**: the 95 of the body wall are cells of the types `dorsal_muscle` (MDL, MDR) and `ventral_muscle` (MVL,
+  MVR), numbered from the head. The neurons' 924 connections onto them weigh 1 mV per synapse counted, up to 12 mV: a
+  choice, as at the neurons' 0.2 mV the muscles behind the head hardly fire. Their positions are estimates. Gap
+  junctions of muscles, and connections onto the muscles of the pharynx, the vulva and the gut and other end organs,
+  are left out.
+- **The body**: a tube around it all (`shape`), which bends in the 3D view as the muscles pull (`body`). It's only
+  drawn: it doesn't act on the neurons.
+- **Chemical synapses** (3,652 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
   delay), weight **0.2 mV per synapse** counted in the electron micrographs, up to 12 mV. Counts average 5.7 and
   reach 71.
 - **Gap junctions**: the language has no electrical synapses, so each becomes a fast excitatory synapse,
   `type=gap` (0.1 ms delay, `sign=excitatory`), weight **0.3 mV per junction**, up to 6 mV. The edge list gives
-  them in both directions (2,168 directed edges); the 5 listed one way only were mirrored: 2,173 directed
-  connections, 1,086 pairs.
+  them in both directions; the 5 listed one way only were mirrored. With PLM's from the paper's tables that makes 2,181
+  directed connections, 1,090 pairs.
 - **Signs**: the GABAergic neurons (DD1–6, VD1–13, RMED/L/R/V, RIS, AVL, DVB, RIBL/R) use the `gabaergic` neuron type
-  (`inhibitory=true`), so their chemical synapses inhibit. All others excite, except for 45 connections whose synapse
+  (`inhibitory=true`), so their chemical synapses inhibit. All others excite, except for 53 connections whose synapse
   type inhibits (see Signs that depend on the receiver). (Gap junctions excite whatever the sender.)
 - **Autapses**: 47 neurons connect to themselves in the data; those connections have `self=true`.
 - **Unconnected**: CANL and CANR have no connections in this dataset; they're included all the same.
@@ -70,7 +78,7 @@ Use them in connections, or as a guide to which neurons to stimulate:
 | `salt` | ASE | water-soluble attractants |
 | `thermosensory` | AFD | temperature |
 | `touch_anterior` | ALML, ALMR, AVM | gentle touch to the front |
-| `touch_posterior` | PLML, PLMR, PVM | gentle touch to the back |
+| `touch_posterior` | PLML, PLMR | gentle touch to the back (PVM is left out: it can't cause a response by itself) |
 | `nociceptive` | ASH, ADL, FLP, PVD | harsh touch and noxious stimuli |
 | `nose_touch` | OLQ, IL1, CEP | touch to the nose |
 | `oxygen_co2` | URX, AQR, PQR, BAG | oxygen (URX, AQR, PQR) and CO₂ (BAG) |
@@ -79,6 +87,8 @@ Use them in connections, or as a guide to which neurons to stimulate:
 | `backward_motor` | VA1–12, DA1–9 | excitatory motor neurons for crawling backward |
 | `inhibitory_motor` | DD1–6, VD1–13 | GABAergic motor neurons that relax the opposite muscles |
 | `pharynx` | I1–I6, M1–M5, MC, MI, NSM | the feeding system, nearly separate from the rest |
+| `dorsal_muscles` | MDL1–24, MDR1–24 | body muscles along the back |
+| `ventral_muscles` | MVL1–23, MVR1–24 | body muscles along the belly |
 
 (A class name stands for its left/right, dorsal/ventral or numbered members: `ASH` is ASHL and ASHR.)
 
@@ -100,8 +110,9 @@ set at 20 Hz per neuron, 12 mV per event; 5 s of simulated time):
 
 These runs came before the signs and tuning of the next section.
 
-Touch is the hard case: the touch receptor neurons reach their command interneurons mostly through a few gap
-junctions (PLMR→PVCR 8 junctions, PLML→PVCL 4), which matter in the worm but carry little weight here.
+Touch is the hard case: the touch receptor neurons excite their command interneurons mostly through a few gap
+junctions (PLMR→PVCR 8 junctions, PLML→PVCL 4), which matter in the worm but carry little weight here. Part of the
+reason was found later: PLM's chemical connections were missing (see Sources).
 
 ## Signs that depend on the receiver
 
@@ -113,6 +124,7 @@ the same as before:
 | Connections | Synapse type | Evidence |
 |---|---|---|
 | ALM, AVM onto PVC, AVB (7) | `glutamate_inhibitory` | Presumed from behavior: touching the head stops forward movement. Not measured. |
+| PLM onto AVA, AVD, VA9 (8) | `assumed_inhibitory` | **An assumption**, proposed for AVA and AVD, but not measured. It matters: if they excite, touching the tail makes the worm go backward. |
 | PHB onto AVA (4) | `glutamate_inhibitory` | Good: stimulating the tail inhibits AVA through the chloride channel AVR-14 (Gat et al. 2023, *Cell Reports* 42:113075; read in full). |
 | PVP onto AVA (4) | `acetylcholine_inhibitory` | Good: recorded in AVA; the chloride channels ACC-1 and ACC-4 (Zhang et al. 2025, *Nature Communications* 16:4405; read in full). |
 | AIB onto RIM (4) | `glutamate_inhibitory` | Good: AVR-14 too (Piggott et al. 2011, *Cell*). |
@@ -150,25 +162,25 @@ the connectome:
 Same method as the tuning (input to a whole set, 20 Hz per neuron, 12 mV; mean firing rate per group over 5 s,
 averaged over 20 seeds), with the signs and tuning above:
 
-| Input | All neurons | Command interneurons | Backward motor | Forward motor |
-|---|---|---|---|---|
-| none | 0.0 Hz | — | — | — |
-| one 30 mV pulse into every neuron | dies away: one spike each, all within 2 ms | | | |
-| `nociceptive` (ASH, ADL, FLP, PVD) | 6.0 Hz | 27.3 Hz | 16.5 Hz | 5.3 Hz |
-| `olfactory` (AWA, AWB, AWC) | 1.0 Hz | 1.1 Hz | 0.3 Hz | 0.0 Hz |
-| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.0 Hz |
-| a chemical at the head (ASH) at 50 Hz | 1.4 Hz | 9.2 Hz | 4.1 Hz | 0.5 Hz |
-| a chemical at the tail (PHA, PHB) | 0.9 Hz | 6.9 Hz | 0.6 Hz | 1.2 Hz |
-| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.0 Hz | 24.6 Hz | 9.5 Hz | 6.9 Hz |
-| `touch_anterior` at 50 Hz | 0.7 Hz | 3.3 Hz | 1.1 Hz | 0.0 Hz |
-| `touch_anterior` at 100 Hz | 1.7 Hz | 7.7 Hz | 4.3 Hz | 0.3 Hz |
-| `touch_posterior` at 50 Hz | 0.5 Hz | 1.2 Hz | 0.0 Hz | 0.2 Hz |
-| `touch_posterior` at 100 Hz | 1.1 Hz | 4.5 Hz | 0.4 Hz | 0.8 Hz |
+| Input | All neurons | Command interneurons | Backward motor | Forward motor | Muscles |
+|---|---|---|---|---|---|
+| none | 0.0 Hz | — | — | — | — |
+| one 30 mV pulse into every neuron | dies away: one spike each, all within 2 ms (before the muscles were added) | | | | |
+| `nociceptive` (ASH, ADL, FLP, PVD) | 6.1 Hz | 27.3 Hz | 16.4 Hz | 5.6 Hz | 9.7 Hz |
+| `olfactory` (AWA, AWB, AWC) | 1.0 Hz | 1.2 Hz | 0.3 Hz | 0.0 Hz | 3.5 Hz |
+| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.0 Hz | 1.1 Hz |
+| a chemical at the head (ASH) at 50 Hz | 1.5 Hz | 9.3 Hz | 4.2 Hz | 0.6 Hz | 1.9 Hz |
+| a chemical at the tail (PHA, PHB) | 1.0 Hz | 7.0 Hz | 0.6 Hz | 1.3 Hz | 0.3 Hz |
+| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.4 Hz | 25.2 Hz | 9.9 Hz | 7.2 Hz | 7.4 Hz |
+| `touch_anterior` at 50 Hz | 0.7 Hz | 3.3 Hz | 1.1 Hz | 0.0 Hz | 0.3 Hz |
+| `touch_anterior` at 100 Hz | 1.8 Hz | 8.0 Hz | 4.5 Hz | 0.4 Hz | 1.7 Hz |
+| `touch_posterior` at 50 Hz | 1.0 Hz | 5.5 Hz | 0.5 Hz | 1.4 Hz | 0.3 Hz |
+| `touch_posterior` at 100 Hz | 2.4 Hz | 11.5 Hz | 2.5 Hz | 3.9 Hz | 1.5 Hz |
 
 So: silent without input; noxious input drives the command interneurons and mostly the backward motor neurons, the
 worm's escape reversal; touching the head drives the backward motor neurons, and touching the tail, or a chemical
 there, favors the forward ones (in all 20 runs); a chemical at both ends still drives the backward ones most, but with a
-smaller lead (2.6 Hz) than one at the head alone (3.6 Hz); odours hardly reach the motor neurons, and temperature
+smaller lead (2.6 Hz) than one at the head alone (3.7 Hz); odours hardly reach the motor neurons, and temperature
 doesn't. Touch needs 50–100 Hz, and ASH by itself about 50 Hz: at 20 Hz it hardly reaches the motor neurons (0.5 Hz
 backward).
 
@@ -188,8 +200,8 @@ backward).
 
 3. **Build**, then **Start** (speed ×1, or *As fast as possible*).
 
-The run checked in the app used exactly this with `ASH` at 20 Hz: 302 neurons, 5,811 synapses, bursts spreading
-through the network, nothing dropped.
+The run checked in the app used exactly this with `ASH` at 20 Hz, before the muscles were added: 302 neurons, 5,811
+synapses, bursts spreading through the network, nothing dropped.
 
 Background input and stimulation pick neurons by **name prefix**, not by set, so only some rows of the table above
 can be repeated exactly:
@@ -199,15 +211,19 @@ can be repeated exactly:
 | odours | AWA, AWB, AWC | `AW` | yes |
 | temperature | AFD | `AFD` | yes |
 | anterior touch | ALM, AVM | `ALM` | ALM only |
-| posterior touch | PLM, PVM | `PLM` | PLM only |
+| posterior touch | PLM | `PLM` | yes |
 | noxious | ASH, ADL, FLP, PVD | `ASH` | ASH only: a weaker response than the table |
 
 To single out a neuron, use **Stimulate neurons starting with** (e.g. `ASHL`, 10–15 mV) during a run.
 
 ### Touching the tail (or the head)
 
-The tail's gentle-touch neurons are PLML, PLMR and PVM (the `touch_posterior` set); the head's are ALML, ALMR and
+The tail's gentle-touch neurons are PLML and PLMR (the `touch_posterior` set); the head's are ALML, ALMR and
 AVM (`touch_anterior`).
+
+**With the mouse.** On the Run page's 3D view, turn on **Touch** and press on the body during a run. The touch neurons
+that feel that spot get 100 Hz of input for as long as you press, and the body bends as the muscles answer. PLM feels
+the back half of the body and the tail, ALM and AVM the front.
 
 **How it was tested.** Not in the app, but with the `spikes run` command and an input file for each set: it built the
 network, gave steady Poisson input to every neuron of the set (12 mV per event, at 20, 50 and 100 Hz per
@@ -215,11 +231,11 @@ neuron), ran 5 s of simulated time as fast as possible with each of 20 seeds, an
 
 | Input to the touch neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|
-| tail (`touch_posterior`), 20 Hz | 0.1 Hz | 0.0 Hz | 0.0 Hz |
-| tail, 50 Hz | 1.2 Hz | 0.0 Hz | 0.2 Hz |
-| tail, 100 Hz | 4.5 Hz | 0.4 Hz | 0.8 Hz |
+| tail (`touch_posterior`), 20 Hz | 1.4 Hz | 0.0 Hz | 0.2 Hz |
+| tail, 50 Hz | 5.5 Hz | 0.5 Hz | 1.4 Hz |
+| tail, 100 Hz | 11.5 Hz | 2.5 Hz | 3.9 Hz |
 | head (`touch_anterior`), 50 Hz | 3.3 Hz | 1.1 Hz | 0.0 Hz |
-| head, 100 Hz | 7.7 Hz | 4.3 Hz | 0.3 Hz |
+| head, 100 Hz | 8.0 Hz | 4.5 Hz | 0.4 Hz |
 
 **Repeating it in the app.** Background input, set before **Build**:
 
@@ -231,16 +247,16 @@ neuron), ran 5 s of simulated time as fast as possible with each of 20 seeds, an
 | mV | `12` | `12` |
 
 Then **Build** and **Start**, and follow `PVC`, `AVA`, `AVD` and the motor neurons (`VA`, `VB`, …) in the raster's
-**Show neurons starting with**. The prefix leaves out PVM (or AVM), which the test drove too, so expect a somewhat
-weaker response than the table.
+**Show neurons starting with**. At the head the prefix leaves out AVM, which the test drove too, so expect a much
+weaker response than the table there.
 
-**A single tap isn't enough.** One **Stimulate** (`PLM`, 12 mV) fires PLML and PLMR once each, but that doesn't
-reach the next neuron: their gap junctions onto PVC carry 1.2 mV (PLML, 4 junctions) and 2.4 mV (PLMR, 8) against
-a 10 mV threshold. It takes sustained input for those to add up.
+**A single tap isn't enough.** One **Stimulate** (`PLM`, 12 mV) fires PLML and PLMR once each, but that doesn't reach
+the next neuron: their gap junctions onto PVC carry 1.2 mV (PLML, 4 junctions) and 2.4 mV (PLMR, 8), and their
+strongest connection, onto PVR, 4.5 mV, against a 10 mV threshold. It takes sustained input for those to add up.
 
 **The direction is right, on average.** A real worm crawls forward when its tail is touched, and backward when its head
-is. Here, touching the head drives the backward motor neurons, and touching the tail fires the forward ones about twice
-as often as the backward ones, though both fire.
+is. Here, touching the head drives the backward motor neurons, and touching the tail fires the forward ones about one
+and a half times as often as the backward ones at 100 Hz (in all 20 runs), though both fire.
 
 ### Watching the response
 
@@ -249,6 +265,7 @@ neurons starting with** to follow one group:
 
 - `AVA` (backward command), `AVB` (forward command), `PVC`;
 - `VA` or `DA` (backward motor), `VB` or `DB` (forward motor);
+- `MD` (muscles along the back), `MV` (along the belly);
 - the driven sensory neurons themselves (`ASH`, …).
 
 In the 3D view the worm is long and thin (its neurons span about 720 µm along the body and 125 µm across):
@@ -445,7 +462,7 @@ stops the neuron from firing.
   spikes needs a new kind of output, with a firing interval of 1/(k × V): a small change to the model, but a change.
 - **Noise.** The receiver gets discrete kicks, not a smooth current. Smoothing needs small, frequent kicks:
   representing 10 mV in 0.1 mV kicks with a 50 ms time constant takes about 2,000 spikes a second per junction. For
-  nemotode's 1,086 pairs, both ways, that's over 4 million messages a second, sent all the time, even when nothing
+  nemotode's 1,090 pairs, both ways, that's over 4 million messages a second, sent all the time, even when nothing
   changes (send on change sends nothing while voltages hold).
 - **Lag.** A change in A's voltage only shows as a change of spike interval, so the coupling responds at least one
   interval late; real gap junctions are nearly instantaneous.
@@ -468,15 +485,16 @@ give the same, more accurately and at a fraction of the traffic, for about the s
 
 - **Spikes, not graded potentials.** Most C. elegans neurons signal with graded potentials; few spike (see Spikes
   and graded potentials). This is a spiking abstraction of the real wiring, not a model of the worm's physiology.
-- **Signs.** Apart from the GABAergic neurons, only 45 connections inhibit, 16 of them by assumption (see Signs that
+- **Signs.** Apart from the GABAergic neurons, only 53 connections inhibit, 24 of them by assumption (see Signs that
   depend on the receiver). In the worm, many more glutamatergic (and some cholinergic) synapses do. Noxious input drives
   forward motor neurons too, if less.
 - **Senses that don't get through.** Smell, temperature and salt mostly stop at the interneurons, and a chemical at the
   tail doesn't quiet AVA (see Signs that depend on the receiver).
 - **Gap junctions** are approximated as fast excitatory synapses both ways: no electrical coupling, no
   rectification.
-- **No neuromodulation** (dopamine, serotonin, neuropeptides) and **no muscles or body**: motor neuron activity is
-  the output.
+- **No neuromodulation** (dopamine, serotonin, neuropeptides).
+- **It doesn't crawl.** The muscles contract and the body bends, but back and belly together, not in turn: there is no
+  rhythm, and no sense of the body's bending.
 - **Weights** are one number per synapse count, tuned for the behavior above; nothing in the connectome gives
   real synaptic strengths.
 
@@ -494,7 +512,9 @@ it:
    a `gap` connection weighing 0.3 mV × count (≤ 6); mirror gap junctions listed one way only; `self=true` for
    autapses.
 4. Neurons with GABA among their transmitters, and RIB, get the `gabaergic` type.
-5. Apply the inhibitory synapse types and the tuned gap junctions by hand (see Signs that depend on the receiver).
+5. Replace all of PLM's connections by those in the paper's own tables (SI 5), with the same weights per synapse and
+   junction, and add the 95 muscles, the body and the touch settings.
+6. Apply the inhibitory synapse types and the tuned gap junctions by hand (see Signs that depend on the receiver).
 
 Changing the two weights (0.2, 0.3) is the main knob: higher spreads activity further, until it runs away (see the
 tuning table).

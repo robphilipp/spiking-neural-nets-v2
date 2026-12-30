@@ -50,7 +50,7 @@ test("the engine runs an input set through the protocol: sets, signals, pulses a
   await client.build(id, { shards: 2, seed: 3 });
   const net = await client.getNetwork(id);
   const touch = net.sets.find((s) => s.name === "touch_posterior")!;
-  expect(touch.members.map((i) => net.neurons.at(i)!.name).sort()).toEqual(["PLML", "PLMR", "PVM"]);
+  expect(touch.members.map((i) => net.neurons.at(i)!.name).sort()).toEqual(["PLML", "PLMR"]);
   const first = net.neurons.find((n) => n.name === "ASHL")!.index;
   const last = net.neurons.find((n) => n.name === "PLML")!.index;
 
