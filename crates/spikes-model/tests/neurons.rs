@@ -757,6 +757,88 @@ fn the_membrane_relaxes_to_its_leak_reversal_and_resets_to_its_reset_potential()
 }
 
 #[test]
+fn a_refractory_neuron_stays_at_its_reset_potential() {
+    // Each spike brings an adaptation current of 80 mV that fades with 40 ms, so it is pulled down by 2 mV/ms at first.
+    let mut rig = Rig::new(NeuronParams {
+        adaptation: Some(spikes_model::Adaptation {
+            amount_mv: 80.0,
+            tau_ms: 40.0,
+        }),
+        inhibitory_reversal_mv: Some(-80.0),
+        ..conductance_like()
+    });
+    let refractory = rig.params.refractory_ms;
+    let (leak, reset) = (rig.params.leak(), rig.params.reset());
+    rig.synapses[0].sign = Sign::Inhibitory;
+    rig.synapse_params[0].current = Some(spikes_model::SynapticCurrent {
+        tau_ms: 6.0,
+        gate: None,
+        ratio: None,
+    });
+    assert!(rig.external(0.0, 100.0).spike.is_some());
+
+    // An inhibitory signal of 1 mV that comes meanwhile pulls from there, not from where the current would have it.
+    let at = 0.75 * refractory;
+    rig.input(at, Input::Synaptic { synapse: 0, mv: 1.0 });
+    let inhibition = rig.state.currents.iter().find(|c| c.tau_ms == 6.0).unwrap().level;
+    let expected = rig.params.synaptic_jump(-1.0, reset) / 6.0;
+    assert!((inhibition - expected).abs() < 1e-12, "{inhibition} {expected}");
+
+    // And from there it goes on, only when the period ends.
+    let (tau_m, free) = (rig.params.decay_ms, 3.0);
+    let out = rig.external(refractory + free, 0.0);
+    let adds = |level: f64, tau: f64, since: f64| {
+        let flows = |t: f64| (-t / tau).exp();
+        level * flows(since) * (flows(free) - (-free / tau_m).exp()) / (1.0 / tau_m - 1.0 / tau)
+    };
+    let expected = leak
+        + (reset - leak) * (-free / tau_m).exp()
+        + adds(-80.0 / 40.0, 40.0, refractory)
+        + adds(inhibition, 6.0, refractory - at);
+    assert!(
+        (out.membrane_mv - expected).abs() < 1e-9,
+        "{} {expected}",
+        out.membrane_mv
+    );
+}
+
+#[test]
+fn a_neuron_is_looked_at_again_when_its_refractory_period_ends() {
+    // It fires while a slow current raises it and a stronger quick one lowers it. As of then they wouldn't carry it over
+    // the threshold again, but by the end of its refractory period the quick one has faded: they do from there, with or
+    // without relative refractoriness.
+    for base_refractoriness in [0.0, 0.08] {
+        let mut rig = Rig::new(NeuronParams {
+            refractory_ms: 10.0,
+            base_refractoriness,
+            ..conductance_like()
+        });
+        let current = |level, tau_ms| spikes_model::currents::Current {
+            level,
+            tau_ms,
+            gate: None,
+        };
+        rig.state.currents = vec![current(1.4, 100.0), current(-30.0, 2.0)];
+        let mut out = rig.external(0.0, 100.0);
+        assert!(out.spike.is_some());
+        let (mut now, mut looks) = (ms(0.0), 0);
+        loop {
+            let Wakeup::In(after) = out.wakeup else {
+                panic!("expected a wake-up, got {:?}", out.wakeup)
+            };
+            now = now.saturating_add(after);
+            out = rig.wakeup(now);
+            looks += 1;
+            if out.spike.is_some() {
+                break;
+            }
+            assert!(looks < 10);
+        }
+        assert!(now > ms(30.0) && now < ms(50.0), "{now:?}");
+    }
+}
+
+#[test]
 fn reversal_potentials_scale_synaptic_input_by_the_driving_force() {
     let p = conductance_like();
     // At rest, a synaptic input moves the potential by its weight.
