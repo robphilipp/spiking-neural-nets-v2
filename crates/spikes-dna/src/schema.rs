@@ -149,7 +149,14 @@ const RESONATORS: &[&str] = &["monostable_resonator", "bistable_resonator"];
 const INTEGRATORS: &[&str] = &["monostable_integrator", "bistable_integrator"];
 
 /// The learning rules.
-pub const RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_alpha", "istdp", "stdp_mu", "stdp_triplet"];
+pub const RULES: &[&str] = &[
+    "stdp_hard",
+    "stdp_soft",
+    "stdp_alpha",
+    "istdp",
+    "stdp_mu",
+    "stdp_triplet",
+];
 const EXPONENTIAL_RULES: &[&str] = &["stdp_hard", "stdp_soft", "stdp_mu", "stdp_triplet"];
 
 /// The connection patterns.
@@ -226,6 +233,12 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Choice { values: WIRINGS },
             )
             .default("by_position"),
+            key(
+                "time_step",
+                "Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network \
+                 that is active everywhere, and as exact as the step is short. Without it, each event counts at its own time.",
+                MS,
+            ),
             key(
                 "defaults",
                 "Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay \

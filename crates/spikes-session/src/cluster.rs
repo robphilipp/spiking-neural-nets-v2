@@ -87,7 +87,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 20;
+const PROTOCOL: u32 = 21;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -1827,6 +1827,8 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 record_weights,
                 // Not carried to cluster members (Session::build refuses it on a cluster).
                 freeze_plasticity: false,
+                // (Nor would they use it.)
+                time_step: None,
             };
             let synapses = s.build_member(settings, setup)?;
             *session = Some(s);

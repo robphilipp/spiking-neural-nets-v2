@@ -28,6 +28,20 @@ starts a run. So a neuron with a few kinds, one after the other, has a few runs.
 synapse, each of them is a run (12 to 24 bytes more). The weight that a synapse relaxes toward or is normalized to, its
 equilibrium, is kept once per run while it is the same for all, or 4 bytes each.
 
+## A time grid
+
+With `time_step` in the network's description (or `BuildSettings::time_step`, `--time-step` in the CLI) all neurons go
+through short steps of time together, instead of each through its own signals at their exact times. `Grid` in
+`crates/spikes-model/src/grid.rs` has the same equations as `Model`, for 16 connections or neurons at a time, on numbers
+that lie in memory in the order they are needed. That is about four times as fast for large networks in which all neurons
+are active, and slower for small, quiet ones, since every neuron is computed at every step.
+
+Results aren't those of an exact run spike by spike, but rates are the same to a percent or two at 0.1 ms, and they are
+the same to the last bit on any number of shards and wherever a run stops. What the grid can't compute (`why_not` in
+`grid.rs`, `crates/spikes-network/src/steps.rs` and `build.rs`) keeps the whole network from it: then it runs exactly, as
+without `time_step`, and `NetworkInfo::not_in_steps` says why. While a run goes, the states of neurons and connections are
+in memory twice.
+
 ## Starting and running
 
 ![Starting, running and stopping a run](img/run-sequence.png)
@@ -76,6 +90,7 @@ saves what is still due before the run counts as over. None of this changes the 
 | Neuron and input actors, messages, events | `crates/spikes-network/src/{neuron,inputs,messages}.rs` |
 | Synapses in memory, and what happens at a spike | `crates/spikes-model/src/{synapses,synapse,neuron,at_spike}.rs` |
 | Signals at a neuron, many in a row | `crates/spikes-model/src/signals.rs` |
+| Neurons and connections computed in steps of time | `crates/spikes-model/src/grid.rs`, `grid/kernels.rs`, `crates/spikes-network/src/steps.rs` |
 | Session phases, start / stop / pause / step | `crates/spikes-session/src/session.rs` |
 | Frame aggregator, viewers, level of detail | `crates/spikes-session/src/viewer.rs` |
 | Weights for viewers, without an event per change | `crates/spikes-session/src/weights.rs` |

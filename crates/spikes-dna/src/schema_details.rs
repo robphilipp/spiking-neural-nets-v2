@@ -174,6 +174,19 @@ Connections stay inside it too. Each takes the shortest way there is: a straight
 
 **Note:** the seed (Run page, or `--seed`) still applies either way. Switching between the two builds a different network from the same seed. Changing a connection's senders, receivers or pattern draws that connection again under either setting; changing only its synapse settings doesn't change which synapses it makes.",
     ),
+    (
+        "network",
+        "time_step",
+        r"**Time grid:** instead of taking each neuron through one signal at a time, whenever it comes, the engine takes all neurons through a short step of time together, then through the next.
+
+Without `time_step`, every signal counts at its exact time. That is best for small networks and quiet ones, and for studying timing. In a large network where all neurons are active, the processor then spends most of its time waiting for memory: with a time grid it computes many neurons and synapses at once, several times as fast.
+
+**What changes:** a signal counts from the beginning of the step it comes in, delays are rounded to whole steps, and a neuron fires at most once a step. Spikes come up to about a step earlier or later than they would, so a run isn't the same spike by spike. Rates stay the same to a percent or two with steps of 0.1 ms. Where neurons fire hundreds of times a second, as in a seizure, they can differ by several percent. Compare with a run without `time_step` when it matters.
+
+**Values:** 0.02 ms to 1 ms. 0.1 ms is usual. It should be well below the shortest delay and the refractory period.
+
+**Note:** not everything can be computed on a grid yet. Networks with resonators, bistable neurons, `membrane_noise`, neuromodulators, weight decay, weight noise, normalization, `stdp_alpha`, `stdp_mu`, connections shorter than a step, or refractory periods shorter than the rise time and two steps run as if there were no `time_step`, and so do networks on several machines. The engine says so, and why.",
+    ),
     // ----- nodes -----
     (
         "node",

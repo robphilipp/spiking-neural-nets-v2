@@ -143,6 +143,12 @@ impl Background {
         }
     }
 
+    /// The rate in Hz and size in mV of each of its streams of signals.
+    pub(crate) fn streams(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        let own = self.0.iter();
+        own.flat_map(|own| std::iter::once(&own.first).chain(&own.more).map(|s| (s.hz, s.mv)))
+    }
+
     /// Ends the signals started with this rate and size (of several alike, the first).
     pub fn end(&mut self, hz: f32, mv: f32) {
         let Some(own) = &mut self.0 else { return };

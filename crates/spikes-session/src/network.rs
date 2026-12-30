@@ -6,7 +6,7 @@ use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{NetworkDescription, NeuronNames};
 use spikes_network::{Network, NeuronIds};
-use tempo_runtime::{ActorId, parallel};
+use tempo_runtime::{ActorId, SimDuration, parallel};
 
 /// Networks with more synapses than this don't list them (in summaries, over the API, in the UI).
 pub const SYNAPSE_LIST_LIMIT: u64 = 500_000;
@@ -206,6 +206,10 @@ pub struct NetworkInfo {
     pub learning_rules: Vec<String>,
     /// The description's sets: name and members (neuron indices), in description order.
     pub sets: Vec<(String, spikes_dna::NeuronRuns)>,
+    /// The length of the steps that all neurons are computed in together, if they are.
+    pub time_step: Option<SimDuration>,
+    /// Why they aren't, although it was asked for.
+    pub not_in_steps: Option<String>,
     /// What the network has to fit in, if the description says.
     pub shape: Option<spikes_dna::Shape>,
     ids: NeuronIds,
@@ -243,6 +247,8 @@ impl NetworkInfo {
                 .iter()
                 .map(|s| (s.name.clone(), s.members.clone()))
                 .collect(),
+            time_step: net.time_step,
+            not_in_steps: net.not_in_steps.clone(),
             shape: description.shape.clone(),
             ids: net.ids.clone(),
         }
@@ -283,6 +289,8 @@ impl NetworkInfo {
             modulators: Vec::new(),
             learning_rules: Vec::new(),
             sets: Vec::new(),
+            time_step: None,
+            not_in_steps: None,
             shape: None,
         }
     }

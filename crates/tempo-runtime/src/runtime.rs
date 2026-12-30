@@ -30,6 +30,7 @@ use crate::shard::{
     Arena, Beyond, BlockEntry, Directory, Homes, Item, Queue, RunPlan, RunShared, Shard, ShardOutcome, ShardSettings,
     TraceEntry, World,
 };
+use crate::steps::{StepClock, Stepper, Stepping};
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
 use crate::turns::{Place, SHORTEST_ROUND};
@@ -165,6 +166,8 @@ pub struct Runtime<M, E> {
     placement: NodePlacement,
     link: Option<Arc<dyn Link<M>>>,
     activity: Activity,
+    /// See [`Self::run_in_steps`].
+    steps: Option<StepClock>,
 }
 
 impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
@@ -279,6 +282,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             placement,
             link: None,
             activity,
+            steps: None,
             config,
         }
     }
@@ -366,6 +370,11 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// [`RuntimeConfig::cluster`] has more than one node.
     pub fn set_link(&mut self, link: Arc<dyn Link<M>>) {
         self.link = Some(link);
+    }
+
+    /// What its random numbers are drawn from.
+    pub fn seed(&self) -> u64 {
+        self.config.seed
     }
 
     /// Where this runtime sits in its cluster (a single node without one).
@@ -819,6 +828,10 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 shortest = shortest.min(min.saturating_sub(reduction));
             }
         }
+        if let Some(clock) = self.steps {
+            // (A send may count from up to a step later than its time.)
+            return Some((clock.whole(shortest), longest.saturating_add(clock.step())));
+        }
         (shortest >= SHORTEST_ROUND).then_some((shortest, longest))
     }
 
@@ -987,10 +1000,45 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 s.routes.slices.memory_bytes() + beyond + s.routes.beyond.len() * size_of::<(ActorId, Beyond)>()
             })
             .sum();
-        actors + directory + routes
+        let steppers: usize = (self.shards.iter())
+            .filter_map(|s| s.stepping.as_ref())
+            .map(Stepping::memory_bytes)
+            .sum();
+        actors + directory + routes + steppers
     }
 
     // ----- running -----
+
+    /// From the next run on, has all actors of one type computed together, in steps of this length, instead of giving
+    /// each its turn: by the [`Stepper`] that `make` gives for each shard. An event counts from the step it comes in, and
+    /// runs end between two steps (up to one later than asked).
+    ///
+    /// Rounds are whole steps then. What takes less than one arrives in the next round.
+    ///
+    /// # Panics
+    /// If a step is shorter than 20 µs or longer than 1 ms, or if this runtime doesn't run
+    /// [by actor](RuntimeConfig::by_actor), records a trace, or is a node of a cluster.
+    pub fn run_in_steps<S: Stepper<M, E>>(&mut self, step: SimDuration, mut make: impl FnMut(usize) -> S) {
+        assert!(
+            self.config.by_actor,
+            "only running by actor can actors be computed in steps"
+        );
+        assert!(!self.config.trace, "there is no trace of actors computed in steps");
+        assert!(
+            self.placement.nodes() == 1,
+            "a cluster can't compute actors in steps yet"
+        );
+        let clock = StepClock::new(step);
+        self.steps = Some(clock);
+        for (i, shard) in self.shards.iter_mut().enumerate() {
+            shard.stepping = Some(Stepping::new(clock, make(i)));
+        }
+    }
+
+    /// The length of the steps that actors are computed in ([`Self::run_in_steps`]).
+    pub fn steps(&self) -> Option<SimDuration> {
+        self.steps.map(StepClock::step)
+    }
 
     /// Delivers the single next event (the earliest on any shard) and returns its time, or `None` if nothing is
     /// pending. Runs on the calling thread.
@@ -1012,6 +1060,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         shard.core.window_end = key.at;
         shard.core.epoch_end = key.at;
         shard.deliver(&self.world, key, item);
+        shard.core.events.flush(false);
         shard.publish_outputs(key.at, false);
         self.route_outbox(i);
         self.now = self.now.max(key.at);
@@ -1098,12 +1147,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.control.set_directory(Arc::clone(&self.world.dir));
         let delivered_before = self.stats().delivered;
         let n = self.shards.len();
+        // (Only whole steps can be computed.)
+        let end = self.steps.map_or(end, |clock| clock.ceil(end));
         let plan = RunPlan {
             start: self.now,
             end,
             lookahead: self.shard_lookahead(),
             node_lookahead: self.node_lookahead(),
             rounds: self.rounds(),
+            steps: self.steps,
             max_paced_window: self.config.max_paced_window,
             max_window: self.config.max_window,
             spin_threshold: self.config.spin_threshold,

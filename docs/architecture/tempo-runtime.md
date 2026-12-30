@@ -84,6 +84,18 @@ An actor that does things by itself, such as a neuron that draws its own random 
 With a shortest delay under 20 µs a round holds too few events to be worth it, and the shard goes event by event.
 Snapshots are the same either way: a run can be saved by one and go on by the other.
 
+## In steps
+
+`Runtime::run_in_steps` hands whole stores of actors to a **stepper** (`steps.rs`), which computes them together, in equal
+steps of time, in place of turns. Unlike the two ways above, this changes results: what arrives within a step counts as of
+its beginning. All windows and rounds are whole steps then, and rounds are no longer than the shortest delay, as before.
+At the beginning of a round the stepper gets what the calendar has for its actors, unsorted, as a list per step. It
+emits events and sends messages like an actor does.
+
+A stepper may keep the actors' states in its own form while a run goes. It gives them back when the run stops, before a
+command such as a changed parameter or a snapshot, and when somebody looks at them. Actors that aren't the stepper's take
+their turns as before. On a cluster this isn't possible yet.
+
 ## The clock
 
 ![The clock](img/runtime-clock.png)
@@ -97,6 +109,12 @@ Stop is not a clock state: `stop()` bumps a stop epoch, and a run taken with an 
 barrier. The clock itself keeps its mapping. That's why Spikes measures "behind the clock" only while a run goes
 ([spikes-on-tempo.md](spikes-on-tempo.md)).
 
+## Events for subscribers
+
+Each shard collects what its actors emit and hands it to the subscribers in batches: when a millisecond of real time has
+passed, when there are 4,096 events, before a batch would span more than `max_window`, before the shard waits for the clock
+or other nodes, and at the end of a run. (To hand something over wakes a thread, which takes longer than a short window.)
+
 ## Control and subscriptions: touching a running simulation without stopping it
 
 ![Touching a running simulation without stopping it](img/runtime-control.png)
@@ -109,6 +127,7 @@ barrier. The clock itself keeps its mapping. That's why Spikes measures "behind 
 | Queues | `crates/tempo-queue/src/{wheel,heap}.rs` |
 | Window loop, send paths, outboxes | `crates/tempo-runtime/src/shard.rs` |
 | Running by actor: rounds, turns, the calendar | `crates/tempo-runtime/src/turns.rs`, `run_rounds` in `shard.rs` |
+| Actors computed together, in steps | `crates/tempo-runtime/src/steps.rs` |
 | Barrier and decision | `crates/tempo-runtime/src/barrier.rs`, `decide` in `shard.rs` |
 | Partitions and placement | `crates/tempo-runtime/src/placement.rs` |
 | Clock | `crates/tempo-runtime/src/clock.rs` |

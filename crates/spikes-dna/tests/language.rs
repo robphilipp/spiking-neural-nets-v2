@@ -558,14 +558,43 @@ neurons=[(name=a, position=[0, 0, 0]), (name=b, type=t, position=[1 µm, 0, 0])]
     };
     let v1 = parse(&net("")).unwrap();
     let a = v1.neuron("a").unwrap().params();
-    assert_eq!((a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv), (250.0, 20.0, 2.0, 0.1));
+    assert_eq!(
+        (a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv),
+        (250.0, 20.0, 2.0, 0.1)
+    );
     assert_eq!(a.base_refractoriness, 0.08);
     let cortical = parse(&net("defaults=cortical,")).unwrap();
     let a = cortical.neuron("a").unwrap().params();
-    assert_eq!((a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv), (20.0, 2.0, 0.0, 0.0));
+    assert_eq!(
+        (a.decay_ms, a.refractory_ms, a.rise_ms, a.noise_mv),
+        (20.0, 2.0, 0.0, 0.0)
+    );
     assert_eq!(a.base_refractoriness, 0.0);
-    assert_eq!(cortical.neuron("b").unwrap().params().noise_mv, 0.3, "a setting given is kept");
+    assert_eq!(
+        cortical.neuron("b").unwrap().params().noise_mv,
+        0.3,
+        "a setting given is kept"
+    );
     assert!(parse(&net("defaults=v3,")).is_err());
+}
+
+#[test]
+fn the_time_step_is_in_bounds() {
+    let parsed = |step: &str| spikes_dna::parse(&format!("({step}neurons=[(name=a, position=[0, 0, 0])])"));
+    assert_eq!(parsed("").unwrap().time_step_ms, None);
+    for (step, ms) in [("0.1 ms", 0.1), ("125 µs", 0.125), ("20 us", 0.02), ("1 ms", 1.0)] {
+        let own = parsed(&format!("time_step={step}, ")).unwrap().time_step_ms.unwrap();
+        assert!(close(own, ms), "{step}: {own}");
+    }
+    for step in ["0 ms", "0.01 ms", "1.1 ms", "-0.1 ms"] {
+        let errors = parsed(&format!("time_step={step}, ")).unwrap_err();
+        assert_eq!(errors.len(), 1, "{step}: {errors:?}");
+        let message = errors[0].to_string();
+        assert!(
+            message.contains("'time_step' must be from 0.02 ms to 1 ms"),
+            "{message}"
+        );
+    }
 }
 
 /// A network of these neurons and populations, in a bent tube.

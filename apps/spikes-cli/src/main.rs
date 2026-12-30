@@ -78,6 +78,11 @@ struct RunArgs {
     /// Very short delays make multi-shard runs synchronize often.
     #[arg(long, value_parser = parse_duration)]
     min_delay: Option<SimDuration>,
+    /// Compute all neurons together in steps of this length, e.g. `0.1ms` (0.02 ms to 1 ms), instead of each event at its
+    /// own time: much faster for a large network that is active everywhere. Without it, as the network's `time_step`
+    /// says; `0` computes each event at its own time even so. A network that can't be computed like that runs as without.
+    #[arg(long, value_name = "TIME", value_parser = parse_duration)]
+    time_step: Option<SimDuration>,
     /// Record into this directory.
     #[arg(long)]
     record: Option<PathBuf>,
@@ -296,6 +301,7 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
         min_delay: args.min_delay.unwrap_or(spikes_session::DEFAULT_MIN_DELAY),
         record_weights: !args.no_weights,
         freeze_plasticity: args.freeze_plasticity,
+        time_step: args.time_step,
         ..BuildSettings::default()
     })?;
     if !args.quiet {
@@ -306,6 +312,12 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
             args.shards,
             started.elapsed()
         );
+        if let Some(step) = network.time_step {
+            println!("computing in steps of {step}");
+        }
+    }
+    if let Some(why) = &network.not_in_steps {
+        eprintln!("note: this network can't be computed in steps of time, so each event counts at its own: {why}");
     }
 
     if let Some(path) = &args.inputs {

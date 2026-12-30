@@ -357,6 +357,14 @@ impl Synapses {
         self.words[run.start as usize..][..words].as_chunks_mut().0
     }
 
+    /// Whether a run has a synapse of this sign.
+    pub(crate) fn has_sign(&self, r: usize, sign: Sign) -> bool {
+        let run = self.runs()[r];
+        let words = self.words[run.start as usize..].chunks_exact(usize::from(run.words));
+        let mut own = words.take(self.numbers(r).len());
+        own.any(|words| (words[0] & TOP == 0) == (sign == Sign::Excitatory))
+    }
+
     /// Which run this synapse is in.
     #[inline(always)]
     fn run_of(&self, index: u32) -> usize {

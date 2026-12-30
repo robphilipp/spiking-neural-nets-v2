@@ -431,6 +431,9 @@ const CONNECTION_OWN: &[&str] = &[
     "type",
 ];
 
+/// How long steps can be, in ms (`time_step`).
+pub const TIME_STEPS_MS: std::ops::RangeInclusive<f64> = 0.02..=1.0;
+
 pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>> {
     let mut errors = Errors::default();
     let Some(top) = Rec::of(root, "network description", &mut errors) else {
@@ -444,6 +447,14 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         "by_name" => WiringSeed::ByName,
         _ => WiringSeed::ByPosition,
     };
+    let time_step_ms = top.optional("time_step", Quantity::Time, &mut errors);
+    if time_step_ms.is_some_and(|ms| !TIME_STEPS_MS.contains(&ms)) {
+        let (from, to) = (TIME_STEPS_MS.start(), TIME_STEPS_MS.end());
+        errors.add(
+            top.span_of("time_step"),
+            format!("'time_step' must be from {from} ms to {to} ms"),
+        );
+    }
     let neuron_defaults = match top.word("defaults", Some("v1"), schema::DEFAULTS, &mut errors).as_str() {
         "cortical" => NeuronDefaults::CORTICAL,
         _ => NeuronDefaults::V1,
@@ -721,6 +732,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     if errors.0.is_empty() {
         Ok(NetworkDescription {
             wiring,
+            time_step_ms,
             shape,
             nodes,
             neurons,

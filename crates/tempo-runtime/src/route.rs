@@ -3,10 +3,10 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use tempo_core::{ActorId, SimDuration};
+use tempo_core::{ActorId, SimDuration, fetch_ahead};
 
 use crate::EdgeIdx;
-use crate::turns::{Place, fetch_ahead};
+use crate::turns::Place;
 
 /// One connection in a route.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

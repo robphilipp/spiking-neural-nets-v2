@@ -119,7 +119,9 @@ impl<E: Clone> Subscribers<E> {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Closed;
 
-/// A live stream of emitted events, delivered in batches (one per shard per window).
+/// A live stream of emitted events, delivered in batches: each has the events of one shard in one window, or in several if
+/// those are short. A shard hands them over at least about once per millisecond of real time, before it waits, and at the end
+/// of a run. No batch spans more than [`crate::RuntimeConfig::max_window`].
 ///
 /// Events within a batch are in time order. Batches from different shards interleave, so sort by time if you
 /// need a global order. Dropping the stream unsubscribes.

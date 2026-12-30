@@ -56,6 +56,7 @@ mod shard;
 mod slices;
 #[cfg(feature = "serde")]
 mod snapshot;
+mod steps;
 mod subscribe;
 mod system;
 mod turns;
@@ -78,10 +79,11 @@ pub use runtime::{QueueKind, Runtime, RuntimeConfig, SystemPublisher};
 pub use shard::{DeliveryKind, Homes, TraceEntry};
 #[cfg(feature = "serde")]
 pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};
+pub use steps::{Member, Members, Stepper, Steps};
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};
-pub use tempo_core::{ActorId, BlockId, SimDuration, SimTime};
-pub use turns::{Arrival, Turn, fetch_ahead};
+pub use tempo_core::{ActorId, BlockId, SimDuration, SimTime, fetch_ahead};
+pub use turns::{Arrival, Turn};
 pub use visit::{Visit, Visited};
 
 /// Each actor's random-number generator: Xoshiro256++ (32 bytes), seeded from the runtime seed and the actor's ID.
