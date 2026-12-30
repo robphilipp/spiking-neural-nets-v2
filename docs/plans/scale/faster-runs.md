@@ -108,6 +108,29 @@ go by the same neurons. Random numbers come from the connection and the time, so
 - **Size:** A is about as large as handling events neuron by neuron was, which took about four hours from its prototype to its
   merge. C is about as large again. Each stage goes on a branch of its own.
 
+### What came out of A
+
+Built on the branch `claude/time-grid`. Seconds for a run on the 4-core test machine, before and in steps of 0.1 ms:
+
+| | 4 threads | | | 1 thread | | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | Before | Steps | Times as fast | Before | Steps | Times as fast |
+| `h6-a`, 5 s | 1.87 | 0.49 | 3.8 | 6.53 | 1.48 | 4.4 |
+| t10, 5 s | 2.60 | 0.65 | 4.0 | 8.54 | 1.95 | 4.4 |
+| t10, 1 s with the seizure | 5.68 | 1.48 | 3.9 | 21.81 | 4.56 | 4.8 |
+
+- **Speed:** on 4 threads just under the goal of 4 times. The computing itself is spread perfectly over the threads, but they
+  wait for each other about 13% of the time, once per shortest delay. (The table below expected a grid to make that better.
+  It didn't.) Threads that may run a little ahead of each other would win most of it back.
+- **Rates:** within about 1% in every population, calm (6 seeds of t10, 5 of `h6-a`). With several signals per step, sums
+  had to be corrected for signals finding the potential as others before them left it. Without that, rates were too high.
+- **The seizure** grows about 6% slower, which is half the spread from seed to seed. The cause is known: event by event, a
+  refractory neuron drifts from its reset potential between signals, and on the grid it stays there.
+- **The same results** on 1, 2 and 4 threads, wherever a run stops, and after saving and loading.
+- Recording, the live views, the weights view and saved states already work, for networks whose file has `time_step`.
+  So C is smaller than planned: clusters, the setting in the app, memory (states are there twice during a run), and speed
+  while weights are shown.
+
 ## Not worth it now
 
 | Idea | Gain | Why not |
