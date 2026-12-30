@@ -286,6 +286,7 @@ Each `[[chart]]` table is a chart. `type` is required:
 | `network3d` | The network in 3D |
 | `modulators` | The neuromodulator concentrations, and the buttons that release them |
 | `overview` | The whole network at a glance, in the time window or over the whole run |
+| `body` | A body that bends as the muscles along its back and its belly pull |
 
 Charts appear in the order written, with two exceptions:
 
@@ -568,6 +569,36 @@ hours of a run the oldest detail goes: then it is 100 ms at best that long ago.
 
 The single spikes are the last 30 million or so (on a cluster, of each machine). In a network of 5,000 neurons that fire
 10 times a second that is 10 minutes. The chart says so if you look at a time that is too long ago.
+
+### `body`
+
+| Key | Default | What it is |
+| --- | --- | --- |
+| `back` | *required* | The muscles along the body's back: a [selector](#neuron-selectors) |
+| `belly` | *required* | The muscles along its belly: a selector |
+| `bend` | `1` | How strongly the body bends, times the usual; above 0 |
+
+```toml
+[[chart]]
+type = "body"
+back = { regex = "^MD" }
+belly = { regex = "^MV" }
+```
+
+What the network makes a body do: a body from the side that bends, at each place, toward the side whose muscles fire
+more. The back is drawn at the top, in blue, and the belly in red, each as strongly as its muscles pull.
+
+- **The muscles** are ordinary neurons in the network, each spike a twitch. A pull fades within about 150 ms.
+- **Where they are along the body** follows from their positions: along the network's
+  [shape](reference-network.md#record-shape), if it has one, else along the longest side of the space they take up. The
+  end where the positions, or the shape's points, begin is on the left.
+- **How far it bends** goes by the difference between the sides, in Hz. A side that fires 25 Hz more than the other bends
+  the body to about three quarters of the most it can; `bend = 2` takes half that.
+- **It's a picture of the muscles, not a simulation of a body.** There is no ground to push against, so it shows the shape
+  and not where the body would go. Nothing goes back to the network either: the neurons don't feel the bend.
+
+It needs to know which neurons fired, so it stays straight, and says so, when a very large network sends only counts per
+region.
 
 ### Saving bursts
 

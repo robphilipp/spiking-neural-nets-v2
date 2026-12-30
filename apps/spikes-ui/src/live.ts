@@ -436,7 +436,7 @@ export class LiveView {
 }
 
 /** A frame's spikes for a rate chart's groups: the neuron of every spike (repeated by count, for counted frames). */
-function spikeNeurons(frame: Frame): ArrayLike<number> | null {
+export function spikeNeurons(frame: Frame): ArrayLike<number> | null {
   if (frame.spikes) return frame.spikes.neuron;
   if (!frame.spikeCounts) return null;
   const { neuron, count } = frame.spikeCounts;
