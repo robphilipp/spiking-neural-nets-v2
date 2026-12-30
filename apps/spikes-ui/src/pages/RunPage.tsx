@@ -631,10 +631,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   );
   const shapeToggle = (testId: string) =>
     network?.shape && <Toggle label="Shape" checked={shape} onChange={setShape} testId={testId} title="Draw the shape that the network is inside of" />;
-  /** The body in the layout's 3D view, if it gives one that this network can bend with. */
+  /** The body that the 3D view bends with, if there is one: with the layout's muscles, or the network's own. */
   const body3d = (() => {
     const c = view.charts.find((x) => x.type === "network3d");
-    return c?.type === "network3d" && c.body && network && network.listed.length <= BENDS_UP_TO ? c.body : null;
+    if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
+    return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
   })();
   const bendingToggle = (testId: string) =>
     body3d && <Toggle label="Bend" checked={bending} onChange={setBending} testId={testId} title="Bend the network with its body, as the muscles pull" />;
@@ -1139,7 +1140,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           title: chart.title ?? "Body",
           legend: false,
           framed: true,
-          content: network && live && <BodyView network={network} frames={live.frames} back={chart.back} belly={chart.belly} bend={chart.bend} width={width} height={chart.height ?? 300} />,
+          content: network && live && <BodyView network={network} frames={live.frames} spec={chart} width={width} height={chart.height ?? 300} />,
         };
       case "modulators":
         return {

@@ -1,8 +1,8 @@
 import type { Frame, Network } from "@spikes/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
-import { Body, centerLine, halfWidth, placeMuscles, SECTIONS } from "../body";
-import { type NeuronSelector, selectNeurons } from "../chartView";
+import { Body, centerLine, halfWidth, musclesOf, placeMuscles, SECTIONS } from "../body";
+import type { BodySpec } from "../chartView";
 import { spikeNeurons, spikeTimes } from "../live";
 import { cssColor, useThemeMode } from "../theme";
 
@@ -16,25 +16,25 @@ interface Props {
   network: Network;
   /** The whole network's frames. */
   frames: Observable<Frame>;
-  back: NeuronSelector;
-  belly: NeuronSelector;
-  /** How strongly it bends, times the usual. */
-  bend: number;
+  /** Its muscles, if they aren't the network's own body's, and how strongly it bends. */
+  spec: BodySpec;
   width: number;
   height: number;
 }
 
 /** A body that bends as the muscles along its back and its belly pull (see body.ts). */
-export function BodyView({ network, frames, back, belly, bend, width, height }: Props) {
+export function BodyView({ network, frames, spec, width, height }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const mode = useThemeMode();
   /** The frames don't say which neurons fired (a very large network's). */
   const [blind, setBlind] = useState(false);
   // (By what they say: a layout being edited gives new objects each time.)
-  const key = JSON.stringify([back, belly]);
-  const muscles = useMemo(() => placeMuscles(selectNeurons(network.neurons, back), selectNeurons(network.neurons, belly), network.shape), [network, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = JSON.stringify([spec.back, spec.belly]);
+  const chosen = spec.back !== undefined;
+  const found = useMemo(() => musclesOf(network, spec), [network, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const muscles = useMemo(() => placeMuscles(found?.back ?? [], found?.belly ?? [], network.shape), [network, found]);
   const missing = muscles.back.length === 0 || muscles.belly.length === 0;
-  const body = useMemo(() => (missing ? null : new Body(muscles, bend)), [muscles, missing, bend]);
+  const body = useMemo(() => (missing ? null : new Body(muscles, spec.bend, network.body ?? undefined)), [muscles, missing, spec.bend, network]);
 
   useEffect(() => {
     const c = canvas.current;
@@ -63,7 +63,15 @@ export function BodyView({ network, frames, back, belly, bend, width, height }: 
   if (missing)
     return (
       <p className="text-sm text-muted-foreground" data-testid="body-missing">
-        The layout's <code>{muscles.back.length === 0 ? "back" : "belly"}</code> picks no neurons in this network (or none whose position is known).
+        {!found ? (
+          <>
+            Which neurons are the muscles? The network file has no <code>body</code>, and the layout gives no <code>back</code> and <code>belly</code>.
+          </>
+        ) : (
+          <>
+            {chosen ? "The layout's" : "The network's"} <code>{muscles.back.length === 0 ? "back" : "belly"}</code> {chosen ? "picks" : "has"} no neurons in this network (or none whose position is known).
+          </>
+        )}
       </p>
     );
   return (

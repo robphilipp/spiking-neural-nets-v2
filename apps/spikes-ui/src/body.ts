@@ -2,27 +2,47 @@
 // the muscles do, not a simulation of a body: no weight, no ground to push against, and nothing goes back to the
 // network. The body view (components/BodyView.tsx) draws it.
 
-import type { ListOf, Neuron, Shape } from "@spikes/client";
+import type { Body as NetworkBody, ListOf, Network, Neuron, Shape } from "@spikes/client";
+import { type BodySpec, selectNeurons } from "./chartView";
 import { RESTART_MS } from "./synchrony";
 
 /** The body is drawn in this many sections. */
 export const SECTIONS = 60;
 /** The 3D view bends networks of up to this many neurons with their body. */
 export const BENDS_UP_TO = 5000;
-/** How long a muscle keeps pulling after a spike, in simulated ms (its pull fades with this time constant). */
-export const PULL_MS = 150;
-/** How long the body takes to follow, in simulated ms. */
-const FOLLOW_MS = 80;
-/** One side firing this many Hz more than the other bends the body by about 3/4 of the most it can. */
-const FULL_HZ = 25;
-/** The most it bends, in radians over its whole length (a full circle is 2π). */
-const MOST = 11;
+/** How a body moves: how long a muscle keeps pulling after a spike and how long the body takes to follow (time constants, in
+ *  simulated ms), how many Hz more one side fires to bend it about 3/4 of the most it can, and that most, in radians over its
+ *  whole length (a full circle is 2π). */
+export type BodyMotion = Omit<NetworkBody, "muscles">;
+/** That of a body that the network file doesn't describe: the same as the file's defaults. */
+export const USUAL_MOTION: BodyMotion = { pullMs: 150, followMs: 80, fullDifferenceHz: 25, mostBend: 11 };
 
-type Placed = Pick<Neuron, "index" | "position">;
+/** `strength`: how strongly it pulls, times the usual (1 if left out). */
+type Placed = Pick<Neuron, "index" | "position"> & { strength?: number };
 export interface Muscle {
   index: number;
   /** Its place along the body: 0 at one end, 1 at the other. */
   at: number;
+  /** How strongly it pulls, times the usual (1 if left out). */
+  strength?: number;
+}
+
+/** The muscles of a body in this network: those that the layout chooses, or else those of the network's own body. Null if
+ *  there's neither. */
+export function musclesOf(network: Pick<Network, "neurons" | "body">, spec: Partial<BodySpec>): { back: Placed[]; belly: Placed[] } | null {
+  if (spec.back && spec.belly) {
+    const [back, belly] = [spec.back, spec.belly].map((s) => selectNeurons(network.neurons, s).map((n) => n));
+    return { back: back!, belly: belly! };
+  }
+  if (!network.body) return null;
+  const sides = { back: [] as Placed[], belly: [] as Placed[] };
+  for (const { side, strength, members } of network.body.muscles)
+    for (const [first, end] of members)
+      for (let i = first; i < end; i++) {
+        const position = network.neurons.at(i)?.position;
+        if (position) sides[side].push({ index: i, position, strength });
+      }
+  return sides;
 }
 
 /** Where along the line a point is, in the line's length so far: at the nearest point of the line. */
@@ -82,7 +102,7 @@ export interface PlacedBody {
 
 /** As {@link placeMuscles}, with the body's center line and which way its back is. */
 export function placeBody(back: ListOf<Placed> | Placed[], belly: ListOf<Placed> | Placed[], shape?: Shape | null): PlacedBody {
-  const sides = [back, belly].map((side) => side.map((n) => n).flatMap(({ index, position }) => (position ? [{ index, position }] : [])));
+  const sides = [back, belly].map((side) => side.map((n) => n).flatMap(({ index, position, strength }) => (position ? [{ index, position, strength }] : [])));
   const all = sides.flat();
   const span = (k: number) => {
     let low = Infinity;
@@ -101,7 +121,7 @@ export function placeBody(back: ListOf<Placed> | Placed[], belly: ListOf<Placed>
     low = Math.min(low, v);
     high = Math.max(high, v);
   }
-  const placed = sides.map((side, i) => side.map(({ index }, j) => ({ index, at: high > low ? (raw[i]![j]! - low) / (high - low) : 0.5 })));
+  const placed = sides.map((side, i) => side.map(({ index, strength }, j): Muscle => ({ index, at: high > low ? (raw[i]![j]! - low) / (high - low) : 0.5, ...(strength !== undefined && strength !== 1 ? { strength } : {}) })));
   // The center line: the shape's, from the first muscle to the last, or straight along the longest side.
   const middle = [0, 1, 2].map((k) => sides.reduce((sum, side) => sum + side.reduce((s, n) => s + n.position[k]!, 0) / Math.max(side.length, 1), 0) / 2) as Point;
   const line = Array.from({ length: SECTIONS + 1 }, (_, s): Point => {
@@ -122,13 +142,16 @@ export function placeBody(back: ListOf<Placed> | Placed[], belly: ListOf<Placed>
 
 /** One side's muscles: how hard each pulls, and how that adds up in each section. */
 class Side {
-  /** Each muscle's recent rate, Hz. */
+  /** Each muscle's recent rate, Hz, times its strength. */
   private readonly pull: Float64Array;
   private readonly order = new Map<number, number>();
   /** Each section's muscles and their shares, which add up to 1. */
   private readonly shares: { muscle: number; share: number }[][];
 
+  private readonly strengths: number[];
+
   constructor(muscles: Muscle[]) {
+    this.strengths = muscles.map((m) => m.strength ?? 1);
     this.pull = new Float64Array(muscles.length);
     muscles.forEach((m, i) => this.order.set(m.index, i));
     // A section goes by the muscles near it: within about the distance between neighbors, and at least the nearest one.
@@ -148,7 +171,7 @@ class Side {
 
   spike(index: number, amount: number) {
     const i = this.order.get(index);
-    if (i !== undefined) this.pull[i]! += amount;
+    if (i !== undefined) this.pull[i]! += amount * this.strengths[i]!;
   }
 
   sections(): number[] {
@@ -171,19 +194,21 @@ export class Body {
   private now: number | null = null;
   /** How much each section bends, radians over the body's length: above 0 toward the back. */
   readonly bend = new Float64Array(SECTIONS);
-  /** How hard each section's muscles pull, as rates in Hz. */
+  /** How hard each section's muscles pull, as rates in Hz (of muscles of the usual strength). */
   backHz: number[] = Array<number>(SECTIONS).fill(0);
   bellyHz: number[] = Array<number>(SECTIONS).fill(0);
 
   constructor(
     muscles: { back: Muscle[]; belly: Muscle[] },
     private readonly strength = 1,
+    private readonly motion: BodyMotion = USUAL_MOTION,
   ) {
     this.back = new Side(muscles.back);
     this.belly = new Side(muscles.belly);
   }
 
   add({ t0Ms, t1Ms, neurons, times }: Pulls) {
+    const { pullMs, followMs, fullDifferenceHz, mostBend } = this.motion;
     // Time went back (a new run, or a replay from an earlier place): straight again.
     // (Not a little back: the last frame of a run may end a few ms before the one before it did.)
     if (this.now !== null && t1Ms < this.now - RESTART_MS) {
@@ -195,19 +220,19 @@ export class Body {
     const now = Math.max(t1Ms, this.now ?? t1Ms);
     const passed = now - (this.now ?? t0Ms);
     this.now = now;
-    const fade = Math.exp(-passed / PULL_MS);
+    const fade = Math.exp(-passed / pullMs);
     this.back.fade(fade);
     this.belly.fade(fade);
     for (let i = 0; i < neurons.length; i++) {
-      const amount = (1000 / PULL_MS) * Math.exp(-Math.max(0, now - (times ? times[i]! : (t0Ms + t1Ms) / 2)) / PULL_MS);
+      const amount = (1000 / pullMs) * Math.exp(-Math.max(0, now - (times ? times[i]! : (t0Ms + t1Ms) / 2)) / pullMs);
       this.back.spike(neurons[i]!, amount);
       this.belly.spike(neurons[i]!, amount);
     }
     this.backHz = this.back.sections();
     this.bellyHz = this.belly.sections();
-    const follow = 1 - Math.exp(-passed / FOLLOW_MS);
+    const follow = 1 - Math.exp(-passed / followMs);
     for (let s = 0; s < SECTIONS; s++) {
-      const to = MOST * Math.tanh((this.strength * (this.backHz[s]! - this.bellyHz[s]!)) / FULL_HZ);
+      const to = mostBend * Math.tanh((this.strength * (this.backHz[s]! - this.bellyHz[s]!)) / fullDifferenceHz);
       this.bend[s]! += (to - this.bend[s]!) * follow;
     }
   }

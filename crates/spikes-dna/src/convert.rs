@@ -11,6 +11,7 @@ use spikes_model::{
 
 use spikes_signal::formula::Formula;
 
+use crate::body::{Body, BodySide, Muscles};
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
     PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
@@ -546,6 +547,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     );
     let mut neurons = Neurons::new();
     let mut taken: HashMap<String, Span> = HashMap::new();
+    let mut muscles = MuscleList::default();
     for node in list(&top, "neurons", &mut errors) {
         let Some(rec) = Rec::of(node, "neuron", &mut errors) else {
             continue;
@@ -566,6 +568,8 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             n.location_um = location;
             n.node = node_name;
             n.span = rec.span;
+            let i = neurons.len() as u32;
+            muscles.add(&settings, i..i + 1, &n.id, &mut errors);
             neurons.push(n);
         }
     }
@@ -599,6 +603,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         }
         let first = neurons.len() as u32;
         let count = locations.len() as u32;
+        muscles.add(&settings, first..first + count, &name, &mut errors);
         neurons.push_population(name.clone(), template, locations, own_names);
         populations.push(PopulationDescription {
             name,
@@ -629,6 +634,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     if let Some(shape) = &shape {
         check_inside(shape, &neurons, &mut errors);
     }
+    let body = body(top.get("body"), muscles, &mut errors);
 
     // Sets, in order (a set may use earlier ones).
     let mut sets: Vec<SetDescription> = Vec::new();
@@ -734,6 +740,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             wiring,
             time_step_ms,
             shape,
+            body,
             nodes,
             neurons,
             populations,
@@ -748,6 +755,87 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         errors.0.dedup();
         Err(errors.0)
     }
+}
+
+/// The neurons that are muscles, as they're read.
+#[derive(Default)]
+struct MuscleList {
+    /// By their settings.
+    groups: Vec<Muscles>,
+    /// The first one, or its population, and where it is.
+    first: Option<(String, Span)>,
+}
+
+impl MuscleList {
+    /// Adds these neurons, called `name`, if their settings make them muscles.
+    fn add(&mut self, settings: &Rec<'_>, neurons: std::ops::Range<u32>, name: &str, errors: &mut Errors) {
+        let Some(rec) = settings.record("muscle", "muscle", errors) else {
+            return;
+        };
+        rec.check_keys(&schema::keys("muscle", None), errors);
+        let side = match rec.word("side", None, schema::BODY_SIDES, errors).as_str() {
+            "belly" => BodySide::Belly,
+            _ => BodySide::Back,
+        };
+        let strength = above_zero(&rec, "strength", Quantity::Dimensionless, 1.0, errors);
+        if self.first.is_none() {
+            self.first = Some((name.into(), settings.span));
+        }
+        let same = |m: &&mut Muscles| m.side == side && m.strength == strength;
+        if let Some(group) = self.groups.iter_mut().find(same) {
+            group.neurons.push_range(neurons);
+        } else {
+            self.groups.push(Muscles {
+                side,
+                strength,
+                neurons: neurons.into(),
+            });
+        }
+    }
+}
+
+/// A setting that has to be above 0.
+fn above_zero(rec: &Rec<'_>, key: &str, quantity: Quantity, default: f64, errors: &mut Errors) -> f64 {
+    let v = rec.quantity(key, quantity, Some(default), errors);
+    if v <= 0.0 || v.is_infinite() {
+        errors.add(rec.span_of(key), format!("'{key}' must be above 0"));
+    }
+    v
+}
+
+/// The network's `body`, with its muscles.
+fn body(node: Option<&Node>, muscles: MuscleList, errors: &mut Errors) -> Option<Body> {
+    let Some(node) = node else {
+        if let Some((name, span)) = muscles.first {
+            let others = muscles.groups.iter().map(|m| m.neurons.len()).sum::<usize>() - 1;
+            let who = match others {
+                0 => format!("'{name}' is a muscle"),
+                n => format!("'{name}' and {n} more are muscles"),
+            };
+            errors.add(
+                span,
+                format!("{who}, but the network has no 'body': add `body=()` for the usual one"),
+            );
+        }
+        return None;
+    };
+    let rec = Rec::of(node, "body", errors)?;
+    rec.check_keys(&schema::keys("body", None), errors);
+    for (side, word) in [(BodySide::Back, "back"), (BodySide::Belly, "belly")] {
+        if !muscles.groups.iter().any(|m| m.side == side && !m.neurons.is_empty()) {
+            errors.add(
+                rec.span,
+                format!("a 'body' needs muscles on both sides, but no neuron has `muscle=(side={word})`"),
+            );
+        }
+    }
+    Some(Body {
+        pull_ms: above_zero(&rec, "pull_time", Quantity::Time, 150.0, errors),
+        follow_ms: above_zero(&rec, "follow_time", Quantity::Time, 80.0, errors),
+        full_difference_hz: above_zero(&rec, "full_difference", Quantity::Frequency, 25.0, errors),
+        most_bend: above_zero(&rec, "most_bend", Quantity::Angle, 11.0, errors),
+        muscles: muscles.groups,
+    })
 }
 
 /// The network's `shape`.

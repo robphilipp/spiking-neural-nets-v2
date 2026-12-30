@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Body, centerLine, halfWidth, type Muscle, placeMuscles, SECTIONS } from "../src/body";
+import type { Network } from "@spikes/client";
+import { Body, centerLine, halfWidth, type Muscle, musclesOf, placeMuscles, SECTIONS, USUAL_MOTION } from "../src/body";
 import { parseView, serializeView } from "../src/chartView";
 
 const row = (first: number, count: number): Muscle[] => Array.from({ length: count }, (_, i) => ({ index: first + i, at: i / (count - 1) }));
@@ -91,6 +92,39 @@ it("a center line is as long as the body, centered, and level when it's straight
   expect(halfWidth(0.5)).toBeGreaterThan(halfWidth(0.1));
 });
 
+describe("the network's own body", () => {
+  const neurons = Array.from({ length: 6 }, (_, index) => ({ index, name: `n${index}`, population: "", position: [index * 10, 0, 0] }));
+  const muscles = (side: "back" | "belly", strength: number, ...members: [number, number][]) => ({ side, strength, members });
+  const network = (more: object | null) =>
+    ({ neurons, body: more && { ...USUAL_MOTION, muscles: [muscles("back", 1, [0, 2]), muscles("belly", 2, [3, 4], [5, 6])], ...more } }) as unknown as Network;
+  it("gives its muscles, unless the layout names others", () => {
+    const own = musclesOf(network({}), {})!;
+    expect(own.back.map((m) => [m.index, m.strength])).toEqual([[0, 1], [1, 1]]);
+    expect(own.belly.map((m) => [m.index, m.strength])).toEqual([[3, 2], [5, 2]]);
+    const other = musclesOf(network({}), { back: { names: ["n4"] }, belly: { names: ["n2"] } })!;
+    expect([other.back, other.belly].map((side) => side.map((m) => m.index))).toEqual([[4], [2]]);
+    expect(musclesOf(network(null), {})).toBeNull();
+  });
+  it("sets how it moves, and how strongly each muscle pulls", () => {
+    const placed = placeMuscles([{ index: 0, position: [0, 0, 0] }], [{ index: 1, position: [0, 0, 0], strength: 2 }]);
+    const pulled = (motion: Partial<typeof USUAL_MOTION>, neuron: number, rate = 50) => {
+      const body = new Body(placed, 1, { ...USUAL_MOTION, ...motion });
+      for (let t = 0; t < 3000; t += 1000 / rate) body.add({ t0Ms: t, t1Ms: t + 1000 / rate, neurons: [neuron] });
+      return body.bend[30]!;
+    };
+    expect(pulled({ fullDifferenceHz: 100 }, 1)).toBeCloseTo(-pulled({ fullDifferenceHz: 50 }, 0), 5);
+    expect(pulled({ mostBend: 3 }, 0)).toBeCloseTo((pulled({}, 0) * 3) / 11, 5);
+    // A pull that lasts longer lags further behind.
+    const quick = new Body(placed, 1, { ...USUAL_MOTION, pullMs: 20, followMs: 20 });
+    const slow = new Body(placed, 1, USUAL_MOTION);
+    for (const b of [quick, slow]) {
+      for (let t = 0; t < 1000; t += 10) b.add({ t0Ms: t, t1Ms: t + 10, neurons: [0] });
+      for (let t = 1000; t < 1200; t += 10) b.add({ t0Ms: t, t1Ms: t + 10, neurons: [] });
+    }
+    expect(quick.bend[30]).toBeLessThan(1);
+    expect(slow.bend[30]).toBeGreaterThan(5);
+  });
+});
 describe("a body chart in a layout", () => {
   const chart = (more: string) => parseView(`name = "a"\n[[chart]]\ntype = "body"\n${more}`);
   it("reads and writes its muscles", () => {
@@ -98,8 +132,14 @@ describe("a body chart in a layout", () => {
     expect(v.charts).toEqual([{ type: "body", back: { match: { mode: "regex", pattern: "^MD" } }, belly: { names: ["a"] }, bend: 1.5 }]);
     expect(parseView(serializeView(v))).toEqual(v);
   });
+  it("takes the network's own muscles when it names none", () => {
+    expect(chart("").charts).toEqual([{ type: "body", bend: 1 }]);
+    const v = chart("bend = 2");
+    expect(v.charts).toEqual([{ type: "body", bend: 2 }]);
+    expect(parseView(serializeView(v))).toEqual(v);
+  });
   it("needs both sides, and a strength above 0", () => {
-    expect(() => chart('back = { prefix = "a" }')).toThrow("chart[1]: a body needs back and belly");
+    expect(() => chart('back = { prefix = "a" }')).toThrow("chart[1]: needs both back and belly, or neither");
     expect(() => chart('back = { prefix = "a" }\nbelly = { prefix = "b" }\nbend = 0')).toThrow("chart[1].bend isn't valid (0)");
   });
 });

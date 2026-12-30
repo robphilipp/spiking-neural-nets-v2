@@ -7,8 +7,8 @@
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { bendable, Bend3D, FIXED } from "../bend3d";
-import { BENDS_UP_TO, Body, placeBody } from "../body";
-import { type NeuronSelector, selectNeurons } from "../chartView";
+import { BENDS_UP_TO, Body, musclesOf, placeBody } from "../body";
+import type { BodySpec } from "../chartView";
 import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
 import { glass, tubeGeometry } from "../tubeGeometry";
@@ -367,9 +367,9 @@ interface Props {
   connections?: boolean;
   /** Draw the network's shape around it, if it has one (default on). */
   shape?: boolean;
-  /** The body that the network is in, which bends as its muscles pull (see body.ts), and everything here with it: the muscles
-   *  along its back and its belly, and how strongly it bends. Not for a network of more than {@link BENDS_UP_TO} neurons. */
-  body?: { back: NeuronSelector; belly: NeuronSelector; bend: number } | null;
+  /** The body that the network is in, which bends as its muscles pull (see body.ts), and everything here with it: its
+   *  muscles, if they aren't those of the network's own body, and how strongly it bends. Not for a network of more than {@link BENDS_UP_TO} neurons. */
+  body?: BodySpec | null;
   /** Whether it bends now (default on); otherwise everything is where the network has it. */
   bending?: boolean;
   /** More about a neuron, for its tooltip. */
@@ -460,13 +460,14 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   const bodyKey = JSON.stringify([body?.back, body?.belly]);
   const bent = useMemo(() => {
     if (!body || network.listed.length > BENDS_UP_TO) return null;
-    const placed = placeBody(selectNeurons(network.neurons, body.back), selectNeurons(network.neurons, body.belly), network.shape);
-    if (!placed.back.length || !placed.belly.length) return null;
+    const found = musclesOf(network, body);
+    const placed = found && placeBody(found.back, found.belly, network.shape);
+    if (!placed || !placed.back.length || !placed.belly.length) return null;
     const space = new Bend3D(placed);
     return { placed, space, stations: network.listed.map((n) => space.placeOf(n.position)) };
   }, [network, bodyKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const strength = body?.bend ?? 1;
-  const muscles = useMemo(() => bent && new Body(bent.placed, strength), [bent, strength]);
+  const muscles = useMemo(() => bent && new Body(bent.placed, strength, network.body ?? undefined), [bent, strength]) // (`bent` changes with the network);
   /** A connection's way as it's drawn now. */
   const drawnPath = (synapse: Parameters<typeof pathOf>[1]) => {
     const path = pathOf(network, synapse);

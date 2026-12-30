@@ -1,7 +1,7 @@
 # Plan: a body in the network
 
-Status: **proposed** (2026-12-30), nothing built. The engine parts marked **[engine]** are open: the questions are with
-the "Spikes engine performance" session.
+Status: **step 1 done** (2026-12-30), steps 2–4 proposed. The engine parts marked **[engine]** are open: the questions
+are with the "Spikes engine performance" session.
 
 ## Goal
 
@@ -15,7 +15,7 @@ is the worm (`snn-worm`), where feeling the bend is what carries a crawling wave
 |---|---|
 | Muscles | Ordinary neurons in the worm's network file, 95 of them |
 | The bend | Calculated in the app only (`apps/spikes-ui/src/body.ts`), for the `body` chart and the 3D view |
-| Which neurons are muscles | Said in the layout file (`back`, `belly`) |
+| Which neurons are muscles | Said in the network file (`body`, `muscle`), or in the layout (`back`, `belly`) |
 | Feeling the bend | Not possible. Tried in a separate program, outside the app |
 
 What that program showed (`docs/notes.md`, "Sensing the bend", in `snn-worm`): with the sense, the swing near the tail is
@@ -27,7 +27,7 @@ makes a rhythm of its own.
 A proposal; names and units are up for discussion.
 
 ```
-body=(pull_time=150 ms, follow_time=80 ms, full_difference=25 Hz, most_bend=11)
+body=(pull_time=150 ms, follow_time=80 ms, full_difference=25 Hz, most_bend=11 rad)
 
 neuron_types=[
     (name=back_muscle, extends=muscle, muscle=(side=back)),
@@ -55,7 +55,7 @@ above 0. A body that no neuron feels is fine: it's only drawn.
 
 Each is its own branch, and is useful without the next one.
 
-### 1. The network file describes the muscles
+### 1. The network file describes the muscles (done)
 
 Parser, schema, errors, the language reference, and the protocol, so that the app learns which neurons are muscles. The
 simulation doesn't change. `stretch` isn't in the language yet: a setting that does nothing would mislead. The `body`

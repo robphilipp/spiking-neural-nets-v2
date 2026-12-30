@@ -132,10 +132,10 @@ export interface Grouping {
 
 /** A body that bends as its muscles pull (see body.ts). */
 export interface BodySpec {
-  /** The muscles along its back. */
-  back: NeuronSelector;
+  /** The muscles along its back; with `belly`. Both are left out to take the muscles of the network's own body. */
+  back?: NeuronSelector;
   /** The muscles along its belly. */
-  belly: NeuronSelector;
+  belly?: NeuronSelector;
   /** How strongly it bends, times the usual. */
   bend: number;
 }
@@ -500,13 +500,13 @@ class Reader {
   }
 
   /** A body's settings, if the chart gives any. */
-  private body(t: Table, at: string, missing: string): BodySpec | undefined {
+  private body(t: Table, at: string): BodySpec | undefined {
     const back = this.selectorTable(t.back, `${at}.back`);
     const belly = this.selectorTable(t.belly, `${at}.belly`);
     const bend = this.number(t.bend, `${at}.bend`, (n) => n > 0);
     if (!back && !belly && bend === undefined) return undefined;
-    if (!back || !belly) this.fail(`${at}: ${missing}`);
-    return { back, belly, bend: bend ?? 1 };
+    if (!back !== !belly) this.fail(`${at}: needs both back and belly, or neither (for the muscles of the network's own body)`);
+    return { ...opt("back", back), ...opt("belly", belly), bend: bend ?? 1 };
   }
 
   chart(t: Table, at: string): ChartSpec {
@@ -607,7 +607,7 @@ class Reader {
           connections: this.boolean(t.connections, `${at}.connections`) ?? true,
           shape: this.boolean(t.shape, `${at}.shape`) ?? true,
           neuronSize: this.number(t.neuron_size, `${at}.neuron_size`, (n) => n >= MIN_NEURON_SIZE && n <= MAX_NEURON_SIZE) ?? 1,
-          ...opt("body", this.body(t, at, "a 3D view that bends needs back and belly")),
+          ...opt("body", this.body(t, at)),
           bending: this.boolean(t.bending, `${at}.bending`) ?? true,
         };
       case "overview":
@@ -615,9 +615,7 @@ class Reader {
         return { ...common, type, ...opt("cadence", this.boolean(t.cadence, `${at}.cadence`)) };
       case "body": {
         this.keys(t, at, [...COMMON, "back", "belly", "bend"]);
-        const body = this.body(t, at, "a body needs back and belly");
-        if (!body) this.fail(`${at}: a body needs back and belly`);
-        return { ...common, type, ...body };
+        return { ...common, type, ...(this.body(t, at) ?? { bend: 1 }) };
       }
       case "weights":
       case "modulators":
@@ -632,7 +630,10 @@ class Reader {
 const selectorToml = (s: NeuronSelector): Table => ("names" in s ? { names: s.names } : s.match.mode === "regex" ? { regex: s.match.pattern } : { prefix: s.match.pattern });
 
 const layoutGroupToml = (g: LayoutGroup): Table => ({ name: g.name, ...selectorToml(g.select), ...opt("color", g.color), ...opt("dark_color", g.darkColor) });
-const bodyToml = (b: BodySpec): Table => ({ back: selectorToml(b.back), belly: selectorToml(b.belly), ...(b.bend !== 1 ? { bend: b.bend } : {}) });
+const bodyToml = (b: BodySpec): Table => ({
+  ...(b.back && b.belly ? { back: selectorToml(b.back), belly: selectorToml(b.belly) } : {}),
+  ...(b.bend !== 1 ? { bend: b.bend } : {}),
+});
 /** A chart's groups: the layout's by name, its own as tables. */
 const groupsToml = (groups: GroupSpec[]) => groups.map((g) => (g.shared ? g.name : layoutGroupToml(g)));
 
@@ -1096,7 +1097,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
 // ----- for editors -----
 
 /** A new chart of a type, with that type's defaults (as a file giving only `type` reads). A membrane chart needs
- *  neurons, and a body its muscles: they start with none listed. */
+ *  neurons: it starts with none listed. */
 export function newChart(type: ChartType): ChartSpec {
   switch (type) {
     case "raster":
@@ -1112,7 +1113,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "membrane":
       return { type, neurons: { names: [] } };
     case "body":
-      return { type, back: { names: [] }, belly: { names: [] }, bend: 1 };
+      return { type, bend: 1 };
     case "network3d":
       return { type, colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1, bending: true };
     case "weights":

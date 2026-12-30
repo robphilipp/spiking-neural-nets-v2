@@ -2265,6 +2265,7 @@ impl Session {
     ) -> Arc<NetworkInfo> {
         let (mut rt, mut info) = data.runtime(settings.seed, from);
         info.shape.clone_from(&inner.description.shape);
+        info.body = info.recorded_body(&inner.description);
         let network = Arc::new(info);
         // (The same wherever the replay is: it's of the whole recording.)
         inner.counts.get_or_insert_with(|| {

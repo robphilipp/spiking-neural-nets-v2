@@ -1,4 +1,6 @@
 export type * from "./ApiError";
+export type * from "./Body";
+export type * from "./BodySide";
 export type * from "./BuildSettings";
 export type * from "./ClientMessage";
 export type * from "./Cluster";
@@ -13,6 +15,7 @@ export type * from "./ErrorCode";
 export type * from "./Input";
 export type * from "./InputSource";
 export type * from "./Moment";
+export type * from "./Muscles";
 export type * from "./Network";
 export type * from "./NetworkPreview";
 export type * from "./Neuron";

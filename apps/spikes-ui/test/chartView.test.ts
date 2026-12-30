@@ -319,11 +319,11 @@ describe("the page's settings, as a view", () => {
 describe("for editors", () => {
   it("new charts have the defaults a file with only their type gets", () => {
     for (const type of CHART_TYPES) {
-      if (type === "membrane" || type === "body") continue; // (a file must name its neurons)
+      if (type === "membrane") continue; // (a file must name its neurons)
       expect(newChart(type)).toEqual(parseView(`[[chart]]\ntype = "${type}"`).charts[0]);
     }
     expect(newChart("membrane")).toEqual({ type: "membrane", neurons: { names: [] } });
-    expect(newChart("body")).toEqual({ type: "body", back: { names: [] }, belly: { names: [] }, bend: 1 });
+    expect(newChart("body")).toEqual({ type: "body", bend: 1 });
   });
 
   it("errors are put by their fields", () => {
