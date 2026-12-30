@@ -1,9 +1,9 @@
 //! Behavioral tests for the single-threaded runtime.
 
-use rand::RngExt;
+use rand::{RngExt, SeedableRng};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, Jitter, QueueKind, RouteEdge, RouteId, Runtime, RuntimeConfig,
-    SimDuration, SimTime, Timer, TimerToken,
+    Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, NodePlacement, NumberedEdge, Partition, QueueKind,
+    RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime, Timer, TimerToken,
 };
 
 fn config(queue: QueueKind) -> RuntimeConfig {
@@ -105,14 +105,11 @@ fn ties_are_broken_by_sender_then_sequence() {
     }
 }
 
-#[derive(Default)]
-struct Spiker {
-    route: Option<RouteId>,
-}
+struct Spiker;
 
 impl Actor<u64, ()> for Spiker {
     fn on_message(&mut self, ctx: &mut Ctx<'_, u64, ()>, _from: ActorId, msg: u64) {
-        ctx.fanout(self.route.expect("route set"), msg);
+        ctx.fanout(msg);
     }
 }
 
@@ -122,7 +119,7 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
         let mut rt = Runtime::new(config(queue));
         let x = rt.spawn(Recorder::default());
         let y = rt.spawn(Recorder::default());
-        let spiker = rt.spawn(Spiker::default());
+        let spiker = rt.spawn(Spiker);
         let us = SimDuration::from_micros;
         // Two synapses onto x with the same delay: they arrive in the receiver's edge order (whichever order the
         // route lists them in, and wherever its edges are kept).
@@ -143,8 +140,7 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
                 edge: EdgeIdx(3),
             },
         ];
-        let route = rt.add_route(spiker, edges, Jitter::None);
-        rt.actor_mut::<Spiker>(spiker).unwrap().route = Some(route);
+        rt.add_route(spiker, edges);
         rt.inject(spiker, SimTime::ZERO, 42);
         rt.run();
         let t = |us| SimTime::from_start(SimDuration::from_micros(us));
@@ -159,15 +155,105 @@ fn fanout_delivers_each_edge_after_its_own_delay_in_the_receivers_edge_order() {
 }
 
 #[test]
-#[should_panic(expected = "belongs to")]
-fn only_the_owner_can_use_a_route() {
+fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
+    const ACTORS: u32 = 700;
+    let mut rng = tempo_runtime::ActorRng::seed_from_u64(5);
+    // From, to, delay; the later ones added in a second go. Several have the same delay, and some routes have none.
+    let all: Vec<(u32, u32, u32)> = (0..20_000)
+        .map(|_| {
+            let from = rng.random_range(0..ACTORS / 2) * 2;
+            (from, rng.random_range(0..ACTORS), 1_000 * rng.random_range(100..150))
+        })
+        .collect();
+    let mut incoming = [0; ACTORS as usize];
+    let all: Vec<(u32, u32, u32, u32)> = (all.into_iter())
+        .map(|(from, to, delay_ns)| {
+            incoming[to as usize] += 1;
+            (from, to, delay_ns, incoming[to as usize] - 1)
+        })
+        .collect();
+    let (early, late) = all.split_at(15_000);
+
+    // `parts`: how many receivers one part of the edges is for; 0: one route at a time.
+    let run = |shards: usize, parts: u32, threads: usize| {
+        let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
+            shards,
+            trace: false,
+            ..config(QUEUES[1])
+        });
+        let ids: Vec<ActorId> = (0..ACTORS)
+            .map(|i| {
+                if i % 2 == 0 {
+                    rt.spawn(Spiker)
+                } else {
+                    rt.spawn(Recorder::default())
+                }
+            })
+            .collect();
+        let edges = |some: &[(u32, u32, u32, u32)], from: u32| -> Vec<RouteEdge> {
+            (some.iter().filter(|e| e.0 == from && e.1 % 2 == 1))
+                .map(|&(_, to, delay_ns, edge)| RouteEdge {
+                    target: ids[to as usize],
+                    delay: SimDuration::from_nanos(u64::from(delay_ns)),
+                    edge: EdgeIdx(edge),
+                })
+                .collect()
+        };
+        if parts == 0 {
+            for i in 0..ACTORS {
+                rt.add_route(ids[i as usize], edges(&all, i));
+            }
+        } else {
+            for some in [early, late] {
+                let parts: Vec<EdgesOnto> = (0..ACTORS.div_ceil(parts))
+                    .map(|p| {
+                        let own = p * parts..((p + 1) * parts).min(ACTORS);
+                        EdgesOnto {
+                            targets: ids[own.start as usize..own.end as usize].to_vec(),
+                            edges: (some.iter().filter(|e| own.contains(&e.1) && e.1 % 2 == 1))
+                                .map(|&(from, to, delay_ns, edge)| NumberedEdge {
+                                    from,
+                                    target: to - own.start,
+                                    edge: EdgeIdx(edge),
+                                    delay_ns,
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect();
+                let with_edges = rt.add_edges(ACTORS, |i| ids[i as usize], parts, threads);
+                let expected: Vec<u32> = (0..ACTORS).filter(|&i| !edges(some, i).is_empty()).collect();
+                assert_eq!(with_edges, expected);
+            }
+        }
+        for i in (0..ACTORS as usize).step_by(2) {
+            rt.inject(ids[i], SimTime::from_nanos(i as u64 * 777), i as u64);
+        }
+        rt.run();
+        let seen: Vec<_> = (1..ACTORS as usize)
+            .step_by(2)
+            .map(|i| rt.actor::<Recorder>(ids[i]).unwrap().routed.clone())
+            .collect();
+        (seen, rt.lookahead())
+    };
+    for shards in [1, 3] {
+        let expected = run(shards, 0, 0);
+        assert!(expected.0.iter().map(Vec::len).sum::<usize>() > 5_000);
+        for (parts, threads) in [(1, 4), (64, 1), (64, 3), (ACTORS, 4)] {
+            assert!(
+                run(shards, parts, threads) == expected,
+                "{shards} shards, {parts} receivers in a part"
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "a replicated actor can't own a route")]
+fn an_actor_with_a_copy_on_every_node_has_no_route() {
     let mut rt: Runtime<u64, ()> = Runtime::new(config(QUEUES[1]));
-    let owner = rt.spawn(Recorder::default());
-    let thief = rt.spawn(Spiker::default());
-    let route = rt.add_route(owner, vec![], Jitter::None);
-    rt.actor_mut::<Spiker>(thief).unwrap().route = Some(route);
-    rt.inject(thief, SimTime::ZERO, 1);
-    rt.run();
+    let copies = rt.spawn_replicated(Spiker);
+    rt.add_route(copies, vec![]);
 }
 
 #[derive(Clone)]
@@ -323,4 +409,40 @@ fn injecting_into_processed_time_panics() {
     let rec = rt.spawn(Recorder::default());
     rt.run_until(SimTime::from_nanos(100));
     rt.inject(rec, SimTime::from_nanos(50), 1);
+}
+
+#[test]
+fn actors_that_live_on_another_node_are_only_counted() {
+    let node = |node: u32| {
+        let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
+            shards: 1,
+            partitions: 4,
+            cluster: Some(NodePlacement {
+                node,
+                shards_per_node: vec![1, 1],
+                partitions_per_node: Vec::new(),
+            }),
+            ..RuntimeConfig::default()
+        });
+        let mut made = Vec::new();
+        let ids: Vec<ActorId> = (0..12)
+            .map(|i| {
+                rt.spawn_in_with(Partition(i % 4), || {
+                    made.push(i);
+                    Recorder::default()
+                })
+            })
+            .collect();
+        (rt, ids, made)
+    };
+    let ((one, ids, made), (other, same_ids, others_made)) = (node(0), node(1));
+    assert_eq!(ids, same_ids);
+    assert_eq!(made, [0, 1, 4, 5, 8, 9], "the first two partitions");
+    assert_eq!(others_made, [2, 3, 6, 7, 10, 11]);
+    let homes = one.homes();
+    for (i, &id) in ids.iter().enumerate() {
+        assert_eq!(homes.of(id), Some((i as u32 % 4 / 2, 0)));
+        assert_eq!((one.is_local(id), other.is_local(id)), (i % 4 < 2, i % 4 >= 2));
+    }
+    assert_eq!(homes.of(ActorId::WORLD), None);
 }

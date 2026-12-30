@@ -8,7 +8,7 @@ use crate::broadcast::{GroupId, SpatialBroadcast, Target};
 use crate::cluster::ALL_SHARDS;
 use crate::control::TopologyOp;
 use crate::shard::{Core, Item, Routes, World, bits};
-use crate::{ActorRng, Emitted, Field, RouteId};
+use crate::{ActorRng, Emitted, Field};
 
 /// Per-actor framework state, stored next to the actor.
 #[derive(Debug)]
@@ -196,18 +196,18 @@ impl<M, E> Ctx<'_, M, E> {
         });
     }
 
-    /// Adds an edge to, or prunes an edge from, a route (for example structural plasticity). The change is made on
-    /// the route owner's shard, at the next window boundary (running by actor, at the next round's at the latest).
-    pub fn change_route(&mut self, route: RouteId, op: TopologyOp) {
+    /// Adds an edge to, or prunes an edge from, the route of `owner` (for example structural plasticity). The change is
+    /// made on the owner's shard, at the next window boundary (running by actor, at the next round's at the latest).
+    pub fn change_route(&mut self, owner: ActorId, op: TopologyOp) {
         let key = self.next_key(self.now);
-        if self.meta.replicated && self.world.dir.route_shard(route).is_none() {
-            return; // the copy on the route's node changes it
+        if self.meta.replicated && self.world.dir.shard_here(owner).is_none() {
+            return; // the copy on the owner's node changes it
         }
         self.core.send(
             self.world,
             key,
             Item::Topology {
-                route,
+                owner,
                 op: Box::new(op),
             },
         );
@@ -248,82 +248,49 @@ impl<M, E: Clone> Ctx<'_, M, E> {
 }
 
 impl<M: Clone, E> Ctx<'_, M, E> {
-    /// Sends `msg` along every edge of `route`, each delivered after that edge's delay from now.
-    ///
-    /// # Panics
-    /// If the route doesn't exist or isn't owned by this actor.
-    pub fn fanout(&mut self, route: RouteId, msg: M) {
-        self.fanout_at(route, self.now, msg);
+    /// Sends `msg` along every edge of this actor's route (see [`crate::Runtime::add_route`]), each delivered after that
+    /// edge's delay from now.
+    pub fn fanout(&mut self, msg: M) {
+        self.fanout_at(self.now, msg);
     }
 
-    /// Sends `msg` along every edge of `route`, each delivered at `base` plus that edge's delay. Useful when the
-    /// send itself is delayed, e.g. by a neuron's rise time.
+    /// Sends `msg` along every edge of this actor's route, each delivered at `base` plus that edge's delay. Useful when
+    /// the send itself is delayed, e.g. by a neuron's rise time.
     ///
     /// A route's edges live with their targets: the edges to actors on this shard are delivered from here, and every
     /// other shard (or node) holding some of the route's edges gets the message once and delivers them there. The
     /// events are the same either way: each is keyed by this send and the receiver's edge index.
     ///
     /// # Panics
-    /// If `base` is earlier than [`Self::now`], or the route doesn't exist or isn't owned by this actor.
-    pub fn fanout_at(&mut self, route: RouteId, base: SimTime, msg: M) {
+    /// If `base` is earlier than [`Self::now`].
+    pub fn fanout_at(&mut self, base: SimTime, msg: M) {
         assert!(base >= self.now, "cannot send into the past: {base} < {}", self.now);
         let seq = self.meta.seq.next_seq();
-        let world = self.world;
-        let home = world
-            .dir
-            .routes
-            .get(route.0 as usize)
-            .unwrap_or_else(|| panic!("unknown route {route:?}"));
-        assert_eq!(
-            home.owner, self.me,
-            "{route:?} belongs to {}, not {}",
-            home.owner, self.me
-        );
-        let shard = self.core.shard;
+        let (world, me) = (self.world, self.me);
         // This shard's slice.
-        if let Some(edges) = self.routes.get(&route) {
-            self.core
-                .spread(world, edges, home.jitter, (self.me, seq), base, SimTime::ZERO, &msg);
+        if let Some(edges) = self.routes.slices.get(me) {
+            self.core.spread(world, edges, (me, seq), base, SimTime::ZERO, &msg);
         }
         // Every other shard and node with a slice: once each, timed by the route's shortest edge to one of them (the
         // slices' events are all at or after it; arriving no earlier than needed leaves other nodes slack).
-        let others = world.reach.slices(route) & !(1 << shard);
-        let nodes = world.reach.nodes(route);
-        if others | nodes == 0 {
+        let Some(beyond) = self.routes.beyond.get(&me) else {
             return;
-        }
-        let me = self.me;
+        };
         let key = |shortest: SimDuration, earliest: SimTime| OrderKey {
-            at: (base + shortest.saturating_sub(home.jitter.max_reduction())).max(earliest),
+            at: (base.saturating_add(shortest.saturating_sub(world.jitter.max_reduction()))).max(earliest),
             src: me,
             seq,
             sub: 0,
         };
-        let here = key(world.reach.elsewhere(route), self.core.window_end);
-        let away = key(world.reach.away(route), self.core.epoch_end);
-        for to in bits(others) {
-            self.core.send_to_shard(
-                world,
-                to as u16,
-                here,
-                Item::Fanout {
-                    route,
-                    base,
-                    msg: msg.clone(),
-                },
-            );
+        let here = key(beyond.to_shards, self.core.window_end);
+        let away = key(beyond.to_nodes, self.core.epoch_end);
+        for to in bits(beyond.shards) {
+            self.core
+                .send_to_shard(world, to as u16, here, Item::Fanout { base, msg: msg.clone() });
         }
-        for node in bits(nodes) {
-            self.core.send_to_node(
-                node,
-                ALL_SHARDS,
-                away,
-                Item::Fanout {
-                    route,
-                    base,
-                    msg: msg.clone(),
-                },
-            );
+        for &node in &beyond.nodes {
+            let item = Item::Fanout { base, msg: msg.clone() };
+            self.core.send_to_node(node, ALL_SHARDS, away, item);
         }
     }
 

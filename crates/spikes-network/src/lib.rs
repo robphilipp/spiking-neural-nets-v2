@@ -6,6 +6,7 @@
 //! - [`inputs`]: Poisson and periodic input actors.
 //! - [`modulators`]: neuromodulator releases and concentrations.
 //! - [`build`]: builds a runtime network from a parsed `.boo` description.
+//! - [`ids`]: which actor each neuron is.
 //!
 //! ```no_run
 //! use spikes_network::{BuildOptions, Runtime, build};
@@ -19,14 +20,18 @@
 //! ```
 
 pub mod build;
+mod connect;
+pub mod ids;
 pub mod inputs;
 pub mod messages;
 pub mod modulators;
+mod near;
 pub mod neuron;
 pub mod senders;
 pub mod snapshot;
 
 pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
+pub use ids::NeuronIds;
 pub use inputs::{
     BackgroundInput, INPUT_DELAY, PeriodicInput, PoissonInput, PulseInput, SignalInput, direct_delay,
     direct_delay_between_nodes,

@@ -258,15 +258,14 @@ fn the_coordinators_clock_paces_and_stops_the_whole_cluster() {
 /// Each actor passes what it gets on along its route, a few times.
 #[derive(Default)]
 struct Relay {
-    out: Option<tempo_runtime::RouteId>,
     seen: Vec<(SimTime, u32)>,
 }
 
 impl tempo_runtime::Actor<u32, u32> for Relay {
     fn on_message(&mut self, ctx: &mut tempo_runtime::Ctx<'_, u32, u32>, _: ActorId, hops: u32) {
         self.seen.push((ctx.now(), hops));
-        if let (Some(route), Some(left)) = (self.out, hops.checked_sub(1)) {
-            ctx.fanout(route, left);
+        if let Some(left) = hops.checked_sub(1) {
+            ctx.fanout(left);
         }
     }
 
@@ -293,7 +292,7 @@ fn relays(
     far: SimDuration,
     added: Option<SimDuration>,
 ) -> Relayed {
-    use tempo_runtime::{EdgeIdx, Jitter, Partition, RouteEdge};
+    use tempo_runtime::{EdgeIdx, Partition, RouteEdge};
     let link = node.as_ref().map(|(_, link)| link.clone());
     let mut rt: Runtime<u32, u32> = Runtime::new(RuntimeConfig {
         shards: 2,
@@ -323,10 +322,7 @@ fn relays(
             edge(next, SimDuration::from_micros(100)),
             edge((i + half) % RELAYS, far),
         ];
-        let route = rt.add_route(ids[i as usize], edges, Jitter::None);
-        if let Some(actor) = rt.actor_mut::<Relay>(ids[i as usize]) {
-            actor.out = Some(route);
-        }
+        rt.add_route(ids[i as usize], edges);
     }
     if let Some((_, link)) = node {
         rt.set_link(Arc::new(link));
@@ -336,7 +332,7 @@ fn relays(
     {
         // (A command: the run makes the connection.)
         drop(rt.control().change_route(
-            tempo_runtime::RouteId(5),
+            ids[5],
             tempo_runtime::TopologyOp::Connect(RouteEdge {
                 target: ids[0],
                 delay,

@@ -44,6 +44,7 @@ pub trait Field: Clone + Send + 'static {
 pub(crate) trait AnyField: Send {
     fn apply_any(&mut self, at: SimTime, update: Box<dyn Any + Send>);
     fn as_any(&self) -> &dyn Any;
+    #[cfg(feature = "serde")]
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -59,6 +60,7 @@ impl<F: Field> AnyField for F {
         self
     }
 
+    #[cfg(feature = "serde")]
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }

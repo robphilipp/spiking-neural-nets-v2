@@ -381,7 +381,7 @@ function Cells({
 /** Which spike is pointed at. */
 function SpikeTooltip({ spikes, spike, network, at, right }: { spikes: Spikes; spike: number; network: Network; at: number; right: boolean }) {
   const index = spikes.neurons[spike]!;
-  const neuron = network.neurons[index];
+  const neuron = network.neurons.at(index);
   return (
     <div
       className="pointer-events-none absolute z-10 rounded-md border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground shadow-sm tabular-nums"

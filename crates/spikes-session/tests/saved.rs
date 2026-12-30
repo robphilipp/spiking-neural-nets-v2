@@ -218,7 +218,9 @@ fn weights_carry_learning_into_a_fresh_run() {
 
     // With plasticity frozen, a test run leaves the loaded weights as they were (here without weight decay, which
     // freezing leaves alone).
-    let frozen = engine.create("frozen", NET.replace("decay=(time=1500 ms), ", "")).unwrap();
+    let frozen = engine
+        .create("frozen", NET.replace("decay=(time=1500 ms), ", ""))
+        .unwrap();
     frozen
         .build(BuildSettings {
             seed: 9,
@@ -354,4 +356,22 @@ fn a_plasticity_schedule_switches_learning_in_a_run() {
     assert_eq!(off, fresh, "gain 0: nothing learned");
     let (fresh, later) = run(vec![(SimTime::ZERO, 0.0), (SimTime::from_start(ms(150)), 1.0)]);
     assert_ne!(later, fresh, "learning resumes at 150 ms");
+}
+
+#[test]
+fn a_run_saved_by_an_earlier_version_continues() {
+    // 24 neurons in a ring, each connected to the next, saved at 201 ms with a wave going round. (What follows is what
+    // the version that saved it did.)
+    let saved = include_bytes!("golden/ring-SPKSAVE1.save");
+    for shards in [1, 3] {
+        let session = Engine::new()
+            .create("restored", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
+            .unwrap();
+        session.load_saved(saved, shards).unwrap();
+        assert_eq!(neurons(&session).iter().map(|n| n.spikes).sum::<u64>(), 50);
+        run_for(&session, ms(300));
+        let after = neurons(&session);
+        assert_eq!(after.iter().map(|n| n.spikes).sum::<u64>(), 125);
+        assert_eq!(after[0].last_spike, Some(SimTime::from_nanos(461_669_348)));
+    }
 }

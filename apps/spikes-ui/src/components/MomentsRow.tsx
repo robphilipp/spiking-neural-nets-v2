@@ -1,4 +1,4 @@
-import type { Network } from "@spikes/client";
+import { type Network, populationsOf } from "@spikes/client";
 import { Choice, NumberField, Row, Toggle } from "@/components/kit";
 import { ANY_POPULATION, LEAST_AFTER, LEAST_HZ, type MomentSettings, type MomentsSaved, momentsText } from "../moments";
 
@@ -7,7 +7,7 @@ const WHOLE = "**";
 
 /** Has runs save moments by themselves: when, and how much of them; and what the run has saved. */
 export function MomentsRow({ settings, saved, network, onChange }: { settings: MomentSettings; saved: MomentsSaved; network: Network | null; onChange: (settings: MomentSettings) => void }) {
-  const populations = [...new Set(network?.neurons.map((n) => n.population).filter(Boolean))];
+  const populations = network ? populationsOf(network.neurons).map((p) => p.name) : [];
   // (The one that is set may be of another network of the project.)
   const chosen = settings.population;
   if (chosen !== null && chosen !== ANY_POPULATION && !populations.includes(chosen)) populations.push(chosen);

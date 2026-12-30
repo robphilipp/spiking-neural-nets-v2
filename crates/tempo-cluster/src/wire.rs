@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 use tempo_runtime::cluster::{BroadcastTarget, Remote, RemoteItem, WindowDecision, WindowReport};
-use tempo_runtime::{EdgeIdx, Field, GroupId, RouteEdge, RouteId, SpatialBroadcast, TopologyOp};
+use tempo_runtime::{EdgeIdx, Field, GroupId, RouteEdge, SpatialBroadcast, TopologyOp};
 
 /// Encodes and decodes the updates of one field (see [`field_codec`]).
 #[derive(Copy, Clone)]
@@ -96,9 +96,9 @@ pub(crate) enum WireItem<M> {
     Routed { dst: u64, edge: u32, msg: M },
     Broadcast { target: WireTarget, msg: M },
     Field { field: u16, update: Vec<u8> },
-    Topology { route: u32, op: WireOp },
-    Fanout { route: u32, base: u64, msg: M },
-    Slice { route: u32, op: WireOp },
+    Topology { owner: u64, op: WireOp },
+    Fanout { base: u64, msg: M },
+    Slice { owner: u64, op: WireOp },
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -193,17 +193,16 @@ pub(crate) fn encode_event<M: Serialize>(event: Remote<M>, fields: &[FieldCodec]
                 update: (codec.encode)(update.as_ref()),
             }
         }
-        RemoteItem::Topology { route, op } => WireItem::Topology {
-            route: route.0,
+        RemoteItem::Topology { owner, op } => WireItem::Topology {
+            owner: owner.raw(),
             op: encode_op(op),
         },
-        RemoteItem::Fanout { route, base, msg } => WireItem::Fanout {
-            route: route.0,
+        RemoteItem::Fanout { base, msg } => WireItem::Fanout {
             base: base.as_nanos(),
             msg,
         },
-        RemoteItem::Slice { route, op } => WireItem::Slice {
-            route: route.0,
+        RemoteItem::Slice { owner, op } => WireItem::Slice {
+            owner: owner.raw(),
             op: encode_op(op),
         },
     };
@@ -247,17 +246,16 @@ pub(crate) fn decode_item<M: Clone>(item: &WireItem<M>, fields: &[FieldCodec]) -
             field: *field,
             update: (fields.get(usize::from(*field))?.decode)(update)?,
         },
-        WireItem::Topology { route, op } => RemoteItem::Topology {
-            route: RouteId(*route),
+        WireItem::Topology { owner, op } => RemoteItem::Topology {
+            owner: ActorId::from_raw(*owner),
             op: decode_op(op),
         },
-        WireItem::Fanout { route, base, msg } => RemoteItem::Fanout {
-            route: RouteId(*route),
+        WireItem::Fanout { base, msg } => RemoteItem::Fanout {
             base: SimTime::from_nanos(*base),
             msg: msg.clone(),
         },
-        WireItem::Slice { route, op } => RemoteItem::Slice {
-            route: RouteId(*route),
+        WireItem::Slice { owner, op } => RemoteItem::Slice {
+            owner: ActorId::from_raw(*owner),
             op: decode_op(op),
         },
     })

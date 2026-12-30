@@ -10,7 +10,7 @@ use spikes_model::{
     SynapseParams, Synapses, Wakeup, WeightChange,
 };
 use tempo_runtime::{
-    Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, RouteId, SimDuration, SimTime, Timer, Turn, fetch_ahead,
+    Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, SimDuration, SimTime, Timer, Turn, fetch_ahead,
 };
 
 use crate::messages::{Event, NeuronMsg, SimMsg};
@@ -75,8 +75,8 @@ pub struct NeuronActor {
     pub params: Arc<NetworkParams>,
     /// This neuron's parameter set.
     pub population: u32,
-    /// Outgoing connections.
-    pub out: Option<RouteId>,
+    /// Whether it sends its spikes along its route: whether it has outgoing connections, as far as is known here.
+    pub sends: bool,
     /// Soma position in µm (where modulator concentrations are evaluated, and where releases happen).
     pub position: [f64; 3],
     pub(crate) timer: Timer,
@@ -119,7 +119,7 @@ impl NeuronActor {
             pre: Box::default(),
             params,
             population,
-            out: None,
+            sends: false,
             position,
             timer: Timer::default(),
         }
@@ -132,7 +132,7 @@ impl NeuronActor {
             params: &self.params,
             population: self.population as usize,
             position: self.position,
-            out: self.out,
+            sends: self.sends,
             pre: &self.pre,
             synapses: &mut self.synapses,
             changes: CHANGES.take(),
@@ -234,7 +234,7 @@ struct Works<'a> {
     params: &'a NetworkParams,
     population: usize,
     position: [f64; 3],
-    out: Option<RouteId>,
+    sends: bool,
     pre: &'a Senders,
     synapses: &'a mut Synapses,
     changes: Vec<WeightChange>,
@@ -361,9 +361,9 @@ impl Works<'_> {
     fn spike(&mut self, ctx: &mut Ctx<'_, SimMsg, Event>, rise: SimDuration) {
         let at = ctx.now() + rise;
         ctx.emit(Event::Spike { at });
-        if let Some(route) = self.out {
+        if self.sends {
             let mv = self.params.neurons[self.population].spike_mv as f32;
-            ctx.fanout_at(route, at, SimMsg::Neuron(NeuronMsg::Spike { mv }));
+            ctx.fanout_at(at, SimMsg::Neuron(NeuronMsg::Spike { mv }));
         }
         if let Some((kind, amount)) = self.params.releases[self.population] {
             release(ctx, &self.params.modulators, kind, amount, self.position, at);

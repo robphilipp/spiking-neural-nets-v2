@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use spikes_api::frame::decode;
 use spikes_api::input::InputBatch;
-use spikes_api::protocol::{Notice, Outcome, Response, ServerMessage};
+use spikes_api::protocol::{ErrorCode, Notice, Outcome, Response, ServerMessage};
 use spikes_session::{Connection, Engine, Outgoing};
 
 fn ring() -> String {
@@ -488,4 +488,92 @@ fn moments_through_the_protocol() {
     );
     let backwards = json!({"type": "saveMoment", "session": s, "fromMs": 600.0, "toMs": 300.0});
     assert!(matches!(c.call(backwards), Outcome::Error(_)));
+}
+
+#[test]
+fn a_big_network_lists_its_populations_and_some_of_its_neurons() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("connection-big");
+    let mut c = Client::new(&dir);
+    let text = |many: u32| {
+        format!(
+            r#"(
+                neuron_types=[(name=cell, threshold=10 mV), (name=other, extends=cell, inhibitory=true)],
+                neurons=[(name=alone, type=cell, position=[5, 0, 0])],
+                populations=[
+                    (name=few, type=other, count=150, random=(box=(corner=[0, 0, 0], size=[800, 800, 200]))),
+                    (name=many, type=cell, count={many}, random=(box=(corner=[0, 0, 0], size=[800, 800, 200]))),
+                ],
+            )"#
+        )
+    };
+    let mut networks = Vec::new();
+    for many in [2_000, 80_000] {
+        let created = c.ok(json!({"type": "createSession", "name": "big", "description": text(many)}));
+        let Response::Session { session } = created else {
+            panic!()
+        };
+        c.ok(json!({"type": "build", "session": session.id, "settings": {}}));
+        let Response::Network { network } = c.ok(json!({"type": "getNetwork", "session": session.id})) else {
+            panic!()
+        };
+        assert_eq!(network.neuron_count, 1 + 150 + many);
+        networks.push((session.id, network));
+    }
+    let (_, small) = &networks[0];
+    assert_eq!((small.neurons.len(), small.populations.len()), (2_151, 0));
+
+    assert_eq!(
+        small.neurons_named("few-14"),
+        [15, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150]
+    );
+
+    let (session, big) = &networks[1];
+    let [few, many] = &big.populations[..] else { panic!() };
+    assert_eq!(
+        (few.name.as_str(), few.first, few.count, few.inhibitory),
+        ("few", 1, 150, true)
+    );
+    assert_eq!(
+        (many.name.as_str(), many.first, many.count, many.inhibitory),
+        ("many", 151, 80_000, false)
+    );
+    assert_eq!((&few.names, &many.names), (&None, &None));
+    // The one in no population, all of the small one, and a part of the big one, from all over it.
+    let shown: Vec<u32> = big.neurons.iter().map(|n| n.index).collect();
+    assert!(shown.is_sorted_by(|a, b| a < b));
+    assert_eq!(shown[..151], (0..151).collect::<Vec<_>>());
+    assert!((49_000..51_000).contains(&shown.len()), "{}", shown.len());
+    assert!(shown[151..].windows(2).all(|w| w[1] - w[0] <= 4));
+    assert!(shown[shown.len() - 1] > 80_100);
+
+    // By name, those that aren't listed, too.
+    assert_eq!(big.neurons_named("few-14"), small.neurons_named("few-14"));
+    assert_eq!(
+        big.neurons_named("many-7999"),
+        std::iter::once(8_150).chain(80_141..=80_150).collect::<Vec<_>>()
+    );
+    assert_eq!(big.neurons_named("alone"), [0]);
+    assert_eq!(big.neurons_named("").len(), 80_151);
+
+    // Any others when asked for, in that order: like those of the small one but for the index.
+    let asked = [80_150, 7, 152];
+    let Response::Neurons { neurons } = c.ok(json!({"type": "getNeurons", "session": session, "neurons": asked}))
+    else {
+        panic!()
+    };
+    assert_eq!(neurons.iter().map(|n| n.index).collect::<Vec<_>>(), asked);
+    assert_eq!(
+        neurons.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+        ["many-79999", "few-6", "many-1"]
+    );
+    assert_eq!(neurons[1], big.neurons[7]);
+    let refused = c.call(json!({"type": "getNeurons", "session": session, "neurons": [80_151]}));
+    assert!(matches!(refused, Outcome::Error(e) if e.code == ErrorCode::NotFound));
+
+    // Where they run, for the same ones.
+    let Response::Deployment { deployment } = c.ok(json!({"type": "getDeployment", "session": session})) else {
+        panic!()
+    };
+    assert_eq!(deployment.neuron_nodes.len(), shown.len());
+    assert_eq!(deployment.nodes[0].shard_neurons.iter().sum::<u64>(), 80_151);
 }

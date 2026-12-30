@@ -1,4 +1,4 @@
-import { Lod, type SensorInfo, type Trial } from "@spikes/client";
+import { Lod, type Neuron, type SensorInfo, type Trial } from "@spikes/client";
 import { ChevronDown, ChevronUp, CircleHelp, Hammer, Info, Pencil, Maximize2, Pause, Play, RotateCcw, Save, SkipForward, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -272,9 +272,15 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     [view],
   );
   const rasterRowsOf = useMemo(() => {
-    const neurons = network?.neurons ?? [];
+    if (!network) return rasterCharts.map((): Neuron[] => []);
+    const { neurons } = network;
     return rasterCharts.map(({ chart }) =>
-      region && !chart.neurons ? region.slice(0, chart.maxRows).map((i) => neurons[i]!).filter(Boolean) : rasterRows(neurons, chart, filter),
+      region && !chart.neurons
+        ? region
+            .slice(0, chart.maxRows)
+            .map((i) => neurons.at(i))
+            .filter((n) => n !== undefined)
+        : rasterRows(neurons, chart, filter),
     );
   }, [network, filter, region, rasterCharts]);
   const selection = useMemo(() => {
@@ -395,7 +401,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const colorKey = useMemo(() => {
     const none = { neuronColors: null as string[] | null, groups: [] as KeyGroup[] };
     if (!network || colorMode === "none") return none;
-    const neurons = network.neurons;
+    // (Those that the 3D view shows: of a big network, some of each population.)
+    const neurons = network.listed;
     const neutral = dark ? NEUTRAL_DARK : NEUTRAL_LIGHT;
     const groups: KeyGroup[] = [];
     let neuronColors: string[];
@@ -411,18 +418,19 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
       const series = rateSpecs.flatMap((r) => r.groups.names);
       const layoutGroups = (view.groups ?? []).filter((g) => g.color);
       styles.forEach((rule, k) => {
-        const members = new Set(ruleOf.flatMap((r, i) => (r === k ? [i] : [])));
-        if (!members.size) return;
+        const first = ruleOf.indexOf(k);
+        if (first < 0) return;
+        const members = new Set(neurons.flatMap((n, i) => (ruleOf[i] === k ? [n.index] : [])));
         // (The groups' rules follow the color rules, in order: see drawnStyles.)
         const group = layoutGroups[k - view.styles.length];
         const named = group ? [group.name] : series.filter((n) => tests[k]!(n));
         const name = named.length ? [...new Set(named)].join(", ") : describeSelector(rule.select);
-        groups.push({ name: groups.some((g) => g.name === name) ? `${name} (${k + 1})` : name, color: neuronColors[[...members][0]!]!, members });
+        groups.push({ name: groups.some((g) => g.name === name) ? `${name} (${k + 1})` : name, color: neuronColors[first]!, members });
       });
-      const unmatched = new Set(ruleOf.flatMap((r, i) => (r < 0 ? [i] : [])));
+      const unmatched = new Set(neurons.flatMap((n, i) => (ruleOf[i]! < 0 ? [n.index] : [])));
       if (unmatched.size) groups.push({ name: "no color rule", color: neutral, members: unmatched });
     } else if (colorMode === "set") {
-      const by = setColors(neurons.length, network.sets, neutral);
+      const by = setColors(network, neutral);
       neuronColors = by.colors;
       groups.push(...by.sets);
       if (by.rest.size) groups.push({ name: "in no set", color: neutral, members: by.rest });
@@ -433,11 +441,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         const key = n.population || n.name;
         let g = byPopulation.get(key);
         if (!g) byPopulation.set(key, (g = { name: key, color: neuronColors[i]!, members: new Set() }));
-        g.members.add(i);
+        g.members.add(n.index);
       });
       groups.push(...[...byPopulation.values()].slice(0, 24));
     }
-    const kind = (inhibitory: boolean) => new Set(neurons.flatMap((n, i) => (n.inhibitory === inhibitory ? [i] : [])));
+    const kind = (inhibitory: boolean) => new Set(neurons.flatMap((n) => (n.inhibitory === inhibitory ? [n.index] : [])));
     // (A set or population may have the same name.)
     const kindName = (name: string) => (groups.some((g) => g.name === name) ? `${name} neurons` : name);
     groups.push({ name: kindName("excitatory"), color: "var(--muted-foreground)", members: kind(false) });
@@ -655,7 +663,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         selected={picked.map((n) => n.index)}
         sensors={sensors}
         onPick={(i) => {
-          const neuron = network.neurons[i];
+          const neuron = network.neurons.at(i);
           if (neuron) setPicked([neuron]);
         }}
         onRegion={setRegion}

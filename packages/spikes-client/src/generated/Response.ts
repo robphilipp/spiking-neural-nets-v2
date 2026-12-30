@@ -4,6 +4,7 @@ import type { Deployment } from "./Deployment";
 import type { Moment } from "./Moment";
 import type { Network } from "./Network";
 import type { NetworkPreview } from "./NetworkPreview";
+import type { Neuron } from "./Neuron";
 import type { NeuronState } from "./NeuronState";
 import type { NodeCheck } from "./NodeCheck";
 import type { Overview } from "./Overview";
@@ -30,7 +31,11 @@ session: SessionSummary, } | { "type": "network",
 /**
  * The network.
  */
-network: Network, } | { "type": "description", 
+network: Network, } | { "type": "neurons", 
+/**
+ * They.
+ */
+neurons: Array<Neuron>, } | { "type": "description", 
 /**
  * The `.boo` text.
  */

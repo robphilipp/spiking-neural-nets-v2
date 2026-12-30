@@ -131,7 +131,7 @@ export async function selftest(): Promise<void> {
     });
     // The charts' data path too: a LiveView, as the Run page uses.
     const live = await LiveView.attach(client, id, network.neurons.length);
-    await live.select(network.neurons);
+    await live.select(network.listed);
     const group1 = network.neurons
       .filter((n) => n.name.startsWith("hidden-10"))
       .map((n) => n.index);

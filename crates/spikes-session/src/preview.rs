@@ -29,11 +29,11 @@ pub fn preview(text: &str) -> Result<Preview, SessionError> {
         ..RuntimeConfig::default()
     });
     let net = spikes_network::build(&mut rt, &description, &BuildOptions::default());
-    let n = net.neurons.len();
+    let n = net.ids.len();
     let mut incoming = vec![(0u32, 0u32); n];
     let mut outgoing = vec![(0u32, 0u32); n];
-    for (post, neuron) in net.neurons.iter().enumerate() {
-        let Some(actor) = rt.actor::<NeuronActor>(neuron.id()) else {
+    for (post, id) in net.ids.iter().enumerate() {
+        let Some(actor) = rt.actor::<NeuronActor>(id) else {
             continue;
         };
         for (synapse, from) in actor.synapses.iter().zip(actor.pre.iter()) {

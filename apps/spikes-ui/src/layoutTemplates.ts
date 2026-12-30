@@ -2,6 +2,7 @@
 // default layout, a line and a color per population, or per member of a name family set (engram-L-, engram-T-, …).
 // Each gives a whole ChartView; the editor shows it at once, and it can be changed from there.
 
+import { populationsOf } from "@spikes/client";
 import { type ChartSpec, type ChartView, DEFAULT_VIEW, type GroupSpec, type LayoutGroup, MAX_ROWS } from "./chartView";
 import { type FamilySet, familySelector, familySets, type Neurons, nameFamilies, paletteColor, populationSelector } from "./layoutHelpers";
 
@@ -37,13 +38,6 @@ function grouped(name: string, title: string, specs: GroupSpec[]): ChartView {
   };
 }
 
-/** Populations with their size, in network order (single neurons outside a population are left out). */
-function populations(neurons: Neurons): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const n of neurons) if (n.population) counts.set(n.population, (counts.get(n.population) ?? 0) + 1);
-  return [...counts].map(([name, count]) => ({ name, count }));
-}
-
 /** One rate group per member of a family set: `engram-L-0..7` → group L. */
 export function familyGroups(set: FamilySet): GroupSpec[] {
   return set.members.map((m) => ({ name: m.name, select: familySelector(m.family) }));
@@ -59,7 +53,7 @@ export function templates(neurons: Neurons): Template[] {
       build: () => structuredClone({ ...DEFAULT_VIEW, name: "New layout" }),
     },
   ];
-  const pops = populations(neurons);
+  const pops = populationsOf(neurons);
   if (pops.length >= 2) {
     out.push({
       id: "populations",

@@ -23,6 +23,7 @@ export type * from "./Notice";
 export type * from "./Outcome";
 export type * from "./Overview";
 export type * from "./OverviewRow";
+export type * from "./Population";
 export type * from "./Recording";
 export type * from "./RecordingFile";
 export type * from "./Request";

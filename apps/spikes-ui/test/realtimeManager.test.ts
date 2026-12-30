@@ -1,4 +1,4 @@
-import type { Network, Sensor, SensorInfo, SensorSpec } from "@spikes/client";
+import type { ListedNeuron, Network, Sensor, SensorInfo, SensorSpec } from "@spikes/client";
 import { describe, expect, it } from "vitest";
 import type { Capture, Emit } from "../src/capture";
 import { type InputFile, parseInputFile } from "../src/inputFile";
@@ -47,6 +47,9 @@ class Fake implements RealtimeClient {
       sendEvents: () => {},
       disconnect: async () => void (rec.disconnected = true),
     };
+  }
+  async getNeurons(): Promise<ListedNeuron[]> {
+    return [];
   }
   async listSensors(): Promise<SensorInfo[]> {
     return this.sensors

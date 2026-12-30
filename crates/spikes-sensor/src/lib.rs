@@ -152,12 +152,7 @@ impl SensorClient {
     /// The indices of the neurons whose names start with `prefix`, in index order.
     pub fn neurons_named(&mut self, session: u32, prefix: &str) -> Result<Vec<u32>> {
         match self.request(Request::GetNetwork { session })? {
-            Response::Network { network } => Ok(network
-                .neurons
-                .iter()
-                .filter(|n| n.name.starts_with(prefix))
-                .map(|n| n.index)
-                .collect()),
+            Response::Network { network } => Ok(network.neurons_named(prefix)),
             other => Err(SensorError::Protocol(format!("expected a network, got {other:?}"))),
         }
     }

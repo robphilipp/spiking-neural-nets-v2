@@ -11,7 +11,8 @@ export type Deployment = {
  */
 nodes: Array<DeployedNode>, 
 /**
- * Each neuron's node (an index into `nodes`).
+ * The node (an index into `nodes`) of each neuron that `getNetwork` lists: of all of them, unless it's a big network.
+ * The next two, too.
  */
 neuronNodes: Array<number>, 
 /**

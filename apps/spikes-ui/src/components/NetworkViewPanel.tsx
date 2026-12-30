@@ -1,6 +1,6 @@
-import { SpikesError } from "@spikes/client";
+import { listedPlaces, SpikesError } from "@spikes/client";
 import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NEVER } from "rxjs";
 import { Toggle } from "@/components/kit";
 import { Button } from "@/components/ui/button";
@@ -98,9 +98,12 @@ export function NetworkViewPanel() {
     if (text !== description) status += " · the text has changed since";
   }
 
-  const describe = (i: number) => {
-    if (!preview) return null;
-    const neuron = preview.network.neurons[i]!;
+  // (The counts and pins are those of the neurons that are listed, as are the ones in the 3D view.)
+  const placeOf = useMemo(() => (network ? listedPlaces(network) : null), [network]);
+  const describe = (index: number) => {
+    const i = placeOf?.(index);
+    if (!preview || i === undefined) return null;
+    const neuron = preview.network.listed[i]!;
     const pinned = preview.pinned[i];
     return (
       <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 tabular-nums" data-testid="neuron-tooltip-preview">

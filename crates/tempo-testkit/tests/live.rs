@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use tempo_runtime::{
-    Actor, ActorId, Ctx, EdgeIdx, Field, Jitter, Pacing, RouteEdge, RouteId, Runtime, RuntimeConfig, SimDuration,
-    SimTime, SpatialBroadcast, SystemEvent, TopologyOp,
+    Actor, ActorId, Ctx, EdgeIdx, Field, Pacing, RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime,
+    SpatialBroadcast, SystemEvent, TopologyOp,
 };
 use tempo_testkit::models::lif;
 use tempo_testkit::trace_hash;
@@ -536,26 +536,23 @@ fn panicking_actors_are_isolated_and_reported() {
 /// the connection it came from (structural plasticity, decided by the receiver).
 #[derive(Default)]
 struct Plastic {
-    out: Option<RouteId>,
-    /// The route that feeds this actor, and this actor's edge index on it.
-    input: Option<(RouteId, EdgeIdx)>,
+    /// The actor that feeds this one along its route, and this one's edge index on it.
+    input: Option<(ActorId, EdgeIdx)>,
     received: Vec<SimTime>,
 }
 
 impl Actor<Msg, SimTime> for Plastic {
     fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, SimTime>, _: ActorId, _: Msg) {
-        if let Some(route) = self.out {
-            ctx.fanout(route, Msg::Tick);
-        }
+        ctx.fanout(Msg::Tick);
     }
     fn on_route_message(&mut self, ctx: &mut Ctx<'_, Msg, SimTime>, _: ActorId, edge: EdgeIdx, _: Msg) {
         self.received.push(ctx.now());
         if self.received.len() == 3
-            && let Some((route, my_edge)) = self.input
+            && let Some((feeder, my_edge)) = self.input
         {
             assert_eq!(edge, my_edge);
             ctx.change_route(
-                route,
+                feeder,
                 TopologyOp::Prune {
                     target: ctx.me(),
                     edge: my_edge,
@@ -583,10 +580,9 @@ fn run_plastic(shards: usize) -> (Vec<Vec<SimTime>>, u64) {
             edge: EdgeIdx(0),
         })
         .collect();
-    let route = rt.add_route(source, edges, Jitter::None);
-    rt.actor_mut::<Plastic>(source).unwrap().out = Some(route);
+    rt.add_route(source, edges);
     // Only the first target prunes itself.
-    rt.actor_mut::<Plastic>(targets[0]).unwrap().input = Some((route, EdgeIdx(0)));
+    rt.actor_mut::<Plastic>(targets[0]).unwrap().input = Some((source, EdgeIdx(0)));
     for i in 0..6 {
         rt.inject(source, ms(i), Msg::Poke(i));
     }
@@ -618,20 +614,18 @@ fn adding_a_shorter_connection_lowers_the_lookahead() {
     });
     let a = rt.spawn(Plastic::default());
     let b = rt.spawn(Plastic::default());
-    let route = rt.add_route(
+    rt.add_route(
         a,
         vec![RouteEdge {
             target: b,
             delay: us(500),
             edge: EdgeIdx(0),
         }],
-        Jitter::None,
     );
-    rt.actor_mut::<Plastic>(a).unwrap().out = Some(route);
     assert_eq!(rt.lookahead(), us(500));
     let control = rt.control();
     let added = control.change_route(
-        route,
+        a,
         TopologyOp::Connect(RouteEdge {
             target: b,
             delay: us(50),

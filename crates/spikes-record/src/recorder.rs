@@ -326,7 +326,7 @@ fn write_run(dir: &Path, shards: usize, run: RunInfo<'_>, span: (SimTime, Option
 }
 
 fn write_neurons(dir: &Path, network: &Network, description: &NetworkDescription) -> Result<u64> {
-    let n = description.neurons.len().min(network.neurons.len());
+    let n = description.neurons.len().min(network.ids.len());
     let neurons = || description.neurons.iter().take(n);
     let position = |axis: usize| Float64Array::from_iter_values(neurons().map(|d| d.location_um()[axis]));
     write_table(
@@ -344,7 +344,7 @@ fn write_neurons(dir: &Path, network: &Network, description: &NetworkDescription
         ],
         vec![
             Arc::new(UInt64Array::from_iter_values(
-                network.neurons[..n].iter().map(|r| r.id().raw()),
+                network.ids.iter().take(n).map(ActorId::raw),
             )),
             Arc::new(StringArray::from_iter_values(neurons().map(|d| d.id()))),
             Arc::new(StringArray::from_iter_values(
@@ -416,8 +416,8 @@ pub struct SynapseRow {
 
 /// The synapses of the neurons stored in `rt` (on a node of a cluster, only its own).
 pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
-    let ids = network.neurons.iter().map(|n| n.id());
-    ids.filter_map(|id| Some((id, rt.actor::<NeuronActor>(id)?)))
+    (network.ids.iter())
+        .filter_map(|id| Some((id, rt.actor::<NeuronActor>(id)?)))
         .flat_map(|(id, neuron)| synapse_rows_of(id, neuron))
         .collect()
 }

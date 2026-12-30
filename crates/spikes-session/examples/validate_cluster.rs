@@ -64,8 +64,8 @@ fn network(n: usize) -> NetworkDescription {
         .map(|k| {
             let mut c = template.connections[0].clone();
             let pre = rng.random_range(0..n);
-            c.from = vec![pre as u32];
-            c.to = vec![(k / 20) as u32];
+            c.from = vec![pre as u32].into();
+            c.to = vec![(k / 20) as u32].into();
             let w = rng.random_range(0.5..1.5);
             c.synapse.weight = WeightSpec::Fixed(w);
             c.synapse.equilibrium = None;

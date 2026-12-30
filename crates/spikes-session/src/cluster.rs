@@ -20,12 +20,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use spikes_network::{Event, SimMsg};
+use spikes_network::{Event, NeuronIds, SimMsg};
 use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
-    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Jitter, SimDuration, SimTime,
+    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
 };
 
 use crate::overview::{Counted, OverviewQuery};
@@ -87,7 +87,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 16;
+const PROTOCOL: u32 = 17;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -205,13 +205,6 @@ enum Request {
     },
     /// The node's neurons' synapses, as they are now.
     Synapses,
-    /// After building: how many synapses the node made, and which routes owned elsewhere reach its neurons.
-    Reach,
-    /// Node `from` holds edges of these routes (owned on this node), each with its shortest edge: (route, ns).
-    AddRouteNodes {
-        from: u32,
-        routes: Vec<(u32, u64)>,
-    },
     /// After a recorded run: the size of each table of the node's part of the recording ([`Response::Recorded`]; just
     /// [`Response::Ok`] while the node is still writing them).
     Recorded,
@@ -248,6 +241,10 @@ enum Response {
     Ok,
     /// The mesh listener's address, and the node's [`PROTOCOL`].
     Prepared(SocketAddr, u32),
+    /// The network is built, with so many synapses on this node (those onto its neurons).
+    Built {
+        synapses: u64,
+    },
     /// How many fast cores the node's machine has.
     Cores(u32),
     Snapshot(NeuronSnapshot),
@@ -260,11 +257,6 @@ enum Response {
     /// The recorded tables, and their sizes in bytes.
     Recorded(Vec<(EventTable, u64)>),
     Bytes(Vec<u8>),
-    /// The node's synapse count, and the routes owned on other nodes that reach it, by owner node.
-    Reach {
-        synapses: u64,
-        reached: Vec<(u32, Vec<(u32, u64)>)>,
-    },
     State(Box<tempo_runtime::Snapshot>),
     Err(String),
 }
@@ -315,9 +307,12 @@ enum AppMsg {
     /// How the node's best-effort run is doing against the clock ([`ClockOrder::moves`] says which); nothing when it has
     /// ended.
     Headway { moves: u64, headway: Option<Headway> },
+    /// See [`ToNode::Reach`].
+    Reach(RouteReach),
 }
 
-/// What the coordinator sends a node over the mesh (the clock and the stop only during a best-effort run).
+/// What a node is sent over the mesh, by the coordinator but for the last (the clock and the stop only during a best-effort
+/// run).
 #[derive(Serialize, Deserialize, Debug)]
 enum ToNode {
     /// The coordinator's clock changed (speed, pause, resume, step, or slowed down because a node was behind): follow it.
@@ -326,6 +321,66 @@ enum ToNode {
     Stop,
     /// This is wanted of its events now (in any mode).
     Wanted(Wanted),
+    /// Once the sending node has built: which routes of neurons here lead to its own.
+    Reach(RouteReach),
+}
+
+/// Neurons whose routes reach a node, each with its shortest edge there.
+type RouteReach = Vec<(tempo_runtime::ActorId, SimDuration)>;
+
+/// Where the routes of this node's neurons lead. Each node makes the connections onto its own neurons, so it is the others
+/// that know, and once built, each tells each other directly.
+#[derive(Default)]
+pub(crate) struct Reaches {
+    /// From which node, and what it told.
+    told: Mutex<Vec<(u32, RouteReach)>>,
+    changed: Condvar,
+}
+
+impl Reaches {
+    fn add(&self, from: u32, routes: RouteReach) {
+        lock(&self.told).push((from, routes));
+        self.changed.notify_all();
+    }
+
+    /// Tells every other node which routes of its neurons lead here (if none do, that).
+    fn tell(link: &StrictLink<SimMsg>, rt: &spikes_network::Runtime) {
+        for (node, routes) in (0u32..).zip(rt.reached_from_elsewhere()) {
+            if node == link.node() {
+                continue;
+            }
+            let msg = if node == 0 {
+                postcard::to_stdvec(&AppMsg::Reach(routes))
+            } else {
+                postcard::to_stdvec(&ToNode::Reach(routes))
+            };
+            link.send_app(node, msg.expect("encodes"));
+        }
+    }
+
+    /// Notes what the other nodes told, once all of them have.
+    pub(crate) fn note(&self, link: &StrictLink<SimMsg>, rt: &mut spikes_network::Runtime) -> Result<(), SessionError> {
+        let failed = |what: &str| SessionError::Invalid(format!("connecting the nodes: {what}"));
+        let others = link.nodes() as usize - 1;
+        let mut told = lock(&self.told);
+        let mut before = (told.len(), Instant::now());
+        while told.len() < others {
+            if let Some(failure) = link.failure() {
+                return Err(failed(&failure));
+            }
+            if told.len() > before.0 {
+                before = (told.len(), Instant::now());
+            } else if before.1.elapsed() > MESH_TIMEOUT {
+                return Err(failed("a node didn't say where its connections come from in time"));
+            }
+            let wait = self.changed.wait_timeout(told, Duration::from_millis(100));
+            told = wait.unwrap_or_else(|p| p.into_inner()).0;
+        }
+        for (from, routes) in told.drain(..) {
+            rt.add_route_nodes(from, &routes);
+        }
+        Ok(())
+    }
 }
 
 // ----- the coordinator's side -----
@@ -586,8 +641,9 @@ pub fn check_node(node: &str) -> Result<NodeCheck, SessionError> {
 pub(crate) struct Coordinator {
     clients: Vec<NodeClient>,
     pub(crate) link: StrictLink<SimMsg>,
+    reaches: Arc<Reaches>,
     /// The node of each neuron (by index).
-    owners: Mutex<Vec<u32>>,
+    owners: Mutex<Option<(NeuronIds, Homes)>>,
     /// Each node's last reported run end (index = node; the coordinator's own entry is unused).
     ended: Mutex<Vec<Option<SimTime>>>,
     /// Each node's latest report of how timely the events it receives are, per sending node.
@@ -634,8 +690,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Connects a node's link to the rest of the cluster (blocks until every node has connected).
-pub(crate) type MeshConnect = Box<dyn FnOnce(&StrictLink<SimMsg>) -> Result<(), SessionError> + Send>;
+/// Connects a node's link to the rest of the cluster, and tells the others which of their neurons' routes lead to it (see
+/// [`Reaches`]). Blocks until every node has connected; the coordinator's, until every node has built, and returns how many
+/// synapses each made, in node order.
+pub(crate) type MeshConnect =
+    Box<dyn FnOnce(&StrictLink<SimMsg>, &spikes_network::Runtime) -> Result<Vec<u64>, SessionError> + Send>;
 
 /// A synapse to add on another node (see [`Coordinator::add_synapse`]).
 pub(crate) struct NewSynapse<'a> {
@@ -654,7 +713,8 @@ pub(crate) struct NodeSetup {
     pub(crate) node_names: std::collections::HashMap<String, u32>,
     pub(crate) node_delay: SimDuration,
     pub(crate) link: StrictLink<SimMsg>,
-    /// Connects the mesh once the runtime is built (blocks until every node has connected).
+    pub(crate) reaches: Arc<Reaches>,
+    /// Connects the mesh once the runtime is built.
     pub(crate) connect: MeshConnect,
 }
 
@@ -755,7 +815,8 @@ impl Coordinator {
         let coordinator = Arc::new(Self {
             clients,
             link: link.clone(),
-            owners: Mutex::new(Vec::new()),
+            reaches: Arc::default(),
+            owners: Mutex::new(None),
             ended: Mutex::new(vec![None; n as usize]),
             arrivals: Mutex::new(vec![Vec::new(); n as usize]),
             here: OnceLock::new(),
@@ -799,7 +860,7 @@ impl Coordinator {
             };
             let done_tx = done_tx.clone();
             std::thread::spawn(move || {
-                let _ = done_tx.send(coordinator.clients[i].ok(&request));
+                let _ = done_tx.send((i, coordinator.clients[i].call(&request)));
             });
         }
         drop(done_tx);
@@ -809,13 +870,14 @@ impl Coordinator {
             node_names,
             node_delay,
             link,
-            connect: Box::new(move |link| {
+            reaches: Arc::clone(&coordinator.reaches),
+            connect: Box::new(move |link, rt| {
                 let transport =
                     TcpTransport::connect(0, &listener, &mesh_for_connect, cluster, link.sink(), MESH_TIMEOUT);
                 // A node that failed to build never connects: report its error rather than the timeout.
                 let mut first_error = None;
                 if transport.is_err() {
-                    for result in done_rx.try_iter() {
+                    for (_, result) in done_rx.try_iter() {
                         if let Err(e) = result {
                             first_error.get_or_insert(e);
                         }
@@ -827,10 +889,15 @@ impl Coordinator {
                     (Ok(t), None) => t,
                 };
                 link.attach(Arc::new(transport));
-                for result in done_rx.iter() {
-                    result?;
+                Reaches::tell(link, rt);
+                let mut made = vec![0; link.nodes() as usize - 1];
+                for (i, result) in done_rx.iter() {
+                    match result? {
+                        Response::Built { synapses } => made[i] = synapses,
+                        other => return Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
+                    }
                 }
-                Ok(())
+                Ok(made)
             }),
         };
         Ok((coordinator, setup))
@@ -892,22 +959,23 @@ impl Coordinator {
                     }
                     me.ended_changed.notify_all();
                 }
+                Ok(AppMsg::Reach(routes)) => me.reaches.add(from, routes),
                 Err(_) => {}
             }
         }));
     }
 
     /// Records which node has each neuron.
-    pub(crate) fn set_owners(&self, owners: Vec<u32>) {
-        *lock(&self.owners) = owners;
+    pub(crate) fn set_owners(&self, neurons: NeuronIds, homes: Homes) {
+        *lock(&self.owners) = Some((neurons, homes));
     }
 
     /// The node agent for a neuron, if it lives on another node.
     pub(crate) fn owner(&self, neuron: u32) -> Option<usize> {
-        match lock(&self.owners).get(neuron as usize) {
-            Some(&node) if node > 0 => Some(node as usize - 1),
-            _ => None,
-        }
+        let owners = lock(&self.owners);
+        let (neurons, homes) = owners.as_ref()?;
+        let (node, _) = homes.of(neurons.get(neuron)?)?;
+        (node as usize).checked_sub(1)
     }
 
     fn each(&self, request: &Request) -> Result<(), SessionError> {
@@ -1302,35 +1370,6 @@ impl Coordinator {
         self.clients[node].ok(&Request::SetOut { pre })
     }
 
-    /// After building (each node made only the connections onto its own neurons): every route's owner learns which
-    /// nodes its route reaches, so a spike goes to each of them once. Returns how many synapses each other node
-    /// made, in node order.
-    pub(crate) fn exchange_reach(&self, rt: &mut spikes_network::Runtime) -> Result<Vec<u64>, SessionError> {
-        let mut others = Vec::with_capacity(self.clients.len());
-        // (from node, owner node, routes)
-        let mut deliveries: Vec<(u32, u32, crate::session::RouteReach)> = Vec::new();
-        for (i, client) in self.clients.iter().enumerate() {
-            match client.call(&Request::Reach)? {
-                Response::Reach { synapses, reached } => {
-                    others.push(synapses);
-                    deliveries.extend(reached.into_iter().map(|(owner, routes)| (i as u32 + 1, owner, routes)));
-                }
-                other => return Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
-            }
-        }
-        for (owner, routes) in rt.reached_from_elsewhere() {
-            deliveries.push((0, owner, routes.into_iter().map(|(r, d)| (r.0, d.as_nanos())).collect()));
-        }
-        for (from, owner, routes) in deliveries {
-            if owner == 0 {
-                rt.add_route_nodes(from, &crate::session::route_reach(&routes));
-            } else {
-                self.clients[owner as usize - 1].ok(&Request::AddRouteNodes { from, routes })?;
-            }
-        }
-        Ok(others)
-    }
-
     /// Every other node's synapses, as they are now.
     pub(crate) fn synapses(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
         let mut all = Vec::new();
@@ -1600,12 +1639,20 @@ fn send_activity(link: &StrictLink<SimMsg>, activity: &Activity) {
 }
 
 /// Has a node's clock follow the coordinator's during best-effort runs, and its reports what is wanted.
-pub(crate) fn follow_coordinator(link: &StrictLink<SimMsg>, clock: Arc<Follower>, wishes: Arc<Wishes>) {
-    link.on_app(Arc::new(move |_, bytes| match postcard::from_bytes::<ToNode>(bytes) {
-        Ok(ToNode::Clock(order)) => clock.follow(&order),
-        Ok(ToNode::Stop) => clock.clock.stop(),
-        Ok(ToNode::Wanted(wanted)) => wishes.set(wanted),
-        Err(_) => {}
+pub(crate) fn follow_coordinator(
+    link: &StrictLink<SimMsg>,
+    clock: Arc<Follower>,
+    wishes: Arc<Wishes>,
+    reaches: Arc<Reaches>,
+) {
+    link.on_app(Arc::new(move |from, bytes| {
+        match postcard::from_bytes::<ToNode>(bytes) {
+            Ok(ToNode::Clock(order)) => clock.follow(&order),
+            Ok(ToNode::Stop) => clock.clock.stop(),
+            Ok(ToNode::Wanted(wanted)) => wishes.set(wanted),
+            Ok(ToNode::Reach(routes)) => reaches.add(from, routes),
+            Err(_) => {}
+        }
     }));
 }
 
@@ -1762,12 +1809,14 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 node_names: node_names.into_iter().collect(),
                 node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
-                connect: Box::new(move |link| {
+                reaches: Arc::default(),
+                connect: Box::new(move |link, rt| {
                     let transport =
                         TcpTransport::connect(node, &listener, &addresses, cluster, link.sink(), MESH_TIMEOUT)
                             .map_err(|e| SessionError::Invalid(format!("connecting the nodes: {e}")))?;
                     link.attach(Arc::new(transport));
-                    Ok(())
+                    Reaches::tell(link, rt);
+                    Ok(Vec::new())
                 }),
             };
             let settings = BuildSettings {
@@ -1779,9 +1828,9 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 // Not carried to cluster members (Session::build refuses it on a cluster).
                 freeze_plasticity: false,
             };
-            s.build_member(settings, setup)?;
+            let synapses = s.build_member(settings, setup)?;
             *session = Some(s);
-            Response::Ok
+            Response::Built { synapses }
         }
         Request::AddInput { input, start_ns } => {
             built(session)?.add_input_at(input, Some(SimTime::from_nanos(start_ns)))?;
@@ -1858,14 +1907,6 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             built(session)?.change_route_here(pre, change)?;
             Response::Ok
         }
-        Request::Reach => {
-            let (synapses, reached) = built(session)?.reach_here()?;
-            Response::Reach { synapses, reached }
-        }
-        Request::AddRouteNodes { from, routes } => {
-            built(session)?.add_route_nodes_here(from, &routes)?;
-            Response::Ok
-        }
         Request::SetOut { pre } => {
             built(session)?.set_out_here(pre)?;
             Response::Ok
@@ -1919,6 +1960,27 @@ pub(crate) fn node_entries(nodes: &[String]) -> Vec<NodeEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Building ends with an error, not never, if a node is gone before it told where its neurons' connections come from.
+    #[test]
+    fn a_node_that_leaves_ends_the_wait_for_what_it_tells() {
+        let mut rt = spikes_network::Runtime::new(tempo_runtime::RuntimeConfig::default());
+        let link = StrictLink::new(0, 3, 1, Vec::new());
+        let reaches = Reaches::default();
+        reaches.add(1, Vec::new());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                link.close();
+            });
+            let error = reaches.note(&link, &mut rt).unwrap_err().to_string();
+            assert!(error.contains("connecting the nodes: "), "{error}");
+        });
+        reaches.add(2, Vec::new());
+        reaches
+            .note(&link, &mut rt)
+            .expect("the first's is still there, and now the second's");
+    }
 
     /// A node takes only a division it can build, whatever it's sent.
     #[test]

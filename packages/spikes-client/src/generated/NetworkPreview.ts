@@ -10,7 +10,8 @@ export type NetworkPreview = {
  */
 network: Network, 
 /**
- * Each neuron's incoming connections.
+ * The incoming connections of each neuron that the network lists (all of them, unless it's a big one). The others here,
+ * too.
  */
 incoming: Array<number>, 
 /**

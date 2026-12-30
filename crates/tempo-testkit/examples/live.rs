@@ -131,18 +131,12 @@ fn main() {
                     }
                     "connect 10 new edges" => {
                         for i in 0..10 {
-                            let route = control
-                                .query(net.neurons[i], |n: &LifNeuron| n.out)
-                                .wait()
-                                .unwrap()
-                                .flatten()
-                                .unwrap();
                             let edge = RouteEdge {
                                 target: net.neurons[i + 5_000],
                                 delay: SimDuration::from_millis(2),
                                 edge: EdgeIdx(0),
                             };
-                            control.change_route(route, TopologyOp::Connect(edge));
+                            control.change_route(net.neurons[i], TopologyOp::Connect(edge));
                         }
                     }
                     _ => {

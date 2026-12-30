@@ -100,7 +100,7 @@ export function viewSetter<P extends keyof Views, K extends keyof Views[P]>(page
  *  connections changed) the region is dropped and the picked neurons kept only where they still fit. */
 export function runNetworkShown(network: Network | null) {
   viewChanged("run", (v) =>
-    v.network === network ? {} : { network, region: null, picked: v.picked.filter((n) => network?.neurons[n.index]?.name === n.name) },
+    v.network === network ? {} : { network, region: null, picked: v.picked.filter((n) => network?.neurons.at(n.index)?.name === n.name) },
   );
 }
 

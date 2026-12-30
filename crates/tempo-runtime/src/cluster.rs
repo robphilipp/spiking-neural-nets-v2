@@ -17,7 +17,7 @@ use std::any::Any;
 
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
 
-use crate::{EdgeIdx, GroupId, RouteId, SpatialBroadcast, TopologyOp};
+use crate::{EdgeIdx, GroupId, SpatialBroadcast, TopologyOp};
 
 /// Where this runtime sits in a cluster: its node index, and every node's shard and partition counts (in node order).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,27 +129,25 @@ pub enum RemoteItem<M> {
         /// The update: the field's `Update` type, boxed. A link encodes it with the codec registered for the field.
         update: Box<dyn Any + Send>,
     },
-    /// A change to a route owned by an actor on the receiving node.
+    /// A change to the route of an actor on the receiving node.
     Topology {
-        /// The route.
-        route: RouteId,
+        /// The actor.
+        owner: ActorId,
         /// The change.
         op: TopologyOp,
     },
-    /// A send along a route, for the receiving node's slices of it (sent to [`ALL_SHARDS`]; the shards holding a
-    /// slice deliver its edges). The key's sender and sequence number are the send's.
+    /// A send along its sender's route, for the receiving node's slices of it (sent to [`ALL_SHARDS`]; the shards holding
+    /// a slice deliver its edges). The key's sender and sequence number are the send's.
     Fanout {
-        /// The route.
-        route: RouteId,
         /// The send's time: each edge is delivered at this plus its delay.
         base: SimTime,
         /// The message.
         msg: M,
     },
-    /// A change to the receiving shard's slice of a route (forwarded by the route owner's node).
+    /// A change to the receiving shard's slice of a route (forwarded by the node of the actor that sends along it).
     Slice {
-        /// The route.
-        route: RouteId,
+        /// That actor.
+        owner: ActorId,
         /// The change.
         op: TopologyOp,
     },

@@ -5,10 +5,11 @@
 // session changes, and holds them across pause and resume (the sensors' `on_pause` is the engine's: it drops or
 // buffers what arrives while paused). No DOM in here: the devices come in as `open`, so the rules are tested.
 
-import type { Encoding, Network, SensorInfo, SensorSpec, Sensor } from "@spikes/client";
+import { type Encoding, type Network, type SensorInfo, type SensorSpec, type Sensor, unlocated } from "@spikes/client";
 import { type InputFile, InputFileError, isRealtime, type RealtimeSource, targetNeurons } from "./inputFile";
 import type { Capture, OpenCapture } from "./capture";
-import { channelTargets } from "./channelLayout";
+import { byPosition, channelTargets } from "./channelLayout";
+import { locateNeurons, type NeuronSource } from "./positions";
 import { speedVerdict } from "./realtimeChannels";
 
 export type RealtimeState =
@@ -39,7 +40,7 @@ export interface RealtimeStatus {
 }
 
 /** What the manager needs of the engine's client. */
-export interface RealtimeClient {
+export interface RealtimeClient extends NeuronSource {
   connectSensor(session: number, spec: SensorSpec): Promise<Sensor>;
   listSensors(session: number): Promise<SensorInfo[]>;
 }
@@ -192,6 +193,14 @@ export class RealtimeManager {
       targets = targetNeurons(s.targets, ctx.network!);
     } catch (e) {
       return this.fail(entry, e instanceof InputFileError ? e.message : String(e));
+    }
+    if (byPosition(s) && unlocated(ctx.network!, targets).length > 0) {
+      try {
+        await locateNeurons(ctx.client!, ctx.session!, ctx.network!, targets);
+      } catch (e) {
+        return this.fail(entry, e instanceof Error ? e.message : String(e));
+      }
+      if (entry.cancelled) return;
     }
     // A sensor has one channel per target neuron; a microphone or camera maps its channels by its layout.
     const plan = s.kind === "sensor" ? null : channelTargets(s, ctx.network!, targets);

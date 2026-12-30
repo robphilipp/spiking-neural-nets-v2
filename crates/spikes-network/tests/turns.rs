@@ -169,11 +169,7 @@ fn outcome(rt: &mut Runtime, net: &Network) -> Outcome {
                 .push((e.at, format!("{:?}", e.event)));
         }
     }
-    let actors: Vec<&NeuronActor> = net
-        .neurons
-        .iter()
-        .map(|n| rt.actor(n.id()).expect("a neuron"))
-        .collect();
+    let actors: Vec<&NeuronActor> = net.ids.iter().map(|id| rt.actor(id).expect("a neuron")).collect();
     let now = rt.now();
     let neurons = actors.iter().map(|a| {
         let mut s = a.state_at(now);
@@ -206,7 +202,7 @@ fn same(a: &Outcome, b: &Outcome, what: &str) {
 fn run(case: Case, stops: &[f64]) -> (Outcome, Stats) {
     let (mut rt, net) = network(case);
     // (A neuron that is watched does the same.)
-    rt.observe(net.neurons[7].id(), case.by_actor);
+    rt.observe(net.ids.at(7), case.by_actor);
     for &stop in stops {
         rt.run_until(ms(stop));
     }
@@ -315,14 +311,14 @@ fn short_connections_added_on_the_way() {
                 jitter: false,
             });
             rt.run_until(ms(100.0));
-            let (pre, post) = (net.neurons[0].id(), net.neurons[1].id());
-            let route = rt.actor::<NeuronActor>(pre).and_then(|a| a.out).expect("a route");
+            let (pre, post) = (net.ids.at(0), net.ids.at(1));
+            assert!(rt.actor::<NeuronActor>(pre).is_some_and(|a| a.sends));
             let edge = tempo_runtime::RouteEdge {
                 target: post,
                 delay: SimDuration::from_micros(3),
                 edge: tempo_runtime::EdgeIdx(0),
             };
-            assert!(rt.change_route(route, tempo_runtime::TopologyOp::Connect(edge)));
+            assert!(rt.change_route(pre, tempo_runtime::TopologyOp::Connect(edge)));
             for k in 0..20 {
                 rt.inject(
                     pre,

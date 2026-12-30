@@ -131,8 +131,8 @@ fn main() {
     description.connections = (0..n * 10)
         .map(|k| {
             let mut c = template.connections[0].clone();
-            c.from = vec![rng.random_range(0..n) as u32];
-            c.to = vec![(k / 10) as u32];
+            c.from = vec![rng.random_range(0..n) as u32].into();
+            c.to = vec![(k / 10) as u32].into();
             c.synapse.weight = WeightSpec::Fixed(0.5);
             c.synapse.equilibrium = None;
             c

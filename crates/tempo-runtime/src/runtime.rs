@@ -24,16 +24,16 @@ use crate::events::{Emitted, EventOut};
 use crate::field::Field;
 use crate::metrics::{PacingStats, Stats};
 use crate::placement::Partition;
+use crate::route::Edge;
 use crate::route::splitmix;
-use crate::route::{Edge, Edges};
 use crate::shard::{
-    Arena, BlockEntry, Directory, Item, Queue, Reach, RouteHome, RunPlan, RunShared, Shard, ShardOutcome,
-    ShardSettings, TraceEntry, World,
+    Arena, Beyond, BlockEntry, Directory, Homes, Item, Queue, RunPlan, RunShared, Shard, ShardOutcome, ShardSettings,
+    TraceEntry, World,
 };
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
 use crate::system::{SystemBus, SystemEvents, SystemNotice};
 use crate::turns::{Place, SHORTEST_ROUND};
-use crate::{Actor, ActorRng, Jitter, RouteEdge, RouteId, Visit};
+use crate::{Actor, ActorRng, Jitter, RouteEdge, Visit};
 
 /// Which [`TimeQueue`] implementation holds each shard's pending events.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -252,7 +252,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             nodes: placement.nodes(),
             node_delay: config.node_delay,
             seed: config.seed,
-            reach: Reach::default(),
+            jitter: Jitter::None,
         };
         let clock = ClockHandle::new(config.pacing);
         let control = Arc::new(ControlShared::new(
@@ -388,6 +388,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.world.dir.home(id)
     }
 
+    /// Where every actor added so far lives, to look up without the runtime. (It takes little memory: actors that live
+    /// together are known together.)
+    pub fn homes(&self) -> Homes {
+        Homes(Arc::clone(&self.world.dir))
+    }
+
     // ----- control -----
 
     /// A handle for controlling the simulation from other threads while it runs.
@@ -431,7 +437,15 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// # Panics
     /// If the partition doesn't exist.
     pub fn spawn_in<A: Actor<M, E>>(&mut self, partition: Partition, actor: A) -> ActorId {
-        self.place(partition, actor, false)
+        self.place(partition, || actor, false)
+    }
+
+    /// Like [`Self::spawn_in`], for an actor that is only made if it lives on this node: elsewhere it's just counted.
+    ///
+    /// # Panics
+    /// If the partition doesn't exist.
+    pub fn spawn_in_with<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A) -> ActorId {
+        self.place(partition, make, false)
     }
 
     /// Adds an actor like [`Self::spawn`], but on a cluster every node runs its own copy of it, which reaches only
@@ -446,10 +460,10 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     pub fn spawn_replicated<A: Actor<M, E>>(&mut self, actor: A) -> ActorId {
         let partition = Partition(self.next_partition);
         self.next_partition = (self.next_partition + 1) % self.config.partitions;
-        self.place(partition, actor, true)
+        self.place(partition, || actor, true)
     }
 
-    fn place<A: Actor<M, E>>(&mut self, partition: Partition, actor: A, replicated: bool) -> ActorId {
+    fn place<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A, replicated: bool) -> ActorId {
         assert!(partition.0 < self.config.partitions, "no {partition:?}");
         let kind = self.kind_of::<A>();
         let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
@@ -510,7 +524,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .as_any_mut()
             .downcast_mut::<Arena<A>>()
             .expect("block store matches its kind");
-        arena.actors.push(actor);
+        arena.actors.push(make());
         arena.meta.push(ActorMeta::new(rng, replicated));
         shard.pending_starts.push(id);
         self.needs_shrink = true;
@@ -566,123 +580,111 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.shards[0].core.fields[index].as_any().downcast_ref()
     }
 
-    /// Adds a fan-out route owned by `owner`, which can then send along it with [`crate::Ctx::fanout`].
+    /// The random variation of every route's delays, from now on (none, unless this is called).
+    pub fn set_jitter(&mut self, jitter: Jitter) {
+        self.world.jitter = jitter;
+    }
+
+    /// Adds these edges to the route of `owner`: where its sends with [`crate::Ctx::fanout`] go.
     ///
     /// On a node of a cluster, the edges to actors on other nodes are kept by those nodes: give each node the edges
-    /// to its own actors (or all of them). Every node adds every route, in the same order. If a node isn't given the
-    /// edges that other nodes keep, the owner's node learns which nodes those are with
-    /// [`Self::reached_from_elsewhere`] and [`Self::add_route_nodes`].
+    /// to its own actors (or all of them). If a node isn't given the edges that other nodes keep, the owner's node learns
+    /// which nodes those are with [`Self::reached_from_elsewhere`] and [`Self::add_route_nodes`].
     ///
     /// # Panics
     /// If `owner` doesn't exist, or is replicated ([`Self::spawn_replicated`]).
-    pub fn add_route(&mut self, owner: ActorId, edges: Vec<RouteEdge>, jitter: Jitter) -> RouteId {
-        let (node, shard) = self.world.dir.home(owner).expect("route owner exists");
+    pub fn add_route(&mut self, owner: ActorId, edges: Vec<RouteEdge>) {
+        let me = self.placement.node;
+        let (owner_node, owner_shard) = self.world.dir.home(owner).expect("route owner exists");
         assert!(
             !self.world.dir.is_replicated(owner),
             "a replicated actor can't own a route"
         );
-        let dir = Arc::make_mut(&mut self.world.dir);
-        let id = RouteId(u32::try_from(dir.routes.len()).expect("too many routes"));
-        dir.routes.push(RouteHome {
-            node,
-            shard,
-            owner,
-            jitter,
-        });
-        self.world.reach.push();
-        self.place_edges(id, edges);
-        id
-    }
-
-    /// Puts route edges with their targets: the ones to actors on this node into their shards' slices; for routes
-    /// owned here, the other nodes reached are noted.
-    pub(crate) fn place_edges(&mut self, route: RouteId, edges: Vec<RouteEdge>) {
-        let me = self.placement.node;
-        let owner = self.world.dir.routes[route.0 as usize];
-        let owned_here = owner.node == me;
+        let mut beyond = Beyond::default();
         let mut placed: Vec<(u16, Edge)> = Vec::with_capacity(edges.len());
         for mut e in edges {
             let home = self.world.dir.home(e.target);
-            if home.is_some_and(|(node, _)| node != owner.node) {
+            if home.is_some_and(|(node, _)| node != owner_node) {
                 e.delay = e.delay.max(self.world.node_delay);
             }
             match home {
                 Some((node, shard)) if node == me => {
-                    if owned_here && shard != owner.shard {
-                        self.world.reach.add_elsewhere(route, e.delay);
+                    if owner_node == me && shard != owner_shard {
+                        beyond.add_shard(shard, e.delay);
                     }
                     if let Some(slot) = self.world.dir.locate(e.target) {
                         placed.push((shard, Edge::new(e, Place::new(slot.store, slot.index))));
                     }
                 }
-                Some((node, _)) if owned_here => {
-                    self.world.reach.add_node(route, node);
-                    self.world.reach.add_away(route, e.delay);
-                }
+                Some((node, _)) if owner_node == me => beyond.add_node(node, e.delay),
                 _ => {}
             }
         }
         placed.sort_by_key(|&(shard, _)| shard); // stable: each slice keeps the edges' order, but for their delays
         for chunk in placed.chunk_by(|a, b| a.0 == b.0) {
             let shard = chunk[0].0;
-            self.world.reach.add_slice(route, shard);
-            let slice = self.shards[usize::from(shard)].routes.entry(route).or_default();
-            slice.add(chunk.iter().map(|&(_, e)| e));
+            let slices = &mut self.shards[usize::from(shard)].routes.slices;
+            slices.add(owner, chunk.iter().map(|&(_, e)| e));
+        }
+        if beyond.shards != 0 || !beyond.nodes.is_empty() {
+            self.note_beyond(owner, owner_shard, &beyond);
         }
     }
 
-    /// The routes owned on other nodes that reach actors here, by the owner's node, each with its shortest edge
-    /// here: for a build where each node only knows the edges to its own actors, tell each owner's node (with
+    /// Notes where the route of `owner`, on this shard here, leads as well.
+    pub(crate) fn note_beyond(&mut self, owner: ActorId, shard: u16, more: &Beyond) {
+        let beyond = self.shards[usize::from(shard)].routes.beyond.entry(owner).or_default();
+        beyond.shards |= more.shards;
+        beyond.to_shards = beyond.to_shards.min(more.to_shards);
+        for &node in &more.nodes {
+            beyond.add_node(node, more.to_nodes);
+        }
+    }
+
+    /// For each node, the actors there whose routes reach actors here, in order, each with its shortest edge here (none for
+    /// this one): for a build where each node only knows the edges to its own actors, tell each of the others (with
     /// [`Self::add_route_nodes`]).
-    pub fn reached_from_elsewhere(&self) -> Vec<(u32, Vec<(RouteId, SimDuration)>)> {
-        let me = self.placement.node;
-        let mut shortest: HashMap<RouteId, SimDuration> = HashMap::new();
-        for shard in &self.shards {
-            for (&route, edges) in &shard.routes {
-                if self.world.dir.routes[route.0 as usize].node != me
-                    && let Some((d, _)) = edges.delays()
-                {
-                    let s = shortest.entry(route).or_insert(d);
-                    *s = (*s).min(d);
-                }
+    pub fn reached_from_elsewhere(&self) -> Vec<Vec<(ActorId, SimDuration)>> {
+        let mut by_node = vec![Vec::new(); self.placement.nodes() as usize];
+        for (owner, edges) in self.shards.iter().flat_map(|s| s.routes.slices.iter()) {
+            if let Some((node, _)) = self.world.dir.home(owner)
+                && node != self.placement.node
+                && let Some((shortest, _)) = edges.delays()
+            {
+                by_node[node as usize].push((owner, shortest));
             }
         }
-        let mut by_node: Vec<Vec<(RouteId, SimDuration)>> = vec![Vec::new(); self.placement.nodes() as usize];
-        for (route, d) in shortest {
-            by_node[self.world.dir.routes[route.0 as usize].node as usize].push((route, d));
-        }
         for routes in &mut by_node {
-            routes.sort_unstable_by_key(|r| r.0);
+            // (An actor with edges to several shards here is in it several times.)
+            routes.sort_unstable();
+            routes.dedup_by_key(|&mut (owner, _)| owner);
         }
         by_node
-            .into_iter()
-            .enumerate()
-            .filter(|(_, routes)| !routes.is_empty())
-            .map(|(node, routes)| (node as u32, routes))
-            .collect()
     }
 
-    /// Notes that `node` holds edges of these routes (owned here), the shortest of them with this delay: sends along
-    /// them reach it.
-    pub fn add_route_nodes(&mut self, node: u32, routes: &[(RouteId, SimDuration)]) {
-        for &(route, delay) in routes {
-            self.world.reach.add_node(route, node);
-            self.world.reach.add_away(route, delay);
+    /// Notes that `node` holds edges of the routes of these actors here, the shortest of them with this delay: sends along
+    /// them reach it. (Any that aren't here are ignored.)
+    pub fn add_route_nodes(&mut self, node: u32, routes: &[(ActorId, SimDuration)]) {
+        for &(owner, delay) in routes {
+            if let Some(shard) = self.world.dir.shard_here(owner) {
+                let beyond = &mut self.shards[usize::from(shard)].routes.beyond;
+                beyond.entry(owner).or_default().add_node(node, delay);
+            }
         }
     }
 
-    /// Adds or prunes a route edge now (between runs; while running use [`Control::change_route`] or
-    /// [`crate::Ctx::change_route`]). On a cluster, call it on the route owner's node: a change to an edge to an
-    /// actor on another node is sent there, and made at the start of the next run. Returns `true` if the route is
-    /// owned here and the target exists (and, for a change made here: it was made; for a prune, the edge was found).
-    pub fn change_route(&mut self, route: RouteId, op: TopologyOp) -> bool {
-        let Some(shard) = self.world.dir.route_shard(route) else {
+    /// Adds or prunes an edge of the route of `owner` now (between runs; while running use [`Control::change_route`] or
+    /// [`crate::Ctx::change_route`]). On a cluster, call it on the owner's node: a change to an edge to an actor on
+    /// another node is sent there, and made at the start of the next run. Returns `true` if the owner is here and the
+    /// target exists (and, for a change made here: it was made; for a prune, the edge was found).
+    pub fn change_route(&mut self, owner: ActorId, op: TopologyOp) -> bool {
+        let Some(shard) = self.world.dir.shard_here(owner) else {
             return false;
         };
-        let (owned, forward) = self.shards[usize::from(shard)].note_topology(&self.world, route, op);
+        let (owned, forward) = self.shards[usize::from(shard)].note_topology(&self.world, owner, op);
         match forward {
             Some(f) if f.node == self.placement.node => {
-                self.shards[usize::from(f.shard)].apply_slice(&self.world, route, f.op)
+                self.shards[usize::from(f.shard)].apply_slice(&self.world, owner, f.op)
             }
             Some(f) => {
                 let key = OrderKey {
@@ -692,7 +694,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                     sub: 0,
                 };
                 let item = Item::Slice {
-                    route,
+                    owner,
                     op: Box::new(f.op),
                 };
                 self.shards[usize::from(shard)]
@@ -790,13 +792,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             .min(self.config.max_paced_window)
             .min(self.config.max_window);
         let mut longest = shortest;
-        for (route, edges) in self.shards.iter().flat_map(|s| &s.routes) {
-            let home = &self.world.dir.routes[route.0 as usize];
-            let reduction = home.jitter.max_reduction();
+        let reduction = self.world.jitter.max_reduction();
+        for (owner, edges) in self.shards.iter().flat_map(|s| s.routes.slices.iter()) {
             let Some((min, max)) = edges.delays() else { continue };
             longest = longest.max(max.saturating_add(reduction));
             // (What comes from another node arrives in a window of its own.)
-            if home.node == self.placement.node {
+            if self.world.dir.shard_here(owner).is_some() {
                 shortest = shortest.min(min.saturating_sub(reduction));
             }
         }
@@ -832,17 +833,22 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let node = self.placement.node;
         let mut shortest = SimDuration::MAX;
         for (index, shard) in self.shards.iter().enumerate() {
-            for (route, edges) in &shard.routes {
-                let home = &self.world.dir.routes[route.0 as usize];
-                if (home.node == node) != here || (here && home.shard == index as u16) {
+            for (owner, edges) in shard.routes.slices.iter() {
+                let Some(home) = self.world.dir.home(owner) else {
+                    continue;
+                };
+                if (home.0 == node) != here || (here && home.1 == index as u16) {
                     continue;
                 }
                 if let Some((min, _)) = edges.delays() {
-                    shortest = shortest.min(min.saturating_sub(home.jitter.max_reduction()));
+                    shortest = shortest.min(min);
                 }
             }
         }
-        shortest
+        if shortest == SimDuration::MAX {
+            return shortest;
+        }
+        shortest.saturating_sub(self.world.jitter.max_reduction())
     }
 
     /// Counters, summed over shards.
@@ -953,11 +959,17 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         let routes: usize = self
             .shards
             .iter()
-            .flat_map(|s| s.routes.values())
-            .map(|edges| size_of::<(RouteId, Edges)>() + edges.memory_bytes())
+            .map(|s| {
+                let beyond: usize = s
+                    .routes
+                    .beyond
+                    .values()
+                    .map(|b| b.nodes.capacity() * size_of::<u32>())
+                    .sum();
+                s.routes.slices.memory_bytes() + beyond + s.routes.beyond.len() * size_of::<(ActorId, Beyond)>()
+            })
             .sum();
-        let route_homes = self.world.dir.routes.capacity() * size_of::<RouteHome>() + self.world.dir.routes.len() * 16;
-        actors + directory + routes + route_homes
+        actors + directory + routes
     }
 
     // ----- running -----

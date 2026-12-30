@@ -3,12 +3,12 @@
 // colors from a palette, and warnings about a layout. Pure functions over the network's neuron names; the format
 // itself is chartView.ts's.
 
-import type { Neuron } from "@spikes/client";
+import { type ListOf, type Neuron, populationsOf } from "@spikes/client";
 import { isSafeRegex } from "stream-charts";
 import { type ChartSpec, type ChartView, type GroupSpec, type NeuronSelector, type StyleRule, selectNeurons, selectorTest } from "./chartView";
 import { compileMatch } from "./neuronMatch";
 
-export type Neurons = Pick<Neuron, "name" | "index" | "population">[];
+export type Neurons = ListOf<Pick<Neuron, "name" | "index" | "population">>;
 
 // ----- what a selector picks -----
 
@@ -30,8 +30,18 @@ export function summarize(neurons: Neurons, select: NeuronSelector, sample = 4):
       return { count: 0, sample: [], error: "this regular expression could take exponential time on some names; simplify it" };
     }
   }
-  const picked = selectNeurons(neurons, select);
-  return { count: picked.length, sample: picked.slice(0, sample).map((n) => n.name) };
+  if ("names" in select) {
+    const picked = selectNeurons(neurons, select);
+    return { count: picked.length, sample: picked.slice(0, sample).map((n) => n.name) };
+  }
+  const summary: SelectorSummary = { count: 0, sample: [] };
+  const test = selectorTest(select);
+  neurons.forEach((n) => {
+    if (!test(n.name)) return;
+    summary.count++;
+    if (summary.sample.length < sample) summary.sample.push(n.name);
+  });
+  return summary;
 }
 
 /** A summary as one line: "12 neurons: inh-0, inh-1, inh-2, inh-3, …", "no neurons", or the error. */
@@ -144,8 +154,17 @@ export interface FamilySet {
   members: { name: string; family: Family }[];
 }
 
-/** The network's numbered name families (at least `min` names each), in network order. */
-export function nameFamilies(neurons: Neurons, min = 2): Family[] {
+/** The network's numbered name families (at least two names each), in network order. */
+export function nameFamilies(neurons: Neurons): Family[] {
+  let families = familiesKnown.get(neurons);
+  if (!families) familiesKnown.set(neurons, (families = findFamilies(neurons)));
+  return families;
+}
+
+/** (Several fields of the layout editor want them.) */
+const familiesKnown = new WeakMap<object, Family[]>();
+
+function findFamilies(neurons: Neurons): Family[] {
   const byStem = new Map<string, Family>();
   for (const n of neurons) {
     const m = /^(.*\D)(\d+)$/.exec(n.name);
@@ -160,7 +179,7 @@ export function nameFamilies(neurons: Neurons, min = 2): Family[] {
       f.count++;
     } else byStem.set(stem, { stem, from: k, to: k, count: 1, first: n.index });
   }
-  return [...byStem.values()].filter((f) => f.count >= min).sort((a, b) => a.first - b.first);
+  return [...byStem.values()].filter((f) => f.count >= 2).sort((a, b) => a.first - b.first);
 }
 
 /** Families that differ only in their last part before the number (`engram-L-`, `engram-T-`), two or more each. */
@@ -285,7 +304,7 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
     }
   }
   // A color rule may name neurons or a rate chart's lines (its groups, populations, "rate", "selected").
-  const lines = new Set<string>(["rate", "selected", ...neurons.map((n) => n.population).filter(Boolean)]);
+  const lines = new Set<string>(["rate", "selected", ...populationsOf(neurons).map((p) => p.name)]);
   for (const c of view.charts) if (c.type === "rate") for (const g of c.groups) lines.add(g.name);
   view.styles.forEach((r, i) => {
     const test = selectorTest(r.select);

@@ -127,7 +127,7 @@ impl Deployment {
                 name: s.name.clone(),
                 kind: GroupKind::Set,
                 pinned: s.node.clone(),
-                per_node: spread(&mut s.members.iter().copied()),
+                per_node: spread(&mut s.members.iter()),
             });
         }
 

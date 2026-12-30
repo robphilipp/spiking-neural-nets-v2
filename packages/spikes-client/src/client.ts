@@ -16,8 +16,6 @@ import type { TestRunResult } from "./generated/TestRunResult";
 import type { Trial } from "./generated/Trial";
 import type { Trigger } from "./generated/Trigger";
 import type { Moment } from "./generated/Moment";
-import type { Network } from "./generated/Network";
-import type { NetworkPreview } from "./generated/NetworkPreview";
 import type { NeuronState } from "./generated/NeuronState";
 import type { NodeCheck } from "./generated/NodeCheck";
 import type { Notice } from "./generated/Notice";
@@ -32,6 +30,7 @@ import type { ServerMessage } from "./generated/ServerMessage";
 import type { SessionSummary } from "./generated/SessionSummary";
 import type { Spikes } from "./generated/Spikes";
 import type { View } from "./generated/View";
+import { type ListedNeuron, type Network, networkOf, type NetworkPreview } from "./network";
 
 /** A request the engine refused. */
 export class SpikesError extends Error {
@@ -204,7 +203,8 @@ export abstract class ProtocolClient {
   /** A description's network, built just to look at: no session needed, nothing runs. Parse errors fail with
    *  code `parse`, as for `createSession`. */
   async previewNetwork(text: string): Promise<NetworkPreview> {
-    return (await this.expect({ type: "previewNetwork", text }, "preview")).preview;
+    const { network, ...counts } = (await this.expect({ type: "previewNetwork", text }, "preview")).preview;
+    return { network: networkOf(network), ...counts };
   }
 
   /** Where a session's built network runs: its nodes and shards, each neuron's node and shard, and its populations
@@ -239,8 +239,12 @@ export abstract class ProtocolClient {
   }
 
   async getNetwork(session: number): Promise<Network> {
-    return (await this.expect({ type: "getNetwork", session }, "network"))
-      .network;
+    return networkOf((await this.expect({ type: "getNetwork", session }, "network")).network);
+  }
+
+  /** These neurons of the built network (at most 50,000 at once), with their positions: a big network lists only some. */
+  async getNeurons(session: number, neurons: number[]): Promise<ListedNeuron[]> {
+    return (await this.expect({ type: "getNeurons", session, neurons }, "neurons")).neurons;
   }
 
   async start(session: number, options: StartOptions = {}): Promise<void> {

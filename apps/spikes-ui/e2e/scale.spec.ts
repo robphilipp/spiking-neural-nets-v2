@@ -23,7 +23,7 @@ test("100k neurons at real time: the charts keep up", async ({ page, baseURL }) 
     await page.getByTestId("session-picker").click();
     await page.getByRole("option", { name: /scale-100k/ }).click();
     await page.getByTestId("nav-run").click();
-    await expect(page.getByText("100,000 neurons")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("100,000 neurons ·")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("raster").locator("canvas")).toBeVisible();
     await page.waitForTimeout(2000); // let the charts fill
 

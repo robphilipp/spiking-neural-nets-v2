@@ -44,7 +44,7 @@ export function ChannelsPanel({
   // Names for the lines' legends: the neuron a channel drives (several: the first and a count).
   const names = useMemo(() => {
     if (!channels || !network) return null;
-    return channels.map((list) => (list.length === 0 ? "(no neuron)" : list.length === 1 ? network.neurons[list[0]!]!.name : `${network.neurons[list[0]!]!.name} +${list.length - 1}`));
+    return channels.map((list) => (list.length === 0 ? "(no neuron)" : list.length === 1 ? network.neurons.at(list[0]!)!.name : `${network.neurons.at(list[0]!)!.name} +${list.length - 1}`));
   }, [channels, network]);
 
   // What a channel drives, for the line's tooltip.
@@ -53,7 +53,7 @@ export function ChannelsPanel({
     if (!list || !network) return [];
     if (list.length === 0) return ["Drives no neuron."];
     const shown = list.slice(0, 4).map((i) => {
-      const n = network.neurons[i]!;
+      const n = network.neurons.at(i)!;
       return `${n.name} (#${i}${n.position ? ` at ${n.position.map((v) => Number(v.toFixed(1))).join(", ")}` : ""})`;
     });
     return [`Drives ${shown.join("; ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}.`];

@@ -173,24 +173,21 @@ fn single_stepping_matches_a_full_run() {
 }
 
 #[test]
-#[should_panic(expected = "belongs to")]
+#[should_panic(expected = "not this one")]
 fn a_panic_in_one_shard_propagates_instead_of_hanging() {
-    #[derive(Default)]
-    struct Thief(Option<tempo_runtime::RouteId>);
-    impl Actor<u32, SimTime> for Thief {
-        fn on_message(&mut self, ctx: &mut Ctx<'_, u32, SimTime>, _: ActorId, _: u32) {
-            ctx.fanout(self.0.unwrap(), 0);
+    struct Fussy;
+    impl Actor<u32, SimTime> for Fussy {
+        fn on_message(&mut self, _: &mut Ctx<'_, u32, SimTime>, _: ActorId, _: u32) {
+            panic!("not this one");
         }
     }
     let mut rt: Runtime<u32, SimTime> = Runtime::new(RuntimeConfig {
         shards: 4,
         ..RuntimeConfig::default()
     });
-    let owner = rt.spawn(Thief::default());
-    let thief = rt.spawn(Thief::default());
-    let route = rt.add_route(owner, vec![], Jitter::None);
-    rt.actor_mut::<Thief>(thief).unwrap().0 = Some(route);
-    rt.inject(thief, ms(1), 0);
+    let _other = rt.spawn(Fussy);
+    let fussy = rt.spawn(Fussy);
+    rt.inject(fussy, ms(1), 0);
     rt.run();
 }
 

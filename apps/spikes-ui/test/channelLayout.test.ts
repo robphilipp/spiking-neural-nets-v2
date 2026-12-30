@@ -16,7 +16,7 @@ const all = (n: Network) => n.neurons.map((x) => x.index);
 
 const source = (body: string, kind = "signal"): ChannelSource =>
   parseInputFile(`[[source]]\nname = "s"\nkind = "${kind}"\nneurons = { prefix = "" }\nformula = "c"\nencoding = { kind = "rate", max_hz = 1, mv = 1 }\n${body}`).sources[0] as ChannelSource;
-const names = (n: Network, channels: number[][]) => channels.map((c) => c.map((i) => n.neurons[i]!.name).sort());
+const names = (n: Network, channels: number[][]) => channels.map((c) => c.map((i) => n.neurons.at(i)!.name).sort());
 
 describe("natural order", () => {
   it("compares digit runs as numbers and other text as case-sensitive", () => {

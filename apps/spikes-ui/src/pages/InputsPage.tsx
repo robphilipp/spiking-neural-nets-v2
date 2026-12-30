@@ -40,6 +40,7 @@ import {
 import { useRealtime } from "../realtime";
 import { addInputFileToProject, canAddToProject, renameInputFile, saveInputFile } from "../inputFileActions";
 import { useBehavior } from "../useBehavior";
+import { useLocated } from "../useLocated";
 import { useViews, viewSetter } from "../views";
 
 const NO_NEURONS: number[] = [];
@@ -52,7 +53,8 @@ export function InputsPage() {
   const folder = useProject((s) => s.folder);
   const { seed, durationS } = useProject((s) => s.project.run);
   const session = useSession();
-  const { network, state } = session;
+  const { state } = session;
+  const network = useLocated(session.network, file);
   const locked = state === "running" || state === "paused";
   // The selected source, kept in the store (see `useViews`), so it's still selected after leaving the page.
   const index = useViews((s) => s.inputs.source);
@@ -153,7 +155,7 @@ export function InputsPage() {
     dataFileLoaded(p.path, p.bytes);
     edit(addDataRef(file, p.path).file);
   };
-  const channelNames = useMemo(() => (targets && network ? targets.map((i) => network.neurons[i]!.name) : null), [targets, network]);
+  const channelNames = useMemo(() => (targets && network ? targets.map((i) => network.neurons.at(i)!.name) : null), [targets, network]);
 
   const attempt = (f: () => void) => {
     setError(null);

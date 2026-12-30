@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use spikes_model::{Background, NeuronState, Synapse, Synapses};
-use tempo_runtime::{ActorId, Persist, PersistField, RouteId, SnapshotCodec, Timer};
+use tempo_runtime::{ActorId, Persist, PersistField, SnapshotCodec, Timer};
 
 use crate::messages::{Event, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorRelease, ReleaseEvent};
@@ -16,7 +16,8 @@ pub struct NeuronSnapshot {
     state: NeuronState,
     synapses: Vec<Synapse>,
     pre: Vec<ActorId>,
-    out: Option<RouteId>,
+    /// Whether it sends along its route. (Earlier versions gave the route a number, which is of no use now.)
+    out: Option<u32>,
     timer: Timer,
     background: Own,
 }
@@ -39,7 +40,7 @@ impl Persist<SimMsg, Event> for NeuronActor {
             state: self.state.clone(),
             synapses: self.synapses.iter().collect(),
             pre: self.pre.iter().collect(),
-            out: self.out,
+            out: self.sends.then_some(0),
             timer: self.timer.clone(),
             background: Own(self.state.background.clone()),
         }
@@ -50,7 +51,7 @@ impl Persist<SimMsg, Event> for NeuronActor {
         self.state.background = s.background.0;
         self.synapses = Synapses::new(&self.params.synapses, self.params.is_gated(self.population), s.synapses);
         *self.pre = s.pre.into_iter().collect();
-        self.out = s.out;
+        self.sends = s.out.is_some();
         self.timer = s.timer;
     }
 }
@@ -118,7 +119,7 @@ mod tests {
         state: NeuronState,
         synapses: Vec<Synapse>,
         pre: Vec<ActorId>,
-        out: Option<RouteId>,
+        out: Option<u32>,
         timer: Timer,
     }
 

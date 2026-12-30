@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub use connection::{Connection, Outgoing, api_error};
 pub use deployment::{DeployedGroup, DeployedNode, Deployment, GroupKind};
 pub use moments::{SavedMoment, Trigger, TriggerOf};
-pub use network::{GRID, NetworkInfo, NeuronInfo, SYNAPSE_LIST_LIMIT, SynapseInfo};
+pub use network::{GRID, NEURON_LIST_LIMIT, NetworkInfo, NeuronInfo, PopulationInfo, SYNAPSE_LIST_LIMIT, SynapseInfo};
 pub use overview::{Overview, OverviewQuery, OverviewRow};
 pub use preview::{Preview, preview};
 pub use recent::SpikeList;
