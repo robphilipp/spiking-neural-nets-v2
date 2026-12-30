@@ -111,6 +111,61 @@ Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one s
     ),
     (
         "network",
+        "shape",
+        r"A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.
+
+A neuron outside it is an error, which says which neuron, where it is and how far outside.
+
+Connections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.
+
+**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view draws the ways they take: point at one for its length and delay.
+
+**Ignored:** when absent, neurons may be anywhere.",
+    ),
+    (
+        "shape",
+        "tube",
+        r#"A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x="600*s", y="60*sin(2*pi*s)", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."#,
+    ),
+    (
+        "tube",
+        "points",
+        r"Points that the tube's center line goes through, in order from one end to the other, each written like any position. Between them the line is a smooth curve, so a few points are enough for a gentle bend; add more where it bends sharply.
+
+**Values:** at least two, with no point given twice in a row. Not with `x`, `y` or `z`.",
+    ),
+    (
+        "tube",
+        "x",
+        r#"How `x` changes along the tube's center line. A formula in double quotes, of `s`, which goes from 0 at one end of the tube to 1 at the other. It gives µm. For example, a body that is 600 µm long and waves once: `x="600*s", y="60*sin(2*pi*s)"`.
+
+**In a formula:**
+
+- `s` and `pi`, numbers, `+ - * / % ^` (power) and parentheses
+- `sin cos tan exp log sqrt abs floor ceil round step min max pow clamp pulse` (angles are in radians)
+- `s < 0.5 ? a : b`: one of two, with `< <= > >= == !=`
+
+**Values:** a formula, or one length (with a unit, if you like). At least one of `x`, `y` and `z` has to change with `s`. Not with `points`."#,
+    ),
+    (
+        "tube",
+        "y",
+        r#"How `y` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `"60*sin(2*pi*s)"`."#,
+    ),
+    (
+        "tube",
+        "z",
+        r#"How `z` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `"20*cos(2*pi*s)"`."#,
+    ),
+    (
+        "tube",
+        "radius",
+        r#"How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly. With `x`, `y` and `z`, it can be a formula of `s` too: `"40*sin(pi*s)^0.3"` narrows toward both ends.
+
+**Values:** positive (a formula may be 0 in places)."#,
+    ),
+    (
+        "network",
         "wiring",
         r"What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.
 
@@ -408,7 +463,7 @@ How fast this neuron's spikes travel along its axon. Together with the distance 
 `arrival delay = delay + distance / conduction_speed`
 
 - `delay`: the synapse's own delay (0.5 ms by default)
-- `distance`: the straight-line distance between the two neurons
+- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it
 
 At 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.
 
@@ -1183,7 +1238,7 @@ The time a spike takes to cross the synapse. The total time from spike to arriva
 `delay + distance / conduction_speed`
 
 - `delay`: this setting
-- `distance`: the straight-line distance between the two neurons' positions
+- `distance`: the straight-line distance between the two neurons' positions, or, if the network has a `shape`, the length of the shortest way inside it
 - `conduction_speed`: the sending neuron's setting
 
 and never less than 100 µs (the build's minimum delay).
@@ -1528,6 +1583,8 @@ How quickly used vesicles are replaced (time constant). Longer means a burst lea
         "connection",
         "within",
         r"Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.
+
+If the network has a `shape`, the distance is the length of the shortest way inside it: how far the axon has to reach.
 
 **Note:** for `fan_in` and `random`, the random choice is made only among senders within range.
 

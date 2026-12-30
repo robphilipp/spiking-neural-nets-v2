@@ -45,6 +45,7 @@ export function NetworkViewPanel() {
   const { preview, text } = usePreview();
   const [open, setOpen] = useState(() => remembered(OPEN_KEY, false));
   const [height, setHeight] = useState(() => remembered(HEIGHT_KEY, 320));
+  const [shape, setShape] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -149,6 +150,7 @@ export function NetworkViewPanel() {
         <span className={`flex-1 truncate text-xs ${error ? "text-destructive" : "text-muted-foreground"}`} data-testid="network-view-status">
           {error ?? status}
         </span>
+        {open && network?.shape && <Toggle label="Shape" checked={shape} onChange={setShape} testId="network-view-shape" title="Draw the shape that the network is inside of" />}
         {open && network && (
           <Toggle
             label="Show tooltips"
@@ -181,6 +183,7 @@ export function NetworkViewPanel() {
               onPick={(i) => setSelected([i])}
               onRegion={setSelected}
               tooltips={tooltips}
+              shape={shape}
               describe={describe}
               viewKey="network"
               pickHint="click a neuron or shift-drag a region to show its connections."

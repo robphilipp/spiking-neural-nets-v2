@@ -1,6 +1,6 @@
 name = "nemotode"
 network = "network.boo"
-inputs = ["nociceptive.inputs.toml", "touch-tail.inputs.toml", "touch-head.inputs.toml"]
+inputs = ["nociceptive.inputs.toml", "touch-tail.inputs.toml", "touch-head.inputs.toml", "chemical-head.inputs.toml", "chemical-head-and-tail.inputs.toml"]
 selected_inputs = "nociceptive.inputs.toml"
 
 [run]

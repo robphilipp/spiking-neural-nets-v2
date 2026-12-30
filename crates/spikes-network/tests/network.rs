@@ -4,7 +4,9 @@ use std::path::Path;
 
 use spikes_dna::NetworkDescription;
 use spikes_model::Transition;
-use spikes_network::{BuildOptions, Event, Network, NeuronMsg, PeriodicInput, PoissonInput, Runtime, build};
+use spikes_network::{
+    BuildOptions, Event, Network, NeuronActor, NeuronMsg, PeriodicInput, PoissonInput, Runtime, build,
+};
 use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime};
 
 fn ms(v: f64) -> SimTime {
@@ -294,4 +296,79 @@ connections=[
 
     let (plain, grown) = (net("", false), net("", true));
     assert!(plain.difference(&grown).count() > plain.len() / 2);
+}
+
+/// Two arms, 100 µm apart, of a tube bent into a U: 200 µm down one, around, and up the other.
+const U: &str = "shape=(tube=(points=[[0, 200, 0], [0, 100, 0], [0, 0, 0], [15, -35, 0], [50, -50, 0], [85, -35, 0], [100, 0, 0], \
+                 [100, 100, 0], [100, 200, 0]], radius=10)),";
+
+/// The names of the neurons that `b` gets connections from.
+fn senders_of_b(shape: &str, connections: &str) -> Vec<String> {
+    let description = spikes_dna::parse(&format!(
+        "({shape} neurons=[(name=a, position=[0, 200, 0]), (name=b, position=[100, 200, 0]), (name=near, position=[100, 120, 0]), \
+         (name=around, position=[0, 100, 0])], connections=[{connections}])"
+    ))
+    .unwrap();
+    let mut rt = runtime(1);
+    let net = build(&mut rt, &description, &BuildOptions::default());
+    let b = rt.actor::<NeuronActor>(net.neuron("b").unwrap().id()).unwrap();
+    b.pre.iter().map(|id| net.name(id).unwrap().to_string()).collect()
+}
+
+#[test]
+fn within_goes_by_the_way_inside_the_shape() {
+    for pattern in [
+        "to=b, from=[a, near, around]",
+        "to=b, from=[near, a, around]",
+        "to=b, from=[a, near, around], pattern=fan_in, count=9",
+        "to=b, from=[a, near, around], pattern=random, probability=1",
+        "to=[a, near, around, b], from=[b, b, b, near], pattern=one_to_one",
+    ] {
+        let connections = format!("({pattern}, weight=1, within=150)");
+        let straight = senders_of_b("", &connections);
+        let inside = senders_of_b(U, &connections);
+        assert_eq!(inside, ["near"], "{pattern}");
+        if !pattern.contains("one_to_one") {
+            assert_eq!(straight.len(), 3, "{pattern}: {straight:?}"); // (straight, `a` is 100 µm away, `around` 141)
+        }
+    }
+    // Far enough for the whole way around.
+    assert_eq!(
+        senders_of_b(U, "(from=[a, near, around], to=b, weight=1, within=700)").len(),
+        3
+    );
+}
+
+#[test]
+fn delays_go_by_the_way_inside_the_shape() {
+    // `a` fires `b`: when, tells how long the connection is (0.5 ms for the synapse, and 0.1 m/s, so 10 µs for each µm).
+    let when = |shape: &str| {
+        let description = spikes_dna::parse(&format!(
+            "({shape} neuron_types=[(name=n, threshold=5 mV, membrane_noise=0 mV, rise_time=0 ms, conduction_speed=0.1 m/s)], \
+             neurons=[(name=a, type=n, position=[0, 200, 0]), (name=b, type=n, position=[100, 200, 0])], \
+             connections=[(from=a, to=b, weight=10)])"
+        ))
+        .unwrap();
+        let mut rt = runtime(1);
+        let net = build(&mut rt, &description, &BuildOptions::default());
+        rt.inject(
+            net.neuron("a").unwrap().id(),
+            SimTime::ZERO,
+            NeuronMsg::External { mv: 10.0 }.into(),
+        );
+        rt.run_until(ms(100.0));
+        let spikes = spikes(&rt.take_events(), &net);
+        assert_eq!(spikes.len(), 2, "{spikes:?}");
+        // A connection made during a run takes the same way.
+        let new = net.connection(0, 1, None).unwrap().delay.as_millis_f64();
+        assert!((spikes[1].0 - new).abs() < 1e-6, "{} and {new}", spikes[1].0);
+        (spikes[1].0 - 0.5) * 100.0
+    };
+    assert!((when("") - 100.0).abs() < 0.01);
+    // Down one arm, around the inside of the bend (a half circle of radius 40, about), and up the other.
+    let around = when(U);
+    assert!(
+        (around - (400.0 + std::f64::consts::PI * 40.0)).abs() < 12.0,
+        "{around}"
+    );
 }

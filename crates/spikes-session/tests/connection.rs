@@ -83,6 +83,103 @@ impl Client {
 }
 
 #[test]
+fn the_app_gets_the_networks_shape() {
+    let mut c = Client::new(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("shape-recordings"));
+    let mut network = |description: &str| {
+        let Response::Session { session } =
+            c.ok(json!({"type": "createSession", "name": "tube", "description": description}))
+        else {
+            panic!()
+        };
+        c.ok(json!({"type": "build", "session": session.id}));
+        let Response::Network { network } = c.ok(json!({"type": "getNetwork", "session": session.id})) else {
+            panic!()
+        };
+        network
+    };
+    let tube = "(shape=(tube=(points=[[0, 0, 0], [50, 20, 0], [100, 0, 0]], radius=[5, 10, 20])), neurons=[(name=a, position=[0, 0, 0])])";
+    let Some(spikes_api::protocol::Shape::Tube { points, radii }) = network(tube).shape else {
+        panic!()
+    };
+    assert_eq!(points.len(), radii.len());
+    assert_eq!((points[0], radii[0]), ([0.0; 3], 5.0));
+    assert!(
+        points
+            .iter()
+            .zip(&radii)
+            .any(|(p, r)| *p == [50.0, 20.0, 0.0] && *r == 10.0)
+    );
+    assert_eq!((points.last(), radii.last()), (Some(&[100.0, 0.0, 0.0]), Some(&20.0)));
+    assert_eq!(network("(neurons=[(name=a, position=[0, 0, 0])])").shape, None);
+}
+
+#[test]
+fn the_app_gets_the_ways_and_delays_of_connections() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ways-recordings");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut c = Client::new(&dir);
+    // Around the bottom of a U from `a` to `b`; straight to `near`.
+    let description = "(shape=(tube=(points=[[0, 100, 0], [0, 0, 0], [50, -50, 0], [100, 0, 0], [100, 100, 0]], radius=10)), \
+         neuron_types=[(name=n, conduction_speed=0.1 m/s)], \
+         neurons=[(name=a, type=n, position=[0, 100, 0]), (name=b, type=n, position=[100, 100, 0]), \
+         (name=near, type=n, position=[0, 60, 0])], \
+         connections=[(from=a, to=b, weight=1), (from=a, to=near, weight=1, delay=2 ms)])";
+    let Response::Session { session } =
+        c.ok(json!({"type": "createSession", "name": "ways", "description": description}))
+    else {
+        panic!()
+    };
+    let s = session.id;
+    c.ok(json!({"type": "build", "session": s, "settings": {"shards": 2}}));
+    // Every connection as (from, to): its length and corners; checked against its delay.
+    let ways = |c: &mut Client, s: u32| {
+        let Response::Network { network } = c.ok(json!({"type": "getNetwork", "session": s})) else {
+            panic!()
+        };
+        let mut ways = Vec::new();
+        for syn in &network.synapses {
+            let at = |i: u32| network.neurons[i as usize].position;
+            let corners = syn.corners.clone().unwrap_or_default();
+            let path = [vec![at(syn.pre)], corners.clone(), vec![at(syn.post)]].concat();
+            let length: f64 = (path.windows(2))
+                .map(|w| (0..3).map(|d| (w[0][d] - w[1][d]).powi(2)).sum::<f64>().sqrt())
+                .sum();
+            let synaptic = if (syn.pre, syn.post) == (0, 2) { 2.0 } else { 0.5 };
+            // (0.1 m/s: 10 µs for each µm.)
+            let delay = syn.delay_ms.expect("a delay");
+            assert!(
+                (delay - synaptic - length * 0.01).abs() < 1e-3,
+                "{delay} ms for {length} µm"
+            );
+            ways.push(((syn.pre, syn.post), length.round(), corners.len()));
+        }
+        ways.sort_by_key(|w| w.0);
+        ways
+    };
+    let built = ways(&mut c, s);
+    assert_eq!(built.len(), 2);
+    assert!(built[0].1 > 250.0 && built[0].2 > 1, "{built:?}");
+    assert_eq!(built[1], ((0, 2), 40.0, 0));
+    // One that is made later, the other way: as long.
+    c.ok(json!({"type": "connect", "session": s, "pre": 1, "post": 0, "weight": 1.0}));
+    let more = ways(&mut c, s);
+    assert_eq!((more.len(), more[2]), (3, ((1, 0), built[0].1, built[0].2)));
+    // A recording has them, too.
+    c.ok(json!({"type": "start", "session": s, "speed": null, "durationMs": 10.0, "record": true}));
+    while !c.notices.iter().any(|(_, n)| matches!(n, Notice::RunEnded { .. })) {
+        c.drain(50);
+    }
+    let Response::Recordings { recordings } = c.ok(json!({"type": "listRecordings"})) else {
+        panic!()
+    };
+    let Response::Session { session } = c.ok(json!({"type": "openRecording", "id": recordings[0].id})) else {
+        panic!()
+    };
+    c.ok(json!({"type": "build", "session": session.id}));
+    assert_eq!(ways(&mut c, session.id), more);
+}
+
+#[test]
 fn a_session_through_the_protocol() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("connection-recordings");
     let _ = std::fs::remove_dir_all(&dir);

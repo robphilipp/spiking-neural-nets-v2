@@ -30,7 +30,7 @@ t_\text{arrival} = t_\text{spike} + \text{delay} + d / v
 $$
 
 - delay: this `delay`
-- $d$: the straight-line distance between the two neurons
+- $d$: the straight-line distance between the two neurons, or the length of the shortest way inside the network's [shape](reference-network.md#record-shape), if it has one
 - $v$: the sender's `conduction_speed`
 
 Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\text{ms}}\;\xi$ over a gap $\Delta$, with $\xi$ a standard normal number.

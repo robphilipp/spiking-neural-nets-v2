@@ -7,7 +7,7 @@
 //! |------|--------|------|
 //! | `run.arrow` | Arrow IPC file | one: seed, shard count, start time, the network description, when the recording begins (`from_ns`) and, for a moment, ends (`to_ns`) |
 //! | `neurons.arrow` | Arrow IPC file | one per neuron: actor id, name, population, kind, position |
-//! | `synapses.arrow` | Arrow IPC file | one per synapse at the start (of a moment: when it was saved): post, index, pre, weight, sign |
+//! | `synapses.arrow` | Arrow IPC file | one per synapse at the start (of a moment: when it was saved): post, index, pre, weight, sign, delay (if known: not of a moment saved during a run) |
 //! | `spikes.arrows` | Arrow IPC stream | every spike |
 //! | `weights.arrows` | Arrow IPC stream | every learning weight change (build with `record_weights`) |
 //! | `membrane.arrows` | Arrow IPC stream | every membrane update of observed neurons (no sampling clock) |

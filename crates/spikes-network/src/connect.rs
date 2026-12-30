@@ -8,7 +8,9 @@ use std::ops::Range;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{ConnectionDescription, NetworkDescription, NeuronRuns, Pattern, StableHash, WeightSpec, WiringSeed};
+use spikes_dna::{
+    ConnectionDescription, NetworkDescription, NeuronRuns, Pattern, StableHash, WeightSpec, Whereabouts, WiringSeed,
+};
 use spikes_model::{Sign, Synapse, Synapses};
 use tempo_runtime::{EdgeIdx, EdgesOnto, MAX_ROUTE_DELAY, NumberedEdge, SimDuration, parallel};
 
@@ -25,6 +27,8 @@ pub(crate) struct Connecting<'a> {
     /// Each neuron's ID, place, and kind (in `kinds`).
     pub(crate) ids: &'a NeuronIds,
     pub(crate) locations: &'a [[f64; 3]],
+    /// Where each is along the network's shape, if it has one.
+    pub(crate) whereabouts: &'a [Whereabouts],
     pub(crate) neuron_kinds: &'a [u32],
     pub(crate) kinds: &'a [Kind],
     /// For each connection of the description, its synapses' parameter set, and its key.
@@ -248,12 +252,16 @@ impl Connecting<'_> {
             Some(from) != except
                 && of
                     .within_um
-                    .is_none_or(|r| self.distance(from as usize, post as usize) <= r)
+                    .is_none_or(|r| self.length(from as usize, post as usize) <= r)
         };
         match (of.pattern, near) {
             (Pattern::FanIn(_) | Pattern::Random(_), None) => choice.among(&ready.pool, except, ready.pick, rng),
             (Pattern::FanIn(_) | Pattern::Random(_), Some(near)) => {
                 near.within(self.locations[post as usize], except, &mut choice.near);
+                // (Inside a shape, some that are near enough have a longer way.)
+                if self.description.shape.is_some() {
+                    choice.near.retain(meant);
+                }
                 choice.among_near(ready.pick, rng);
             }
             (Pattern::AllToAll, Some(near)) => {
@@ -289,8 +297,8 @@ impl Connecting<'_> {
             Sign::Excitatory
         });
         // Synaptic delay plus conduction along the axon. (µm/µs)
-        let distance = self.distance(from as usize, post as usize);
-        let conduction = SimDuration::from_micros_f64(distance / kind.conduction_m_per_s);
+        let length = self.length(from as usize, post as usize);
+        let conduction = SimDuration::from_micros_f64(length / kind.conduction_m_per_s);
         let delay = (ready.synaptic + conduction).max(self.min_delay);
         let delay_ns = u32::try_from(delay.as_nanos())
             .unwrap_or_else(|_| panic!("a delay of {delay} is longer than the longest possible ({MAX_ROUTE_DELAY})"));
@@ -301,7 +309,12 @@ impl Connecting<'_> {
         &self.kinds[self.neuron_kinds[neuron as usize] as usize]
     }
 
-    fn distance(&self, a: usize, b: usize) -> f64 {
+    /// How long a connection between two neurons is, µm: straight, or the shortest way inside the network's shape.
+    fn length(&self, a: usize, b: usize) -> f64 {
+        if let Some(shape) = &self.description.shape {
+            let end = |i: usize| (self.locations[i], self.whereabouts[i]);
+            return shape.length_um(end(a), end(b));
+        }
         let (a, b) = (self.locations[a], self.locations[b]);
         (a.iter().zip(&b)).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
     }

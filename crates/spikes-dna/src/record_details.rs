@@ -81,6 +81,30 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 **What it does:** it makes neurons named `<name>-0`, `<name>-1`, …, `<name>-(n−1)` (unless `positions` names them), and its name stands for all of them in connections and sets. It takes one placement: `positions`, `random`, `grid`, `line` or `ring`. `count` gives $n$ for `random`, `line` and `ring`; a grid's size comes from its shape, and listed positions from their number. Like a single neuron, it takes a `type` and can override any neuron setting."#,
     ),
     (
+        "shape",
+        r#"**Purpose:** says what the network has to fit in, such as a curved body.
+
+**What it does:** every neuron has to be inside the shape. One that isn't is an error, with its name, its coordinates and how far outside it is. (Of a population's neurons, the first ten are named and the rest counted.) The 3D view draws the shape around the network. It doesn't move or place neurons.
+
+Each connection takes the shortest way inside the shape: a straight line where that fits, and otherwise around the bend, along the inner wall. That way's length $d$ sets the connection's delay, $\text{delay} + d / v$ (with $v$ the sender's `conduction_speed`), and is what `within` limits. It is at most about half a percent longer than the shortest there is. The 3D view draws the ways they take: point at one for its length and delay."#,
+    ),
+    (
+        "tube",
+        r#"**Purpose:** a tube around a line that may bend, with one radius or a changing one.
+
+**What it does:** it is every point $\mathbf p$ within the radius of the center line,
+
+$$
+\lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
+$$
+
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline), or $\mathbf c(s) = (x(s), y(s), z(s))$ with the formulas `x`, `y` and `z`
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next, and it can be a formula like the others
+- $s$: the place along the line; in formulas, from 0 at one end to 1 at the other
+
+So the ends are round, and reach $R$ beyond the first and last point. Where the radius grows fast, as from 0 at an end, the places a little further along reach around it: such an end is blunt, not pointed. (Formulas are looked up at 4,097 places when the file is read, and the tube is made of straight pieces, off by at most a thousandth of its largest radius.)"#,
+    ),
+    (
         "namedPosition",
         r#"**Purpose:** gives one of a population's neurons its own name, as well as its position.
 
@@ -399,7 +423,7 @@ t_\text{arrival} = t_\text{spike} + \text{delay} + d / v
 $$
 
 - delay: this `delay`
-- $d$: the straight-line distance between the two neurons
+- $d$: the straight-line distance between the two neurons, or the length of the shortest way inside the network's [shape](#record-shape), if it has one
 - $v$: the sender's `conduction_speed`
 
 Weight noise of size $\sigma_w$ (`weight_noise`) adds $\sigma_w\sqrt{\Delta/1\,\text{ms}}\;\xi$ over a gap $\Delta$, with $\xi$ a standard normal number."#,

@@ -7,45 +7,70 @@
 // transmitters, owmeta.
 //
 // How it maps onto this language:
-// - 3,638 chemical connections between neurons, weighing 0.2 mV per synapse counted in the
-//   electron micrographs (each line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME,
-//   RIS, AVL, DVB) are inhibitory and all others excitatory: real signs also depend on the receptors (glutamate
-//   can inhibit, through chloride channels), which the connectome doesn't give. Where there is other evidence that
-//   glutamate inhibits, the connection has the type `glutamate_inhibitory`: so far the 7 from the anterior touch
-//   neurons (ALM, AVM) onto the forward command interneurons (PVC, AVB). They are presumed inhibitory from behavior
-//   (touching the head stops forward movement), not measured.
-// - Two more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
+// - 3,638 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
+//   line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME, RIS, AVL, DVB, RIB) are inhibitory
+//   and all others excitatory: real signs also depend on the receptors (glutamate can inhibit, through chloride
+//   channels), which the connectome doesn't give. Where there is other evidence that glutamate inhibits, the connection
+//   has the type `glutamate_inhibitory`: so far 15. The 7 from the anterior touch neurons (ALM, AVM) onto the forward
+//   command interneurons (PVC, AVB) are presumed inhibitory from behavior (touching the head stops forward movement),
+//   not measured. The 4 from PHB, a chemical sensor in the tail, onto AVA have good evidence: stimulating the tail
+//   inhibits AVA through the glutamate-gated chloride channel AVR-14 (Gat et al. 2023, "Integration of spatially
+//   opposing cues by a single interneuron guides decision-making in C. elegans", Cell Reports 42:113075; read in full).
+//   So do the 4 from AIB onto RIM, through AVR-14 too (Piggott et al. 2011, "The neural circuits and synaptic
+//   mechanisms underlying motor initiation in C. elegans", Cell).
+// - Four more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
 //   chloride channel LGC-55 in AVB; Pirri et al. 2009, Neuron 62:526-538), and AVB onto AVA (4, type
-//   `acetylcholine_inhibitory`: proposed in Nature Communications 2023, s41467-023-40286-x; less certain, as a 2025
-//   study, s41467-025-59668-4, finds AVA and AVB not strictly reciprocal).
+//   `acetylcholine_inhibitory`: the usual view, but less certain: Zhang et al. 2025, below, say that the two act on
+//   each other with different signs and at different speeds, citing Meng et al. 2024, Science Advances 10:eadk0002).
+//   The third is AIY onto AIZ (2, also `acetylcholine_inhibitory`), with good evidence: AIZ's response needs the
+//   acetylcholine-gated chloride channel ACC-2 (Li et al. 2014, "Encoding of both analog- and digital-like behavioral
+//   outputs by one C. elegans interneuron", Cell). AIY still excites RIB, as reported there. The fourth is PVP onto AVA
+//   (4, also `acetylcholine_inhibitory`), with good evidence: recordings in AVA, and the acetylcholine-gated chloride
+//   channels ACC-1 and ACC-4 (Zhang et al. 2025, "Hierarchical competing inhibition circuits govern motor stability in
+//   C. elegans", Nature Communications 16:4405; read in full). PVP excites AVB, as reported there.
+// - RIB is GABAergic here, though owmeta gives no transmitter for it: it makes GABA (Gendrel et al. 2016, "A cellular
+//   and regulatory map of the GABAergic nervous system of C. elegans", eLife 5:e17686), and is active in forward
+//   movement. That it inhibits AVE and AVA is inferred from this, not measured.
+// - KNOWN LIMITATION: smell, temperature and salt (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not
+//   the motor neurons. On that way AIY inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a
+//   neuron that is silent at rest, as all are here. Resting activity didn't solve it: see docs/notes.md.
+// - The same senses all excite AIY here. AFD is reported to inhibit it, through the glutamate-gated chloride channel
+//   GLC-3 (Ohnishi et al. 2011, EMBO J 30:1376), which would carry no signal either, for the same reason; for AWC the
+//   evidence conflicts, and for ASE it's weak.
 // - ASSUMPTION: the backward and forward command interneurons inhibit each other through 16 chemical connections of the
 //   type `assumed_inhibitory`: AVA onto PVC (4), and PVC onto AVA, AVD and AVE (12). They were chosen so that the two
 //   groups compete; there's no direct evidence for their signs (gene expression predicts inhibition only for PVC onto
 //   AVE). To undo the assumption, give them the type `chemical`.
 // - 1,086 gap junction pairs, as fast excitatory synapses both ways: 0.3 mV per junction, up to
 //   6 mV, 0.1 ms delay. (The language has no electrical synapses.)
-// - TUNING: two groups of gap junctions depart from that rule, marked `tuned` on their lines. Those between the
+// - TUNING: three groups of gap junctions depart from that rule, marked `tuned` on their lines. Those between the
 //   anterior touch neurons and AVD are doubled, as head touch hardly reaches the command interneurons otherwise.
-//   Those between PVC and AVA are halved: as excitation both ways, they tie the backward and forward groups together.
-//   Neither comes from the connectome.
+//   Those between PVC and AVA, and between PVC and the backward motor neurons (VA, DA), are a quarter: as excitation
+//   both ways, they make the forward side drive the backward one. None of it comes from the connectome.
+// - Inhibition can push a neuron below rest, as in real ones, so that it is harder to excite for a while. The limit,
+//   10 mV, is a choice.
 // - 1,573 connections onto muscles and other end organs are left out: there are no muscles here.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
 //   real wiring, not a model of its physiology.
 // - The mV per synapse and per junction were tuned so that activity spreads from the senses without taking
 //   over: with no input the network is silent, and a strong kick to every neuron dies away.
 //
-// To drive it, turn on background input (Run page) for neurons starting with a sensory class, e.g. "ASH"
-// (nociceptive), "AWC" (odours), "AFD" (temperature), or stimulate one, and watch the command interneurons
-// (AVA, AVB, AVD, AVE, PVC) and motor neurons (VA/DA backward, VB/DB forward). The sets below group the neurons
-// by sense and role. Noxious input to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and,
-// mostly, the backward motor neurons: the worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act
-// mostly through few gap junctions and need stronger input (50-100 Hz). Touching the head drives the backward motor
-// neurons, as in the worm. KNOWN LIMITATION: touching the tail should favor the forward ones and doesn't, mostly
-// because PLM also excites LUA, which excites AVA and AVD. If LUA inhibited them it would come closer, but there's
-// no evidence for that.
+// To drive it, turn on background input (Run page) for neurons starting with a sensory class, e.g. "ASH" (nociceptive),
+// "AWC" (odours), "AFD" (temperature), or stimulate one, and watch the command interneurons (AVA, AVB, AVD, AVE, PVC)
+// and motor neurons (VA/DA backward, VB/DB forward). The sets below group the neurons by sense and role. Noxious input
+// to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and, mostly, the backward motor neurons: the
+// worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act mostly through few gap junctions and need stronger
+// input (50-100 Hz), and so does ASH by itself (50 Hz). Touching the head drives the backward motor neurons, as in the
+// worm. Touching the tail, or a chemical there (PHA, PHB), favors the forward ones.
+// With a chemical at both ends (ASH, PHA and PHB, 50 Hz each) the backward ones still lead, but by less than with ASH
+// alone, as in the worm.
+// KNOWN LIMITATION: a strong chemical at the tail should quiet AVA, also when there is one at the head. Here AVA gets
+// more active: PHB inhibits it, but PHA and PHB also excite it through other paths.
 (
 neuron_types=[
-    (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s),
+    // Inhibition can push a neuron up to 10 mV below its resting level, 0 mV, which it returns to by itself.
+    (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s,
+        resting_potential=-10 mV, leak_reversal=0 mV, reset_potential=0 mV),
     (name=gabaergic, extends=neuron, inhibitory=true),
 ],
 synapse_types=[
@@ -249,8 +274,8 @@ neurons=[
     (name=PVWR, type=neuron, position=[405.4, 6.8, -3.4]),  // interneuron; Acetylcholine
     (name=RIAL, type=neuron, position=[-270.25, 45, 4]),  // interneuron; Glutamate
     (name=RIAR, type=neuron, position=[-270.25, 45, -8.2]),  // interneuron; Glutamate
-    (name=RIBL, type=neuron, position=[-264.35, 38, 5.5]),  // interneuron; unknown transmitter
-    (name=RIBR, type=neuron, position=[-264.35, 38, -9.8]),  // interneuron; unknown transmitter
+    (name=RIBL, type=gabaergic, position=[-264.35, 38, 5.5]),  // interneuron; GABA (Gendrel et al. 2016)
+    (name=RIBR, type=gabaergic, position=[-264.35, 38, -9.8]),  // interneuron; GABA (Gendrel et al. 2016)
     (name=RICL, type=neuron, position=[-267.063, 38.087, -0.737]),  // interneuron; Octopamine
     (name=RICR, type=neuron, position=[-267.063, 38.087, -3.563]),  // interneuron; Octopamine
     (name=RID, type=neuron, position=[-272.35, 54.938, -1.225]),  // interneuron/motor; unknown transmitter
@@ -644,8 +669,8 @@ connections=[
     (from=AIBL, to=RIBR, type=chemical, weight=3.2),  // 16
     (from=AIBL, to=RIFL, type=chemical, weight=0.2),  // 1
     (from=AIBL, to=RIGR, type=chemical, weight=1),  // 5
-    (from=AIBL, to=RIML, type=chemical, weight=0.2),  // 1
-    (from=AIBL, to=RIMR, type=chemical, weight=11.2),  // 56
+    (from=AIBL, to=RIML, type=glutamate_inhibitory, weight=0.2),  // 1
+    (from=AIBL, to=RIMR, type=glutamate_inhibitory, weight=11.2),  // 56
     (from=AIBL, to=RMFR, type=chemical, weight=1.2),  // 6
     (from=AIBL, to=SAADL, type=chemical, weight=1.2),  // 6
     (from=AIBL, to=SAADR, type=chemical, weight=2),  // 10
@@ -669,8 +694,8 @@ connections=[
     (from=AIBR, to=RIBL, type=chemical, weight=2.2),  // 11
     (from=AIBR, to=RICR, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=RIGL, type=chemical, weight=0.2),  // 1
-    (from=AIBR, to=RIML, type=chemical, weight=9.4),  // 47
-    (from=AIBR, to=RIMR, type=chemical, weight=1),  // 5
+    (from=AIBR, to=RIML, type=glutamate_inhibitory, weight=9.4),  // 47
+    (from=AIBR, to=RIMR, type=glutamate_inhibitory, weight=1),  // 5
     (from=AIBR, to=RMFL, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=SAADL, type=chemical, weight=0.4),  // 2
     (from=AIBR, to=SAADR, type=chemical, weight=0.4),  // 2
@@ -755,7 +780,7 @@ connections=[
     (from=AINR, to=URXR, type=chemical, weight=0.4),  // 2
     (from=AIYL, to=AFDL, type=chemical, weight=0.4),  // 2
     (from=AIYL, to=AIBL, type=chemical, weight=0.6),  // 3
-    (from=AIYL, to=AIZL, type=chemical, weight=12),  // 67
+    (from=AIYL, to=AIZL, type=acetylcholine_inhibitory, weight=12),  // 67
     (from=AIYL, to=ASER, type=chemical, weight=0.2),  // 1
     (from=AIYL, to=AWAL, type=chemical, weight=2.8),  // 14
     (from=AIYL, to=AWCL, type=chemical, weight=1),  // 5
@@ -769,7 +794,7 @@ connections=[
     (from=AIYR, to=AFDR, type=chemical, weight=0.2),  // 1
     (from=AIYR, to=AINL, type=chemical, weight=0.2),  // 1
     (from=AIYR, to=AIYL, type=chemical, weight=1.4),  // 7
-    (from=AIYR, to=AIZR, type=chemical, weight=12),  // 70
+    (from=AIYR, to=AIZR, type=acetylcholine_inhibitory, weight=12),  // 70
     (from=AIYR, to=ASEL, type=chemical, weight=0.4),  // 2
     (from=AIYR, to=ASER, type=chemical, weight=0.8),  // 4
     (from=AIYR, to=ASGR, type=chemical, weight=0.4),  // 2
@@ -2414,8 +2439,8 @@ connections=[
     (from=PHAR, to=PVQR, type=chemical, weight=0.2),  // 1
     (from=PHAR, to=PVT, type=chemical, weight=0.4),  // 2
     (from=PHBL, to=AS11, type=chemical, weight=0.2),  // 1
-    (from=PHBL, to=AVAL, type=chemical, weight=9.6),  // 48
-    (from=PHBL, to=AVAR, type=chemical, weight=6.6),  // 33
+    (from=PHBL, to=AVAL, type=glutamate_inhibitory, weight=9.6),  // 48
+    (from=PHBL, to=AVAR, type=glutamate_inhibitory, weight=6.6),  // 33
     (from=PHBL, to=AVDL, type=chemical, weight=1.2),  // 6
     (from=PHBL, to=AVDR, type=chemical, weight=0.2),  // 1
     (from=PHBL, to=AVG, type=chemical, weight=0.2),  // 1
@@ -2424,8 +2449,8 @@ connections=[
     (from=PHBL, to=PVCL, type=chemical, weight=12),  // 71
     (from=PHBL, to=PVNL, type=chemical, weight=0.2),  // 1
     (from=PHBL, to=VA12, type=chemical, weight=1),  // 5
-    (from=PHBR, to=AVAL, type=chemical, weight=7),  // 35
-    (from=PHBR, to=AVAR, type=chemical, weight=7.6),  // 38
+    (from=PHBR, to=AVAL, type=glutamate_inhibitory, weight=7),  // 35
+    (from=PHBR, to=AVAR, type=glutamate_inhibitory, weight=7.6),  // 38
     (from=PHBR, to=AVDL, type=chemical, weight=1.4),  // 7
     (from=PHBR, to=AVDR, type=chemical, weight=1),  // 5
     (from=PHBR, to=PHBL, type=chemical, weight=0.6),  // 3
@@ -2630,8 +2655,8 @@ connections=[
     (from=PVNR, to=VD7, type=chemical, weight=0.2),  // 1
     (from=PVPL, to=ADAL, type=chemical, weight=0.2),  // 1
     (from=PVPL, to=AQR, type=chemical, weight=1.6),  // 8
-    (from=PVPL, to=AVAL, type=chemical, weight=0.8),  // 4
-    (from=PVPL, to=AVAR, type=chemical, weight=0.6),  // 3
+    (from=PVPL, to=AVAL, type=acetylcholine_inhibitory, weight=0.8),  // 4
+    (from=PVPL, to=AVAR, type=acetylcholine_inhibitory, weight=0.6),  // 3
     (from=PVPL, to=AVBL, type=chemical, weight=2.6),  // 13
     (from=PVPL, to=AVBR, type=chemical, weight=2.4),  // 12
     (from=PVPL, to=AVDR, type=chemical, weight=0.6),  // 3
@@ -2644,8 +2669,8 @@ connections=[
     (from=PVPR, to=ADFR, type=chemical, weight=0.4),  // 2
     (from=PVPR, to=AQR, type=chemical, weight=1),  // 5
     (from=PVPR, to=ASHR, type=chemical, weight=0.4),  // 2
-    (from=PVPR, to=AVAL, type=chemical, weight=0.2),  // 1
-    (from=PVPR, to=AVAR, type=chemical, weight=1),  // 5
+    (from=PVPR, to=AVAL, type=acetylcholine_inhibitory, weight=0.2),  // 1
+    (from=PVPR, to=AVAR, type=acetylcholine_inhibitory, weight=1),  // 5
     (from=PVPR, to=AVBL, type=chemical, weight=1.6),  // 8
     (from=PVPR, to=AVBR, type=chemical, weight=2.2),  // 11
     (from=PVPR, to=AVG, type=chemical, weight=0.2),  // 1
@@ -4352,8 +4377,8 @@ connections=[
     (from=AVAL, to=LUAR, type=gap, weight=0.6),  // 2
     (from=AVAL, to=PHCL, type=gap, weight=0.3),  // 1
     (from=AVAL, to=PHCR, type=gap, weight=0.9),  // 3
-    (from=AVAL, to=PVCL, type=gap, weight=0.75),  // 5; tuned x0.5
-    (from=AVAL, to=PVCR, type=gap, weight=2.25),  // 15; tuned x0.5
+    (from=AVAL, to=PVCL, type=gap, weight=0.375),  // 5; tuned x0.25
+    (from=AVAL, to=PVCR, type=gap, weight=1.125),  // 15; tuned x0.25
     (from=AVAL, to=PVDR, type=gap, weight=1.8),  // 6
     (from=AVAL, to=PVNL, type=gap, weight=0.3),  // 1
     (from=AVAL, to=PVPL, type=gap, weight=0.3),  // 1
@@ -4398,8 +4423,8 @@ connections=[
     (from=AVAR, to=LUAR, type=gap, weight=1.2),  // 4
     (from=AVAR, to=PHBL, type=gap, weight=0.3),  // 1
     (from=AVAR, to=PHCR, type=gap, weight=0.3),  // 1
-    (from=AVAR, to=PVCL, type=gap, weight=1.5),  // 10; tuned x0.5
-    (from=AVAR, to=PVCR, type=gap, weight=3),  // 22; tuned x0.5
+    (from=AVAR, to=PVCL, type=gap, weight=0.75),  // 10; tuned x0.25
+    (from=AVAR, to=PVCR, type=gap, weight=1.5),  // 22; tuned x0.25
     (from=AVAR, to=PVDL, type=gap, weight=1.2),  // 4
     (from=AVAR, to=PVT, type=gap, weight=0.6),  // 2
     (from=AVAR, to=PVWR, type=gap, weight=0.6),  // 2
@@ -4788,7 +4813,7 @@ connections=[
     (from=DA4, to=AVAL, type=gap, weight=0.6),  // 2
     (from=DA4, to=AVAR, type=gap, weight=0.6),  // 2
     (from=DA4, to=DA3, type=gap, weight=0.3),  // 1
-    (from=DA4, to=PVCL, type=gap, weight=0.3),  // 1
+    (from=DA4, to=PVCL, type=gap, weight=0.075),  // 1; tuned x0.25
     (from=DA4, to=VA3, type=gap, weight=0.3),  // 1
     (from=DA5, to=AS6, type=gap, weight=1.5),  // 5
     (from=DA5, to=AVAL, type=gap, weight=0.6),  // 2
@@ -4800,8 +4825,8 @@ connections=[
     (from=DA7, to=AS10, type=gap, weight=0.3),  // 1
     (from=DA7, to=AVAL, type=gap, weight=3),  // 10
     (from=DA7, to=DA8, type=gap, weight=0.3),  // 1
-    (from=DA7, to=PVCL, type=gap, weight=0.3),  // 1
-    (from=DA7, to=PVCR, type=gap, weight=0.9),  // 3
+    (from=DA7, to=PVCL, type=gap, weight=0.075),  // 1; tuned x0.25
+    (from=DA7, to=PVCR, type=gap, weight=0.225),  // 3; tuned x0.25
     (from=DA7, to=PVQR, type=gap, weight=0.3),  // 1
     (from=DA7, to=VD11, type=gap, weight=0.6),  // 2
     (from=DA8, to=AS11, type=gap, weight=0.3),  // 1
@@ -4814,8 +4839,8 @@ connections=[
     (from=DA8, to=DVB, type=gap, weight=1.5),  // 5
     (from=DA8, to=PDA, type=gap, weight=0.3),  // 1
     (from=DA8, to=PHCL, type=gap, weight=0.6),  // 2
-    (from=DA8, to=PVCL, type=gap, weight=5.1),  // 17
-    (from=DA8, to=PVCR, type=gap, weight=0.3),  // 1
+    (from=DA8, to=PVCL, type=gap, weight=1.275),  // 17; tuned x0.25
+    (from=DA8, to=PVCR, type=gap, weight=0.075),  // 1; tuned x0.25
     (from=DA8, to=PVWL, type=gap, weight=0.3),  // 1
     (from=DA8, to=VA10, type=gap, weight=0.6),  // 2
     (from=DA8, to=VA12, type=gap, weight=1.8),  // 6
@@ -4827,7 +4852,7 @@ connections=[
     (from=DA9, to=DVA, type=gap, weight=0.9),  // 3
     (from=DA9, to=PDA, type=gap, weight=2.7),  // 9
     (from=DA9, to=PHCR, type=gap, weight=2.1),  // 7
-    (from=DA9, to=PVCR, type=gap, weight=0.9),  // 3
+    (from=DA9, to=PVCR, type=gap, weight=0.225),  // 3; tuned x0.25
     (from=DA9, to=PVR, type=gap, weight=4.5),  // 15
     (from=DA9, to=VA10, type=gap, weight=0.3),  // 1
     (from=DA9, to=VA11, type=gap, weight=0.9),  // 3
@@ -5266,14 +5291,14 @@ connections=[
     (from=PQR, to=PVPL, type=gap, weight=4.8),  // 16
     (from=PQR, to=PVPR, type=gap, weight=3),  // 10
     (from=PQR, to=PVWL, type=gap, weight=0.6),  // 2
-    (from=PVCL, to=AVAL, type=gap, weight=0.75),  // 5; tuned x0.5
-    (from=PVCL, to=AVAR, type=gap, weight=1.5),  // 10; tuned x0.5
+    (from=PVCL, to=AVAL, type=gap, weight=0.375),  // 5; tuned x0.25
+    (from=PVCL, to=AVAR, type=gap, weight=0.75),  // 10; tuned x0.25
     (from=PVCL, to=AVFL, type=gap, weight=0.3),  // 1
     (from=PVCL, to=AVJL, type=gap, weight=0.9),  // 3
     (from=PVCL, to=AVJR, type=gap, weight=0.9),  // 3
-    (from=PVCL, to=DA4, type=gap, weight=0.3),  // 1
-    (from=PVCL, to=DA7, type=gap, weight=0.3),  // 1
-    (from=PVCL, to=DA8, type=gap, weight=5.1),  // 17
+    (from=PVCL, to=DA4, type=gap, weight=0.075),  // 1; tuned x0.25
+    (from=PVCL, to=DA7, type=gap, weight=0.075),  // 1; tuned x0.25
+    (from=PVCL, to=DA8, type=gap, weight=1.275),  // 17; tuned x0.25
     (from=PVCL, to=DB7, type=gap, weight=2.4),  // 8
     (from=PVCL, to=DVA, type=gap, weight=0.9),  // 3
     (from=PVCL, to=PDER, type=gap, weight=0.3),  // 1
@@ -5284,18 +5309,18 @@ connections=[
     (from=PVCL, to=PVNL, type=gap, weight=0.6),  // 2
     (from=PVCL, to=PVQR, type=gap, weight=0.3),  // 1
     (from=PVCL, to=PVWL, type=gap, weight=1.2),  // 4
-    (from=PVCL, to=VA12, type=gap, weight=5.4),  // 18
+    (from=PVCL, to=VA12, type=gap, weight=1.35),  // 18; tuned x0.25
     (from=PVCL, to=VB10, type=gap, weight=0.6),  // 2
     (from=PVCL, to=VB11, type=gap, weight=1.2),  // 4
     (from=PVCL, to=VD13, type=gap, weight=0.3),  // 1
-    (from=PVCR, to=AVAL, type=gap, weight=2.25),  // 15; tuned x0.5
-    (from=PVCR, to=AVAR, type=gap, weight=3),  // 22; tuned x0.5
+    (from=PVCR, to=AVAL, type=gap, weight=1.125),  // 15; tuned x0.25
+    (from=PVCR, to=AVAR, type=gap, weight=1.5),  // 22; tuned x0.25
     (from=PVCR, to=AVDR, type=gap, weight=0.6),  // 2
     (from=PVCR, to=AVJL, type=gap, weight=5.7),  // 19
     (from=PVCR, to=AVJR, type=gap, weight=0.3),  // 1
-    (from=PVCR, to=DA7, type=gap, weight=0.9),  // 3
-    (from=PVCR, to=DA8, type=gap, weight=0.3),  // 1
-    (from=PVCR, to=DA9, type=gap, weight=0.9),  // 3
+    (from=PVCR, to=DA7, type=gap, weight=0.225),  // 3; tuned x0.25
+    (from=PVCR, to=DA8, type=gap, weight=0.075),  // 1; tuned x0.25
+    (from=PVCR, to=DA9, type=gap, weight=0.225),  // 3; tuned x0.25
     (from=PVCR, to=DB7, type=gap, weight=0.6),  // 2
     (from=PVCR, to=DVA, type=gap, weight=0.3),  // 1
     (from=PVCR, to=PDA, type=gap, weight=0.3),  // 1
@@ -5311,8 +5336,8 @@ connections=[
     (from=PVCR, to=PVWL, type=gap, weight=3),  // 10
     (from=PVCR, to=PVWR, type=gap, weight=3),  // 10
     (from=PVCR, to=SIBVL, type=gap, weight=0.3),  // 1
-    (from=PVCR, to=VA11, type=gap, weight=0.9),  // 3
-    (from=PVCR, to=VA12, type=gap, weight=2.4),  // 8
+    (from=PVCR, to=VA11, type=gap, weight=0.225),  // 3; tuned x0.25
+    (from=PVCR, to=VA12, type=gap, weight=0.6),  // 8; tuned x0.25
     (from=PVCR, to=VB10, type=gap, weight=0.3),  // 1
     (from=PVCR, to=VB11, type=gap, weight=0.6),  // 2
     (from=PVCR, to=VD12, type=gap, weight=0.3),  // 1
@@ -5998,7 +6023,7 @@ connections=[
     (from=VA11, to=AVJR, type=gap, weight=0.6),  // 2
     (from=VA11, to=DA9, type=gap, weight=0.9),  // 3
     (from=VA11, to=DVA, type=gap, weight=0.3),  // 1
-    (from=VA11, to=PVCR, type=gap, weight=0.9),  // 3
+    (from=VA11, to=PVCR, type=gap, weight=0.225),  // 3; tuned x0.25
     (from=VA11, to=PVPL, type=gap, weight=1.8),  // 6
     (from=VA11, to=VA12, type=gap, weight=0.3),  // 1
     (from=VA11, to=VB10, type=gap, weight=0.9),  // 3
@@ -6008,8 +6033,8 @@ connections=[
     (from=VA12, to=DA9, type=gap, weight=0.3),  // 1
     (from=VA12, to=DD6, type=gap, weight=2.1),  // 7
     (from=VA12, to=PHCL, type=gap, weight=0.3),  // 1
-    (from=VA12, to=PVCL, type=gap, weight=5.4),  // 18
-    (from=VA12, to=PVCR, type=gap, weight=2.4),  // 8
+    (from=VA12, to=PVCL, type=gap, weight=1.35),  // 18; tuned x0.25
+    (from=VA12, to=PVCR, type=gap, weight=0.6),  // 8; tuned x0.25
     (from=VA12, to=PVPL, type=gap, weight=0.3),  // 1
     (from=VA12, to=VA11, type=gap, weight=0.3),  // 1
     (from=VA12, to=VB11, type=gap, weight=2.1),  // 7

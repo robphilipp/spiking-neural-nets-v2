@@ -9,11 +9,14 @@ use spikes_model::{
     Stickiness, SynapticCurrent, ThreeFactor, TripletStdp, VoltageGate, WeightDecay, WeightLimit,
 };
 
+use spikes_signal::formula::Formula;
+
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
     PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
 };
 use crate::schema;
+use crate::shape::{SAMPLES, Shape, TOLERANCE_UM, Tube};
 use crate::syntax::{Field, Node, ParseError, Span, Value};
 use crate::units::Quantity;
 use crate::{NeuronRuns, Neurons};
@@ -622,6 +625,11 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         }
     }
 
+    let shape = top.get("shape").and_then(|node| shape(node, &mut errors));
+    if let Some(shape) = &shape {
+        check_inside(shape, &neurons, &mut errors);
+    }
+
     // Sets, in order (a set may use earlier ones).
     let mut sets: Vec<SetDescription> = Vec::new();
     for node in list(&top, "sets", &mut errors) {
@@ -725,6 +733,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         Ok(NetworkDescription {
             wiring,
             time_step_ms,
+            shape,
             nodes,
             neurons,
             populations,
@@ -739,6 +748,235 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         errors.0.dedup();
         Err(errors.0)
     }
+}
+
+/// The network's `shape`.
+fn shape(node: &Node, errors: &mut Errors) -> Option<Shape> {
+    let rec = Rec::of(node, "shape", errors)?;
+    rec.check_keys(&schema::keys("shape", None), errors);
+    if rec.get("tube").is_none() {
+        rec.missing("tube", errors);
+    }
+    let tube = rec.record("tube", "tube", errors)?;
+    tube.check_keys(&schema::keys("tube", None), errors);
+    let tube = if ["x", "y", "z"].iter().any(|k| tube.get(k).is_some()) {
+        tube_of_formulas(&tube, errors)
+    } else {
+        tube_through_points(&tube, errors)
+    };
+    tube.map(Shape::Tube)
+}
+
+fn tube_through_points(tube: &Rec<'_>, errors: &mut Errors) -> Option<Tube> {
+    let before = errors.0.len();
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    match tube.get("points").map(|n| &n.value) {
+        Some(Value::List(items)) => {
+            for item in items {
+                let p = point(item, errors);
+                if points.last() == Some(&p) {
+                    errors.add(item.span, "this point is the same as the one before it");
+                }
+                points.push(p);
+            }
+            if points.len() < 2 {
+                errors.add(tube.span_of("points"), "a tube needs at least two points");
+            }
+        }
+        Some(_) => errors.add(tube.span_of("points"), "'points' must be a list of points"),
+        None => errors.add(
+            tube.span,
+            "a tube needs 'points', or formulas for its center line: 'x', 'y' and 'z'",
+        ),
+    }
+    let positive = |node: &Node, errors: &mut Errors| {
+        let r = number(node, "radius", Quantity::Length, errors);
+        if r.is_nan() || r <= 0.0 {
+            errors.add(node.span, "a tube's radius must be positive");
+        }
+        r
+    };
+    let radii: Vec<f64> = match tube.get("radius") {
+        Some(node) => match &node.value {
+            Value::List(items) => {
+                if items.len() != points.len() {
+                    let (radii, points) = (items.len(), points.len());
+                    errors.add(
+                        node.span,
+                        format!("'radius' must be one length, or one for each point ({radii} for {points} points)"),
+                    );
+                }
+                items.iter().map(|item| positive(item, errors)).collect()
+            }
+            Value::Text(_) => {
+                let why = "a formula for the radius goes with formulas for 'x', 'y' and 'z', not with 'points'";
+                errors.add(node.span, why);
+                Vec::new()
+            }
+            _ => vec![positive(node, errors); points.len()],
+        },
+        None => {
+            tube.missing("radius", errors);
+            Vec::new()
+        }
+    };
+    (errors.0.len() == before).then(|| Tube::through(&points, &radii))
+}
+
+/// A length, or how it changes along a tube: a formula of `s`, which goes from 0 at one end to 1 at the other.
+enum Along {
+    Same(f64),
+    Formula(Formula),
+}
+
+/// A formula is at most this long (nobody writes one that is, and reading it takes space for each parenthesis).
+const LONGEST_FORMULA: usize = 1000;
+/// What a formula gives has to be less than this, µm: a kilometer.
+const FARTHEST_UM: f64 = 1e9;
+
+fn along(node: &Node, key: &str, errors: &mut Errors) -> Option<Along> {
+    let Value::Text(text) = &node.value else {
+        if matches!(node.value, Value::Number { .. }) {
+            return Some(Along::Same(number(node, key, Quantity::Length, errors)));
+        }
+        let what = format!("'{key}' must be a length, or a formula of s in double quotes, like \"100*s\"");
+        errors.add(node.span, what);
+        return None;
+    };
+    if text.chars().count() > LONGEST_FORMULA {
+        errors.add(
+            node.span,
+            format!("a formula can have up to {LONGEST_FORMULA} characters"),
+        );
+        return None;
+    }
+    match Formula::compile_of(text, "s") {
+        Ok(formula) => Some(Along::Formula(formula)),
+        Err(e) => {
+            // (After the quote, all on one line.)
+            let column = node.span.column + 1 + e.position as u32;
+            errors.add(Span { column, ..node.span }, e.message);
+            None
+        }
+    }
+}
+
+fn tube_of_formulas(tube: &Rec<'_>, errors: &mut Errors) -> Option<Tube> {
+    let before = errors.0.len();
+    if tube.get("points").is_some() {
+        let both = "a tube goes through 'points' or has formulas for 'x', 'y' and 'z', not both";
+        errors.add(tube.span_of("points"), both);
+    }
+    if tube.get("radius").is_none() {
+        tube.missing("radius", errors);
+    }
+    let mut lengths = |key: &str| match tube.get(key) {
+        Some(node) => along(node, key, errors),
+        None => Some(Along::Same(0.0)),
+    };
+    let formulas = ["x", "y", "z", "radius"].map(|key| (key, lengths(key)));
+    if errors.0.len() > before {
+        return None;
+    }
+    // Each of them, everywhere. (One mistake for each is enough.)
+    let mut values = [const { Vec::new() }; 4];
+    for ((key, along), values) in formulas.iter().zip(&mut values) {
+        for i in 0..SAMPLES {
+            let s = i as f64 / (SAMPLES - 1) as f64;
+            let mut v = match along.as_ref()? {
+                Along::Same(v) => *v,
+                Along::Formula(f) => f.value(s),
+            };
+            // (Such as a sine of pi, which isn't quite 0.)
+            if *key == "radius" && (-1e-9..0.0).contains(&v) {
+                v = 0.0;
+            }
+            let wrong = if v.is_nan() {
+                "isn't a number"
+            } else if v.abs() > FARTHEST_UM {
+                "is too large"
+            } else if *key == "radius" && v < 0.0 {
+                "is negative"
+            } else {
+                values.push(v);
+                continue;
+            };
+            let s = (s * 1e4).round() / 1e4;
+            errors.add(tube.span_of(key), format!("'{key}' {wrong} at s = {s}"));
+            break;
+        }
+    }
+    if errors.0.len() > before {
+        return None;
+    }
+    let [x, y, z, radius] = values;
+    if radius.iter().all(|&r| r <= 0.0) {
+        errors.add(tube.span_of("radius"), "a tube's radius must be positive");
+    }
+    if [&x, &y, &z].iter().all(|v| v.iter().all(|a| *a == v[0])) {
+        let still = "the tube's center line stays in one place: 'x', 'y' or 'z' has to change with s, like \"100*s\"";
+        errors.add(tube.span, still);
+    }
+    if errors.0.len() > before {
+        return None;
+    }
+    let places: Vec<_> = (0..SAMPLES).map(|i| ([x[i], y[i], z[i]], radius[i])).collect();
+    Some(Tube::along(&places))
+}
+
+/// Reports each neuron outside the shape: each one listed on its own, and each population's first ones and how many more.
+fn check_inside(shape: &Shape, neurons: &Neurons, errors: &mut Errors) {
+    const OF_A_POPULATION: usize = 10;
+    // Coordinates to at most three decimals.
+    let short = |v: f64| ((v * 1e3).round() / 1e3 + 0.0).to_string();
+    // The population that the last neurons were in, and how many of its neurons are outside.
+    let mut of: Option<(&str, Span, usize)> = None;
+    let more = |of: Option<(&str, Span, usize)>, errors: &mut Errors| {
+        if let Some((name, span, count)) = of
+            && count > OF_A_POPULATION
+        {
+            let rest = count - OF_A_POPULATION;
+            errors.add(
+                span,
+                format!("{rest} more of population '{name}' are outside the shape"),
+            );
+        }
+    };
+    for n in neurons.iter() {
+        let at = n.location_um();
+        let outside = shape.outside_um(at);
+        if outside <= TOLERANCE_UM {
+            continue;
+        }
+        if let Some(population) = n.population() {
+            if of.is_none_or(|(name, ..)| name != population) {
+                more(of.take(), errors);
+                of = Some((population, n.span(), 0));
+            }
+            let count = of.as_mut().map_or(0, |(.., count)| {
+                *count += 1;
+                *count
+            });
+            if count > OF_A_POPULATION {
+                continue;
+            }
+        }
+        // (A neuron just outside isn't "0 µm" outside.)
+        let far = if outside < 0.01 {
+            "less than 0.01".into()
+        } else {
+            format!("{}", (outside * 100.0).round() / 100.0)
+        };
+        let [x, y, z] = at.map(short);
+        errors.add(
+            n.span(),
+            format!(
+                "neuron '{}' at [{x}, {y}, {z}] µm is outside the shape, by {far} µm",
+                n.id()
+            ),
+        );
+    }
+    more(of, errors);
 }
 
 /// The neurons a `from`, `to` or `members` names: populations, sets, neuron names, id ranges, or a list of them.

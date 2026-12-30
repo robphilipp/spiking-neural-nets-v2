@@ -412,14 +412,31 @@ pub struct SynapseRow {
     pub equilibrium: f32,
     /// Inhibitory.
     pub inhibitory: bool,
+    /// How long after a spike of the sender it arrives, if known (not while the network runs, nor for a pruned one).
+    pub delay_ns: Option<u32>,
 }
 
 /// The synapses of the neurons stored in `rt` (on a node of a cluster, only its own).
 pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
-    (network.ids.iter())
-        .filter_map(|id| Some((id, rt.actor::<NeuronActor>(id)?)))
-        .flat_map(|(id, neuron)| synapse_rows_of(id, neuron))
-        .collect()
+    let mut rows = Vec::new();
+    // Where each neuron's begin.
+    let mut first = Vec::with_capacity(network.ids.len());
+    for id in network.ids.iter() {
+        first.push(rows.len());
+        if let Some(neuron) = rt.actor::<NeuronActor>(id) {
+            rows.extend(synapse_rows_of(id, neuron));
+        }
+    }
+    // The delays are with the routes.
+    for (pre, edge) in rt.edges_here() {
+        if let Some(post) = network.index(edge.target)
+            && let Some(row) = rows.get_mut(first[post as usize] + edge.edge.0 as usize)
+            && (row.post, row.pre) == (edge.target.raw(), pre.raw())
+        {
+            row.delay_ns = u32::try_from(edge.delay.as_nanos()).ok();
+        }
+    }
+    rows
 }
 
 /// One neuron's synapses, for example of a network that runs (see `tempo_runtime::Control::visit`).
@@ -432,12 +449,14 @@ pub fn synapse_rows_of(id: ActorId, neuron: &NeuronActor) -> impl Iterator<Item 
         weight: syn.weight,
         equilibrium: syn.equilibrium,
         inhibitory: syn.sign == Sign::Inhibitory,
+        delay_ns: None,
     })
 }
 
 fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {
     let (mut post, mut index, mut pre, mut weight, mut equilibrium, mut inhibitory) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let delay: UInt32Array = rows.iter().map(|r| r.delay_ns).collect();
     for r in rows {
         post.push(r.post);
         index.push(r.synapse);
@@ -457,6 +476,7 @@ fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {
             col("weight", DataType::Float32),
             col("equilibrium", DataType::Float32),
             col("inhibitory", DataType::Boolean),
+            Field::new("delay_ns", DataType::UInt32, true),
         ],
         vec![
             Arc::new(UInt64Array::from(post)),
@@ -465,6 +485,7 @@ fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {
             Arc::new(Float32Array::from(weight)),
             Arc::new(Float32Array::from(equilibrium)),
             Arc::new(BooleanArray::from(inhibitory)),
+            Arc::new(delay),
         ],
     )?;
     Ok(rows)

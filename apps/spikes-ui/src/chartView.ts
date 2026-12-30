@@ -174,7 +174,7 @@ export type ChartSpec =
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
-  | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** Times the usual size. */ neuronSize: number })
+  | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** The network's shape, if it has one. */ shape: boolean; /** Times the usual size. */ neuronSize: number })
   | (Common & { type: "modulators" })
   | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean });
 
@@ -245,7 +245,7 @@ export const DEFAULT_VIEW: ChartView = {
   stream: {},
   styles: [],
   charts: [
-    { type: "network3d", colorBy: "none", shown: true, connections: true, neuronSize: 1 },
+    { type: "network3d", colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1 },
     { type: "overview" },
     { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
     { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
@@ -571,13 +571,14 @@ class Reader {
         return { ...common, type, neurons };
       }
       case "network3d":
-        this.keys(t, at, [...COMMON, "color_by", "shown", "connections", "neuron_size"]);
+        this.keys(t, at, [...COMMON, "color_by", "shown", "connections", "shape", "neuron_size"]);
         return {
           ...common,
           type,
           colorBy: this.choice(t.color_by, `${at}.color_by`, COLOR_BY_CHOICES, "none"),
           shown: this.boolean(t.shown, `${at}.shown`) ?? true,
           connections: this.boolean(t.connections, `${at}.connections`) ?? true,
+          shape: this.boolean(t.shape, `${at}.shape`) ?? true,
           neuronSize: this.number(t.neuron_size, `${at}.neuron_size`, (n) => n >= MIN_NEURON_SIZE && n <= MAX_NEURON_SIZE) ?? 1,
         };
       case "overview":
@@ -658,6 +659,7 @@ function chartToml(c: ChartSpec): Table {
       if (c.colorBy !== "none") t.color_by = c.colorBy;
       if (!c.shown) t.shown = false;
       if (!c.connections) t.connections = false;
+      if (!c.shape) t.shape = false;
       if (c.neuronSize !== 1) t.neuron_size = c.neuronSize;
       break;
     case "overview":
@@ -1024,6 +1026,8 @@ export interface PageSettings {
   colorBy: ColorBy;
   /** The 3D view draws the connections. */
   connections: boolean;
+  /** The 3D view draws the network's shape. */
+  shape: boolean;
   /** The size of its neurons, times the usual. */
   neuronSize: number;
   stream: Required<StreamSettings>;
@@ -1031,7 +1035,7 @@ export interface PageSettings {
 
 /**
  * `view` with the page's settings in it (what Save layout writes): the window and stream settings always; the filter
- * when the view had one or the page has one; the 3D chart's `shown`, `color_by`, `connections` and `neuron_size`. Its charts and styles are the
+ * when the view had one or the page has one; the 3D chart's `shown`, `color_by`, `connections`, `shape` and `neuron_size`. Its charts and styles are the
  * view's.
  */
 export function withPageSettings(view: ChartView, page: PageSettings): ChartView {
@@ -1042,7 +1046,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     windowMs: page.windowMs,
     ...(keepFilter ? { filter: page.filter } : {}),
     stream: { ...page.stream },
-    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections, neuronSize: page.neuronSize } : c)),
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections, shape: page.shape, neuronSize: page.neuronSize } : c)),
   };
 }
 
@@ -1065,7 +1069,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "membrane":
       return { type, neurons: { names: [] } };
     case "network3d":
-      return { type, colorBy: "none", shown: true, connections: true, neuronSize: 1 };
+      return { type, colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1 };
     case "weights":
     case "modulators":
     case "overview":

@@ -84,6 +84,10 @@ pub enum Value {
     Point,
     /// A list of points.
     Points,
+    /// A length, a list of lengths `[a, b, …]`, or a formula of `s` in double quotes.
+    Lengths,
+    /// A formula of `s` in double quotes, which gives µm; or a length.
+    Formula,
     /// A record `(…)`.
     Record {
         /// The record type.
@@ -216,6 +220,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 "modulators",
                 "Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases.",
                 Value::List { record: "modulator" },
+            ),
+            key(
+                "shape",
+                "A shape that all neurons have to be inside of, such as a tube around a curved body.",
+                Value::Record { record: "shape" },
             ),
             key(
                 "wiring",
@@ -453,6 +462,35 @@ pub static RECORDS: &[RecordSchema] = &[
                 "The machine it runs on (default: placed automatically).",
                 Value::Reference { to: "node" },
             ),
+        ],
+    },
+    RecordSchema {
+        name: "shape",
+        doc: "A shape that all neurons have to be inside of.",
+        kind_key: None,
+        extends: None,
+        keys: &[key("tube", "A tube around a center line.", Value::Record { record: "tube" }).required()],
+    },
+    RecordSchema {
+        name: "tube",
+        doc: "A tube with round ends, around a smooth line through some points or given by formulas.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "points",
+                "Points of its center line, from one end to the other (at least two).",
+                Value::Points,
+            ),
+            key("x", "Instead of `points`: x along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key("y", "Instead of `points`: y along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key("z", "Instead of `points`: z along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key(
+                "radius",
+                "Its radius: one, a list with one for each point, or a formula of `s`.",
+                Value::Lengths,
+            )
+            .required(),
         ],
     },
     RecordSchema {

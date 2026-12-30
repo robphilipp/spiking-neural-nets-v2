@@ -28,6 +28,7 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `learning_rules` | list of [learningRule](reference-synapses.md#record-learningrule) | – | Learning rules, referred to by synapses' `learning`. |
 | `stickiness` | list of [stickiness](reference-synapses.md#record-stickiness) | – | Weight-stickiness functions, referred to by synapses' `stickiness`. |
 | `modulators` | list of [modulator](reference-neuron-settings.md#record-modulator) | – | Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases. |
+| `shape` | record: [shape](#record-shape) | – | A shape that all neurons have to be inside of, such as a tube around a curved body. |
 | `wiring` | `by_position`, `by_name` | `by_position` | What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were). |
 | `time_step` | time (ms) | – | Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network that is active everywhere, and as exact as the step is short. Without it, each event counts at its own time. |
 | `defaults` | `v1`, `cortical` | `v1` | Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, no relative refractoriness, no rise time, no noise). Settings a file gives are used either way. |
@@ -93,9 +94,49 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `seed` | number | `1` | Seed for random positions. |
 | `node` | name of a node | – | The machine it runs on (default: placed automatically). |
 
+## Record: shape
+
+*Written as `shape=(…)` in [network](#record-network).*
+
+**Purpose:** says what the network has to fit in, such as a curved body.
+
+**What it does:** every neuron has to be inside the shape. One that isn't is an error, with its name, its coordinates and how far outside it is. (Of a population's neurons, the first ten are named and the rest counted.) The 3D view draws the shape around the network. It doesn't move or place neurons.
+
+Each connection takes the shortest way inside the shape: a straight line where that fits, and otherwise around the bend, along the inner wall. That way's length $d$ sets the connection's delay, $\text{delay} + d / v$ (with $v$ the sender's `conduction_speed`), and is what `within` limits. It is at most about half a percent longer than the shortest there is. The 3D view draws the ways they take: point at one for its length and delay.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `tube` | record: [tube](#record-tube) | *required* | A tube around a center line. |
+
+## Record: tube
+
+*Written as `tube=(…)` in [shape](#record-shape).*
+
+**Purpose:** a tube around a line that may bend, with one radius or a changing one.
+
+**What it does:** it is every point $\mathbf p$ within the radius of the center line,
+
+$$
+\lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
+$$
+
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline), or $\mathbf c(s) = (x(s), y(s), z(s))$ with the formulas `x`, `y` and `z`
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next, and it can be a formula like the others
+- $s$: the place along the line; in formulas, from 0 at one end to 1 at the other
+
+So the ends are round, and reach $R$ beyond the first and last point. Where the radius grows fast, as from 0 at an end, the places a little further along reach around it: such an end is blunt, not pointed. (Formulas are looked up at 4,097 places when the file is read, and the tube is made of straight pieces, off by at most a thousandth of its largest radius.)
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `points` | list of points | – | Points of its center line, from one end to the other (at least two). |
+| `x` | formula (µm), or a length | `0` | Instead of `points`: x along its center line, a formula of `s`. |
+| `y` | formula (µm), or a length | `0` | Instead of `points`: y along its center line, a formula of `s`. |
+| `z` | formula (µm), or a length | `0` | Instead of `points`: z along its center line, a formula of `s`. |
+| `radius` | length (µm), a list of them, or a formula | *required* | Its radius: one, a list with one for each point, or a formula of `s`. |
+
 ## Record: namedPosition
 
-*Written as an item of `positions=[…]` in [population](#record-population).*
+*Written as an item of `positions=[…]` in [population](#record-population); an item of `points=[…]` in [tube](#record-tube).*
 
 **Purpose:** gives one of a population's neurons its own name, as well as its position.
 

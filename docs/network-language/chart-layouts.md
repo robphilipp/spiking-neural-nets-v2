@@ -533,6 +533,7 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | `color_by` | `"none"` | How the neurons are colored, and the 3D view's **Color** choice to start with: `"none"` (**Type**: excitatory and inhibitory neurons in their own colors), `"style"` (**Layout**: the [style rules](#series-styles-style) matched against neurons' names, the first that matches; neurons no rule matches are gray), `"population"` (**Population**: a color per population), or `"set"` (**Sets**: a color per [set](reference-network.md#record-set) in the network file; a neuron in several has the color of its smallest set, which says most about it, and neurons in none are gray). With all but `"none"`, inhibitory neurons are drawn as rings, excitatory ones filled |
 | `shown` | `true` | Whether the 3D view starts shown |
 | `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
+| `shape` | `true` | Whether the 3D view draws the network's [shape](reference-network.md#record-shape) around it, if the network file gives one, and its **Shape** switch to start with |
 | `neuron_size` | `1` | How large the neurons are drawn, times their usual size (which goes by how far apart they are): 0.25 to 16. The 3D view's **Size** slider starts from it |
 
 ### `overview`

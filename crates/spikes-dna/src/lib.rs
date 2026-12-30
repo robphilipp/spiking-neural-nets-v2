@@ -12,10 +12,12 @@ mod convert;
 pub mod description;
 mod migrate;
 mod neurons;
+mod path;
 pub mod record_details;
 mod runs;
 pub mod schema;
 mod schema_details;
+mod shape;
 mod syntax;
 pub mod units;
 
@@ -26,7 +28,9 @@ pub use description::{
 };
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};
+pub use path::Whereabouts;
 pub use runs::NeuronRuns;
+pub use shape::{Shape, Tube};
 pub use syntax::{ParseError, Span};
 
 /// Parses a `.boo` network description.

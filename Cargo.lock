@@ -4335,6 +4335,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spikes-model",
+ "spikes-signal",
 ]
 
 [[package]]

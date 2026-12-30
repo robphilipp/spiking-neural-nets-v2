@@ -2263,7 +2263,8 @@ impl Session {
         settings: BuildSettings,
         from: SimTime,
     ) -> Arc<NetworkInfo> {
-        let (mut rt, info) = data.runtime(settings.seed, from);
+        let (mut rt, mut info) = data.runtime(settings.seed, from);
+        info.shape.clone_from(&inner.description.shape);
         let network = Arc::new(info);
         // (The same wherever the replay is: it's of the whole recording.)
         inner.counts.get_or_insert_with(|| {
@@ -2373,6 +2374,7 @@ impl Session {
                 pre,
                 weight,
                 inhibitory: sign == spikes_model::Sign::Inhibitory,
+                delay_ns: u32::try_from(new.delay.as_nanos()).ok(),
             });
         }
         self.inner().network = Arc::new(updated);

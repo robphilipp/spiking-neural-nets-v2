@@ -94,6 +94,15 @@
         "details": "**Neuromodulator:** a chemical, such as dopamine, acetylcholine, serotonin or noradrenaline, that a few neurons release to many others at once, and that changes how those neurons behave (their excitability, or how they learn) rather than making them fire directly.\n\nNeuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).\n\n**Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer)."
       },
       {
+        "key": "shape",
+        "doc": "A shape that all neurons have to be inside of, such as a tube around a curved body.",
+        "value": {
+          "type": "record",
+          "record": "shape"
+        },
+        "details": "A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.\n\nA neuron outside it is an error, which says which neuron, where it is and how far outside.\n\nConnections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.\n\n**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view draws the ways they take: point at one for its length and delay.\n\n**Ignored:** when absent, neurons may be anywhere."
+      },
+      {
         "key": "wiring",
         "doc": "What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were).",
         "value": {
@@ -371,7 +380,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -685,7 +694,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -1017,7 +1026,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -1401,7 +1410,7 @@
           "unit": "m/s"
         },
         "default": "10 m/s",
-        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
+        "details": "**Conduction speed:** how fast an action potential travels along an axon: under 1 m/s in thin axons without myelin, and over 100 m/s in thick, myelinated ones.\n\nHow fast this neuron's spikes travel along its axon. Together with the distance to each receiver, it sets how long spikes take to arrive:\n\n`arrival delay = delay + distance / conduction_speed`\n\n- `delay`: the synapse's own delay (0.5 ms by default)\n- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it\n\nAt 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.\n\n**Note:** no connection is faster than the build's minimum delay of 100 µs, which keeps multi-shard runs efficient.\n\n**Values:** must be positive."
       },
       {
         "key": "intrinsic_plasticity",
@@ -1469,6 +1478,72 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      }
+    ]
+  },
+  {
+    "name": "shape",
+    "doc": "A shape that all neurons have to be inside of.",
+    "keys": [
+      {
+        "key": "tube",
+        "doc": "A tube around a center line.",
+        "value": {
+          "type": "record",
+          "record": "tube"
+        },
+        "required": true,
+        "details": "A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x=\"600*s\", y=\"60*sin(2*pi*s)\", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."
+      }
+    ]
+  },
+  {
+    "name": "tube",
+    "doc": "A tube with round ends, around a smooth line through some points or given by formulas.",
+    "keys": [
+      {
+        "key": "points",
+        "doc": "Points of its center line, from one end to the other (at least two).",
+        "value": {
+          "type": "points"
+        },
+        "details": "Points that the tube's center line goes through, in order from one end to the other, each written like any position. Between them the line is a smooth curve, so a few points are enough for a gentle bend; add more where it bends sharply.\n\n**Values:** at least two, with no point given twice in a row. Not with `x`, `y` or `z`."
+      },
+      {
+        "key": "x",
+        "doc": "Instead of `points`: x along its center line, a formula of `s`.",
+        "value": {
+          "type": "formula"
+        },
+        "default": "0",
+        "details": "How `x` changes along the tube's center line. A formula in double quotes, of `s`, which goes from 0 at one end of the tube to 1 at the other. It gives µm. For example, a body that is 600 µm long and waves once: `x=\"600*s\", y=\"60*sin(2*pi*s)\"`.\n\n**In a formula:**\n\n- `s` and `pi`, numbers, `+ - * / % ^` (power) and parentheses\n- `sin cos tan exp log sqrt abs floor ceil round step min max pow clamp pulse` (angles are in radians)\n- `s < 0.5 ? a : b`: one of two, with `< <= > >= == !=`\n\n**Values:** a formula, or one length (with a unit, if you like). At least one of `x`, `y` and `z` has to change with `s`. Not with `points`."
+      },
+      {
+        "key": "y",
+        "doc": "Instead of `points`: y along its center line, a formula of `s`.",
+        "value": {
+          "type": "formula"
+        },
+        "default": "0",
+        "details": "How `y` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `\"60*sin(2*pi*s)\"`."
+      },
+      {
+        "key": "z",
+        "doc": "Instead of `points`: z along its center line, a formula of `s`.",
+        "value": {
+          "type": "formula"
+        },
+        "default": "0",
+        "details": "How `z` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `\"20*cos(2*pi*s)\"`."
+      },
+      {
+        "key": "radius",
+        "doc": "Its radius: one, a list with one for each point, or a formula of `s`.",
+        "value": {
+          "type": "lengths"
+        },
+        "required": true,
+        "details": "How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly. With `x`, `y` and `z`, it can be a formula of `s` too: `\"40*sin(pi*s)^0.3\"` narrows toward both ends.\n\n**Values:** positive (a formula may be 0 in places)."
       }
     ]
   },
@@ -2086,7 +2161,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions, or, if the network has a `shape`, the length of the shortest way inside it\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2248,7 +2323,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions, or, if the network has a `shape`, the length of the shortest way inside it\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",
@@ -2673,7 +2748,7 @@
           "quantity": "length",
           "unit": "µm"
         },
-        "details": "Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.\n\n**Note:** for `fan_in` and `random`, the random choice is made only among senders within range.\n\n**Values:** default: any distance."
+        "details": "Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.\n\nIf the network has a `shape`, the distance is the length of the shortest way inside it: how far the axon has to reach.\n\n**Note:** for `fan_in` and `random`, the random choice is made only among senders within range.\n\n**Values:** default: any distance."
       },
       {
         "key": "self",
@@ -2730,7 +2805,7 @@
           "unit": "ms"
         },
         "default": "0.5 ms",
-        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
+        "details": "**Synaptic delay:** the time between a spike reaching the end of the sender's axon and the receiver responding: the time the neurotransmitter takes to be released, cross the gap between the neurons, and act (about 0.5 to 1 ms in the brain).\n\nThe time a spike takes to cross the synapse. The total time from spike to arrival is\n\n`delay + distance / conduction_speed`\n\n- `delay`: this setting\n- `distance`: the straight-line distance between the two neurons' positions, or, if the network has a `shape`, the length of the shortest way inside it\n- `conduction_speed`: the sending neuron's setting\n\nand never less than 100 µs (the build's minimum delay).\n\nDelays shape timing-dependent behavior: STDP, resonance, and waves of activity. Longer delays also let shards run more in parallel.\n\n**Values:** default 0.5 ms; not negative."
       },
       {
         "key": "learning",

@@ -20,6 +20,7 @@ export function registerSpikesLanguage(monaco: typeof Monaco): void {
       { open: "(", close: ")" },
       { open: "[", close: "]" },
       { open: "{", close: "}" },
+      { open: '"', close: '"' },
     ],
     wordPattern: /[\w\-.µμ]+/,
   });
@@ -33,6 +34,7 @@ export function registerSpikesLanguage(monaco: typeof Monaco): void {
         [/[a-z][a-z0-9_]*(?=\s*=)/, "variable"],
         [/\b(true|false)\b/, "keyword"],
         [/(uniform|normal)(?=\()/, "keyword"],
+        [/"[^"]*"?/, "string"],
         [/-?\d+(\.\d+)?([eE][-+]?\d+)?(\s*(µ|μ|u|m|n|k)?(V|s|m|Hz|Wb|m\/s|rad|deg|min|h)\b)?/, "number"],
         [/[{}()[\]]/, "@brackets"],
         [/[A-Za-z_][\w\-.]*/, "identifier"],

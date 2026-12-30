@@ -1,11 +1,14 @@
 // The network in 3D: neurons at their positions, spikes flashing, connections of the selection; hover a neuron for its
-// name, position and current state, and its outgoing connections (hold shift for only those, ctrl for its incoming ones), click to inspect it, shift-drag a box to select a region (it becomes the raster's
+// name, position and current state, and its outgoing connections (hold shift for only those, ctrl for its incoming ones), or a
+// connection for its length and delay; click to inspect it, shift-drag a box to select a region (it becomes the raster's
 // rows). Small networks are instanced spheres;
 // big ones are point sprites (one vertex per neuron), so 100k+ neurons are one cheap draw call either way.
 
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
+import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
+import { glass, tubeGeometry } from "../tubeGeometry";
 import { type Frame, type ListedNeuron, listedPlaces, type Network, type NeuronState, type SensorInfo } from "@spikes/client";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
@@ -25,16 +28,22 @@ const HOVER_LINE_WIDTH = 1;
 const HOVER_DIM = 0.45;
 /** Up to this many connections, all are drawn faintly. */
 const MAX_FAINT_LINES = 50_000;
+/** Up to this many connections, any can be hovered. With more, only the selected neurons' can: there would be one everywhere. */
+const HOVER_ANY_UP_TO = 2_000;
+/** Pieces of the selected neurons' connections drawn, at most. */
+const MAX_SELECTED_PIECES = 20_000;
+/** A connection is hovered within this many px of it. */
+const HOVER_REACH = 5;
 
 /** A connection color of the theme (see `--connection-*` and `--highlight-*` in index.css), by the connection's sign. */
 function signColors(kind: "connection" | "highlight"): { excitatory: THREE.Color; inhibitory: THREE.Color } {
   return { excitatory: new THREE.Color(cssColor(`--${kind}-excitatory`)), inhibitory: new THREE.Color(cssColor(`--${kind}-inhibitory`)) };
 }
 
-/** Adds a connection's color, by its sign, for both its ends (one line segment's vertex colors). */
-function pushColor(colors: number[], palette: { excitatory: THREE.Color; inhibitory: THREE.Color }, inhibitory: boolean): void {
+/** Adds a connection's color, by its sign, for both ends of each of its pieces (line segments' vertex colors). */
+function pushColor(colors: number[], palette: { excitatory: THREE.Color; inhibitory: THREE.Color }, inhibitory: boolean, pieces: number): void {
   const c = inhibitory ? palette.inhibitory : palette.excitatory;
-  colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+  for (let i = 0; i < pieces; i++) colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
 }
 
 /** Neurons as something to draw, color and pick (each by its place in the list): instanced spheres, or points for many. */
@@ -341,6 +350,8 @@ interface Props {
   /** Draw the connections: all of them faintly, and the selected neurons' (default on). The hovered neuron's are drawn
    *  either way. */
   connections?: boolean;
+  /** Draw the network's shape around it, if it has one (default on). */
+  shape?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -368,7 +379,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -383,10 +394,10 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     opacity: { faint: number; lines: number };
     /** The connections' colors, by sign (the theme's). */
     lineColors: { excitatory: THREE.Color; inhibitory: THREE.Color };
-    /** The hovered neuron's outgoing (or, with ctrl held, incoming) connections, as wide lines; and their ends. */
+    /** The hovered neuron's outgoing (or, with ctrl held, incoming) connections, or the hovered one, as wide lines; and the way
+     *  that each takes, and its sign. */
     hoverLines: LineSegments2;
-    hoverPoints: number[];
-    hoverColors: number[];
+    hoverPaths: Array<{ path: ReadonlyArray<readonly [number, number, number]>; inhibitory: boolean }>;
     flash: Float32Array;
     /** Neurons currently lit (so each frame touches only them). */
     lit: Set<number>;
@@ -401,9 +412,13 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     sensors: THREE.Group;
     /** Marks the hovered neuron. */
     halo: THREE.Mesh;
+    /** The network's shape, if it has one. */
+    shape: THREE.Mesh | null;
   } | null>(null);
   /** The neuron under the pointer, and where the pointer is (in the view). */
   const [hover, setHover] = useState<{ neuron: number; x: number; y: number } | null>(null);
+  /** The connection under the pointer, if no neuron is (which of the network's synapses). */
+  const [link, setLink] = useState<{ synapse: number; x: number; y: number } | null>(null);
   /** The modifier keys held: shift shows only the hovered neuron's outgoing connections, ctrl only its incoming ones
    *  (either hides its tooltip). */
   const [keys, setKeys] = useState({ shift: false, ctrl: false });
@@ -417,15 +432,13 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   const callbacks = useRef({ onPick, onRegion });
   callbacks.current = { onPick, onRegion };
 
-  // Of a big network, only the listed neurons are shown: each neuron's place among them (undefined: not shown), and a line
-  // between two neurons (false: not both have a known position).
+  // Of a big network, only the listed neurons are shown: each neuron's place among them (undefined: not shown).
   const placeOf = useMemo(() => listedPlaces(network), [network]);
-  const pushLine = (points: number[], pre: number, post: number): boolean => {
-    const [from, to] = [network.neurons.at(pre)?.position, network.neurons.at(post)?.position];
-    if (!from || !to) return false;
-    points.push(...from, ...to);
-    return true;
-  };
+  /** The synapses of the selected neurons (both directions). */
+  const selectedSynapses = useMemo(() => {
+    const picks = new Set(selected);
+    return picks.size ? network.synapses.flatMap((syn, i) => (picks.has(syn.pre) || picks.has(syn.post) ? [i] : [])) : [];
+  }, [selected, network]);
 
   // Build the scene for this network.
   useEffect(() => {
@@ -442,6 +455,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     // Fit the network into view.
     const bounds = new THREE.Box3();
     for (const neuron of shown) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
+    // (With the shape that it's in, shown or not, so switching it doesn't move the view.)
+    const tube = network.shape ? tubeGeometry(network.shape.points, network.shape.radii) : null;
+    if (tube) {
+      tube.computeBoundingBox();
+      bounds.union(tube.boundingBox!);
+    }
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 1);
     const camera = new THREE.PerspectiveCamera(45, width / height, size / 1000, size * 20);
@@ -512,7 +531,10 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const all: number[] = [];
     const allColors: number[] = [];
     if (network.synapses.length <= MAX_FAINT_LINES) {
-      for (const syn of network.synapses) if (pushLine(all, syn.pre, syn.post)) pushColor(allColors, lineColors, syn.inhibitory);
+      for (const syn of network.synapses) {
+        const path = pathOf(network, syn);
+        if (path) pushColor(allColors, lineColors, syn.inhibitory, pushPieces(all, path));
+      }
     }
     const allGeometry = new THREE.BufferGeometry()
       .setAttribute("position", new THREE.Float32BufferAttribute(all, 3))
@@ -528,6 +550,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opacity.lines }),
     );
     world.add(lines);
+
+    const surface = tube && new THREE.Mesh(tube, glass(cssColor("--muted-foreground")));
+    if (surface) world.add(surface);
 
     const flash = new Float32Array(n); // wall time (ms) each shown neuron last spiked
     const litSet = new Set<number>();
@@ -589,8 +614,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       opacity,
       lineColors,
       hoverLines,
-      hoverPoints: [],
-      hoverColors: [],
+      hoverPaths: [],
       flash,
       lit: litSet,
       base,
@@ -601,6 +625,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       radius,
       sensors: sensorGroup,
       halo,
+      shape: surface,
     };
     setBuilt((b) => b + 1); // the selection's lines go into the new scene
     return () => {
@@ -611,6 +636,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       neurons.dispose();
       lines.geometry.dispose();
       allGeometry.dispose();
+      surface?.geometry.dispose();
+      surface?.material.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
       hoverLines.geometry.dispose();
@@ -701,20 +728,20 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
-    const picks = new Set(selected);
     const points: number[] = [];
     const colors: number[] = [];
-    for (const syn of network.synapses) {
-      if (!picks.has(syn.pre) && !picks.has(syn.post)) continue;
-      if (pushLine(points, syn.pre, syn.post)) pushColor(colors, s.lineColors, syn.inhibitory);
-      if (points.length > 6 * 20_000) break;
+    for (const i of selectedSynapses) {
+      const syn = network.synapses[i]!;
+      const path = pathOf(network, syn);
+      if (path) pushColor(colors, s.lineColors, syn.inhibitory, pushPieces(points, path));
+      if (points.length > 6 * MAX_SELECTED_PIECES) break;
     }
     s.lines.geometry.dispose();
     s.lines.geometry = new THREE.BufferGeometry()
       .setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
       .setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     s.invalidate();
-  }, [selected, network, built]);
+  }, [selectedSynapses, network, built]);
 
   useEffect(() => {
     const s = scene.current;
@@ -732,9 +759,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
   }, [connections, built]);
 
+  useEffect(() => {
+    const s = scene.current;
+    if (!s?.shape) return;
+    s.shape.visible = shape;
+    s.invalidate();
+  }, [shape, built]);
+
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
-  const shape = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
+  const wiring = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
   const samples = useRef(new Map<number, number>());
   useEffect(() => {
     const s = scene.current;
@@ -775,7 +809,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
     // (Only when the sensors' shape changes; their counters are handled below.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape, network, built, mode]);
+  }, [wiring, network, built, mode]);
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
@@ -794,7 +828,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   }, [sensors]);
 
   // For tests and debugging: where a neuron is in the view (px from its top left), and the connections highlighted for the
-  // hovered neuron (each `[from, to]`, by the neurons' positions).
+  // hovered neuron, or the hovered one (each from the sending neuron's position to the receiving one's, by way of its corners).
   useEffect(() => {
     Object.assign(window, {
       __spikes3d: {
@@ -806,18 +840,18 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
           return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
         },
         hoverDirection: () => direction,
-        hoverLines: () => {
-          const points = scene.current?.hoverPoints ?? [];
-          const lines: Array<[number[], number[]]> = [];
-          for (let i = 0; i + 5 < points.length; i += 6) lines.push([points.slice(i, i + 3), points.slice(i + 3, i + 6)]);
-          return lines;
+        hoverLines: () => scene.current?.hoverPaths.map((h) => h.path) ?? [],
+        // Where a place (µm) is in the view.
+        projectPoint: (p: [number, number, number]) => {
+          const v = scene.current && new THREE.Vector3(...p).project(scene.current.camera);
+          return v && { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
         },
+        // The pieces of lines drawn: of all connections, of the selection's.
+        pieces: () => scene.current && [scene.current.faint, scene.current.lines].map((l) => (l.geometry.getAttribute("position")?.count ?? 0) / 2),
         // The hovered neuron's connections' colors (one hex color a line), and the theme's highlight colors.
         hoverColors: () => {
-          const c = scene.current?.hoverColors ?? [];
-          const out: string[] = [];
-          for (let i = 0; i + 5 < c.length; i += 6) out.push(`#${new THREE.Color(c[i]!, c[i + 1]!, c[i + 2]!).getHexString()}`);
-          return out;
+          const vivid = signColors("highlight");
+          return scene.current?.hoverPaths.map((h) => `#${(h.inhibitory ? vivid.inhibitory : vivid.excitatory).getHexString()}`) ?? [];
         },
         highlightColors: () => {
           const v = signColors("highlight");
@@ -829,6 +863,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         connectionsShown: () => {
           const s = scene.current;
           return s && [s.faint.visible, s.lines.visible];
+        },
+        // Whether the network's shape is drawn (null: it has none), and the box around it.
+        shape: () => {
+          const s = scene.current?.shape;
+          const box = s?.geometry.boundingBox;
+          return s && box ? { visible: s.visible, min: box.min.toArray(), max: box.max.toArray() } : null;
         },
         // The other connections' opacity: [all, the selection's].
         dimmed: () => {
@@ -845,8 +885,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     if (!tooltips) {
       cancelAnimationFrame(hoverFrame.current);
       setHover(null);
+      setLink(null);
     }
   }, [tooltips]);
+  // (Another network has other synapses.)
+  useEffect(() => setLink(null), [network]);
 
   // Tell the page which neuron is hovered (and that none is, on leaving).
   const hoverNeuron = hover?.neuron ?? null;
@@ -874,7 +917,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   }, []);
 
   // Hover: the halo follows the neuron under the pointer, and its outgoing (or, with ctrl held, incoming) connections are
-  // highlighted, in the intense versions of their signs' colors, with the other connections dimmed (still seen).
+  // highlighted, in the intense versions of their signs' colors, with the other connections dimmed (still seen). So is a
+  // connection under the pointer.
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
@@ -886,27 +930,24 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const points: number[] = [];
     const colors: number[] = [];
     const vivid = signColors("highlight");
-    if (at !== undefined && position) {
-      for (let k = index.offsets[at]!; k < index.offsets[at + 1]!; k++) {
-        const other = network.neurons.at(index.neurons[k]!)?.position;
-        if (!other) continue;
-        // (each line from the sending neuron to the receiving one)
-        if (direction === "incoming") points.push(...other, ...position);
-        else points.push(...position, ...other);
-        pushColor(colors, vivid, index.inhibitory[k] === 1);
-      }
+    const shown = at !== undefined && position ? index.synapses.subarray(index.offsets[at]!, index.offsets[at + 1]!) : link ? [link.synapse] : [];
+    s.hoverPaths = [];
+    for (const i of shown) {
+      const syn = network.synapses[i];
+      const path = syn && pathOf(network, syn);
+      if (!path) continue;
+      pushColor(colors, vivid, syn.inhibitory, pushPieces(points, path));
+      s.hoverPaths.push({ path, inhibitory: syn.inhibitory });
     }
-    s.hoverPoints = points;
-    s.hoverColors = colors;
     s.hoverLines.geometry.dispose();
     s.hoverLines.geometry = new LineSegmentsGeometry();
     if (points.length > 0) s.hoverLines.geometry.setPositions(points).setColors(colors);
     s.hoverLines.visible = points.length > 0;
-    const dim = position !== undefined ? HOVER_DIM : 1;
+    const dim = position !== undefined || s.hoverPaths.length > 0 ? HOVER_DIM : 1;
     (s.faint.material as THREE.LineBasicMaterial).opacity = s.opacity.faint * dim;
     (s.lines.material as THREE.LineBasicMaterial).opacity = s.opacity.lines * dim;
     s.invalidate();
-  }, [hover?.neuron, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover?.neuron, link?.synapse, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The hovered neuron's state, refreshed while it's hovered.
   const hovered = hover?.neuron;
@@ -936,6 +977,21 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     return i === undefined ? undefined : network.listed[i]!.index;
   };
 
+  /** The connection at a point of the view, if any: among the selected neurons', or, with none selected, all of a small network. */
+  const synapseAt = (x: number, y: number) => {
+    const s = scene.current;
+    if (!s || !connections) return undefined;
+    if (!selected.length && network.synapses.length > HOVER_ANY_UP_TO) return undefined;
+    const among = selected.length ? selectedSynapses.slice(0, MAX_SELECTED_PIECES) : network.synapses.map((_, i) => i);
+    const v = new THREE.Vector3();
+    const project = (p: readonly [number, number, number]) => {
+      v.set(...p).project(s.camera);
+      return v.z < 1 ? { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height } : null;
+    };
+    const found = nearestPath(among.map((i) => pathOf(network, network.synapses[i]!)), project, { x, y }, HOVER_REACH);
+    return found === undefined ? undefined : among[found];
+  };
+
   // Click: pick the neuron under the pointer. Shift-drag: select the neurons inside the box.
   const pointer = (e: React.PointerEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -959,17 +1015,21 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     // animation frame.
     if (e.buttons || !tooltips) {
       if (hover) setHover(null);
+      if (link) setLink(null);
       return;
     }
     cancelAnimationFrame(hoverFrame.current);
     hoverFrame.current = requestAnimationFrame(() => {
       const neuron = neuronAt(p.x, p.y);
       setHover(neuron === undefined ? null : { neuron, x: p.x, y: p.y });
+      const synapse = neuron === undefined ? synapseAt(p.x, p.y) : undefined;
+      setLink(synapse === undefined ? null : { synapse, x: p.x, y: p.y });
     });
   };
   const onPointerLeave = () => {
     cancelAnimationFrame(hoverFrame.current);
     setHover(null);
+    setLink(null);
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const s = scene.current;
@@ -998,6 +1058,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     if (hit !== undefined) callbacks.current.onPick(hit);
   };
 
+  /** Beside the pointer, on whichever side has room: below it in the top half, above it in the bottom half. */
+  const beside = ({ x, y }: { x: number; y: number }) => ({
+    left: x + 16 + 220 > width ? undefined : x + 16,
+    right: x + 16 + 220 > width ? width - x + 16 : undefined,
+    top: y < height / 2 ? y + 12 : undefined,
+    bottom: y < height / 2 ? undefined : height - y + 12,
+  });
+  const hoveredSynapse = link && !hover ? network.synapses[link.synapse] : undefined;
+  const hoveredPath = hoveredSynapse && pathOf(network, hoveredSynapse);
   const hoveredNeuron = hover ? network.neurons.at(hover.neuron) : undefined;
   const spikedJustNow = hover !== null && scene.current !== null && performance.now() - (scene.current.flash[placeOf(hover.neuron) ?? -1] ?? 0) < 500;
 
@@ -1019,14 +1088,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
             role="tooltip"
             data-testid="neuron-tooltip"
             className="pointer-events-none absolute z-10 min-w-48 rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
-            style={{
-              // Beside the pointer, on whichever side has room.
-              left: hover.x + 16 + 220 > width ? undefined : hover.x + 16,
-              right: hover.x + 16 + 220 > width ? width - hover.x + 16 : undefined,
-              // Below the pointer in the top half, above it in the bottom half.
-              top: hover.y < height / 2 ? hover.y + 12 : undefined,
-              bottom: hover.y < height / 2 ? undefined : height - hover.y + 12,
-            }}
+            style={beside(hover)}
           >
             <div className="mb-1 flex items-center gap-2 text-sm font-medium">
               <span className="inline-block size-2 rounded-full" style={{ background: hoveredNeuron.inhibitory ? "#d3a6c3" : "#8fb3cf" }} />
@@ -1060,6 +1122,35 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
             )}
           </div>
         )}
+        {link && hoveredSynapse && hoveredPath && !keys.shift && !keys.ctrl && (
+          <div
+            role="tooltip"
+            data-testid="connection-tooltip"
+            className="pointer-events-none absolute z-10 min-w-48 rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+            style={beside(link)}
+          >
+            <div className="mb-1 text-sm font-medium">
+              {network.neurons.at(hoveredSynapse.pre)?.name} → {network.neurons.at(hoveredSynapse.post)?.name}
+            </div>
+            <div className="text-muted-foreground">{hoveredSynapse.inhibitory ? "inhibitory" : "excitatory"} connection</div>
+            <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
+              <span className="text-muted-foreground">Length</span>
+              <span>{fmt(lengthOf(hoveredPath))} µm</span>
+              {hoveredPath.length > 2 && (
+                <>
+                  <span className="text-muted-foreground">Straight line</span>
+                  <span>{fmt(lengthOf([hoveredPath[0]!, hoveredPath.at(-1)!]))} µm (leaves the shape)</span>
+                </>
+              )}
+              {hoveredSynapse.delayMs !== undefined && (
+                <>
+                  <span className="text-muted-foreground">Delay</span>
+                  <span>{fmt(hoveredSynapse.delayMs, 3)} ms</span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
         {box && (
           <div
             className="pointer-events-none absolute border border-highlight bg-foreground/5"
@@ -1077,7 +1168,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         {network.listed.length < network.neurons.length &&
           `Showing ${network.listed.length.toLocaleString()} of ${network.neurons.length.toLocaleString()} neurons, some of each population. `}
         {tooltips
-          ? `Hover a neuron for its ${queryState ? "state" : "details"} and outgoing connections (hold shift for just the outgoing connections, ctrl for the incoming ones), drag`
+          ? `Hover a neuron for its ${queryState ? "state" : "details"} and outgoing connections (shift: only those, ctrl: the incoming ones)${network.synapses.length === 0 ? "," : `, or a${network.synapses.length > HOVER_ANY_UP_TO ? " selected neuron's" : ""} connection for its length and delay;`} drag`
           : "Drag"}{" "}
         to orbit, shift- or ctrl-scroll (or pinch) to zoom,{" "}
         {pickHint ?? "click a neuron to inspect it, shift-drag to select a region for the raster."}

@@ -34,6 +34,7 @@ export type * from "./SensorInfo";
 export type * from "./SensorSpec";
 export type * from "./ServerMessage";
 export type * from "./SessionSummary";
+export type * from "./Shape";
 export type * from "./SourceError";
 export type * from "./Spikes";
 export type * from "./State";

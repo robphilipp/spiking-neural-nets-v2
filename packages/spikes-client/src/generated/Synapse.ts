@@ -23,4 +23,14 @@ weight: number,
 /**
  * Inhibitory.
  */
-inhibitory: boolean, };
+inhibitory: boolean, 
+/**
+ * How long after a spike of the sender it arrives: the synaptic delay and the way along the axon. (Left out where it
+ * isn't known, as in some recordings.)
+ */
+delayMs?: number, 
+/**
+ * Where it bends to stay inside the network's shape, µm, from the sending neuron to the receiving one. Left out if it is
+ * straight.
+ */
+corners?: Array<[number, number, number]>, };

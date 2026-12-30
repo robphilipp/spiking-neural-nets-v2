@@ -147,6 +147,7 @@ The top-level record has these lists, all optional except that there must be at 
 | `populations` | Groups of neurons of one type, placed together |
 | `sets` | Named groups of neurons, mixing populations and single neurons |
 | `connections` | Which neurons connect to which, and with what synapses |
+| `shape` | What the network has to fit in, such as a tube (a single record, not a list) |
 | `learning_rules` | STDP rules, for synapses' `learning` |
 | `stickiness` | Functions that protect learned weights from decay |
 | `modulators` | Neuromodulators, for neurons' `receptors` and `releases` |
@@ -176,6 +177,39 @@ Positions matter: they set conduction delays, limit connections with `within`, a
 
 Neurons are numbered in the order written: the `neurons` list first, then each population.
 
+### A shape around the network
+
+`shape` says what the neurons have to be inside of. So far it can be a tube, for example around a smooth line through some points:
+
+```
+shape=(tube=(points=[[0, 0, 0], [100, 40, 0], [200, 0, 0]], radius=25 µm)),
+```
+
+`radius` can also be a list with a radius for each point: `radius=[10, 25, 15]`. The tube's ends are round, and reach a
+radius beyond the first and last point.
+
+Instead of points, a tube can have formulas in double quotes, for `x`, `y` and `z` along its center line and for `radius`.
+In them, `s` goes from 0 at one end to 1 at the other, and the result is in µm:
+
+```
+shape=(tube=(x="600*s", y="60*sin(2*pi*s)", radius="40*sin(pi*s)^0.3")),
+```
+
+This body is 600 µm long, waves once, and narrows toward both ends. What you leave out of `x`, `y` and `z` is 0. The
+formulas have the same functions as those of input signals ([tube](reference-network.md#record-tube) lists them), but only
+`s` as a variable. A mistake is marked where it is in the formula.
+
+A neuron outside the shape is an error, which gives its name, its coordinates and
+how far outside it is. The 3D view draws the shape around the network, with a **Shape** switch.
+
+Connections stay inside the shape as well. Each takes the shortest way there is: a straight line where that fits, and
+otherwise around the bend, along the inner wall. So a shape only makes a difference to connections where it bends or
+narrows. For those, the length of the way around sets the delay, and it is what `within` limits: adding a shape can change
+which neurons connect. The 3D view draws the ways that connections take. Point at one for its length and its delay (in a
+network with more than 2,000 connections, click a neuron first: then you can point at its connections).
+
+The shape doesn't move neurons, and modulators spread straight, through its wall.
+
 ## Connections
 
 A connection connects `from` neurons to `to` neurons with a **pattern**:
@@ -187,7 +221,8 @@ A connection connects `from` neurons to `to` neurons with a **pattern**:
 | `fan_in` | each receiver to `count` different senders, chosen at random |
 | `random` | each sender–receiver pair, with `probability` |
 
-`within=150 µm` keeps only pairs at most that far apart (random patterns then choose among nearby senders only). A
+`within=150 µm` keeps only pairs at most that far apart (inside a [shape](#a-shape-around-the-network), by the way a
+connection takes; random patterns then choose among nearby senders only). A
 neuron doesn't connect to itself unless `self=true`. A connection also takes every synapse setting, usually from a
 synapse type (`type=ee`), and needs a `weight` from one or the other.
 

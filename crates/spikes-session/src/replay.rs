@@ -140,6 +140,10 @@ impl ReplayData {
             let synapse = column(&t, "synapse", f)?.as_primitive::<UInt32Type>().values().to_vec();
             let weight = column(&t, "weight", f)?.as_primitive::<Float32Type>().values().to_vec();
             let inh = column(&t, "inhibitory", f)?.as_boolean().clone();
+            // (Older recordings don't have it.)
+            let delay = t
+                .column_by_name("delay_ns")
+                .map(|c| c.as_primitive::<UInt32Type>().clone());
             for i in 0..post.len() {
                 if let (Some(post), Some(pre)) = (idx(post[i]), idx(pre[i])) {
                     synapses.push(SynapseInfo {
@@ -148,6 +152,7 @@ impl ReplayData {
                         pre,
                         weight: weight[i],
                         inhibitory: inh.value(i),
+                        delay_ns: delay.as_ref().filter(|d| d.is_valid(i)).map(|d| d.value(i)),
                     });
                 }
             }

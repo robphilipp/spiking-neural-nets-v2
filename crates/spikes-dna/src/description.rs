@@ -40,6 +40,9 @@ pub struct NetworkDescription {
     /// computes each event at its own time.
     #[serde(default)]
     pub time_step_ms: Option<f64>,
+    /// What every neuron is inside of (`shape`), if anything.
+    #[serde(default)]
+    pub shape: Option<crate::Shape>,
 }
 
 /// What seeds the random draws (weights, random patterns) of each connection onto each receiving neuron (`wiring`).

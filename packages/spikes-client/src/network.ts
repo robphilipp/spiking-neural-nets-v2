@@ -30,7 +30,7 @@ export interface NeuronSet {
 }
 
 /** A built network. */
-export interface Network extends Pick<SentNetwork, "synapses" | "synapseCount" | "modulators" | "learningRules"> {
+export interface Network extends Pick<SentNetwork, "synapses" | "synapseCount" | "modulators" | "learningRules">, Partial<Pick<SentNetwork, "shape">> {
   /** All neurons, by index. */
   neurons: NeuronList;
   /** The neurons that the engine lists, in order of index: all of them, unless the network is a big one. */

@@ -671,6 +671,24 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         by_node
     }
 
+    /// Every edge of a route that leads to an actor on this node, in no particular order: whose route it is, where it leads
+    /// and its delay (but for the [`Jitter`]).
+    pub fn edges_here(&self) -> impl Iterator<Item = (ActorId, RouteEdge)> + '_ {
+        self.shards.iter().flat_map(|shard| {
+            shard.routes.slices.iter().flat_map(move |(owner, edges)| {
+                let edges: Vec<Edge> = edges.iter().collect();
+                edges.into_iter().map(move |e| {
+                    let edge = RouteEdge {
+                        target: shard.core.actor_at(e.to),
+                        delay: e.delay(),
+                        edge: e.edge,
+                    };
+                    (owner, edge)
+                })
+            })
+        })
+    }
+
     /// Notes that `node` holds edges of the routes of these actors here, the shortest of them with this delay: sends along
     /// them reach it. (Any that aren't here are ignored.)
     pub fn add_route_nodes(&mut self, node: u32, routes: &[(ActorId, SimDuration)]) {

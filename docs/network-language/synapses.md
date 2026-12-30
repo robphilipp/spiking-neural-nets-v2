@@ -6,8 +6,9 @@ A synapse carries a sender's spikes to a receiver: how much each spike moves the
 
 ## Delay
 
-A spike reaches the receiver after the synapse's `delay` plus the time to travel the straight-line distance $d$ at
-the sender's `conduction_speed` $v$:
+A spike reaches the receiver after the synapse's `delay` plus the time to travel the distance $d$ at the sender's
+`conduction_speed` $v$ (a straight line, or the shortest way inside the network's
+[shape](README.md#a-shape-around-the-network), if it has one):
 
 $$
 t_\text{arrival} = t_\text{spike} + \text{delay} + d / v

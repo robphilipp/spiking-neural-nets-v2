@@ -1209,6 +1209,22 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+    /// What the network has to fit in, if the description says.
+    pub shape: Option<Shape>,
+}
+
+/// What a network has to fit in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
+pub enum Shape {
+    /// A tube with round ends: every point within the radius of its center line.
+    Tube {
+        /// Points of the center line, in µm, close enough together to go straight from each to the next.
+        points: Vec<[f64; 3]>,
+        /// The radius at each of them, in µm.
+        radii: Vec<f64>,
+    },
 }
 
 impl Network {
@@ -1411,6 +1427,16 @@ pub struct Synapse {
     pub weight: f32,
     /// Inhibitory.
     pub inhibitory: bool,
+    /// How long after a spike of the sender it arrives: the synaptic delay and the way along the axon. (Left out where it
+    /// isn't known, as in some recordings.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delay_ms: Option<f64>,
+    /// Where it bends to stay inside the network's shape, µm, from the sending neuron to the receiving one. Left out if it is
+    /// straight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub corners: Option<Vec<[f64; 3]>>,
 }
 
 /// A neuron's state as of its last update.

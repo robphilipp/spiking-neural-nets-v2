@@ -166,6 +166,9 @@ export function ChartForm({
           <Unlabeled>
             <Toggle label="Connections" checked={chart.connections} onChange={(connections) => set({ connections })} title="Draw a line for each connection (a hovered neuron's are drawn either way)" testId="layout-connections" />
           </Unlabeled>
+          <Unlabeled>
+            <Toggle label="Shape" checked={chart.shape} onChange={(shape) => set({ shape })} title="Draw the network's shape around it, if the network file gives one" testId="layout-shape" />
+          </Unlabeled>
         </Row>
       )}
       {chart.type === "overview" && (
