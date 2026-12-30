@@ -546,6 +546,9 @@ connections along. The bend comes on top of the curve that the network has at re
 The middle of the body stays in place. This is for looks only: the neurons' positions in the network, the connections'
 lengths and their delays stay as they are. A network of more than 5,000 neurons doesn't bend.
 
+The view starts zoomed so that the whole network fits, with room for the body to bend if it has one. Once you turn, move or
+zoom it, it stays as you left it.
+
 ### `overview`
 
 | Key | Default | What it is |
