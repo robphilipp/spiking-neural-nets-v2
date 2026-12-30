@@ -25,7 +25,7 @@
 //
 //   [[chart]]                    # the charts, in layout order
 //   type = "raster"              # raster | rate | activity | synchrony | learning | membrane | weights | network3d | modulators |
-//                                # overview (the whole network at a glance)
+//                                # overview (the whole network at a glance) | body (bends as its muscles pull)
 //   title = "Excitatory cells"   # every chart: title, height (px), legend, bands (shade the inputs' on-times)
 //   neurons = { prefix = "exc-" }# raster: which rows (absent: the "Show neurons" filter); max_rows; order
 //
@@ -60,6 +60,12 @@
 //   show = "mean"                # mean (each class's mean weight) | turnover (potentiation, depression) | matrix
 //   groups = [{ name = "A", regex = "^exc-([0-9]|[1-7][0-9])$" }]   # (optional) e.g. the assemblies
 //   bin_ms = 500                 # relative = true: means over their start; scale_max = 2: the matrix's ±log2 range
+//
+//   [[chart]]
+//   type = "body"                # a body that bends as its muscles pull (see body.ts)
+//   back = { regex = "^MD" }     # the muscles along its back, and along its belly
+//   belly = { regex = "^MV" }
+//   bend = 1                     # how strongly it bends, times the usual
 
 import type { ListOf, Neuron } from "@spikes/client";
 import { parse, stringify } from "smol-toml";
@@ -176,7 +182,8 @@ export type ChartSpec =
   | (Common & { type: "weights" })
   | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** The network's shape, if it has one. */ shape: boolean; /** Times the usual size. */ neuronSize: number })
   | (Common & { type: "modulators" })
-  | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean });
+  | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean })
+  | (Common & { type: "body"; /** The muscles along its back. */ back: NeuronSelector; /** The muscles along its belly. */ belly: NeuronSelector; /** How strongly it bends, times the usual. */ bend: number });
 
 export type ChartType = ChartSpec["type"];
 
@@ -217,7 +224,7 @@ export const MAX_ROWS = 300;
 export const Y_DEFAULT = { min: -1, max: 10, auto: true };
 
 /** Each setting's choices, in the order editors offer them (the first is the default). */
-export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators", "overview"];
+export const CHART_TYPES: readonly ChartType[] = ["raster", "rate", "activity", "synchrony", "learning", "membrane", "weights", "network3d", "modulators", "overview", "body"];
 export const GROUP_BY_CHOICES: readonly GroupBy[] = ["all", "none", "regex", "capture", "population"];
 export const AGGREGATE_CHOICES: readonly Aggregate[] = ["mean", "sum", "count"];
 export const RASTER_ORDER_CHOICES: readonly RasterOrder[] = ["index", "name", "population"];
@@ -584,6 +591,13 @@ class Reader {
       case "overview":
         this.keys(t, at, [...COMMON, "cadence"]);
         return { ...common, type, ...opt("cadence", this.boolean(t.cadence, `${at}.cadence`)) };
+      case "body": {
+        this.keys(t, at, [...COMMON, "back", "belly", "bend"]);
+        const back = this.selectorTable(t.back, `${at}.back`);
+        const belly = this.selectorTable(t.belly, `${at}.belly`);
+        if (!back || !belly) this.fail(`${at}: a body needs back and belly`);
+        return { ...common, type, back, belly, bend: this.number(t.bend, `${at}.bend`, (n) => n > 0) ?? 1 };
+      }
       case "weights":
       case "modulators":
         this.keys(t, at, COMMON);
@@ -664,6 +678,11 @@ function chartToml(c: ChartSpec): Table {
       break;
     case "overview":
       if (c.cadence !== undefined) t.cadence = c.cadence;
+      break;
+    case "body":
+      t.back = selectorToml(c.back);
+      t.belly = selectorToml(c.belly);
+      if (c.bend !== 1) t.bend = c.bend;
       break;
   }
   return t;
@@ -1053,7 +1072,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
 // ----- for editors -----
 
 /** A new chart of a type, with that type's defaults (as a file giving only `type` reads). A membrane chart needs
- *  neurons: it starts with none listed. */
+ *  neurons, and a body its muscles: they start with none listed. */
 export function newChart(type: ChartType): ChartSpec {
   switch (type) {
     case "raster":
@@ -1068,6 +1087,8 @@ export function newChart(type: ChartType): ChartSpec {
       return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, scaleAuto: true, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
+    case "body":
+      return { type, back: { names: [] }, belly: { names: [] }, bend: 1 };
     case "network3d":
       return { type, colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1 };
     case "weights":

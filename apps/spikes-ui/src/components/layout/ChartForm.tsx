@@ -20,6 +20,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   network3d: "3D view",
   modulators: "Modulators",
   overview: "Overview",
+  body: "Body",
 };
 
 export const CHART_HELP: Record<ChartSpec["type"], string> = {
@@ -35,6 +36,7 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
   overview:
     "The whole network at a glance: a row per few neighboring neurons, colored by their mean rate, in the time window or over the whole run. Drag across it to look closer, however long ago it was.",
+  body: "A body that bends as the muscles along its back and its belly pull: toward the side that fires more.",
 };
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
@@ -65,7 +67,7 @@ export function ChartForm({
   const pageCadence = useChartSettings((s) => s.cadence);
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
-  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview";
+  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview" && chart.type !== "body";
   // The layout's legend, which an unset layout or position here follows.
   const layoutLegend = legendOf(view, {});
   return (
@@ -143,6 +145,16 @@ export function ChartForm({
       {chart.type === "activity" && <ActivityForm view={view} index={index} onChange={onChange} neurons={neurons} />}
 
       {chart.type === "membrane" && <SelectorField label="Neurons (a line each)" value={chart.neurons} onChange={(n) => set({ neurons: n })} neurons={neurons} testId="layout-membrane-neurons" />}
+
+      {chart.type === "body" && (
+        <>
+          <SelectorField label="Muscles along the back" value={chart.back} onChange={(back) => set({ back })} neurons={neurons} testId="layout-body-back" />
+          <SelectorField label="Muscles along the belly" value={chart.belly} onChange={(belly) => set({ belly })} neurons={neurons} testId="layout-body-belly" />
+          <Row>
+            <NumberField label="Bend" width={110} min={0.05} value={chart.bend} onChange={(bend) => set({ bend })} help="times the usual" data-testid="layout-body-bend" />
+          </Row>
+        </>
+      )}
 
       {chart.type === "network3d" && (
         <Row>

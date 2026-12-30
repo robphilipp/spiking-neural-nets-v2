@@ -115,6 +115,12 @@ export const KEYS: Record<string, Docs> = {
     ...COMMON,
     cadence: "Whether the overview scrolls smoothly between updates while it shows the time window (default: as the other charts, `[stream]`'s `cadence`).",
   },
+  "chart.body": {
+    ...COMMON,
+    back: "The muscles along the body's back: a selector. Required.",
+    belly: "The muscles along its belly: a selector. Required.",
+    bend: "How strongly the body bends, times the usual (default 1).",
+  },
   "chart.groups": {
     name: "The group's name: its line's name, in the legend and for color rules.",
     ...SELECTOR,
@@ -131,7 +137,7 @@ export const KEYS: Record<string, Docs> = {
 };
 
 /** The tables a view file has, for `[…]` and `[[…]]` headers. */
-const HEADERS = ["[stream]", "[[group]]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.y]"];
+const HEADERS = ["[stream]", "[[group]]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.back]", "[chart.belly]", "[chart.y]"];
 
 /** Allowed values of a key, by key. */
 const VALUES: Record<string, readonly string[]> = {
@@ -194,7 +200,7 @@ function docsFor(table: string, chartType: string | null): Docs {
     if (chartType && KEYS[`chart.${chartType}`]) return KEYS[`chart.${chartType}`]!;
     return Object.assign({}, ...CHART_TYPES.map((t) => KEYS[`chart.${t}`]));
   }
-  if (table === "chart.neurons") return KEYS.selector!;
+  if (table === "chart.neurons" || table === "chart.back" || table === "chart.belly") return KEYS.selector!;
   if (table === "legend" || table === "chart.legend") return KEYS.legend!;
   return KEYS[table] ?? {};
 }

@@ -288,6 +288,7 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
       }
     }
     if (c.type === "membrane" && summarize(neurons, c.neurons).count === 0) out.push({ chart: i, message: "picks no neurons" });
+    if (c.type === "body") for (const side of ["back", "belly"] as const) if (summarize(neurons, c[side]).count === 0) out.push({ chart: i, message: `its ${side} picks no neurons` });
     if (c.type === "membrane" && summarize(neurons, c.neurons).count > 20) out.push({ chart: i, message: "draws more than 20 traces, which are hard to tell apart" });
   });
   for (const name of checkGroups(neurons, view.groups ?? []).empty) out.push({ chart: null, groups: true, message: `group ${name} picks no neurons` });

@@ -27,6 +27,7 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { MomentsRow } from "../components/MomentsRow";
+import { BodyView } from "../components/BodyView";
 import { Network3D } from "../components/Network3D";
 import { ViewLegend } from "../components/ViewLegend";
 import { ChartLegend } from "../components/ChartLegend";
@@ -1118,6 +1119,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               labelWidth={labelWidth}
             />
           ),
+        };
+      case "body":
+        return {
+          ...common,
+          title: chart.title ?? "Body",
+          legend: false,
+          framed: true,
+          content: network && live && <BodyView network={network} frames={live.frames} back={chart.back} belly={chart.belly} bend={chart.bend} width={width} height={chart.height ?? 300} />,
         };
       case "modulators":
         return {
