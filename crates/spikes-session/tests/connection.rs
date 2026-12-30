@@ -114,6 +114,35 @@ fn the_app_gets_the_networks_shape() {
 }
 
 #[test]
+fn the_app_gets_the_networks_body() {
+    use spikes_api::protocol::BodySide::{Back, Belly};
+    let mut c = Client::new(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("body-recordings"));
+    let description = "(body=(follow_time=40 ms), neuron_types=[(name=up, muscle=(side=back))], \
+         neurons=[(name=a, type=up, position=[0, 0, 0]), (name=b, muscle=(side=belly, strength=2), position=[0, 0, 0])], \
+         populations=[(name=p, type=up, count=3, line=(from=[0, 0, 0], to=[9, 0, 0]))])";
+    let Response::Session { session } =
+        c.ok(json!({"type": "createSession", "name": "body", "description": description}))
+    else {
+        panic!()
+    };
+    c.ok(json!({"type": "build", "session": session.id}));
+    let Response::Network { network } = c.ok(json!({"type": "getNetwork", "session": session.id})) else {
+        panic!()
+    };
+    let body = network.body.unwrap();
+    assert_eq!(
+        (body.pull_ms, body.follow_ms, body.full_difference_hz, body.most_bend),
+        (150.0, 40.0, 25.0, 11.0)
+    );
+    let muscles: Vec<_> = body
+        .muscles
+        .into_iter()
+        .map(|m| (m.side, m.strength, m.members))
+        .collect();
+    assert_eq!(muscles, [(Back, 1.0, vec![(0, 1), (2, 5)]), (Belly, 2.0, vec![(1, 2)])]);
+}
+
+#[test]
 fn the_app_gets_the_ways_and_delays_of_connections() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ways-recordings");
     let _ = std::fs::remove_dir_all(&dir);

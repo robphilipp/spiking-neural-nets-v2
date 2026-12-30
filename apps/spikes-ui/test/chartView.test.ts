@@ -90,7 +90,7 @@ describe("view files", () => {
     expect(v.charts[0]).toEqual({ type: "raster", title: "Excitatory", height: 300, neurons: { match: { mode: "regex", pattern: "^exc-" } }, maxRows: 200, order: "name" });
     expect(v.charts[1]).toMatchObject({ type: "rate", groupBy: "regex", aggregate: "mean", binMs: 50, bands: true, y: { min: 0, max: 30, auto: false } });
     expect(v.charts[2]).toEqual({ type: "membrane", neurons: { names: ["exc-0", "inh-0"] } });
-    expect(v.charts[3]).toEqual({ type: "network3d", colorBy: "style", shown: false, connections: true, shape: true, neuronSize: 1 });
+    expect(v.charts[3]).toEqual({ type: "network3d", colorBy: "style", shown: false, connections: true, shape: true, neuronSize: 1, bending: true, muscles: true });
   });
 
   it("write what they read", () => {
@@ -111,7 +111,7 @@ describe("view files", () => {
     const bad = (text: string) => () => parseView(text, "a.view.toml");
     expect(bad("name = ")).toThrow(/^a\.view\.toml: /);
     expect(bad('colour = "red"')).toThrow("colour isn't a setting here");
-    expect(bad('[[chart]]\ntype = "pie"')).toThrow("chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators, overview (got pie)");
+    expect(bad('[[chart]]\ntype = "pie"')).toThrow("chart[1].type must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators, overview, body (got pie)");
     expect(bad("[[chart]]\ntitle = 'x'")).toThrow("chart[1].type is missing");
     expect(bad('[[chart]]\ntype = "raster"\nneurons = { regex = "exc-[" }')).toThrow(/chart\[1\]\.neurons\.regex: /);
     expect(bad('[[chart]]\ntype = "raster"\nneurons = { prefix = "a", regex = "b" }')).toThrow("has prefix and regex: give one");
@@ -300,12 +300,12 @@ describe("an overview's cadence", () => {
 });
 
 describe("the page's settings, as a view", () => {
-  const page = { windowMs: 1000, filter: { mode: "regex" as const, pattern: "^exc" }, show3d: false, colorBy: "population" as const, connections: false, shape: false, neuronSize: 2.5, stream: { bufferMs: 90, updateMs: 32, keepMs: 30_000, cadence: true } };
+  const page = { windowMs: 1000, filter: { mode: "regex" as const, pattern: "^exc" }, show3d: false, colorBy: "population" as const, connections: false, shape: false, neuronSize: 2.5, bending: true, muscles: true, stream: { bufferMs: 90, updateMs: 32, keepMs: 30_000, cadence: true } };
 
   it("go into the view: window, stream, filter and the 3D view, its charts and styles kept", () => {
     const v = withPageSettings(parseView(ASSEMBLIES), page);
     expect(v).toMatchObject({ windowMs: 1000, filter: page.filter, stream: page.stream });
-    expect(v.charts.find((c) => c.type === "network3d")).toMatchObject({ shown: false, colorBy: "population", connections: false, shape: false, neuronSize: 2.5 });
+    expect(v.charts.find((c) => c.type === "network3d")).toMatchObject({ shown: false, colorBy: "population", connections: false, shape: false, neuronSize: 2.5, bending: true, muscles: true });
     expect(v.styles).toEqual(parseView(ASSEMBLIES).styles);
     expect(parseView(serializeView(v))).toEqual(v);
   });
@@ -323,6 +323,7 @@ describe("for editors", () => {
       expect(newChart(type)).toEqual(parseView(`[[chart]]\ntype = "${type}"`).charts[0]);
     }
     expect(newChart("membrane")).toEqual({ type: "membrane", neurons: { names: [] } });
+    expect(newChart("body")).toEqual({ type: "body", bend: 1 });
   });
 
   it("errors are put by their fields", () => {
@@ -335,7 +336,7 @@ describe("for editors", () => {
       throw new Error("no error");
     };
     expect(error('[[chart]]\ntype = "rate"\ngroup_by = "regex"\ngroups = [{ name = "A", regex = "a[" }]')).toMatchObject({ path: "chart[1].groups[1].regex" });
-    expect(error('[[chart]]\ntype = "pie"')).toEqual({ path: "chart[1].type", message: "must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators, overview (got pie)" });
+    expect(error('[[chart]]\ntype = "pie"')).toEqual({ path: "chart[1].type", message: "must be one of raster, rate, activity, synchrony, learning, membrane, weights, network3d, modulators, overview, body (got pie)" });
     expect(error("window_s = -1")).toEqual({ path: "window_s", message: "isn't valid (-1)" });
     expect(error('[[style]]\ncolor = "red"')).toEqual({ path: "style[1]", message: "needs prefix, regex or names" });
     expect(error("name = ").path).toBeNull();

@@ -1355,5 +1355,23 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                 points: tube.line().iter().map(|&(p, _)| p).collect(),
                 radii: tube.line().iter().map(|&(_, r)| r).collect(),
             }),
+        body: network.body.as_ref().map(|b| {
+            Box::new(api::Body {
+                pull_ms: b.pull_ms,
+                follow_ms: b.follow_ms,
+                full_difference_hz: b.full_difference_hz,
+                most_bend: b.most_bend,
+                muscles: (b.muscles.iter())
+                    .map(|m| api::Muscles {
+                        side: match m.side {
+                            spikes_dna::BodySide::Back => api::BodySide::Back,
+                            spikes_dna::BodySide::Belly => api::BodySide::Belly,
+                        },
+                        strength: m.strength,
+                        members: m.neurons.ranges().map(|r| (r.start, r.end)).collect(),
+                    })
+                    .collect(),
+            })
+        }),
     }
 }

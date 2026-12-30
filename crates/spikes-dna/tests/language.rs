@@ -649,7 +649,11 @@ fn neurons_on_the_wall_are_inside() {
 fn a_tube_can_be_written_as_formulas() {
     let neurons = "neurons=[(name=a, position=[0, 100, 5]), (name=b, position=[0, -109, 5])]";
     // Half a circle of radius 100.
-    let d = in_a_tube(r#"x="100*sin(pi*s)", y="100*cos(pi*s)", z=0.005 mm, radius="10""#, neurons).unwrap();
+    let d = in_a_tube(
+        r#"x="100*sin(pi*s)", y="100*cos(pi*s)", z=0.005 mm, radius="10""#,
+        neurons,
+    )
+    .unwrap();
     let Some(spikes_dna::Shape::Tube(tube)) = &d.shape else {
         panic!("{:?}", d.shape)
     };
@@ -659,9 +663,16 @@ fn a_tube_can_be_written_as_formulas() {
     }
     // Narrow at both ends, where the radius is 0 (but grows so fast that they are blunt).
     let narrow = r#"x="200*s", radius="40*sin(pi*s)^0.3""#;
-    in_a_tube(narrow, "neurons=[(name=a, position=[0, 0, 0]), (name=b, position=[100, 39.9, 0])]").unwrap();
+    in_a_tube(
+        narrow,
+        "neurons=[(name=a, position=[0, 0, 0]), (name=b, position=[100, 39.9, 0])]",
+    )
+    .unwrap();
     let errors = in_a_tube(narrow, "neurons=[(name=a, position=[0, 30, 0])]").unwrap_err();
-    assert!(errors[0].message.contains("neuron 'a' at [0, 30, 0] µm is outside"), "{errors:?}");
+    assert!(
+        errors[0].message.contains("neuron 'a' at [0, 30, 0] µm is outside"),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -672,12 +683,21 @@ fn mistakes_in_formulas_are_marked_where_they_are() {
         (r#"x="100*^q", radius=5"#, "unknown name 'q' (use s, pi"),
         (r#"x="100*s", y="sin(s^", radius=5"#, "expected ')'"),
         (r#"x="100*s", radius="5 ^µm""#, "unexpected 'µ'"),
-        (r#"x="100*s", y=^"1/(s - 0.5)", radius=5"#, "'y' is too large at s = 0.5"),
-        (r#"x="100*s", y=^"sqrt(0.5 - s)", radius=5"#, "'y' isn't a number at s = 0.5"),
+        (
+            r#"x="100*s", y=^"1/(s - 0.5)", radius=5"#,
+            "'y' is too large at s = 0.5",
+        ),
+        (
+            r#"x="100*s", y=^"sqrt(0.5 - s)", radius=5"#,
+            "'y' isn't a number at s = 0.5",
+        ),
         (r#"x="100*s", radius=^"10 - 20*s""#, "'radius' is negative at s = 0.5"),
         (r#"x="100*s", radius=^"0*s""#, "must be positive"),
         (r#"^x="100*s", radius=5, points=[[0, 0, 0], [9, 0, 0]]"#, "not both"),
-        (r#"points=[[0, 0, 0], [9, 0, 0]], radius=^"5*s""#, "goes with formulas for"),
+        (
+            r#"points=[[0, 0, 0], [9, 0, 0]], radius=^"5*s""#,
+            "goes with formulas for",
+        ),
         (r#"x=^s, radius=5"#, "in double quotes"),
         (r#"x=100^*s, radius=5"#, "a formula goes in double quotes"),
         (r#"x=^"100*s, radius=5"#, "closing quote is missing"),
@@ -693,11 +713,19 @@ fn mistakes_in_formulas_are_marked_where_they_are() {
         // ("not both" is at `points`, and the parentheses of `(shape=(tube=(` come first.)
         if let Some(at) = marked.filter(|_| expected != "not both") {
             let column = "(shape=(tube=(".len() + tube[..at].chars().count() + 1;
-            assert_eq!((errors[0].span.line, errors[0].span.column as usize), (1, column), "{tube}: {errors:?}");
+            assert_eq!(
+                (errors[0].span.line, errors[0].span.column as usize),
+                (1, column),
+                "{tube}: {errors:?}"
+            );
         }
     }
     let long = format!("x=\"100*s{}\", radius=5", "+0".repeat(500));
-    assert!(in_a_tube(&long, neuron).unwrap_err()[0].message.contains("up to 1000 characters"));
+    assert!(
+        in_a_tube(&long, neuron).unwrap_err()[0]
+            .message
+            .contains("up to 1000 characters")
+    );
 }
 
 #[test]
@@ -731,4 +759,60 @@ fn mistakes_in_a_shape_are_explained() {
             .contains("needs 'tube'")
     );
     assert!(in_a_tube("points=[[0, 0, 0], [0, 9, 0]], radius=[5, 2 µm]", neuron).is_ok());
+}
+
+#[test]
+fn a_body_has_the_muscles_on_its_sides() {
+    use spikes_dna::BodySide::{Back, Belly};
+    let d = parse(
+        "(body=(pull_time=0.2 s, most_bend=180 deg),
+          neuron_types=[(name=up, muscle=(side=back)), (name=down, muscle=(side=belly, strength=2))],
+          neurons=[(name=a, position=[0, 0, 0]), (name=b, type=down, position=[0, 0, 0]),
+              (name=c, type=up, position=[0, 0, 0]), (name=d, type=up, muscle=(side=belly, strength=2), position=[0, 0, 0])],
+          populations=[(name=p, type=up, count=3, line=(from=[0, 0, 0], to=[9, 0, 0]))])",
+    )
+    .unwrap();
+    let body = d.body.unwrap();
+    assert_eq!(
+        (body.pull_ms, body.follow_ms, body.full_difference_hz),
+        (200.0, 80.0, 25.0)
+    );
+    assert!((body.most_bend - std::f64::consts::PI).abs() < 1e-12);
+    let muscles: Vec<_> = (body.muscles.iter())
+        .map(|m| (m.side, m.strength, m.neurons.iter().collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(muscles, [(Belly, 2.0, vec![1, 3]), (Back, 1.0, vec![2, 4, 5, 6])]);
+    assert_eq!(parse("(neurons=[(name=a, position=[0, 0, 0])])").unwrap().body, None);
+}
+
+#[test]
+fn a_body_and_its_muscles_need_each_other() {
+    let messages = |text: &str| -> Vec<String> { parse(text).unwrap_err().iter().map(ToString::to_string).collect() };
+    let at = "position=[0, 0, 0]";
+    let back = format!("(name=a, muscle=(side=back), {at})");
+    let belly = format!("(name=b, muscle=(side=belly), {at})");
+
+    let found = messages(&format!("(neurons=[{back}, {belly}])"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("'a' and 1 more are muscles, but the network has no 'body'"),
+        "{found:#?}"
+    );
+    let found = messages(&format!("(body=(), neurons=[{back}])"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains("no neuron has `muscle=(side=belly)`"), "{found:#?}");
+
+    let found = messages(&format!(
+        "(body=(pull_time=0 ms, most_bend=-1), neurons=[{back}, {belly}, (name=c, muscle=(side=left), {at}), \
+         (name=d, muscle=(strength=2), {at}), (name=e, muscle=(side=back, strength=0), {at})])"
+    ));
+    assert_eq!(found.len(), 5, "{found:#?}");
+    for part in [
+        "'pull_time' must be above 0",
+        "'most_bend' must be above 0",
+        "'strength' must be above 0",
+        "side",
+    ] {
+        assert!(found.iter().any(|m| m.contains(part)), "{part}: {found:#?}");
+    }
 }

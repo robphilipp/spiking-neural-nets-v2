@@ -210,6 +210,31 @@ network with more than 2,000 connections, click a neuron first: then you can poi
 
 The shape doesn't move neurons, and modulators spread straight, through its wall.
 
+### A body with muscles
+
+Neurons can be the muscles of a body, such as a worm's. `body` says that there is one, and each muscle has the side
+that it pulls on:
+
+```
+body=(),
+neuron_types=[
+    (name=back_muscle, muscle=(side=back)),
+    (name=belly_muscle, muscle=(side=belly)),
+],
+```
+
+At each place along the body, it bends toward the side whose muscles fire more. The [body
+chart](chart-layouts.md#body) draws that, and the [3D view](chart-layouts.md#network3d) bends the whole network with
+it, with a **Bend** switch, and draws the muscles. `body=()` takes the usual settings;
+[body](reference-network.md#record-body) lists them, such as how fast it moves. A muscle can be stronger than others:
+`muscle=(side=back, strength=2)`.
+
+Where a muscle is along the body follows from its position: along the network's shape, if it has one, and otherwise
+along the longest side of the space that the muscles take up. A body needs muscles on both sides, and muscles need a
+body.
+
+This is for drawing only. The simulation is the same with and without it: the neurons don't feel the bend.
+
 ## Connections
 
 A connection connects `from` neurons to `to` neurons with a **pattern**:

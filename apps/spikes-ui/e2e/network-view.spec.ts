@@ -21,14 +21,14 @@ test("the Network page's 3D view previews the text as written, without applying 
   await page.waitForTimeout(300);
   await panel.screenshot({ path: "test-results/network-view.png" });
 
-  // The tooltip: population, pin, and connections in and out. The sensors sit on a line along the bottom: find one.
+  // The tooltip: population, pin, and connections in and out. Point at one neuron after the other until it's a sensor.
   const b = (await view.boundingBox())!;
   const tooltip = page.getByTestId("neuron-tooltip");
-  found: for (let y = b.y + b.height - 30; y > b.y + b.height / 2; y -= 4) {
-    for (let x = b.x + b.width * 0.3; x < b.x + b.width * 0.7; x += 6) {
-      await page.mouse.move(x, y);
-      if (await tooltip.filter({ hasText: "sensors-" }).count()) break found;
-    }
+  for (let i = 0; ; i++) {
+    const at = await page.evaluate((n) => (window as unknown as { __spikes3d: { project: (n: number) => { x: number; y: number } | null } }).__spikes3d.project(n), i);
+    if (!at) break;
+    await page.mouse.move(b.x + at.x, b.y + at.y);
+    if (await tooltip.filter({ hasText: "sensors-" }).count()) break;
   }
   await expect(tooltip).toContainText("sensors-");
   await expect(tooltip).toContainText("node edge");

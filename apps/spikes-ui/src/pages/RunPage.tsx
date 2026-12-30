@@ -27,7 +27,9 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { MomentsRow } from "../components/MomentsRow";
+import { BodyView } from "../components/BodyView";
 import { Network3D } from "../components/Network3D";
+import { BENDS_UP_TO } from "../body";
 import { ViewLegend } from "../components/ViewLegend";
 import { ChartLegend } from "../components/ChartLegend";
 import { NeuronMatchField } from "../components/NeuronMatchField";
@@ -183,7 +185,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, colorBy, connections, shape, neuronSize, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, connections, shape, neuronSize, bending, muscles, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -203,6 +205,8 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setColorBy = viewSetter("run", "colorBy");
   const setConnections = viewSetter("run", "connections");
   const setShape = viewSetter("run", "shape");
+  const setBending = viewSetter("run", "bending");
+  const setMuscles = viewSetter("run", "muscles");
   const setNeuronSize = viewSetter("run", "neuronSize");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
@@ -628,6 +632,19 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   );
   const shapeToggle = (testId: string) =>
     network?.shape && <Toggle label="Shape" checked={shape} onChange={setShape} testId={testId} title="Draw the shape that the network is inside of" />;
+  /** The body that the 3D view bends with, if there is one: with the layout's muscles, or the network's own. */
+  const body3d = (() => {
+    const c = view.charts.find((x) => x.type === "network3d");
+    if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
+    return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
+  })();
+  const bodyToggles = (testId: string) =>
+    body3d && (
+      <>
+        <Toggle label="Bend" checked={bending} onChange={setBending} testId={testId} title="Bend the network with its body, as the muscles pull" />
+        <Toggle label="Muscles" checked={muscles} onChange={setMuscles} testId={testId.replace("bending", "muscles")} title="Draw the body's muscles: blue along the back, red along the belly, stronger the harder they pull" />
+      </>
+    );
   /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
   const colorChoice = (testId: string) => (
     <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
@@ -678,6 +695,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         connections={connections}
         shape={shape}
         neuronSize={neuronSize}
+        body={body3d}
+        bending={bending}
+        showMuscles={muscles}
         viewKey="run"
       />
     );
@@ -1010,6 +1030,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               {show3d && sizeSlider("neuron-size")}
               {show3d && connectionsToggle("show-connections")}
               {show3d && shapeToggle("show-shape")}
+              {show3d && bodyToggles("show-bending")}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -1042,6 +1063,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                       {sizeSlider("neuron-size-full")}
                       {connectionsToggle("show-connections-full")}
                       {shapeToggle("show-shape-full")}
+                      {bodyToggles("show-bending-full")}
                       {tooltipsToggle("Tooltips")}
                     </>
                   }
@@ -1118,6 +1140,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               labelWidth={labelWidth}
             />
           ),
+        };
+      case "body":
+        return {
+          ...common,
+          title: chart.title ?? "Body",
+          legend: false,
+          framed: true,
+          content: network && live && <BodyView network={network} frames={live.frames} spec={chart} width={width} height={chart.height ?? 300} />,
         };
       case "modulators":
         return {

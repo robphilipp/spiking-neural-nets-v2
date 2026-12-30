@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
-import type { ChartSpec, ChartView, ColorBy, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
+import type { BodySpec, ChartSpec, ChartView, ColorBy, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
 import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_NEURON_SIZE, MAX_ROWS, MIN_NEURON_SIZE, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
 import { useChartSettings } from "../../chartSettings";
 import type { LayoutWarning, Neurons } from "../../layoutHelpers";
@@ -20,6 +20,7 @@ export const CHART_TITLES: Record<ChartSpec["type"], string> = {
   network3d: "3D view",
   modulators: "Modulators",
   overview: "Overview",
+  body: "Body",
 };
 
 export const CHART_HELP: Record<ChartSpec["type"], string> = {
@@ -35,6 +36,7 @@ export const CHART_HELP: Record<ChartSpec["type"], string> = {
   modulators: "The neuromodulator concentrations and the buttons that release them (shown with the run controls).",
   overview:
     "The whole network at a glance: a row per few neighboring neurons, colored by their mean rate, in the time window or over the whole run. Drag across it to look closer, however long ago it was.",
+  body: "A body that bends as the muscles along its back and its belly pull: toward the side that fires more.",
 };
 
 const TIME_CHARTS = new Set(["raster", "rate", "activity", "synchrony", "learning", "membrane"]);
@@ -65,7 +67,7 @@ export function ChartForm({
   const pageCadence = useChartSettings((s) => s.cadence);
   const set = (patch: Partial<ChartSpec>) => onChange({ ...view, charts: view.charts.map((c, i) => (i === index ? ({ ...c, ...patch } as ChartSpec) : c)) });
   const legend = chart.legend === undefined ? "layout" : chart.legend ? "on" : "off";
-  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview";
+  const hasLegend = chart.type !== "modulators" && chart.type !== "weights" && chart.type !== "network3d" && chart.type !== "activity" && chart.type !== "overview" && chart.type !== "body";
   // The layout's legend, which an unset layout or position here follows.
   const layoutLegend = legendOf(view, {});
   return (
@@ -144,6 +146,12 @@ export function ChartForm({
 
       {chart.type === "membrane" && <SelectorField label="Neurons (a line each)" value={chart.neurons} onChange={(n) => set({ neurons: n })} neurons={neurons} testId="layout-membrane-neurons" />}
 
+      {chart.type === "body" && (
+        <>
+          <BodyFields body={chart} view={view} onChange={set} neurons={neurons} />
+        </>
+      )}
+
       {chart.type === "network3d" && (
         <Row>
           <Choice
@@ -170,6 +178,23 @@ export function ChartForm({
             <Toggle label="Shape" checked={chart.shape} onChange={(shape) => set({ shape })} title="Draw the network's shape around it, if the network file gives one" testId="layout-shape" />
           </Unlabeled>
         </Row>
+      )}
+      {chart.type === "network3d" && (
+        <>
+          <Toggle label="Bend with the body" checked={chart.bending} onChange={(bending) => set({ bending })} title="Bend the network as its muscles pull, if it has a body" testId="layout-bending" />
+          <Toggle label="Draw the body's muscles" checked={chart.muscles} onChange={(muscles) => set({ muscles })} title="Strips along the back and the belly, stronger in color the harder they pull" testId="layout-muscles" />
+          {(chart.bending || chart.muscles) && (
+            <BodyFields
+              body={chart.body ?? { bend: 1 }}
+              view={view}
+              onChange={(patch) => {
+                const body = { ...(chart.body ?? { bend: 1 }), ...patch };
+                set({ body: body.back || body.bend !== 1 ? body : undefined });
+              }}
+              neurons={neurons}
+            />
+          )}
+        </>
       )}
       {chart.type === "overview" && (
         <Row>
@@ -198,6 +223,35 @@ export function ChartForm({
         </p>
       )}
     </div>
+  );
+}
+
+/** Muscles to start choosing from: those that another chart of the layout has, if one does. */
+function firstMuscles(view: ChartView): Pick<BodySpec, "back" | "belly"> {
+  for (const c of view.charts) {
+    const body = c.type === "body" ? c : c.type === "network3d" ? c.body : undefined;
+    if (body?.back && body.belly) return { back: body.back, belly: body.belly };
+  }
+  return { back: { names: [] }, belly: { names: [] } };
+}
+
+/** A body's settings: its muscles, and how strongly it bends. */
+function BodyFields({ body, view, onChange, neurons }: { body: BodySpec; view: ChartView; onChange: (patch: Partial<BodySpec>) => void; neurons: Neurons | null }) {
+  return (
+    <>
+      <Toggle
+        label="The muscles of the network file's body"
+        checked={!body.back}
+        onChange={(on) => onChange(on ? { back: undefined, belly: undefined } : firstMuscles(view))}
+        title="The neurons that the network file makes muscles. Off: choose them here"
+        testId="layout-body-own"
+      />
+      {body.back && <SelectorField label="Muscles along the back" value={body.back} onChange={(back) => onChange({ back })} neurons={neurons} testId="layout-body-back" />}
+      {body.belly && <SelectorField label="Muscles along the belly" value={body.belly} onChange={(belly) => onChange({ belly })} neurons={neurons} testId="layout-body-belly" />}
+      <Row>
+        <NumberField label="Bend" width={110} min={0.05} value={body.bend} onChange={(bend) => onChange({ bend })} help="times the usual" data-testid="layout-body-bend" />
+      </Row>
+    </>
   );
 }
 

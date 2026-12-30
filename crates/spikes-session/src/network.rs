@@ -212,6 +212,8 @@ pub struct NetworkInfo {
     pub not_in_steps: Option<String>,
     /// What the network has to fit in, if the description says.
     pub shape: Option<spikes_dna::Shape>,
+    /// The body that its muscles bend, if the description gives one.
+    pub body: Option<spikes_dna::Body>,
     ids: NeuronIds,
     /// The corners of the box around all neurons.
     corners: [[f64; 3]; 2],
@@ -250,6 +252,7 @@ impl NetworkInfo {
             time_step: net.time_step,
             not_in_steps: net.not_in_steps.clone(),
             shape: description.shape.clone(),
+            body: description.body.clone(),
             ids: net.ids.clone(),
         }
     }
@@ -292,7 +295,29 @@ impl NetworkInfo {
             time_step: None,
             not_in_steps: None,
             shape: None,
+            body: None,
         }
+    }
+
+    /// The description's body, for a network whose neurons are numbered otherwise, as in a recording: with the muscles by
+    /// their names here. None if a side has none here.
+    pub(crate) fn recorded_body(&self, description: &NetworkDescription) -> Option<spikes_dna::Body> {
+        let mut body = description.body.clone()?;
+        let names = description.neurons.names();
+        let mut here = vec![None; description.neurons.len()];
+        for i in 0..self.neurons.len() as u32 {
+            if let Some(there) = self.neurons.get(i).and_then(|n| names.index(&n.name)) {
+                here[there as usize] = Some(i);
+            }
+        }
+        for m in &mut body.muscles {
+            let mut found: Vec<u32> = m.neurons.iter().filter_map(|i| here[i as usize]).collect();
+            found.sort_unstable();
+            m.neurons = found.into();
+        }
+        body.muscles.retain(|m| !m.neurons.is_empty());
+        let has = |side| body.muscles.iter().any(|m| m.side == side);
+        (has(spikes_dna::BodySide::Back) && has(spikes_dna::BodySide::Belly)).then_some(body)
     }
 
     /// Whether [`Self::synapses`] lists every synapse.

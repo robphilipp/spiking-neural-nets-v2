@@ -3,6 +3,7 @@
 // colors from a palette, and warnings about a layout. Pure functions over the network's neuron names; the format
 // itself is chartView.ts's.
 
+import { BENDS_UP_TO } from "./body";
 import { type ListOf, type Neuron, populationsOf } from "@spikes/client";
 import { isSafeRegex } from "stream-charts";
 import { type ChartSpec, type ChartView, type GroupSpec, type NeuronSelector, type StyleRule, selectNeurons, selectorTest } from "./chartView";
@@ -288,6 +289,9 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
       }
     }
     if (c.type === "membrane" && summarize(neurons, c.neurons).count === 0) out.push({ chart: i, message: "picks no neurons" });
+    const body = c.type === "body" ? c : c.type === "network3d" ? c.body : undefined;
+    if (body) for (const side of ["back", "belly"] as const) if (body[side] && summarize(neurons, body[side]).count === 0) out.push({ chart: i, message: `its ${side} picks no neurons` });
+    if (c.type === "network3d" && c.body && neurons.length > BENDS_UP_TO) out.push({ chart: i, message: `this network is too large to bend (more than ${BENDS_UP_TO.toLocaleString()} neurons)` });
     if (c.type === "membrane" && summarize(neurons, c.neurons).count > 20) out.push({ chart: i, message: "draws more than 20 traces, which are hard to tell apart" });
   });
   for (const name of checkGroups(neurons, view.groups ?? []).empty) out.push({ chart: null, groups: true, message: `group ${name} picks no neurons` });

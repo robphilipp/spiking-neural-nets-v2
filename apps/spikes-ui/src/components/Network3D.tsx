@@ -6,9 +6,15 @@
 
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
+import { bendable, Bend3D, FIXED } from "../bend3d";
+import { BENDS_UP_TO, Body, musclesOf, placeBody, USUAL_MOTION } from "../body";
+import { fitDistance, roomToBend } from "../fitView";
+import { Muscles3D } from "../muscles3d";
+import type { BodySpec } from "../chartView";
 import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
 import { glass, tubeGeometry } from "../tubeGeometry";
+import { spikeNeurons, spikeTimes } from "../live";
 import { type Frame, type ListedNeuron, listedPlaces, type Network, type NeuronState, type SensorInfo } from "@spikes/client";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
@@ -57,6 +63,8 @@ interface Drawable {
   hit(ray: THREE.Raycaster): number | undefined;
   /** Draws the neurons `size` times as large as usual. */
   setSize(size: number): void;
+  /** Moves the neurons: each one's x, y and z, in their order. (Points, of a large network, stay where they are.) */
+  move?(places: Float32Array): void;
   /** Before each draw (rings turn to face the camera). */
   beforeRender?(camera: THREE.Camera): void;
   dispose(): void;
@@ -78,6 +86,9 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
   const ringGeometry = new THREE.TorusGeometry(radius * 0.85, radius * 0.3, 8, 20);
   const ringMesh = new THREE.InstancedMesh(ringGeometry, material, Math.max(ringed.length, 1));
   ringMesh.count = ringed.length;
+  /** Where each is. */
+  let where: Float32Array = new Float32Array(n * 3);
+  neurons.forEach((neuron, i) => where.set(neuron.position, i * 3));
   const matrix = new THREE.Matrix4();
   const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
   const scale = new Float32Array(n).fill(1);
@@ -87,7 +98,7 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
   const k3 = new THREE.Vector3();
   const placeRing = (i: number) => {
     const k = scale[i]!;
-    matrix.compose(at.set(...neurons[i]!.position), facing, k3.set(k, k, k));
+    matrix.compose(at.fromArray(where, i * 3), facing, k3.set(k, k, k));
     ringMesh.setMatrixAt(ringOf[i]!, matrix);
   };
   neurons.forEach((neuron, i) => {
@@ -104,9 +115,8 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
   });
   const place = (i: number) => {
     if (ringOf[i]! >= 0) return placeRing(i);
-    const [x, y, z] = neurons[i]!.position;
     const k = scale[i]!;
-    matrix.makeScale(k, k, k).setPosition(x, y, z);
+    matrix.makeScale(k, k, k).setPosition(where[i * 3]!, where[i * 3 + 1]!, where[i * 3 + 2]!);
     mesh.setMatrixAt(i, matrix);
   };
   mesh.count = n;
@@ -131,6 +141,13 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
       // (What's in view is told by these: computed anew.)
       mesh.boundingSphere = ringMesh.boundingSphere = null;
     },
+    move: (places) => {
+      where = places;
+      for (let i = 0; i < n; i++) place(i);
+      mesh.instanceMatrix.needsUpdate = true;
+      ringMesh.instanceMatrix.needsUpdate = true;
+      mesh.boundingSphere = ringMesh.boundingSphere = null;
+    },
     commit: () => {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
@@ -150,8 +167,8 @@ function spheres(neurons: ListedNeuron[], radius: number, pickRadius: number, ba
       const p = new THREE.Vector3();
       let best: number | undefined;
       let bestDistance = Infinity;
-      neurons.forEach((neuron, i) => {
-        p.set(...neuron.position);
+      neurons.forEach((_, i) => {
+        p.fromArray(where, i * 3);
         if (ray.ray.distanceSqToPoint(p) > limit) return;
         const along = p.sub(ray.ray.origin).dot(ray.ray.direction);
         if (along > 0 && along < bestDistance) {
@@ -352,6 +369,13 @@ interface Props {
   connections?: boolean;
   /** Draw the network's shape around it, if it has one (default on). */
   shape?: boolean;
+  /** The body that the network is in, which bends as its muscles pull (see body.ts), and everything here with it: its
+   *  muscles, if they aren't those of the network's own body, and how strongly it bends. Not for a network of more than {@link BENDS_UP_TO} neurons. */
+  body?: BodySpec | null;
+  /** Whether it bends now (default on); otherwise everything is where the network has it. */
+  bending?: boolean;
+  /** Whether the body's muscles are drawn (default on). */
+  showMuscles?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -379,7 +403,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, body = null, bending = true, showMuscles = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -403,6 +427,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     lit: Set<number>;
     base: THREE.Color[];
     controls: OrbitControls;
+    /** Moves the camera so that the network fills the view, unless someone has moved it. */
+    fitView: () => void;
     /** Something changed: draw the next animation frame. */
     invalidate: () => void;
     bounds: THREE.Box3;
@@ -414,6 +440,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     halo: THREE.Mesh;
     /** The network's shape, if it has one. */
     shape: THREE.Mesh | null;
+    /** The body's muscles, if it has one. */
+    muscles: Muscles3D | null;
+    /** Where each neuron is drawn, in their order. */
+    places: Float32Array;
+    /** Moves everything to where it is now, before the next draw. */
+    bend: () => void;
   } | null>(null);
   /** The neuron under the pointer, and where the pointer is (in the view). */
   const [hover, setHover] = useState<{ neuron: number; x: number; y: number } | null>(null);
@@ -431,6 +463,24 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const callbacks = useRef({ onPick, onRegion });
   callbacks.current = { onPick, onRegion };
+
+  // The body, if there is one. (By what the layout says: one that's edited gives new objects each time.)
+  const bodyKey = JSON.stringify([body?.back, body?.belly]);
+  const bent = useMemo(() => {
+    if (!body || network.listed.length > BENDS_UP_TO) return null;
+    const found = musclesOf(network, body);
+    const placed = found && placeBody(found.back, found.belly, network.shape);
+    if (!placed || !placed.back.length || !placed.belly.length) return null;
+    const space = new Bend3D(placed);
+    return { placed, space, stations: network.listed.map((n) => space.placeOf(n.position)) };
+  }, [network, bodyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const strength = body?.bend ?? 1;
+  const muscles = useMemo(() => bent && new Body(bent.placed, strength, network.body ?? undefined), [bent, strength]) // (`bent` changes with the network);
+  /** A connection's way as it's drawn now. */
+  const drawnPath = (synapse: Parameters<typeof pathOf>[1]) => {
+    const path = pathOf(network, synapse);
+    return path && bent?.space.bent ? bent.space.path(path) : path;
+  };
 
   // Of a big network, only the listed neurons are shown: each neuron's place among them (undefined: not shown).
   const placeOf = useMemo(() => listedPlaces(network), [network]);
@@ -452,11 +502,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     renderer.setClearColor(cssColor("--card"));
     el.appendChild(renderer.domElement);
 
-    // Fit the network into view.
+    // What there is to see.
     const bounds = new THREE.Box3();
     for (const neuron of shown) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
     // (With the shape that it's in, shown or not, so switching it doesn't move the view.)
-    const tube = network.shape ? tubeGeometry(network.shape.points, network.shape.radii) : null;
+    const tube = network.shape ? tubeGeometry(network.shape.points, network.shape.radii, bent ? 6 : 1) : null;
     if (tube) {
       tube.computeBoundingBox();
       bounds.union(tube.boundingBox!);
@@ -464,7 +514,6 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 1);
     const camera = new THREE.PerspectiveCamera(45, width / height, size / 1000, size * 20);
-    camera.position.copy(center).add(new THREE.Vector3(0, -size * 0.2, size * 1.4));
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(center);
     // Zoom is shift + scroll (as on the charts) or ctrl + scroll, which is also how a trackpad pinch arrives; scrolling
@@ -483,9 +532,25 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       const distance = Math.min(Math.max(offset.length(), camera.near * 2), camera.far / 2);
       camera.position.copy(controls.target).add(offset.setLength(distance));
       controls.update();
-      save();
+      noteView();
     };
     renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+    // Neuron size: a small fraction of the typical spacing, so the structure and connections show; clicks reach a
+    // little further than the drawn neuron.
+    const spacing = Math.min(nearestSpacing(shown), size / Math.cbrt(Math.max(n, 1)));
+    const radius = Math.max(spacing * 0.22, size / 4000);
+    const pickRadius = Math.max(spacing * 0.4, radius);
+    // It starts as near as the whole network fits, with room to bend if it has a body.
+    const outline = shown.flatMap((neuron) => neuron.position);
+    if (tube) for (const v of tubeGeometry(network.shape!.points, network.shape!.radii).getAttribute("position").array) outline.push(v);
+    const inView = bent ? roomToBend(outline, bent.placed, (network.body ?? USUAL_MOTION).mostBend * Math.tanh(1)) : outline;
+    const direction = new THREE.Vector3(0, -0.2, 1.4).normalize();
+    let left = false; // whether someone has moved the view: from then on it stays as they left it
+    const fitView = () => {
+      if (left) return;
+      camera.position.copy(center).addScaledVector(direction, fitDistance(inView, center, direction, camera.fov, camera.aspect, pickRadius));
+      controls.update();
+    };
     // Where this view was left, if it was looking at a network of the same extent.
     const fit = fitOf(center, size);
     const saved = viewKey ? savedViews.get(viewKey) : undefined;
@@ -495,10 +560,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       camera.zoom = saved.zoom;
       camera.updateProjectionMatrix();
       controls.target.copy(saved.target);
+      left = true;
     }
+    fitView();
     controls.update();
     const save = () => {
-      if (!viewKey) return;
+      if (!viewKey || !left) return;
       savedViews.set(viewKey, {
         fit,
         position: camera.position.clone(),
@@ -508,17 +575,17 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       });
     };
 
+    const noteView = () => {
+      left = true;
+      save();
+    };
+
     const world = new THREE.Scene();
     world.add(new THREE.AmbientLight(0xffffff, 1.2));
     const light = new THREE.DirectionalLight(0xffffff, 1.5);
     light.position.set(1, 1, 2);
     world.add(light);
 
-    // Neuron size: a small fraction of the typical spacing, so the structure and connections show; clicks reach a
-    // little further than the drawn neuron.
-    const spacing = Math.min(nearestSpacing(shown), size / Math.cbrt(Math.max(n, 1)));
-    const radius = Math.max(spacing * 0.22, size / 4000);
-    const pickRadius = Math.max(spacing * 0.4, radius);
     const excitatory = new THREE.Color(EXCITATORY);
     const inhibitory = new THREE.Color(INHIBITORY);
     const base = shown.map((neuron) => (neuron.inhibitory ? inhibitory : excitatory));
@@ -532,7 +599,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const allColors: number[] = [];
     if (network.synapses.length <= MAX_FAINT_LINES) {
       for (const syn of network.synapses) {
-        const path = pathOf(network, syn);
+        const way = pathOf(network, syn);
+        const path = way && bent ? bent.space.cut(way) : way;
         if (path) pushColor(allColors, lineColors, syn.inhibitory, pushPieces(all, path));
       }
     }
@@ -540,19 +608,28 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       .setAttribute("position", new THREE.Float32BufferAttribute(all, 3))
       .setAttribute("color", new THREE.Float32BufferAttribute(allColors, 3));
     const opacity = { faint: n > 500 ? 0.07 : 0.18, lines: 0.7 };
+    // (What bends is drawn bent, by each vertex's place along the body; its geometry stays as it is at rest.)
+    if (bent) allGeometry.setAttribute("place", bent.space.places(all));
+    const bends = <M extends THREE.Material>(material: M): M => (bent ? bendable(material, bent.space) : material);
     const faint = new THREE.LineSegments(
       allGeometry,
-      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opacity.faint }),
+      bends(new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opacity.faint })),
     );
     world.add(faint);
     const lines = new THREE.LineSegments(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opacity.lines }),
+      bends(new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: opacity.lines })),
     );
     world.add(lines);
 
-    const surface = tube && new THREE.Mesh(tube, glass(cssColor("--muted-foreground")));
+    const surface = tube && new THREE.Mesh(tube, bends(glass(cssColor("--muted-foreground"))));
     if (surface) world.add(surface);
+    if (bent && tube) tube.setAttribute("place", bent.space.places(tube.getAttribute("position").array));
+    // (Bent, they may be in view where they aren't at rest.)
+    if (bent) for (const o of [faint, lines, surface]) if (o) o.frustumCulled = false;
+
+    const strips = bent && new Muscles3D(bent.placed, (i) => network.neurons.at(i)!.position!, network.shape, bent.space);
+    if (strips) world.add(strips.mesh);
 
     const flash = new Float32Array(n); // wall time (ms) each shown neuron last spiked
     const litSet = new Set<number>();
@@ -566,12 +643,17 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       dirty = true;
     };
     controls.addEventListener("change", invalidate);
-    controls.addEventListener("end", save);
+    // (A click starts and ends a drag as well, without moving anything.)
+    const lookingFrom = () => [...camera.position.toArray(), ...controls.target.toArray()].join();
+    let before = "";
+    controls.addEventListener("start", () => void (before = lookingFrom()));
+    controls.addEventListener("end", () => void (lookingFrom() !== before && noteView()));
     const draw = () => {
       frame = requestAnimationFrame(draw);
       controls.update();
       if (!dirty && !litSet.size) return;
       dirty = false;
+      scene.current?.bend();
       if (litSet.size) {
         const now = performance.now();
         for (const i of litSet) {
@@ -619,6 +701,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       lit: litSet,
       base,
       controls,
+      fitView,
       invalidate,
       bounds,
       size,
@@ -626,6 +709,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       sensors: sensorGroup,
       halo,
       shape: surface,
+      muscles: strips,
+      places: Float32Array.from(shown.flatMap((neuron) => neuron.position)),
+      bend: () => {},
     };
     setBuilt((b) => b + 1); // the selection's lines go into the new scene
     return () => {
@@ -638,6 +724,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       allGeometry.dispose();
       surface?.geometry.dispose();
       surface?.material.dispose();
+      strips?.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
       hoverLines.geometry.dispose();
@@ -648,7 +735,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       scene.current = null;
     };
     // The scene is rebuilt for a new network or theme; size changes are handled below.
-  }, [network, mode, inhibitoryRings]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [network, mode, inhibitoryRings, bent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Neuron colors: given ones, or excitatory and inhibitory; with an emphasis (a legend entry hovered), the others
   // fade most of the way into the background.
@@ -686,6 +773,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.hoverLines.material.resolution.set(width, height);
     s.camera.aspect = width / height;
     s.camera.updateProjectionMatrix();
+    s.fitView();
     s.invalidate();
   }, [width, height]);
 
@@ -724,6 +812,43 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     return () => sub.unsubscribe();
   }, [frames, network, placeOf]);
 
+  // The body bends with its muscles' spikes, and everything with it. (It's drawn once for each drawn picture, however many
+  // frames come.)
+  const hoverAgain = useRef(() => {});
+  useEffect(() => {
+    const s = scene.current;
+    if (!s || !bent || !muscles) return;
+    let moved = true;
+    let pulls = muscles.pulls.map((side) => side.slice());
+    s.bend = () => {
+      if (!moved) return;
+      moved = false;
+      if (bending) bent.space.set(muscles.bend);
+      else bent.space.rest();
+      network.listed.forEach((neuron, i) => void bent.space.move(neuron.position, bent.stations[i]!, s.places, i * 3));
+      s.neurons.move?.(s.places);
+      if (s.muscles?.mesh.visible) s.muscles.set(muscles);
+      hoverAgain.current();
+    };
+    s.invalidate();
+    const sub = frames.subscribe((f) => {
+      const times = spikeTimes(f);
+      const still = muscles.bend.every((b) => Math.abs(b) < 1e-3);
+      muscles.add({ t0Ms: f.header.t0Ms, t1Ms: f.header.t1Ms, neurons: spikeNeurons(f) ?? [], ...(times ? { times } : {}) });
+      // (Its muscles show how hard they pull, also if it doesn't bend.)
+      const same = (now: Float64Array, before: Float64Array) => now.every((v, i) => Math.abs(v - before[i]!) < 0.05);
+      const quiet = muscles.pulls.every((side, k) => same(side, pulls[k]!));
+      if (quiet && (!bending || (still && muscles.bend.every((b) => Math.abs(b) < 1e-3)))) return;
+      if (!quiet) pulls = muscles.pulls.map((side) => side.slice());
+      moved = true;
+      s.invalidate();
+    });
+    return () => {
+      sub.unsubscribe();
+      s.bend = () => {};
+    };
+  }, [frames, network, bent, muscles, bending, built]);
+
   // Connections of the selected neurons (both directions).
   useEffect(() => {
     const s = scene.current;
@@ -732,7 +857,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const colors: number[] = [];
     for (const i of selectedSynapses) {
       const syn = network.synapses[i]!;
-      const path = pathOf(network, syn);
+      const way = pathOf(network, syn);
+      const path = way && bent ? bent.space.cut(way) : way;
       if (path) pushColor(colors, s.lineColors, syn.inhibitory, pushPieces(points, path));
       if (points.length > 6 * MAX_SELECTED_PIECES) break;
     }
@@ -740,8 +866,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.lines.geometry = new THREE.BufferGeometry()
       .setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
       .setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    if (bent) s.lines.geometry.setAttribute("place", bent.space.places(points));
     s.invalidate();
-  }, [selectedSynapses, network, built]);
+  }, [selectedSynapses, network, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const s = scene.current;
@@ -765,6 +892,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.shape.visible = shape;
     s.invalidate();
   }, [shape, built]);
+
+  // The muscles, if they're wanted.
+  useEffect(() => {
+    const s = scene.current;
+    if (!s?.muscles) return;
+    s.muscles.mesh.visible = showMuscles;
+    if (showMuscles) s.muscles.set(muscles); // (hidden, they weren't kept up)
+    s.invalidate();
+  }, [showMuscles, built, muscles]);
 
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
@@ -800,10 +936,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       s.sensors.add(label);
       const points: number[] = [];
       for (const position of targets.slice(0, MAX_SENSOR_LINES)) points.push(at.x, at.y, at.z, ...position);
-      const lines = new THREE.LineSegments(
-        new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3)),
-        new THREE.LineBasicMaterial({ color: SENSOR, transparent: true, opacity: 0.45 }),
-      );
+      const material = new THREE.LineBasicMaterial({ color: SENSOR, transparent: true, opacity: 0.45 });
+      const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+      const lines = new THREE.LineSegments(geometry, bent ? bendable(material, bent.space) : material);
+      if (bent) {
+        // (The sensor's end of each stays where the sensor is.)
+        const places = bent.space.places(points);
+        for (let i = 0; i < places.count; i += 2) places.setX(i, FIXED);
+        geometry.setAttribute("place", places);
+        lines.frustumCulled = false;
+      }
       s.sensors.add(lines);
     });
     s.invalidate();
@@ -834,9 +976,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       __spikes3d: {
         project: (i: number) => {
           const s = scene.current;
-          const p = network.neurons.at(i)?.position;
-          if (!s || !p) return null;
-          const v = new THREE.Vector3(...p).project(s.camera);
+          const place = placeOf(i);
+          if (!s || place === undefined) return null;
+          const v = new THREE.Vector3().fromArray(s.places, place * 3).project(s.camera);
           return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height };
         },
         hoverDirection: () => direction,
@@ -864,6 +1006,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
           const s = scene.current;
           return s && [s.faint.visible, s.lines.visible];
         },
+        // How hard the muscles are drawn to pull, the back's and the belly's (null: not drawn).
+        muscles: () => {
+          const m = scene.current?.muscles;
+          return m?.mesh.visible ? m.shown : null;
+        },
+        // How far the neurons are from where the network has them, at the most, µm.
+        moved: () => {
+          const s = scene.current;
+          return s && Math.max(0, ...network.listed.map((n, i) => Math.hypot(...n.position.map((v, k) => s.places[i * 3 + k]! - v))));
+        },
         // Whether the network's shape is drawn (null: it has none), and the box around it.
         shape: () => {
           const s = scene.current?.shape;
@@ -878,7 +1030,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         },
       },
     });
-  }, [network, width, height, direction]);
+  }, [network, width, height, direction, placeOf]);
 
   // Tooltips turned off: nothing is hovered.
   useEffect(() => {
@@ -919,13 +1071,14 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   // Hover: the halo follows the neuron under the pointer, and its outgoing (or, with ctrl held, incoming) connections are
   // highlighted, in the intense versions of their signs' colors, with the other connections dimmed (still seen). So is a
   // connection under the pointer.
-  useEffect(() => {
+  const highlight = () => {
     const s = scene.current;
     if (!s) return;
     const at = hover?.neuron;
-    const position = at !== undefined ? network.neurons.at(at)?.position : undefined;
+    const place = at !== undefined ? placeOf(at) : undefined;
+    const position = place !== undefined ? s.places.subarray(place * 3, place * 3 + 3) : undefined;
     s.halo.visible = position !== undefined;
-    if (position) s.halo.position.set(...position);
+    if (position) s.halo.position.fromArray(position);
     const index: ConnectionIndex = direction === "incoming" ? incoming : outgoing;
     const points: number[] = [];
     const colors: number[] = [];
@@ -934,7 +1087,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.hoverPaths = [];
     for (const i of shown) {
       const syn = network.synapses[i];
-      const path = syn && pathOf(network, syn);
+      const path = syn && drawnPath(syn);
       if (!path) continue;
       pushColor(colors, vivid, syn.inhibitory, pushPieces(points, path));
       s.hoverPaths.push({ path, inhibitory: syn.inhibitory });
@@ -947,7 +1100,10 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     (s.faint.material as THREE.LineBasicMaterial).opacity = s.opacity.faint * dim;
     (s.lines.material as THREE.LineBasicMaterial).opacity = s.opacity.lines * dim;
     s.invalidate();
-  }, [hover?.neuron, link?.synapse, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  // (Again as the body bends, while there's something to highlight.)
+  hoverAgain.current = () => void ((hover || link) && highlight());
+  useEffect(highlight, [hover?.neuron, link?.synapse, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The hovered neuron's state, refreshed while it's hovered.
   const hovered = hover?.neuron;
@@ -988,7 +1144,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       v.set(...p).project(s.camera);
       return v.z < 1 ? { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height } : null;
     };
-    const found = nearestPath(among.map((i) => pathOf(network, network.synapses[i]!)), project, { x, y }, HOVER_REACH);
+    const found = nearestPath(among.map((i) => drawnPath(network.synapses[i]!)), project, { x, y }, HOVER_REACH);
     return found === undefined ? undefined : among[found];
   };
 
@@ -1041,8 +1197,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       const [y0, y1] = [Math.min(box.y0, p.y), Math.max(box.y0, p.y)];
       const v = new THREE.Vector3();
       const inside = network.listed
-        .filter((n) => {
-          v.set(...n.position).project(s.camera);
+        .filter((_, i) => {
+          v.fromArray(s.places, i * 3).project(s.camera);
           const sx = ((v.x + 1) / 2) * width;
           const sy = ((1 - v.y) / 2) * height;
           return v.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1;

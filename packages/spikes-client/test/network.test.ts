@@ -30,6 +30,7 @@ const sent = (): SentNetwork => ({
   learningRules: [],
   sets: [{ name: "some", members: [[0, 1], [3, 6]] }],
   shape: null,
+  body: null,
 });
 const NAMES = ["alone", "exc-0", "exc-1", "exc-2", "exc-3", "exc-4", "exc-5", "a", "b", "c", "d", "last"];
 

@@ -436,7 +436,7 @@ export class LiveView {
 }
 
 /** A frame's spikes for a rate chart's groups: the neuron of every spike (repeated by count, for counted frames). */
-function spikeNeurons(frame: Frame): ArrayLike<number> | null {
+export function spikeNeurons(frame: Frame): ArrayLike<number> | null {
   if (frame.spikes) return frame.spikes.neuron;
   if (!frame.spikeCounts) return null;
   const { neuron, count } = frame.spikeCounts;
@@ -449,7 +449,7 @@ function spikeNeurons(frame: Frame): ArrayLike<number> | null {
 }
 
 /** A frame's spikes' times, ms (absent when the frame doesn't have them). */
-const spikeTimes = (frame: Frame) => (frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined);
+export const spikeTimes = (frame: Frame) => (frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined);
 
 /** An activity heatmap's points from a frame: its spikes, in their rows. */
 function spikeRateData({ groups, binMs }: RateSpec): (frame: Frame) => TimeSeriesChartData {

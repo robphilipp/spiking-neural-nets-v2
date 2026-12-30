@@ -43,6 +43,9 @@ pub struct NetworkDescription {
     /// What every neuron is inside of (`shape`), if anything.
     #[serde(default)]
     pub shape: Option<crate::Shape>,
+    /// The body that its muscles bend (`body`), if any.
+    #[serde(default)]
+    pub body: Option<crate::Body>,
 }
 
 /// What seeds the random draws (weights, random patterns) of each connection onto each receiving neuron (`wiring`).

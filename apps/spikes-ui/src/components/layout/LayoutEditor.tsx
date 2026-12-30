@@ -45,6 +45,7 @@ const HELP_ANCHOR: Record<string, string> = {
   weights: "charts-chart",
   modulators: "charts-chart",
   overview: "overview",
+  body: "body",
 };
 
 /** A new chart of a type, with its usual settings. */
@@ -62,8 +63,10 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
       return { type, groups: [], rowsOf: ACTIVITY_DEFAULT.rowsOf, order: "index", binMs: ACTIVITY_DEFAULT.binMs, scaleAuto: true, colormap: "magma" };
     case "membrane":
       return { type, neurons: { names: [] } };
+    case "body":
+      return { type, bend: 1 };
     case "network3d":
-      return { type, colorBy: "style", shown: true, connections: true, shape: true, neuronSize: 1 };
+      return { type, colorBy: "style", shown: true, connections: true, shape: true, neuronSize: 1, bending: true, muscles: true };
     default:
       return { type };
   }

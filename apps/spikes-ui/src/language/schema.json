@@ -103,6 +103,15 @@
         "details": "A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.\n\nA neuron outside it is an error, which says which neuron, where it is and how far outside.\n\nConnections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.\n\n**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view draws the ways they take: point at one for its length and delay.\n\n**Ignored:** when absent, neurons may be anywhere."
       },
       {
+        "key": "body",
+        "doc": "A body that bends as the network's muscles pull, for drawing it.",
+        "value": {
+          "type": "record",
+          "record": "body"
+        },
+        "details": "A body that bends as the network's muscles pull, such as a worm's. Its muscles are the neurons with a `muscle` setting. `body=()` takes every default.\n\nAt each place, it bends toward the side whose muscles fire more. The body chart and the 3D view draw it.\n\n**Note:** it's for drawing only. The bend doesn't change the neurons' positions or their connections, and no neuron feels it.\n\n**Values:** needs muscles on both sides. The other way around, muscles need a `body`."
+      },
+      {
         "key": "wiring",
         "doc": "What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were).",
         "value": {
@@ -448,6 +457,15 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      },
+      {
+        "key": "muscle",
+        "doc": "Makes the neuron a muscle of the network's `body`.",
+        "value": {
+          "type": "record",
+          "record": "muscle"
+        },
+        "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
       }
     ]
   },
@@ -762,6 +780,15 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      },
+      {
+        "key": "muscle",
+        "doc": "Makes the neuron a muscle of the network's `body`.",
+        "value": {
+          "type": "record",
+          "record": "muscle"
+        },
+        "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
       }
     ]
   },
@@ -1094,6 +1121,15 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      },
+      {
+        "key": "muscle",
+        "doc": "Makes the neuron a muscle of the network's `body`.",
+        "value": {
+          "type": "record",
+          "record": "muscle"
+        },
+        "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
       }
     ]
   },
@@ -1478,6 +1514,15 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      },
+      {
+        "key": "muscle",
+        "doc": "Makes the neuron a muscle of the network's `body`.",
+        "value": {
+          "type": "record",
+          "record": "muscle"
+        },
+        "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
       }
     ]
   },
@@ -1544,6 +1589,84 @@
         },
         "required": true,
         "details": "How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly. With `x`, `y` and `z`, it can be a formula of `s` too: `\"40*sin(pi*s)^0.3\"` narrows toward both ends.\n\n**Values:** positive (a formula may be 0 in places)."
+      }
+    ]
+  },
+  {
+    "name": "body",
+    "doc": "A body that bends toward the side whose muscles fire more.",
+    "keys": [
+      {
+        "key": "pull_time",
+        "doc": "How long a muscle keeps pulling after a spike: the time constant with which its pull fades.",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "default": "150 ms",
+        "details": "Each spike of a muscle is a twitch: a pull that fades with this time constant. So a muscle that keeps firing pulls about as hard as its rate over the last `pull_time`.\n\n**Values:** above 0."
+      },
+      {
+        "key": "follow_time",
+        "doc": "How long the body takes to follow its muscles (a time constant).",
+        "value": {
+          "type": "quantity",
+          "quantity": "time",
+          "unit": "ms"
+        },
+        "default": "80 ms",
+        "details": "The body doesn't jump to where its muscles pull it: it comes closer with this time constant. A longer one makes it slower and smooths out quick changes.\n\n**Values:** above 0."
+      },
+      {
+        "key": "full_difference",
+        "doc": "How much more one side fires than the other to bend the body about 3/4 of the most it can.",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "default": "25 Hz",
+        "details": "The body bends by the difference between the sides' rates at each place, `most_bend × tanh(difference / full_difference)`. So at this difference it bends about 3/4 of the most it can, and never more than that. A lower one makes it bend more easily.\n\n**Values:** above 0."
+      },
+      {
+        "key": "most_bend",
+        "doc": "The most it bends, over its whole length (a full circle is 2π rad).",
+        "value": {
+          "type": "quantity",
+          "quantity": "angle",
+          "unit": "rad"
+        },
+        "default": "11 rad",
+        "details": "How far the body can bend, in all from one end to the other: with `6.28 rad` (or `360 deg`), a body whose back pulls as hard as it can along its whole length rolls up into a full circle. One that bends one way in front and the other way behind bends each part by its share.\n\n**Values:** above 0."
+      }
+    ]
+  },
+  {
+    "name": "muscle",
+    "doc": "What makes a neuron a muscle: the side of the body it pulls on.",
+    "keys": [
+      {
+        "key": "side",
+        "doc": "The side of the body it pulls on, and bends it toward.",
+        "value": {
+          "type": "choice",
+          "values": [
+            "back",
+            "belly"
+          ]
+        },
+        "required": true,
+        "details": "A body bends toward the side whose muscles pull harder: with `back`, the ends come up and with `belly`, down. In the body chart, the back is at the top."
+      },
+      {
+        "key": "strength",
+        "doc": "How strongly it pulls, times the usual.",
+        "value": {
+          "type": "number"
+        },
+        "default": "1",
+        "details": "How strongly each of its spikes pulls, times the usual: a muscle with 2 pulls as hard as one with 1 that fires twice as fast.\n\n**Values:** above 0."
       }
     ]
   },

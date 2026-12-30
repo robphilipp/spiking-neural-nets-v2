@@ -378,3 +378,42 @@ fn a_trigger_can_come_and_go_during_a_run() {
         assert_eq!(names(&dir).len(), 1);
     });
 }
+
+/// A replay knows the network's body, with the same muscles.
+#[test]
+fn a_replay_has_the_body() {
+    let engine = Engine::new();
+    let dir = directory("body-replayed");
+    let live = engine
+        .create(
+            "body",
+            "(body=(), neuron_types=[(name=up, muscle=(side=back)), (name=down, muscle=(side=belly))],
+              populations=[(name=a, type=up, count=20, line=(from=[0, 0, 0], to=[90, 0, 0])),
+                  (name=x, count=5, line=(from=[0, 0, 0], to=[90, 0, 0])),
+                  (name=b, type=down, count=20, line=(from=[0, 0, 0], to=[90, 0, 0]))])"
+                .to_string(),
+        )
+        .unwrap();
+    live.build(BuildSettings {
+        shards: 3,
+        ..BuildSettings::default()
+    })
+    .unwrap();
+    run(&live, 20, Some(dir.join("run")));
+    let replay = engine.open_recording(&dir.join("run")).unwrap();
+    replay.build(BuildSettings::default()).unwrap();
+    let muscles = |s: &Session| -> Vec<Vec<String>> {
+        let network = s.network();
+        let body = network.body.as_ref().expect("a body");
+        let name = |i| network.neurons.get(i).unwrap().name.to_string();
+        (body.muscles.iter())
+            .map(|m| {
+                let mut names: Vec<String> = m.neurons.iter().map(name).collect();
+                names.sort();
+                names
+            })
+            .collect()
+    };
+    assert_eq!(muscles(&live)[1].len(), 20);
+    assert_eq!(muscles(&replay), muscles(&live));
+}

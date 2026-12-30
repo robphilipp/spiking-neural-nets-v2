@@ -110,10 +110,21 @@ export const KEYS: Record<string, Docs> = {
     connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
     shape: "Whether the 3D view starts with the network's shape drawn around it, if the network file gives one (default true).",
     neuron_size: "How large the 3D view draws the neurons to start with, times their usual size: 0.25 to 16 (default 1).",
+    back: "To bend with other muscles than those of the network file's `body`: the ones along the back, a selector. Needs `belly` too.",
+    belly: "The muscles along its belly: a selector.",
+    bend: "How strongly the body bends, times the usual (default 1).",
+    bending: "Whether the 3D view starts bending with the body, if there is one: the network file's, or by `back` and `belly` (default true).",
+    muscles: "Whether the 3D view starts with the body's muscles drawn, if there is one: strips that get stronger in color, shorter and thicker as they pull (default true).",
   },
   "chart.overview": {
     ...COMMON,
     cadence: "Whether the overview scrolls smoothly between updates while it shows the time window (default: as the other charts, `[stream]`'s `cadence`).",
+  },
+  "chart.body": {
+    ...COMMON,
+    back: "The muscles along the body's back: a selector. Needs `belly` too. Left out: the muscles of the network file's `body`.",
+    belly: "The muscles along its belly: a selector. With `back`.",
+    bend: "How strongly the body bends, times the usual (default 1).",
   },
   "chart.groups": {
     name: "The group's name: its line's name, in the legend and for color rules.",
@@ -131,7 +142,7 @@ export const KEYS: Record<string, Docs> = {
 };
 
 /** The tables a view file has, for `[…]` and `[[…]]` headers. */
-const HEADERS = ["[stream]", "[[group]]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.y]"];
+const HEADERS = ["[stream]", "[[group]]", "[[style]]", "[[chart]]", "[[chart.groups]]", "[chart.neurons]", "[chart.back]", "[chart.belly]", "[chart.y]"];
 
 /** Allowed values of a key, by key. */
 const VALUES: Record<string, readonly string[]> = {
@@ -145,7 +156,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "auto", "show", "relative", "scale_auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "bending", "muscles", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {
@@ -194,7 +205,7 @@ function docsFor(table: string, chartType: string | null): Docs {
     if (chartType && KEYS[`chart.${chartType}`]) return KEYS[`chart.${chartType}`]!;
     return Object.assign({}, ...CHART_TYPES.map((t) => KEYS[`chart.${t}`]));
   }
-  if (table === "chart.neurons") return KEYS.selector!;
+  if (table === "chart.neurons" || table === "chart.back" || table === "chart.belly") return KEYS.selector!;
   if (table === "legend" || table === "chart.legend") return KEYS.legend!;
   return KEYS[table] ?? {};
 }

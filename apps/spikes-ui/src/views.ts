@@ -32,6 +32,10 @@ export interface Views {
     shape: boolean;
     /** The size of its neurons, times the usual. */
     neuronSize: number;
+    /** It bends with the body, if the layout gives its muscles. */
+    bending: boolean;
+    /** Whether the 3D view draws the body's muscles. */
+    muscles: boolean;
     /** The time charts' time window, ms. */
     windowMs: number;
     /** The overview shows the whole run instead. */
@@ -76,7 +80,7 @@ export interface Views {
 }
 
 const initial: Views = {
-  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, colorBy: "none", connections: true, shape: true, neuronSize: 1, windowMs: 20_000, wholeRun: false, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
+  run: { filter: { mode: "prefix", pattern: "" }, region: null, picked: [], network: null, show3d: true, colorBy: "none", connections: true, shape: true, neuronSize: 1, bending: true, muscles: true, windowMs: 20_000, wholeRun: false, lockstep: true, record: false, panelCollapsed: recall(PANEL_KEY, true) },
   inputs: { source: 0, channels: "" },
   test: { draft: { mode: "prefix", pattern: "" } },
   deployment: { colorBy: "node", selected: [], group: null, members: null, network: null },

@@ -1211,6 +1211,49 @@ pub struct Network {
     pub sets: Vec<NeuronSet>,
     /// What the network has to fit in, if the description says.
     pub shape: Option<Shape>,
+    /// The body that its muscles bend, if the description gives one.
+    pub body: Option<Box<Body>>,
+}
+
+/// A body that bends toward the side whose muscles fire more.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Body {
+    /// The time constant with which a muscle's pull fades after a spike, ms.
+    pub pull_ms: f64,
+    /// The time constant with which the body follows its muscles, ms.
+    pub follow_ms: f64,
+    /// How much more one side fires than the other, Hz, to bend it `tanh(1)`, about 3/4, of the most it can.
+    pub full_difference_hz: f64,
+    /// The most it bends, radians over its whole length.
+    pub most_bend: f64,
+    /// Its muscles, those with the same settings together. There are some on each side.
+    pub muscles: Vec<Muscles>,
+}
+
+/// Neurons that are muscles with the same settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Muscles {
+    /// The side of the body they pull on.
+    pub side: BodySide,
+    /// How strongly each pulls, times the usual.
+    pub strength: f64,
+    /// Which neurons they are, as ranges of indices: from the first, up to but not including the second.
+    pub members: Vec<(u32, u32)>,
+}
+
+/// A side of a body.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum BodySide {
+    /// Its back.
+    Back,
+    /// Its belly.
+    Belly,
 }
 
 /// What a network has to fit in.

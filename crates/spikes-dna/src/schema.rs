@@ -164,6 +164,8 @@ pub const PATTERNS: &[&str] = &["all_to_all", "one_to_one", "fan_in", "random"];
 
 /// What seeds the connections' random draws.
 pub const WIRINGS: &[&str] = &["by_position", "by_name"];
+/// The sides of a body.
+pub const BODY_SIDES: &[&str] = &["back", "belly"];
 pub const DEFAULTS: &[&str] = &["v1", "cortical"];
 
 /// Every record type.
@@ -225,6 +227,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 "shape",
                 "A shape that all neurons have to be inside of, such as a tube around a curved body.",
                 Value::Record { record: "shape" },
+            ),
+            key(
+                "body",
+                "A body that bends as the network's muscles pull, for drawing it.",
+                Value::Record { record: "body" },
             ),
             key(
                 "wiring",
@@ -390,6 +397,11 @@ pub static RECORDS: &[RecordSchema] = &[
                     record: "modulatorRelease",
                 },
             ),
+            key(
+                "muscle",
+                "Makes the neuron a muscle of the network's `body`.",
+                Value::Record { record: "muscle" },
+            ),
         ],
     },
     RecordSchema {
@@ -491,6 +503,53 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Lengths,
             )
             .required(),
+        ],
+    },
+    RecordSchema {
+        name: "body",
+        doc: "A body that bends toward the side whose muscles fire more.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "pull_time",
+                "How long a muscle keeps pulling after a spike: the time constant with which its pull fades.",
+                q("time", "ms"),
+            )
+            .default("150 ms"),
+            key(
+                "follow_time",
+                "How long the body takes to follow its muscles (a time constant).",
+                q("time", "ms"),
+            )
+            .default("80 ms"),
+            key(
+                "full_difference",
+                "How much more one side fires than the other to bend the body about 3/4 of the most it can.",
+                q("frequency", "Hz"),
+            )
+            .default("25 Hz"),
+            key(
+                "most_bend",
+                "The most it bends, over its whole length (a full circle is 2π rad).",
+                q("angle", "rad"),
+            )
+            .default("11 rad"),
+        ],
+    },
+    RecordSchema {
+        name: "muscle",
+        doc: "What makes a neuron a muscle: the side of the body it pulls on.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "side",
+                "The side of the body it pulls on, and bends it toward.",
+                Value::Choice { values: BODY_SIDES },
+            )
+            .required(),
+            key("strength", "How strongly it pulls, times the usual.", Value::Number).default("1"),
         ],
     },
     RecordSchema {
