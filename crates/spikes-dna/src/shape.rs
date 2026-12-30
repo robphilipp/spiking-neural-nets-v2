@@ -12,6 +12,12 @@ const PIECES: usize = 16;
 /// arithmetic that placed them.
 pub const TOLERANCE_UM: f64 = 1e-6;
 
+/// Places at which formulas for a tube are looked up, in even steps from one end to the other, both included.
+pub(crate) const SAMPLES: usize = 4097;
+
+/// A tube from formulas is made of straight pieces that are off by no more than this part of its largest radius.
+const THINNED_TO: f64 = 1e-3;
+
 /// What a network has to fit in.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Shape {
@@ -56,6 +62,29 @@ impl Tube {
         Self { line }
     }
 
+    /// A tube along these places close to each other, with the radius at each (none negative): of those that are, to
+    /// within a hair, on a straight line between others, most are left out.
+    pub(crate) fn along(places: &[([f64; 3], f64)]) -> Self {
+        let off_by = THINNED_TO * places.iter().fold(0.0, |most: f64, p| most.max(p.1));
+        let mut keep = vec![false; places.len()];
+        // Of each stretch, the ends stay; and if a place between is too far off the straight piece, it does, too.
+        let mut stretches = vec![(0, places.len().saturating_sub(1))];
+        while let Some((from, to)) = stretches.pop() {
+            for end in [from, to] {
+                keep.get_mut(end).into_iter().for_each(|k| *k = true);
+            }
+            let off = |i: usize| off_piece(places[i], places[from], places[to]);
+            let farthest = (from + 1..to).map(|i| (i, off(i))).max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, off)) = farthest
+                && off > off_by
+            {
+                stretches.extend([(from, i), (i, to)]);
+            }
+        }
+        let line = places.iter().zip(keep).filter_map(|(&p, k)| k.then_some(p)).collect();
+        Self { line }
+    }
+
     /// The center line's points, and the radius at each.
     pub fn line(&self) -> &[([f64; 3], f64)] {
         &self.line
@@ -74,6 +103,23 @@ impl Tube {
         }
         least.max(0.0)
     }
+}
+
+/// How far a place with its radius is from the straight piece between two others, on which the radius changes evenly: the
+/// radius counts like a fourth coordinate.
+fn off_piece((p, r): ([f64; 3], f64), (a, ra): ([f64; 3], f64), (b, rb): ([f64; 3], f64)) -> f64 {
+    let flat = |p: [f64; 3], r: f64| [p[0], p[1], p[2], r];
+    let (p, a, b) = (flat(p, r), flat(a, ra), flat(b, rb));
+    let dot = |f: &dyn Fn(usize) -> f64| (0..4).map(f).sum::<f64>();
+    let square = dot(&|d| (b[d] - a[d]) * (b[d] - a[d]));
+    let along = dot(&|d| (p[d] - a[d]) * (b[d] - a[d]));
+    let t = if square > 0.0 {
+        (along / square).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let off = |d: usize| p[d] - a[d] - (b[d] - a[d]) * t;
+    dot(&|d| off(d) * off(d)).sqrt()
 }
 
 /// How far `p` is from the balls around the points of one straight piece (negative inside): the least, over the piece,
@@ -188,6 +234,31 @@ mod tests {
                 assert!((exact - brute.max(0.0)).abs() < 1e-3, "{p:?}: {exact} or {brute}");
             }
         }
+    }
+
+    #[test]
+    fn a_line_of_many_places_is_thinned() {
+        // Three quarters of a circle, tapered to a point at both ends.
+        let place = |i: usize| {
+            let s = i as f64 / (SAMPLES - 1) as f64;
+            let a = 1.5 * std::f64::consts::PI * s;
+            let r = 30.0 * (std::f64::consts::PI * s).sin().max(0.0).powf(0.3);
+            ([200.0 * a.cos(), 200.0 * a.sin(), 0.0], r)
+        };
+        let places: Vec<_> = (0..SAMPLES).map(place).collect();
+        let tube = Tube::along(&places);
+        assert!((40..300).contains(&tube.line().len()), "{}", tube.line().len());
+        assert_eq!((tube.line()[0], tube.line().last()), (places[0], places.last()));
+        // Everything within every ball is still inside, but for a hair at the wall.
+        for (c, r) in &places {
+            for to in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [-0.6, 0.8, 0.0]] {
+                let wall = std::array::from_fn(|d| c[d] + r * to[d]);
+                assert!(tube.outside_um(wall) < 0.05, "{}", tube.outside_um(wall));
+            }
+        }
+        // A straight one is a single piece.
+        let straight: Vec<_> = (0..SAMPLES).map(|i| ([i as f64, 0.0, 0.0], 5.0)).collect();
+        assert_eq!(Tube::along(&straight).line().len(), 2);
     }
 
     #[test]

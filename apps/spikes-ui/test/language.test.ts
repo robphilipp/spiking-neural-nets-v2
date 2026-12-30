@@ -148,8 +148,20 @@ describe("a network's shape", () => {
     const shape = suggestions(text, text.length).find((s) => s.label === "shape")!;
     expect(shape.insert).toMatch(/^shape=\(tube=\(points=.*, radius=\$\{2:10 µm\}/);
     const inside = "(shape=(tube=(";
-    expect(suggestions(inside, inside.length).map((s) => s.label)).toEqual(["points", "radius"]);
-    expect(suggestions(inside, inside.length)[1]!.detail).toBe("length (µm), or a list [a, b, …], required");
+    expect(suggestions(inside, inside.length).map((s) => s.label)).toEqual(["points", "x", "y", "z", "radius"]);
+    expect(suggestions(inside, inside.length)[4]!.detail).toBe("length (µm), a list [a, b, …] or a formula of s in quotes, required");
+  });
+
+  it("can have formulas in quotes, whatever is in them", () => {
+    const text = '(shape=(tube=(x="min(100*s, 50) // ) (", y=';
+    const inside = scan(text, text.length);
+    expect([inside.node!.record, inside.key, inside.node!.values.get("x")]).toEqual(["tube", "y", '"min(100*s, 50) // ) ("']);
+    expect(suggestions(text, text.length).map((s) => s.insert)).toEqual(['"100*s"']);
+    // Within a formula, nothing of the language is suggested; and one that isn't closed ends with its line.
+    const writing = '(shape=(tube=(x="sin(';
+    expect(suggestions(writing, writing.length)).toEqual([]);
+    const open = '(shape=(tube=(x="sin(\n, ';
+    expect(scan(open, open.length).mode).toBe("key");
   });
 });
 

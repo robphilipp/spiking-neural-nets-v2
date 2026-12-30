@@ -84,8 +84,10 @@ pub enum Value {
     Point,
     /// A list of points.
     Points,
-    /// A length, or a list of lengths `[a, b, …]`.
+    /// A length, a list of lengths `[a, b, …]`, or a formula of `s` in double quotes.
     Lengths,
+    /// A formula of `s` in double quotes, which gives µm; or a length.
+    Formula,
     /// A record `(…)`.
     Record {
         /// The record type.
@@ -458,7 +460,7 @@ pub static RECORDS: &[RecordSchema] = &[
     },
     RecordSchema {
         name: "tube",
-        doc: "A tube with round ends, around a smooth line through some points.",
+        doc: "A tube with round ends, around a smooth line through some points or given by formulas.",
         kind_key: None,
         extends: None,
         keys: &[
@@ -466,9 +468,16 @@ pub static RECORDS: &[RecordSchema] = &[
                 "points",
                 "Points of its center line, from one end to the other (at least two).",
                 Value::Points,
+            ),
+            key("x", "Instead of `points`: x along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key("y", "Instead of `points`: y along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key("z", "Instead of `points`: z along its center line, a formula of `s`.", Value::Formula).default("0"),
+            key(
+                "radius",
+                "Its radius: one, a list with one for each point, or a formula of `s`.",
+                Value::Lengths,
             )
             .required(),
-            key("radius", "Its radius: one, or a list with one for each point.", Value::Lengths).required(),
         ],
     },
     RecordSchema {

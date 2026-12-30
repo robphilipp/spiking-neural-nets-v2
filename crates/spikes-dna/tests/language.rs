@@ -617,6 +617,61 @@ fn neurons_on_the_wall_are_inside() {
 }
 
 #[test]
+fn a_tube_can_be_written_as_formulas() {
+    let neurons = "neurons=[(name=a, position=[0, 100, 5]), (name=b, position=[0, -109, 5])]";
+    // Half a circle of radius 100.
+    let d = in_a_tube(r#"x="100*sin(pi*s)", y="100*cos(pi*s)", z=0.005 mm, radius="10""#, neurons).unwrap();
+    let Some(spikes_dna::Shape::Tube(tube)) = &d.shape else {
+        panic!("{:?}", d.shape)
+    };
+    assert!((20..200).contains(&tube.line().len()), "{}", tube.line().len());
+    for ([x, y, z], r) in tube.line() {
+        assert!((x.hypot(*y) - 100.0).abs() < 1e-9 && (*z, *r) == (5.0, 10.0));
+    }
+    // Narrow at both ends, where the radius is 0 (but grows so fast that they are blunt).
+    let narrow = r#"x="200*s", radius="40*sin(pi*s)^0.3""#;
+    in_a_tube(narrow, "neurons=[(name=a, position=[0, 0, 0]), (name=b, position=[100, 39.9, 0])]").unwrap();
+    let errors = in_a_tube(narrow, "neurons=[(name=a, position=[0, 30, 0])]").unwrap_err();
+    assert!(errors[0].message.contains("neuron 'a' at [0, 30, 0] µm is outside"), "{errors:?}");
+}
+
+#[test]
+fn mistakes_in_formulas_are_marked_where_they_are() {
+    let neuron = "neurons=[(name=a, position=[0, 0, 0])]";
+    // The part of the tube that the mark (^) is before is where the error has to be.
+    for (tube, expected) in [
+        (r#"x="100*^q", radius=5"#, "unknown name 'q' (use s, pi"),
+        (r#"x="100*s", y="sin(s^", radius=5"#, "expected ')'"),
+        (r#"x="100*s", radius="5 ^µm""#, "unexpected 'µ'"),
+        (r#"x="100*s", y=^"1/(s - 0.5)", radius=5"#, "'y' is too large at s = 0.5"),
+        (r#"x="100*s", y=^"sqrt(0.5 - s)", radius=5"#, "'y' isn't a number at s = 0.5"),
+        (r#"x="100*s", radius=^"10 - 20*s""#, "'radius' is negative at s = 0.5"),
+        (r#"x="100*s", radius=^"0*s""#, "must be positive"),
+        (r#"^x="100*s", radius=5, points=[[0, 0, 0], [9, 0, 0]]"#, "not both"),
+        (r#"points=[[0, 0, 0], [9, 0, 0]], radius=^"5*s""#, "goes with formulas for"),
+        (r#"x=^s, radius=5"#, "in double quotes"),
+        (r#"x=100^*s, radius=5"#, "a formula goes in double quotes"),
+        (r#"x=^"100*s, radius=5"#, "closing quote is missing"),
+        (r#"x="100*s""#, "needs 'radius'"),
+        (r#"x=100, radius=5"#, "stays in one place"),
+    ] {
+        // (A `^` that isn't a power: all but the marks are gone from the text.)
+        let marked = tube.find('^');
+        let text = tube.replacen('^', "", 1);
+        let errors = in_a_tube(&text, neuron).unwrap_err();
+        assert_eq!(errors.len(), 1, "{tube}: {errors:?}");
+        assert!(errors[0].message.contains(expected), "{tube}: {errors:?}");
+        // ("not both" is at `points`, and the parentheses of `(shape=(tube=(` come first.)
+        if let Some(at) = marked.filter(|_| expected != "not both") {
+            let column = "(shape=(tube=(".len() + tube[..at].chars().count() + 1;
+            assert_eq!((errors[0].span.line, errors[0].span.column as usize), (1, column), "{tube}: {errors:?}");
+        }
+    }
+    let long = format!("x=\"100*s{}\", radius=5", "+0".repeat(500));
+    assert!(in_a_tube(&long, neuron).unwrap_err()[0].message.contains("up to 1000 characters"));
+}
+
+#[test]
 fn mistakes_in_a_shape_are_explained() {
     let neuron = "neurons=[(name=a, position=[0, 0, 0])]";
     for (tube, expected) in [
@@ -628,7 +683,7 @@ fn mistakes_in_a_shape_are_explained() {
             "one for each point (3 for 2 points)",
         ),
         ("points=[[0, 0, 0], [9, 0, 0]]", "needs 'radius'"),
-        ("radius=5", "needs 'points'"),
+        ("radius=5", "needs 'points', or formulas"),
         ("points=[[0, 0, 0], [9, 0, 0]], radius=5 ms", "not a unit"),
     ] {
         let errors = in_a_tube(tube, neuron).unwrap_err();

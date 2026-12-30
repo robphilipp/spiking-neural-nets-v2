@@ -203,7 +203,21 @@ impl Formula {
     /// # Errors
     /// A [`FormulaError`] for a malformed formula.
     pub fn compile(source: &str) -> Result<Self, FormulaError> {
+        Self::read(source, None)
+    }
+
+    /// Compiles a formula of one `variable`, for something other than a signal: without `t`, `c` and `n`, noise or data files
+    /// (see [`Self::value`]).
+    ///
+    /// # Errors
+    /// A [`FormulaError`] for a malformed formula.
+    pub fn compile_of(source: &str, variable: &str) -> Result<Self, FormulaError> {
+        Self::read(source, Some(variable))
+    }
+
+    fn read(source: &str, variable: Option<&str>) -> Result<Self, FormulaError> {
         let mut p = Parser {
+            variable,
             src: source.as_bytes(),
             text: source,
             i: 0,
@@ -237,6 +251,11 @@ impl Formula {
     pub fn eval_with(&self, t: f64, c: u32, n: u32, at: At, data: &DataSets) -> f64 {
         let v = eval(&self.node, t, c, n, at, data);
         if v.is_finite() { v } else { 0.0 }
+    }
+
+    /// The value of a formula of one variable (see [`Self::compile_of`]), as it is: maybe not finite.
+    pub fn value(&self, of: f64) -> f64 {
+        eval(&self.node, of, 0, 1, At::default(), &DataSets::default())
     }
 
     /// The `data(…)` calls the formula makes.
@@ -307,6 +326,8 @@ struct Parser<'a> {
     i: usize,
     sites: u32,
     uses: Vec<DataUse>,
+    /// The only variable, if it isn't a signal's formula.
+    variable: Option<&'a str>,
 }
 
 impl Parser<'_> {
@@ -444,10 +465,12 @@ impl Parser<'_> {
         }
         let word = &self.text[start..self.i];
         match word {
+            _ if self.variable == Some(word) => return Ok(Node::T),
+            "pi" => return Ok(Node::Number(std::f64::consts::PI)),
+            _ if self.variable.is_some() => {}
             "t" => return Ok(Node::T),
             "c" => return Ok(Node::C),
             "n" => return Ok(Node::N),
-            "pi" => return Ok(Node::Number(std::f64::consts::PI)),
             "rand" | "gauss" => {
                 self.expect("(")?;
                 self.expect(")")?;
@@ -461,14 +484,16 @@ impl Parser<'_> {
             }
             _ => {}
         }
-        if word == "data" {
+        if word == "data" && self.variable.is_none() {
             return self.data_call();
         }
         let Some((func, arity)) = Func::named(word) else {
             self.i = start;
-            return Err(self.fail(&format!(
-                "unknown name '{word}' (use t, c, n, pi, or a function like sin, pulse, step, rand, data)"
-            )));
+            let known = match self.variable {
+                Some(variable) => format!("{variable}, pi, or a function like sin, cos, sqrt, min, max"),
+                None => "t, c, n, pi, or a function like sin, pulse, step, rand, data".into(),
+            };
+            return Err(self.fail(&format!("unknown name '{word}' (use {known})")));
         };
         self.expect("(")?;
         let mut args = vec![self.conditional()?];
@@ -593,6 +618,19 @@ mod tests {
         assert_eq!(e.message, "unexpected end of the formula");
         let e = Formula::compile("1 $ 2").unwrap_err();
         assert_eq!((e.message.as_str(), e.position), ("unexpected '$'", 2));
+    }
+
+    #[test]
+    fn formulas_of_one_variable() {
+        let f = Formula::compile_of("100 * s^2 + sin(pi * s)", "s").unwrap();
+        assert_eq!((f.value(0.0), f.value(0.5)), (0.0, 26.0));
+        assert!(Formula::compile_of("1 / s", "s").unwrap().value(0.0).is_infinite());
+        for (other, at) in [("s + t", 4), ("c", 0), ("2 * rand()", 4), ("data(\"x\", s)", 0)] {
+            let e = Formula::compile_of(other, "s").unwrap_err();
+            assert_eq!(e.position, at, "{other}");
+            assert!(e.message.contains("(use s, pi, or a function"), "{e}");
+        }
+        assert!(Formula::compile("s").is_err());
     }
 
     #[test]

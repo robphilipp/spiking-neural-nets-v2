@@ -98,11 +98,11 @@ $$
 \lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
 $$
 
-- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline)
-- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next
-- $s$: the place along the line
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline), or $\mathbf c(s) = (x(s), y(s), z(s))$ with the formulas `x`, `y` and `z`
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next, and it can be a formula like the others
+- $s$: the place along the line; in formulas, from 0 at one end to 1 at the other
 
-So the ends are round, and reach $R$ beyond the first and last point."#,
+So the ends are round, and reach $R$ beyond the first and last point. Where the radius grows fast, as from 0 at an end, the places a little further along reach around it: such an end is blunt, not pointed. (Formulas are looked up at 4,097 places when the file is read, and the tube is made of straight pieces, off by at most a thousandth of its largest radius.)"#,
     ),
     (
         "namedPosition",

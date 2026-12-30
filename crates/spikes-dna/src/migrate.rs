@@ -89,6 +89,7 @@ fn render(node: &Node) -> String {
         Value::Number { value, unit: Some(u) } => format!("{} {u}", number(*value)),
         Value::Random { low, high } => format!("uniform({}, {})", number(*low), number(*high)),
         Value::Ids(words) => names(words),
+        Value::Text(text) => format!("\"{text}\""),
         Value::Call { name, args } => format!("{name}({})", args.iter().map(render).collect::<Vec<_>>().join(", ")),
         Value::List(items) => format!("[{}]", items.iter().map(render).collect::<Vec<_>>().join(", ")),
         Value::Record(fields) => format!(

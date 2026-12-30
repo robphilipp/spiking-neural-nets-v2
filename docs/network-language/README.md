@@ -179,14 +179,27 @@ Neurons are numbered in the order written: the `neurons` list first, then each p
 
 ### A shape around the network
 
-`shape` says what the neurons have to be inside of. So far it can be a tube, around a smooth line through some points:
+`shape` says what the neurons have to be inside of. So far it can be a tube, for example around a smooth line through some points:
 
 ```
 shape=(tube=(points=[[0, 0, 0], [100, 40, 0], [200, 0, 0]], radius=25 µm)),
 ```
 
 `radius` can also be a list with a radius for each point: `radius=[10, 25, 15]`. The tube's ends are round, and reach a
-radius beyond the first and last point. A neuron outside the shape is an error, which gives its name, its coordinates and
+radius beyond the first and last point.
+
+Instead of points, a tube can have formulas in double quotes, for `x`, `y` and `z` along its center line and for `radius`.
+In them, `s` goes from 0 at one end to 1 at the other, and the result is in µm:
+
+```
+shape=(tube=(x="600*s", y="60*sin(2*pi*s)", radius="40*sin(pi*s)^0.3")),
+```
+
+This body is 600 µm long, waves once, and narrows toward both ends. What you leave out of `x`, `y` and `z` is 0. The
+formulas have the same functions as those of input signals ([tube](reference-network.md#record-tube) lists them), but only
+`s` as a variable. A mistake is marked where it is in the formula.
+
+A neuron outside the shape is an error, which gives its name, its coordinates and
 how far outside it is. The 3D view draws the shape around the network, with a **Shape** switch.
 
 Connections stay inside the shape as well. Each takes the shortest way there is: a straight line where that fits, and

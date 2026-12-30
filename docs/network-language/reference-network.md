@@ -119,16 +119,19 @@ $$
 \lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
 $$
 
-- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline)
-- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next
-- $s$: the place along the line
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline), or $\mathbf c(s) = (x(s), y(s), z(s))$ with the formulas `x`, `y` and `z`
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next, and it can be a formula like the others
+- $s$: the place along the line; in formulas, from 0 at one end to 1 at the other
 
-So the ends are round, and reach $R$ beyond the first and last point.
+So the ends are round, and reach $R$ beyond the first and last point. Where the radius grows fast, as from 0 at an end, the places a little further along reach around it: such an end is blunt, not pointed. (Formulas are looked up at 4,097 places when the file is read, and the tube is made of straight pieces, off by at most a thousandth of its largest radius.)
 
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |
-| `points` | list of points | *required* | Points of its center line, from one end to the other (at least two). |
-| `radius` | length (µm), or a list of them | *required* | Its radius: one, or a list with one for each point. |
+| `points` | list of points | – | Points of its center line, from one end to the other (at least two). |
+| `x` | formula (µm), or a length | `0` | Instead of `points`: x along its center line, a formula of `s`. |
+| `y` | formula (µm), or a length | `0` | Instead of `points`: y along its center line, a formula of `s`. |
+| `z` | formula (µm), or a length | `0` | Instead of `points`: z along its center line, a formula of `s`. |
+| `radius` | length (µm), a list of them, or a formula | *required* | Its radius: one, a list with one for each point, or a formula of `s`. |
 
 ## Record: namedPosition
 

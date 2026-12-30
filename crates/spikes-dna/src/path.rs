@@ -336,6 +336,41 @@ mod tests {
     }
 
     #[test]
+    fn it_stays_inside_a_tube_from_formulas() {
+        // Pointed at both ends, waving once, and pinched in the middle.
+        let place = |i: u32| {
+            let s = f64::from(i) / 4096.0;
+            let wave = 120.0 * (2.0 * std::f64::consts::PI * s).sin();
+            let r = 40.0 * (std::f64::consts::PI * s).sin().max(0.0).powf(0.3) * (0.1 + 2.0 * (s - 0.5).abs()).min(1.0);
+            ([600.0 * s, wave, 0.0], r)
+        };
+        let places: Vec<_> = (0..=4096).map(place).collect();
+        let tube = Tube::along(&places);
+        let shape = Shape::Tube(tube.clone());
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(2);
+        for _ in 0..2_000 {
+            let mut end = || {
+                let (center, r) = places[rng.random_range(1..4096)];
+                into(
+                    std::array::from_fn(|d| center[d] + rng.random_range(-r..r)),
+                    center,
+                    0.99 * r,
+                )
+            };
+            let (a, b) = (end(), end());
+            for w in shape.path(a, b).windows(2) {
+                for k in 0..=20 {
+                    let p = std::array::from_fn(|d| w[0][d] + (w[1][d] - w[0][d]) * f64::from(k) / 20.0);
+                    assert!(shape.outside_um(p) < 0.05, "{p:?} is {} outside", shape.outside_um(p));
+                }
+            }
+        }
+        // From one tip to the other.
+        let whole = between(&shape, places[0].0, places[4096].0);
+        assert!((620.0..780.0).contains(&whole), "{whole}");
+    }
+
+    #[test]
     fn it_is_inside_and_as_short_as_any() {
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
         let mut bent = 0;

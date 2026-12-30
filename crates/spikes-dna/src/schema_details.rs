@@ -125,21 +125,44 @@ Connections stay inside it too. Each takes the shortest way there is: a straight
     (
         "shape",
         "tube",
-        r"A tube around a center line: `tube=(points=[…], radius=…)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point.",
+        r#"A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x="600*s", y="60*sin(2*pi*s)", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."#,
     ),
     (
         "tube",
         "points",
         r"Points that the tube's center line goes through, in order from one end to the other, each written like any position. Between them the line is a smooth curve, so a few points are enough for a gentle bend; add more where it bends sharply.
 
-**Values:** at least two, with no point given twice in a row.",
+**Values:** at least two, with no point given twice in a row. Not with `x`, `y` or `z`.",
+    ),
+    (
+        "tube",
+        "x",
+        r#"How `x` changes along the tube's center line. A formula in double quotes, of `s`, which goes from 0 at one end of the tube to 1 at the other. It gives µm. For example, a body that is 600 µm long and waves once: `x="600*s", y="60*sin(2*pi*s)"`.
+
+**In a formula:**
+
+- `s` and `pi`, numbers, `+ - * / % ^` (power) and parentheses
+- `sin cos tan exp log sqrt abs floor ceil round step min max pow clamp pulse` (angles are in radians)
+- `s < 0.5 ? a : b`: one of two, with `< <= > >= == !=`
+
+**Values:** a formula, or one length (with a unit, if you like). At least one of `x`, `y` and `z` has to change with `s`. Not with `points`."#,
+    ),
+    (
+        "tube",
+        "y",
+        r#"How `y` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `"60*sin(2*pi*s)"`."#,
+    ),
+    (
+        "tube",
+        "z",
+        r#"How `z` changes along the tube's center line: a formula of `s` in double quotes, as for `x`, or one length. For example `"20*cos(2*pi*s)"`."#,
     ),
     (
         "tube",
         "radius",
-        r"How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly.
+        r#"How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly. With `x`, `y` and `z`, it can be a formula of `s` too: `"40*sin(pi*s)^0.3"` narrows toward both ends.
 
-**Values:** positive.",
+**Values:** positive (a formula may be 0 in places)."#,
     ),
     (
         "network",

@@ -22,7 +22,23 @@ describe("tubeGeometry", () => {
     g.computeBoundingBox();
     expect(g.boundingBox!.min.x).toBeCloseTo(-10, 4);
     expect(g.boundingBox!.max.x).toBeCloseTo(120, 4);
-    expect(g.boundingBox!.max.y).toBeCloseTo(20, 1);
+    expect(g.boundingBox!.max.y).toBeCloseTo(20, 0); // (between two rings of the end)
+  });
+
+  it("is the outline of the balls along the line, also where the radius changes fast", () => {
+    // Narrow at both ends, where it widens faster than it gets longer: the first balls are inside the next ones.
+    const n = 400;
+    const line = Array.from({ length: n + 1 }, (_, i): Point => [(200 * i) / n, 0, 0]);
+    const radii = line.map((_, i) => 40 * Math.max(0, Math.sin((Math.PI * i) / n)) ** 0.3);
+    const all = surface(line, radii);
+    for (const { at, normal } of all) {
+      const outside = Math.min(...line.map(([x], i) => at.distanceTo(new THREE.Vector3(x, 0, 0)) - radii[i]!));
+      expect(Math.abs(outside)).toBeLessThan(0.5);
+      expect(normal.length()).toBeCloseTo(1, 4);
+    }
+    // So it reaches as far as they do: beyond the ends of the line.
+    expect(Math.min(...all.map(({ at }) => at.x))).toBeCloseTo(Math.min(...line.map(([x], i) => x - radii[i]!)), 1);
+    expect(surface([[5, 0, 0]], [3]).every(({ at }) => Math.abs(at.distanceTo(new THREE.Vector3(5, 0, 0)) - 3) < 1e-4)).toBe(true);
   });
 
   it("follows a bend without twisting, whichever way the line runs", () => {

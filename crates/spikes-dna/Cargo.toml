@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 spikes-model = { path = "../spikes-model" }
+spikes-signal = { path = "../spikes-signal" }
 rand.workspace = true
 rand_xoshiro.workspace = true
 

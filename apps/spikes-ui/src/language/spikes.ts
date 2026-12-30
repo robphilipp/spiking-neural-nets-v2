@@ -18,6 +18,7 @@ export type Value =
   | { type: "point" }
   | { type: "points" }
   | { type: "lengths" }
+  | { type: "formula" }
   | { type: "record"; record: string }
   | { type: "list"; record: string };
 
@@ -124,6 +125,15 @@ export function scan(text: string, end = text.length): Context {
       continue;
     }
     const frame = top();
+    // A formula in double quotes: part of the value, whatever is in it (up to the end of the line, if it isn't closed yet).
+    if (c === '"') {
+      let close = i + 1;
+      while (close < text.length && text[close] !== '"' && text[close] !== "\n") close++;
+      const next = Math.min(text[close] === '"' ? close + 1 : close, end);
+      if (frame?.type === "record" && frame.afterEquals) frame.value += text.slice(i, next);
+      i = next;
+      continue;
+    }
     // A bracketed value that isn't a record or list of records (a point [x, y, z], uniform(0, 2), (r=…, phi=…),
     // a list of names): part of the value, up to the matching bracket.
     if ((c === "(" || c === "[") && frame?.type === "record" && frame.afterEquals) {
@@ -292,14 +302,19 @@ export function describeValue(k: Key): string {
                       : v.type === "points"
                         ? "points: [[x, y, z], …] or [(name=…, at=…), …]"
                         : v.type === "lengths"
-                          ? "length (µm), or a list [a, b, …]"
-                          : v.type;
+                          ? "length (µm), a list [a, b, …] or a formula of s in quotes"
+                          : v.type === "formula"
+                            ? "formula of s in quotes (µm), or a length"
+                            : v.type;
   return [what, k.default ? `default ${k.default}` : k.required ? "required" : ""].filter(Boolean).join(", ");
 }
 
+/** Keys that a new record starts with although there is another way to write it. */
+const ALSO_NEW: Record<string, string[]> = { tube: ["points"] };
+
 /** A new record of this type with its required keys as placeholders. */
 export function recordSnippet(record: string, kind?: string): string {
-  const keys = (recordSchema(record)?.keys ?? []).filter((k) => k.required && !k.hidden && (!k.only || !kind || k.only.includes(kind)));
+  const keys = (recordSchema(record)?.keys ?? []).filter((k) => (k.required || ALSO_NEW[record]?.includes(k.key)) && !k.hidden && (!k.only || !kind || k.only.includes(kind)));
   return `(${keys.map((k, n) => `${k.key}=${placeholder(k, n + 1)}`).join(", ")}$0)`;
 }
 
@@ -356,6 +371,8 @@ export function suggestions(text: string, offset: number): Suggestion[] {
       return [value(k.default ?? `1 ${k.value.unit}`)];
     case "lengths":
       return [value("10 µm")];
+    case "formula":
+      return ctx.prefix.startsWith('"') ? [] : [value('"100*s"')];
     default:
       return k.default ? [value(k.default)] : [];
   }

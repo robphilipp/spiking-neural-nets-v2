@@ -108,7 +108,8 @@ fn value(v: &Value) -> String {
         Value::Weight => "number, `uniform(…)` or `normal(…)`".into(),
         Value::Point => "point".into(),
         Value::Points => "list of points".into(),
-        Value::Lengths => "length (µm), or a list of them".into(),
+        Value::Lengths => "length (µm), a list of them, or a formula".into(),
+        Value::Formula => "formula (µm), or a length".into(),
         Value::Record { record } => format!("record: {}", link(record)),
         Value::List { record } => format!("list of {}", link(record)),
     }

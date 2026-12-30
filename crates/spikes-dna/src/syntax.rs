@@ -4,12 +4,13 @@
 //! file    ::= record
 //! record  ::= "(" [ field { "," field } [","] ] ")"
 //! field   ::= key "=" value
-//! value   ::= record | list | call | random | number [unit] | ids
+//! value   ::= record | list | call | random | number [unit] | ids | text
 //! list    ::= "[" [ value { "," value } [","] ] "]"          e.g. a point: [40, 0, 10 µm]
 //! call    ::= word "(" [ value { "," value } ] ")"            e.g. uniform(0, 2)
 //! random  ::= "r" number ":" number                    e.g. r0:1 (the old form of uniform(0, 1))
 //! ids     ::= word [ "{" item { "," item } "}" ]        e.g. in-1, input-1{1:7:1}, inhib-{1,3,5}
 //! item    ::= integer ":" integer ":" integer | word    a range (start:end:step, inclusive) or a suffix
+//! text    ::= '"' any characters but '"', on one line '"'   a formula: "50*sin(2*pi*s)"
 //! ```
 //!
 //! Comments (`// …` and `/* … */`) and whitespace are ignored. Every value keeps its line and column, for
@@ -73,6 +74,8 @@ pub(crate) enum Value {
         name: String,
         args: Vec<Node>,
     },
+    /// What is between double quotes.
+    Text(String),
 }
 
 /// A value with its position.
@@ -231,7 +234,14 @@ impl Parser {
                     self.bump();
                     return Ok(items);
                 }
-                Some(found) => return Err(self.error(format!("expected ',' or '{close}', found '{found}'"))),
+                Some(found) => {
+                    let hint = if "+-*/^%(".contains(found) {
+                        " (a formula goes in double quotes)"
+                    } else {
+                        ""
+                    };
+                    return Err(self.error(format!("expected ',' or '{close}', found '{found}'{hint}")));
+                }
                 None => return Err(self.error(format!("expected '{close}', found the end of the file"))),
             }
         }
@@ -297,6 +307,22 @@ impl Parser {
             }
             // A word, a word with a set ('in-{1,2}'), or a bare set ('{a, b}').
             Some(c) if is_word_char(c) || c == '{' => Value::Ids(self.ids()?),
+            Some('"') => {
+                self.bump();
+                let mut text = String::new();
+                loop {
+                    match self.bump() {
+                        Some('"') => break Value::Text(text),
+                        Some(c) if c != '\n' => text.push(c),
+                        _ => {
+                            return Err(ParseError {
+                                span,
+                                message: "the closing quote is missing (it has to be on the same line)".into(),
+                            });
+                        }
+                    }
+                }
+            }
             Some(found) => return Err(self.error(format!("expected a value, found '{found}'"))),
             None => return Err(self.error("expected a value, found the end of the file")),
         };
@@ -562,6 +588,15 @@ mod tests {
             panic!()
         };
         assert_eq!(point.len(), 3);
+    }
+
+    #[test]
+    fn texts() {
+        assert_eq!(value("\"50*sin(s), // )\""), Value::Text("50*sin(s), // )".into()));
+        let open = parse("(a=1,\n b=\"2*s,\n c=\"3\")").unwrap_err();
+        assert_eq!(open.span, Span { line: 2, column: 4 });
+        assert!(open.message.contains("closing quote"));
+        assert!(parse("(x=50*s)").unwrap_err().message.contains("in double quotes"));
     }
 
     #[test]

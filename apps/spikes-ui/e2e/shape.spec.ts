@@ -110,6 +110,36 @@ test("a network without a shape has no switch for it", async ({ page }) => {
   await expect(page.getByTestId("network-view-shape")).toHaveCount(0);
 });
 
+test("a body written as formulas is drawn, and a mistake in one is marked where it is", async ({ page }) => {
+  await open(page, "wavy-body");
+  await page.getByTestId("network-view-update").click();
+  await expect(page.getByTestId("network-view-status")).toContainText("160 neurons");
+  await expect.poll(async () => (await shape(page))?.visible).toBe(true);
+  // 600 µm long, and a little beyond (its ends are blunt); the wave and the body's width reach some 100 µm to each side.
+  const { min, max } = (await shape(page))!;
+  expect(min[0]).toBeLessThan(-3);
+  expect(min[0]).toBeGreaterThan(-12);
+  expect(max[0]! - 600).toBeCloseTo(-min[0]!, 1);
+  expect(max[1]).toBeGreaterThan(90);
+  expect(max[1]).toBeLessThan(101);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "test-results/shape-formulas.png" });
+
+  await page.locator(".monaco-editor").first().click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText('(\nshape=(tube=(x="600*s", y="60*sine(s)", radius=20)),\nneurons=[(name=a, position=[0, 0, 0])],'); // (the editor adds the last parenthesis)
+  await page.getByTestId("network-view-update").click();
+  await expect(page.getByTestId("network-view-status")).toContainText("1 error(s)");
+  const underlined = (await page.locator(".monaco-editor .squiggly-error").first().boundingBox())!;
+  const help = page.locator(".monaco-hover").filter({ hasText: "sine" }).first();
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await page.mouse.move(underlined.x + underlined.width / 2, underlined.y + underlined.height / 2, { steps: 3 });
+    await expect(help).toContainText("unknown name 'sine' (use s, pi, or a function like sin", { timeout: 1500 });
+  }).toPass({ timeout: 10_000 });
+  await page.screenshot({ path: "test-results/shape-formula-error.png" });
+});
+
 test("the editor names a neuron that is outside the shape, and where it is", async ({ page }) => {
   await open(page, "bent-tube");
   await page.locator(".monaco-editor").first().click();
