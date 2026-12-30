@@ -126,11 +126,67 @@ Built on the branch `claude/time-grid`. Seconds for a run on the 4-core test mac
   4% (0.70 instead of 0.67 Hz), which is within the spread of the seeds. Where several signals come in a step, their sum
   had to be corrected, since each would find the potential as those before it left it.
 - **The seizure** grows about 6% slower, which is half the spread from seed to seed. The cause is known: event by event, a
-  refractory neuron drifts from its reset potential between signals, and on the grid it stays there.
+  refractory neuron drifts from its reset potential between signals, and on the grid it stays there. (Put right in B:
+  now it stays there event by event, too.)
 - **The same results** on 1, 2 and 4 threads, wherever a run stops, and after saving and loading.
 - Recording, the live views, the weights view and saved states already work, for networks whose file has `time_step`.
   So C is smaller than planned: clusters, the setting in the app, memory (states are there twice during a run), and speed
   while weights are shown.
+
+### What came out of B
+
+Built on the branch `claude/grid-precision`. Eight wirings of each network, each run exactly, exactly with other outside
+noise, and in steps of 0.1 ms: lessons and cues for `h6-a` and t10, and `h6-a`'s replay.
+
+**As it was after A, it would have failed.** After the lessons, `h6-a` answered a cue at the start of a sequence with 8.6 spikes
+per cell one place on, instead of 10.2. Two exact runs differ by 0.5. Weights and replay did match. There were two causes,
+about equally large:
+
+- **In the exact engine:** a neuron's potential went on by itself during its refractory period. Now it stays at the reset
+  potential until the period ends. A neuron with slow currents could also miss the moment at which it should fire again.
+- **On the grid:** the threshold was compared with the potential at a step's end, not with the highest on the way. In the
+  first step after the refractory period, strong signals always counted. And the slow part of signals that also act at once
+  brought 1% too little.
+
+**With all of that put right,** exact runs against the grid (means of the eight wirings):
+
+| | Exact | Grid | Difference | Two exact runs differ by |
+| --- | --- | --- | --- | --- |
+| `h6-a` after lessons: cue at the start, one place on (spikes per cell) | 9.16 | 9.41 | +0.24 | 0.46 |
+| Two places on | 2.75 | 2.80 | +0.06 | 0.18 |
+| Cue at the end, one place on | -0.03 | -0.04 | -0.01 | 0.05 |
+| Forward weights over backward ones | 2.83 | 2.79 | -0.05 | 0.05 |
+| `h6-a` replay: score | 0.382 | 0.403 | +0.022 | 0.032 |
+| Replays found | 224.5 | 225.1 | +0.6 | 4.3 |
+| Replays in the right order | 100% | 100% | 0 | 0 |
+| Time to the last place, P (ms) | 8.60 | 8.49 | -0.11 | 0.31 |
+| Forward weights over backward ones | 3.84 | 3.81 | -0.03 | 0.05 |
+| t10 after lessons: cue at the start, one place on | 3.54 | 3.35 | -0.19 | 0.50 |
+| Forward weights over backward ones | 1.655 | 1.641 | -0.013 | 0.029 |
+| **Rate during the lessons, seizures included (Hz)** | 22.9 | 22.5 | **-0.35** | 0.04 |
+| **Rate at the seizure's peak (Hz)** | 374 | 369 | **-4.7** | 0.7 |
+| **Mean weight between excitatory cells (mV)** | 1.378 | 1.345 | **-0.033** | 0.012 |
+
+- **Single connections** change as alike as in two exact runs: the correlation is 0.847 (two exact runs: 0.843) in `h6-a`'s
+  lessons, 0.880 (0.888) in its replay, and 0.759 (0.763) in t10.
+- **What lies outside the spread:** t10's seizures are 1.5% weaker, so its excitatory connections end 2.4% weaker. What it
+  learned from the lessons is within the spread.
+- **Slightly off in one direction:** a second set of grid runs of `h6-a`'s lessons, with other noise, had 9.57 for the cue
+  and 2.77 for the weights' ratio. So the cue's answer is probably 3 to 4% stronger and the ratio 2% smaller.
+- **Networks at a tipping point** tell more: a variant that bursts by itself, without learning and with signals that never
+  fail, is about 15% more active on the grid. Such a network answers
+  almost as strongly in the exact engine, to a threshold of its inhibitory cells that is 0.05 mV higher.
+- **Speed:** the grid takes 5 to 12% longer than after A. On 4 threads it is 3.3 (`h6-a`) and 3.5 times (t10) as fast as
+  the exact engine, instead of 3.6 and 3.7, measured on the lessons.
+- **Exact runs change, too:** in `h6-a` after its lessons, the answer to a cue is 12% smaller than before. In its
+  replay, and in t10's lessons, only rates change, by about 1%.
+
+Found on the way, and left as it is:
+
+- Resonators, and modulators that act on the potential, can still miss the moment right after the refractory period.
+- A neuron whose threshold isn't above its reset potential fires at once on the grid. The exact engine only looks at it when
+  a signal comes. None of the networks here have that.
+- For cells driven by NMDA alone, the exact engine brings about 1% too little: it holds their gates for up to 2 ms.
 
 ## Not worth it now
 
