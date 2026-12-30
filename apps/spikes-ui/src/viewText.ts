@@ -110,10 +110,10 @@ export const KEYS: Record<string, Docs> = {
     connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
     shape: "Whether the 3D view starts with the network's shape drawn around it, if the network file gives one (default true).",
     neuron_size: "How large the 3D view draws the neurons to start with, times their usual size: 0.25 to 16 (default 1).",
-    back: "For a view that bends with the body: the muscles along its back, a selector (as in a `body` chart). Needs `belly` too.",
+    back: "To bend with other muscles than those of the network file's `body`: the ones along the back, a selector. Needs `belly` too.",
     belly: "The muscles along its belly: a selector.",
     bend: "How strongly the body bends, times the usual (default 1).",
-    bending: "Whether the 3D view starts bending with the body, if `back` and `belly` are given (default true).",
+    bending: "Whether the 3D view starts bending with the body, if there is one: the network file's, or by `back` and `belly` (default true).",
   },
   "chart.overview": {
     ...COMMON,
@@ -121,8 +121,8 @@ export const KEYS: Record<string, Docs> = {
   },
   "chart.body": {
     ...COMMON,
-    back: "The muscles along the body's back: a selector. Required.",
-    belly: "The muscles along its belly: a selector. Required.",
+    back: "The muscles along the body's back: a selector. Needs `belly` too. Left out: the muscles of the network file's `body`.",
+    belly: "The muscles along its belly: a selector. With `back`.",
     bend: "How strongly the body bends, times the usual (default 1).",
   },
   "chart.groups": {

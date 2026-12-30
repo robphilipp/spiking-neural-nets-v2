@@ -8,6 +8,7 @@
 //!
 //! [`migrate`] converts a file in the older (v1-derived) form to this one.
 
+mod body;
 mod convert;
 pub mod description;
 mod migrate;
@@ -21,6 +22,7 @@ mod shape;
 mod syntax;
 pub mod units;
 
+pub use body::{Body, BodySide, Muscles};
 pub use convert::TIME_STEPS_MS;
 pub use description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,

@@ -148,7 +148,7 @@ export function ChartForm({
 
       {chart.type === "body" && (
         <>
-          <BodyFields body={chart} onChange={set} neurons={neurons} />
+          <BodyFields body={chart} view={view} onChange={set} neurons={neurons} />
         </>
       )}
 
@@ -181,17 +181,17 @@ export function ChartForm({
       )}
       {chart.type === "network3d" && (
         <>
-          <Toggle
-            label="Has a body that bends as its muscles pull"
-            checked={chart.body !== undefined}
-            onChange={(on) => set({ body: on ? newBody(view) : undefined })}
-            testId="layout-3d-body"
-          />
-          {chart.body && (
-            <>
-              <BodyFields body={chart.body} onChange={(patch) => set({ body: { ...chart.body!, ...patch } })} neurons={neurons} />
-              <Toggle label="Bending at first" checked={chart.bending} onChange={(bending) => set({ bending })} testId="layout-bending" />
-            </>
+          <Toggle label="Bend with the body" checked={chart.bending} onChange={(bending) => set({ bending })} title="Bend the network as its muscles pull, if it has a body" testId="layout-bending" />
+          {chart.bending && (
+            <BodyFields
+              body={chart.body ?? { bend: 1 }}
+              view={view}
+              onChange={(patch) => {
+                const body = { ...(chart.body ?? { bend: 1 }), ...patch };
+                set({ body: body.back || body.bend !== 1 ? body : undefined });
+              }}
+              neurons={neurons}
+            />
           )}
         </>
       )}
@@ -225,18 +225,28 @@ export function ChartForm({
   );
 }
 
-/** A body to start with: that of the layout's body chart, if it has one. */
-function newBody(view: ChartView): BodySpec {
-  const chart = view.charts.find((c) => c.type === "body");
-  return chart?.type === "body" ? { back: chart.back, belly: chart.belly, bend: chart.bend } : { back: { names: [] }, belly: { names: [] }, bend: 1 };
+/** Muscles to start choosing from: those that another chart of the layout has, if one does. */
+function firstMuscles(view: ChartView): Pick<BodySpec, "back" | "belly"> {
+  for (const c of view.charts) {
+    const body = c.type === "body" ? c : c.type === "network3d" ? c.body : undefined;
+    if (body?.back && body.belly) return { back: body.back, belly: body.belly };
+  }
+  return { back: { names: [] }, belly: { names: [] } };
 }
 
 /** A body's settings: its muscles, and how strongly it bends. */
-function BodyFields({ body, onChange, neurons }: { body: BodySpec; onChange: (patch: Partial<BodySpec>) => void; neurons: Neurons | null }) {
+function BodyFields({ body, view, onChange, neurons }: { body: BodySpec; view: ChartView; onChange: (patch: Partial<BodySpec>) => void; neurons: Neurons | null }) {
   return (
     <>
-      <SelectorField label="Muscles along the back" value={body.back} onChange={(back) => onChange({ back })} neurons={neurons} testId="layout-body-back" />
-      <SelectorField label="Muscles along the belly" value={body.belly} onChange={(belly) => onChange({ belly })} neurons={neurons} testId="layout-body-belly" />
+      <Toggle
+        label="The muscles of the network file's body"
+        checked={!body.back}
+        onChange={(on) => onChange(on ? { back: undefined, belly: undefined } : firstMuscles(view))}
+        title="The neurons that the network file makes muscles. Off: choose them here"
+        testId="layout-body-own"
+      />
+      {body.back && <SelectorField label="Muscles along the back" value={body.back} onChange={(back) => onChange({ back })} neurons={neurons} testId="layout-body-back" />}
+      {body.belly && <SelectorField label="Muscles along the belly" value={body.belly} onChange={(belly) => onChange({ belly })} neurons={neurons} testId="layout-body-belly" />}
       <Row>
         <NumberField label="Bend" width={110} min={0.05} value={body.bend} onChange={(bend) => onChange({ bend })} help="times the usual" data-testid="layout-body-bend" />
       </Row>

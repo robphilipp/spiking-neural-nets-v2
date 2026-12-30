@@ -536,22 +536,15 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
 | `shape` | `true` | Whether the 3D view draws the network's [shape](reference-network.md#record-shape) around it, if the network file gives one, and its **Shape** switch to start with |
 | `neuron_size` | `1` | How large the neurons are drawn, times their usual size (which goes by how far apart they are): 0.25 to 16. The 3D view's **Size** slider starts from it |
-| `back`, `belly` | none | The muscles along the back and the belly of a body to bend with, as in a [`body`](#body) chart: a [selector](#neuron-selectors) each. Both or neither |
+| `back`, `belly` | the network's | The muscles along the back and the belly of the body it bends with, as in a [`body`](#body) chart: a [selector](#neuron-selectors) each. Both or neither |
 | `bend` | `1` | How strongly the body bends, times the usual; above 0 |
-| `bending` | `true` | Whether the 3D view bends, if it has `back` and `belly`, and its **Bend** switch to start with |
+| `bending` | `true` | Whether the 3D view bends, if there is a body, and its **Bend** switch to start with |
 
-```toml
-[[chart]]
-type = "network3d"
-back = { regex = "^MD" }
-belly = { regex = "^MV" }
-```
-
-With `back` and `belly`, the 3D view bends as the muscles pull, the same way as the [`body`](#body) chart, and takes
-the network's shape, neurons and connections along. The bend comes on top of the curve that the network has at rest,
-in the plane of its back and belly. The middle of the body stays in place. This is for looks only: the neurons'
-positions in the network, the connections' lengths and their delays stay as they are. A network of more than 5,000
-neurons doesn't bend.
+If the network file gives a [`body`](reference-network.md#record-body), or the layout says which neurons are its muscles,
+the 3D view bends as they pull, the same way as the [`body`](#body) chart, and takes the network's shape, neurons and
+connections along. The bend comes on top of the curve that the network has at rest, in the plane of its back and belly.
+The middle of the body stays in place. This is for looks only: the neurons' positions in the network, the connections'
+lengths and their delays stay as they are. A network of more than 5,000 neurons doesn't bend.
 
 ### `overview`
 
@@ -590,9 +583,14 @@ The single spikes are the last 30 million or so (on a cluster, of each machine).
 
 | Key | Default | What it is |
 | --- | --- | --- |
-| `back` | *required* | The muscles along the body's back: a [selector](#neuron-selectors) |
-| `belly` | *required* | The muscles along its belly: a selector |
+| `back` | the network's | The muscles along the body's back: a [selector](#neuron-selectors) |
+| `belly` | the network's | The muscles along its belly: a selector. Both or neither |
 | `bend` | `1` | How strongly the body bends, times the usual; above 0 |
+
+The network file can say which neurons are the muscles, and how the body moves: it gives a
+[`body`](reference-network.md#record-body), and each muscle a [`muscle`](reference-neuron-settings.md#record-muscle)
+setting. Then `type = "body"` is all that the layout needs. For other muscles, or a network file without a body, choose
+them here:
 
 ```toml
 [[chart]]
@@ -604,7 +602,8 @@ belly = { regex = "^MV" }
 What the network makes a body do: a body from the side that bends, at each place, toward the side whose muscles fire
 more. The back is drawn at the top, in blue, and the belly in red, each as strongly as its muscles pull.
 
-- **The muscles** are ordinary neurons in the network, each spike a twitch. A pull fades within about 150 ms.
+- **The muscles** are ordinary neurons in the network, each spike a twitch. A pull fades within about 150 ms (the network
+  file's `pull_time`).
 - **Where they are along the body** follows from their positions: along the network's
   [shape](reference-network.md#record-shape), if it has one, else along the longest side of the space they take up. The
   end where the positions, or the shape's points, begin is on the left.

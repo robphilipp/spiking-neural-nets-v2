@@ -29,6 +29,7 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `stickiness` | list of [stickiness](reference-synapses.md#record-stickiness) | – | Weight-stickiness functions, referred to by synapses' `stickiness`. |
 | `modulators` | list of [modulator](reference-neuron-settings.md#record-modulator) | – | Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases. |
 | `shape` | record: [shape](#record-shape) | – | A shape that all neurons have to be inside of, such as a tube around a curved body. |
+| `body` | record: [body](#record-body) | – | A body that bends as the network's muscles pull, for drawing it. |
 | `wiring` | `by_position`, `by_name` | `by_position` | What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were). |
 | `time_step` | time (ms) | – | Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network that is active everywhere, and as exact as the step is short. Without it, each event counts at its own time. |
 | `defaults` | `v1`, `cortical` | `v1` | Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, no relative refractoriness, no rise time, no noise). Settings a file gives are used either way. |
@@ -133,6 +134,41 @@ So the ends are round, and reach $R$ beyond the first and last point. Where the 
 | `y` | formula (µm), or a length | `0` | Instead of `points`: y along its center line, a formula of `s`. |
 | `z` | formula (µm), or a length | `0` | Instead of `points`: z along its center line, a formula of `s`. |
 | `radius` | length (µm), a list of them, or a formula | *required* | Its radius: one, a list with one for each point, or a formula of `s`. |
+
+## Record: body
+
+*Written as `body=(…)` in [network](#record-network).*
+
+**Purpose:** says how the network's muscles bend a body, such as a worm's, so that the body chart and the 3D view can draw it.
+
+**What it does:** it bends, at each place, toward the side whose [muscles](reference-neuron-settings.md#record-muscle) fire more. Each muscle's pull $p$ is its recent rate in Hz, times its strength:
+
+$$
+p \leftarrow p + \frac{s}{\tau_p} \ \text{at each spike},
+\qquad
+p \leftarrow p\, e^{-\Delta/\tau_p} \ \text{between spikes}
+$$
+
+At each place along the body, $P_\text{back}$ and $P_\text{belly}$ are the pulls of each side's muscles near it, averaged. The bend $\kappa$ there follows them:
+
+$$
+\tau_f \frac{d\kappa}{dt} = \kappa_\text{max} \tanh\!\left(\frac{P_\text{back} - P_\text{belly}}{D}\right) - \kappa
+$$
+
+- $s$: the muscle's `strength`
+- $\tau_p$: `pull_time`; $\Delta$: the time since the muscle's last spike
+- $\tau_f$: `follow_time`
+- $D$: `full_difference`
+- $\kappa_\text{max}$: `most_bend`; $\kappa$ is above 0 where it bends toward the back
+
+It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. Nothing goes back to the network either: the neurons don't feel the bend, and stay where they are for connections and delays.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `pull_time` | time (ms) | `150 ms` | How long a muscle keeps pulling after a spike: the time constant with which its pull fades. |
+| `follow_time` | time (ms) | `80 ms` | How long the body takes to follow its muscles (a time constant). |
+| `full_difference` | frequency (Hz) | `25 Hz` | How much more one side fires than the other to bend the body about 3/4 of the most it can. |
+| `most_bend` | angle (rad) | `11 rad` | The most it bends, over its whole length (a full circle is 2π rad). |
 
 ## Record: namedPosition
 

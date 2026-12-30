@@ -123,6 +123,68 @@ Connections stay inside it too. Each takes the shortest way there is: a straight
 **Ignored:** when absent, neurons may be anywhere.",
     ),
     (
+        "network",
+        "body",
+        r"A body that bends as the network's muscles pull, such as a worm's. Its muscles are the neurons with a `muscle` setting. `body=()` takes every default.
+
+At each place, it bends toward the side whose muscles fire more. The body chart and the 3D view draw it.
+
+**Note:** it's for drawing only. The bend doesn't change the neurons' positions or their connections, and no neuron feels it.
+
+**Values:** needs muscles on both sides. The other way around, muscles need a `body`.",
+    ),
+    (
+        "body",
+        "pull_time",
+        r"Each spike of a muscle is a twitch: a pull that fades with this time constant. So a muscle that keeps firing pulls about as hard as its rate over the last `pull_time`.
+
+**Values:** above 0.",
+    ),
+    (
+        "body",
+        "follow_time",
+        r"The body doesn't jump to where its muscles pull it: it comes closer with this time constant. A longer one makes it slower and smooths out quick changes.
+
+**Values:** above 0.",
+    ),
+    (
+        "body",
+        "full_difference",
+        r"The body bends by the difference between the sides' rates at each place, `most_bend × tanh(difference / full_difference)`. So at this difference it bends about 3/4 of the most it can, and never more than that. A lower one makes it bend more easily.
+
+**Values:** above 0.",
+    ),
+    (
+        "body",
+        "most_bend",
+        r"How far the body can bend, in all from one end to the other: with `6.28 rad` (or `360 deg`), a body whose back pulls as hard as it can along its whole length rolls up into a full circle. One that bends one way in front and the other way behind bends each part by its share.
+
+**Values:** above 0.",
+    ),
+    (
+        "neuronSettings",
+        "muscle",
+        r"Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.
+
+Where a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.
+
+**Tip:** give it to a neuron type for each side, and the muscles their side's type.
+
+**Ignored:** for the simulation. It's for drawing the body only.",
+    ),
+    (
+        "muscle",
+        "side",
+        r"A body bends toward the side whose muscles pull harder: with `back`, the ends come up and with `belly`, down. In the body chart, the back is at the top.",
+    ),
+    (
+        "muscle",
+        "strength",
+        r"How strongly each of its spikes pulls, times the usual: a muscle with 2 pulls as hard as one with 1 that fires twice as fast.
+
+**Values:** above 0.",
+    ),
+    (
         "shape",
         "tube",
         r#"A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x="600*s", y="60*sin(2*pi*s)", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."#,

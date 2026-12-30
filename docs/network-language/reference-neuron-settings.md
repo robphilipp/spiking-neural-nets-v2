@@ -4,7 +4,7 @@
 
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
-Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, and the modulators they refer to. A key marked *required* must be given; one with no default is off when absent.
+Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, the modulators they refer to, and muscles. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -72,6 +72,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `resonance` | record: [resonance](#record-resonance) | – | Resonator settings. *Only for `monostable_resonator`, `bistable_resonator`.* |
 | `receptors` | list of [receptor](#record-receptor) | – | Neuromodulator receptors: how modulators change this neuron. |
 | `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
+| `muscle` | record: [muscle](#record-muscle) | – | Makes the neuron a muscle of the network's `body`. |
 
 ## Record: intrinsicPlasticity
 
@@ -290,3 +291,16 @@ Nothing runs on a clock: each release is computed exactly where and when it's ne
 | `speed` | speed (m/s) | – | Spreading speed (default: instantaneous). |
 | `latency` | time (ms) | `1 ms` | Latency from release to spreading (with several shards, at least the lookahead). |
 | `falloff` | length (µm) | – | Falloff length $\lambda$: amplitude $\times\, e^{-d/\lambda}$ at distance $d$. |
+
+## Record: muscle
+
+*Written as `muscle=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** makes a neuron a muscle, which pulls on the network's [body](reference-network.md#record-body).
+
+**What it does:** the neuron is simulated like any other, and each of its spikes is also a twitch that bends the body toward its `side`, near the neuron's place along the body.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `side` | `back`, `belly` | *required* | The side of the body it pulls on, and bends it toward. |
+| `strength` | number | `1` | How strongly it pulls, times the usual. |

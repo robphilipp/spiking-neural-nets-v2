@@ -290,7 +290,7 @@ export function layoutWarnings(view: ChartView, neurons: Neurons, filterRows?: n
     }
     if (c.type === "membrane" && summarize(neurons, c.neurons).count === 0) out.push({ chart: i, message: "picks no neurons" });
     const body = c.type === "body" ? c : c.type === "network3d" ? c.body : undefined;
-    if (body) for (const side of ["back", "belly"] as const) if (summarize(neurons, body[side]).count === 0) out.push({ chart: i, message: `its ${side} picks no neurons` });
+    if (body) for (const side of ["back", "belly"] as const) if (body[side] && summarize(neurons, body[side]).count === 0) out.push({ chart: i, message: `its ${side} picks no neurons` });
     if (c.type === "network3d" && c.body && neurons.length > BENDS_UP_TO) out.push({ chart: i, message: `this network is too large to bend (more than ${BENDS_UP_TO.toLocaleString()} neurons)` });
     if (c.type === "membrane" && summarize(neurons, c.neurons).count > 20) out.push({ chart: i, message: "draws more than 20 traces, which are hard to tell apart" });
   });

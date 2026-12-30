@@ -89,6 +89,38 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 Each connection takes the shortest way inside the shape: a straight line where that fits, and otherwise around the bend, along the inner wall. That way's length $d$ sets the connection's delay, $\text{delay} + d / v$ (with $v$ the sender's `conduction_speed`), and is what `within` limits. It is at most about half a percent longer than the shortest there is. The 3D view draws the ways they take: point at one for its length and delay."#,
     ),
     (
+        "body",
+        r#"**Purpose:** says how the network's muscles bend a body, such as a worm's, so that the body chart and the 3D view can draw it.
+
+**What it does:** it bends, at each place, toward the side whose [muscles](#record-muscle) fire more. Each muscle's pull $p$ is its recent rate in Hz, times its strength:
+
+$$
+p \leftarrow p + \frac{s}{\tau_p} \ \text{at each spike},
+\qquad
+p \leftarrow p\, e^{-\Delta/\tau_p} \ \text{between spikes}
+$$
+
+At each place along the body, $P_\text{back}$ and $P_\text{belly}$ are the pulls of each side's muscles near it, averaged. The bend $\kappa$ there follows them:
+
+$$
+\tau_f \frac{d\kappa}{dt} = \kappa_\text{max} \tanh\!\left(\frac{P_\text{back} - P_\text{belly}}{D}\right) - \kappa
+$$
+
+- $s$: the muscle's `strength`
+- $\tau_p$: `pull_time`; $\Delta$: the time since the muscle's last spike
+- $\tau_f$: `follow_time`
+- $D$: `full_difference`
+- $\kappa_\text{max}$: `most_bend`; $\kappa$ is above 0 where it bends toward the back
+
+It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. Nothing goes back to the network either: the neurons don't feel the bend, and stay where they are for connections and delays."#,
+    ),
+    (
+        "muscle",
+        r#"**Purpose:** makes a neuron a muscle, which pulls on the network's [body](#record-body).
+
+**What it does:** the neuron is simulated like any other, and each of its spikes is also a twitch that bends the body toward its `side`, near the neuron's place along the body."#,
+    ),
+    (
         "tube",
         r#"**Purpose:** a tube around a line that may bend, with one radius or a changing one.
 

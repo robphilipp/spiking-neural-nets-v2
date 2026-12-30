@@ -108,7 +108,7 @@ describe("a 3D view that bends, in a layout", () => {
     expect(view("").charts[0]).not.toHaveProperty("body");
   });
   it("needs both sides", () => {
-    expect(() => view('back = { prefix = "MD" }')).toThrow("chart[1]: a 3D view that bends needs back and belly");
-    expect(() => view("bend = 2")).toThrow("needs back and belly");
+    expect(() => view('back = { prefix = "MD" }')).toThrow("chart[1]: needs both back and belly");
+    expect(view("bend = 2").charts[0]).toMatchObject({ body: { bend: 2 } }); // (with the network's own muscles)
   });
 });

@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ASSEMBLIES_INPUTS, FOLDER, openAndBuild, sections, written } from "./viewFixtures";
+import { ASSEMBLIES_INPUTS, FOLDER, NETWORK, openAndBuild, sections, written } from "./viewFixtures";
 
 // The body chart: a body that bends toward the side whose muscles fire more. Here half of the cells stand for the
 // muscles of its back and half for those of its belly, and only the back's get input.
@@ -79,4 +79,37 @@ test("the 3D view bends with the body's muscles, and can be held straight", asyn
   await expect(page.getByTestId("view-layout")).toContainText("modified");
   await page.getByTestId("view-save").click();
   expect((await written(page, `${FOLDER}/views/assemblies.view.toml`)).chart[0]).toMatchObject({ type: "network3d", back: { regex: "^exc-[0-7]$" }, bending: false });
+});
+
+test("a network file's own body needs no muscles in the layout, which can choose others", async ({ page }) => {
+  // The excitatory cells are the back's muscles, the inhibitory ones the belly's.
+  const network = NETWORK.replace("neuron_types=[", "body=(follow_time=60 ms),\nneuron_types=[")
+    .replace("name=exc, type=pyramidal,", "name=exc, type=pyramidal, muscle=(side=back),")
+    .replace("name=inh, type=basket,", "name=inh, type=basket, muscle=(side=belly),");
+  const layout = 'name = "body"\n[[chart]]\ntype = "network3d"\n[[chart]]\ntype = "body"\n';
+  await openAndBuild(page, "assemblies", { ...files(layout), [`${FOLDER}/network.boo`]: network });
+  const section = sections(page).and(page.locator('[data-chart-type="body"]'));
+  await expect(section).toContainText("Back (16 muscles)");
+  await expect(section).toContainText("Belly (4 muscles)");
+  await expect(page.getByTestId("show-bending")).toBeChecked();
+  await page.getByTestId("start").click();
+  await expect.poll(() => view3d<number>(page, "moved"), { timeout: 20_000 }).toBeGreaterThan(5);
+  await expect.poll(async () => Number(await section.getByTestId("body-view").getAttribute("data-most"))).toBeGreaterThan(1);
+
+  // Muscles that the layout chooses take their place.
+  await page.getByTestId("view-edit").click();
+  await page.getByTestId("layout-editor").getByTestId("layout-section-chart").filter({ hasText: "body" }).first().click();
+  const own = page.getByTestId("layout-body-own");
+  await expect(own).toBeChecked();
+  await own.click();
+  await expect(section.getByTestId("body-missing")).toContainText("back picks no neurons");
+  await own.click();
+  await expect(section.getByTestId("body-view")).toBeVisible();
+});
+
+test("a body chart of a network without a body asks for the muscles", async ({ page }) => {
+  await openAndBuild(page, "assemblies", files('name = "body"\n[[chart]]\ntype = "body"\n[[chart]]\ntype = "network3d"\n'));
+  await expect(page.getByTestId("body-missing")).toContainText("The network file has no body");
+  await expect(page.getByTestId("show-shape").or(page.getByTestId("show-connections")).first()).toBeVisible();
+  await expect(page.getByTestId("show-bending")).toHaveCount(0);
 });

@@ -38,6 +38,7 @@ const big = (): Network =>
     learningRules: [],
     sets: [],
     shape: null,
+    body: null,
   });
 const everyone = { mode: "prefix" as const, pattern: "" };
 const raster = (more: object = {}) => ({ type: "raster", neurons: null, maxRows: 5, order: "index", ...more }) as Extract<ChartSpec, { type: "raster" }>;
