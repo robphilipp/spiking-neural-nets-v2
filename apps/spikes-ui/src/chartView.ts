@@ -190,7 +190,7 @@ export type ChartSpec =
     })
   | (Common & { type: "membrane"; neurons: NeuronSelector })
   | (Common & { type: "weights" })
-  | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** The network's shape, if it has one. */ shape: boolean; /** Times the usual size. */ neuronSize: number; /** The muscles of the body it bends with, if it has one, and how strongly. */ body?: BodySpec; /** Whether it bends. */ bending: boolean })
+  | (Common & { type: "network3d"; colorBy: ColorBy; shown: boolean; /** Lines for the connections. */ connections: boolean; /** The network's shape, if it has one. */ shape: boolean; /** Times the usual size. */ neuronSize: number; /** The muscles of the body it bends with, if it has one, and how strongly. */ body?: BodySpec; /** Whether it bends. */ bending: boolean; /** Whether its muscles are drawn. */ muscles: boolean })
   | (Common & { type: "modulators" })
   | (Common & { type: "overview"; /** Whether it scrolls smoothly (absent: as the other charts). */ cadence?: boolean })
   | (Common & { type: "body"; } & BodySpec);
@@ -262,7 +262,7 @@ export const DEFAULT_VIEW: ChartView = {
   stream: {},
   styles: [],
   charts: [
-    { type: "network3d", colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1, bending: true },
+    { type: "network3d", colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1, bending: true, muscles: true },
     { type: "overview" },
     { type: "raster", neurons: null, maxRows: MAX_ROWS, order: "index" },
     { type: "rate", title: "Population rate (Hz per neuron)", groupBy: "all", groups: [], aggregate: "mean", binMs: 0, y: Y_DEFAULT },
@@ -598,7 +598,7 @@ class Reader {
         return { ...common, type, neurons };
       }
       case "network3d":
-        this.keys(t, at, [...COMMON, "color_by", "shown", "connections", "shape", "neuron_size", "back", "belly", "bend", "bending"]);
+        this.keys(t, at, [...COMMON, "color_by", "shown", "connections", "shape", "neuron_size", "back", "belly", "bend", "bending", "muscles"]);
         return {
           ...common,
           type,
@@ -609,6 +609,7 @@ class Reader {
           neuronSize: this.number(t.neuron_size, `${at}.neuron_size`, (n) => n >= MIN_NEURON_SIZE && n <= MAX_NEURON_SIZE) ?? 1,
           ...opt("body", this.body(t, at)),
           bending: this.boolean(t.bending, `${at}.bending`) ?? true,
+          muscles: this.boolean(t.muscles, `${at}.muscles`) ?? true,
         };
       case "overview":
         this.keys(t, at, [...COMMON, "cadence"]);
@@ -700,6 +701,7 @@ function chartToml(c: ChartSpec): Table {
       if (c.neuronSize !== 1) t.neuron_size = c.neuronSize;
       if (c.body) Object.assign(t, bodyToml(c.body));
       if (!c.bending) t.bending = false;
+      if (!c.muscles) t.muscles = false;
       break;
     case "overview":
       if (c.cadence !== undefined) t.cadence = c.cadence;
@@ -1074,6 +1076,7 @@ export interface PageSettings {
   neuronSize: number;
   /** It bends with the body, if the layout gives its muscles. */
   bending: boolean;
+  muscles: boolean;
   stream: Required<StreamSettings>;
 }
 
@@ -1090,7 +1093,7 @@ export function withPageSettings(view: ChartView, page: PageSettings): ChartView
     windowMs: page.windowMs,
     ...(keepFilter ? { filter: page.filter } : {}),
     stream: { ...page.stream },
-    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections, shape: page.shape, neuronSize: page.neuronSize, bending: page.bending } : c)),
+    charts: view.charts.map((c) => (c.type === "network3d" ? { ...c, shown: page.show3d, colorBy: page.colorBy, connections: page.connections, shape: page.shape, neuronSize: page.neuronSize, bending: page.bending, muscles: page.muscles } : c)),
   };
 }
 
@@ -1115,7 +1118,7 @@ export function newChart(type: ChartType): ChartSpec {
     case "body":
       return { type, bend: 1 };
     case "network3d":
-      return { type, colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1, bending: true };
+      return { type, colorBy: "none", shown: true, connections: true, shape: true, neuronSize: 1, bending: true, muscles: true };
     case "weights":
     case "modulators":
     case "overview":

@@ -225,8 +225,9 @@ neuron_types=[
 
 At each place along the body, it bends toward the side whose muscles fire more. The [body
 chart](chart-layouts.md#body) draws that, and the [3D view](chart-layouts.md#network3d) bends the whole network with
-it, with a **Bend** switch. `body=()` takes the usual settings; [body](reference-network.md#record-body) lists them,
-such as how fast it moves. A muscle can be stronger than others: `muscle=(side=back, strength=2)`.
+it, with a **Bend** switch, and draws the muscles. `body=()` takes the usual settings;
+[body](reference-network.md#record-body) lists them, such as how fast it moves. A muscle can be stronger than others:
+`muscle=(side=back, strength=2)`.
 
 Where a muscle is along the body follows from its position: along the network's shape, if it has one, and otherwise
 along the longest side of the space that the muscles take up. A body needs muscles on both sides, and muscles need a

@@ -113,3 +113,28 @@ test("a body chart of a network without a body asks for the muscles", async ({ p
   await expect(page.getByTestId("show-shape").or(page.getByTestId("show-connections")).first()).toBeVisible();
   await expect(page.getByTestId("show-bending")).toHaveCount(0);
 });
+
+test("the 3D view draws the body's muscles, stronger as they pull, also when it doesn't bend", async ({ page }) => {
+  const layout = VIEW.replace('type = "body"', 'type = "network3d"\nbending = false');
+  await openAndBuild(page, "assemblies", files(layout));
+  const toggle = page.getByTestId("show-muscles");
+  await expect(toggle).toBeChecked();
+  const muscles = () => page.evaluate(() => (window as unknown as { __spikes3d: { muscles: () => [number[], number[]] | null } }).__spikes3d.muscles());
+  const strongest = async () => Math.max(...((await muscles()) ?? []).flat());
+  expect(await strongest()).toBe(0); // nothing pulls yet
+  expect((await muscles())!.every((side) => side.length > 0)).toBe(true);
+  await page.getByTestId("start").click();
+  await expect.poll(strongest, { timeout: 20_000 }).toBeGreaterThan(0.3);
+  expect(await view3d<number>(page, "moved")).toBeLessThan(0.01);
+  await toggle.click();
+  expect(await muscles()).toBeNull();
+  await toggle.click();
+  await expect.poll(strongest).toBeGreaterThan(0.1);
+
+  // Off in the layout: the switch follows, and it's saved.
+  await page.getByTestId("view-edit").click();
+  await page.getByTestId("layout-editor").getByTestId("layout-section-chart").first().click();
+  await page.getByTestId("layout-muscles").click();
+  await expect(toggle).not.toBeChecked();
+  expect(await muscles()).toBeNull();
+});

@@ -114,6 +114,7 @@ export const KEYS: Record<string, Docs> = {
     belly: "The muscles along its belly: a selector.",
     bend: "How strongly the body bends, times the usual (default 1).",
     bending: "Whether the 3D view starts bending with the body, if there is one: the network file's, or by `back` and `belly` (default true).",
+    muscles: "Whether the 3D view starts with the body's muscles drawn, if there is one: strips that get stronger in color, shorter and thicker as they pull (default true).",
   },
   "chart.overview": {
     ...COMMON,
@@ -155,7 +156,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "bending", "auto", "show", "relative", "scale_auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "bending", "muscles", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {

@@ -197,7 +197,7 @@ export function bendable<M extends THREE.Material>(material: M, bend: Bend3D): M
   }
   material.onBeforeCompile = (shader) => {
     shader.uniforms.bendRows = { value: bend.rows };
-    shader.vertexShader = GLSL + shader.vertexShader.replace("#include <begin_vertex>", "vec3 transformed = bentAlong(vec4(position, 1.0));");
+    shader.vertexShader = GLSL + shader.vertexShader.replace("#include <begin_vertex>", "vec3 transformed = bentAlong(vec4(position, 1.0));").replace("#include <beginnormal_vertex>", "vec3 objectNormal = bentAlong(vec4(normal, 0.0));");
   };
   material.customProgramCacheKey = () => "bent";
   return material;

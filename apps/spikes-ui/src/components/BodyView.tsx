@@ -1,16 +1,10 @@
 import type { Frame, Network } from "@spikes/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
-import { Body, centerLine, halfWidth, musclesOf, placeMuscles, SECTIONS } from "../body";
+import { BACK_COLOR, BELLY_COLOR, Body, centerLine, FULL_COLOR_HZ, halfWidth, musclesOf, placeMuscles, SECTIONS } from "../body";
 import type { BodySpec } from "../chartView";
 import { spikeNeurons, spikeTimes } from "../live";
 import { cssColor, useThemeMode } from "../theme";
-
-/** The sides' colors; a side's part is drawn in it as strongly as its muscles pull. */
-const BACK = "#2a78d6";
-const BELLY = "#e34948";
-/** A muscle at this rate (Hz) has its side's full color. */
-const FULL_COLOR_HZ = 40;
 
 interface Props {
   network: Network;
@@ -79,8 +73,8 @@ export function BodyView({ network, frames, spec, width, height }: Props) {
       <canvas ref={canvas} style={{ width, height }} role="img" aria-label="A body that bends as its muscles pull" data-testid="body-view" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {[
-          { name: "Back", color: BACK, count: muscles.back.length },
-          { name: "Belly", color: BELLY, count: muscles.belly.length },
+          { name: "Back", color: BACK_COLOR, count: muscles.back.length },
+          { name: "Belly", color: BELLY_COLOR, count: muscles.belly.length },
         ].map((s) => (
           <span key={s.name} className="flex items-center gap-1.5">
             <span className="h-2 w-4 rounded-sm" style={{ background: s.color }} />
@@ -122,8 +116,8 @@ function drawBody(canvas: HTMLCanvasElement, body: Body, width: number, height: 
   g.fillStyle = colors.fill;
   g.fill();
   for (const [side, color, hz] of [
-    [1, BACK, body.backHz],
-    [-1, BELLY, body.bellyHz],
+    [1, BACK_COLOR, body.backHz],
+    [-1, BELLY_COLOR, body.bellyHz],
   ] as const) {
     g.fillStyle = color;
     for (let s = 0; s < SECTIONS; s++) {
