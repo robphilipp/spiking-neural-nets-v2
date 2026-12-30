@@ -1,0 +1,124 @@
+# Faster runs at today's sizes
+
+Status: **plan**, 2026-12-30. For networks of a few thousand neurons, like the sheets `t10` and `h6-a`. Part of
+[the plan for a billion neurons](README.md), and it helps there too.
+
+**In short:** two things are left that make a large difference.
+
+1. **A switch that exists already:** let the neurons draw the outside input themselves. Calm sheets run about 3 times as fast.
+2. **A time grid, as an option to build:** spikes and signals come at multiples of 0.1 ms. A test program is about 5.5 times as
+   fast as the engine, in the seizure and in calm activity. The activity is the same in kind, but not spike by spike.
+
+All other ideas give a few percent, or up to 1.4 times for a lot of work ([below](#not-worth-it-now)).
+
+## Where we are
+
+Network `t10` on 4 threads of the test machine, in simulated seconds per second (1 is real time). Release build.
+
+| | Calm, 5 Hz | In the seizure, 300 Hz |
+| --- | --- | --- |
+| Before the speed work (until 2026-12-28) | 0.4 | 0.02 |
+| Now, with the outside input sent as messages (the default) | 0.57 | 0.09 |
+| Now, with the outside input drawn in the neurons | 1.9 | 0.12 |
+| Test program on a time grid | **10** | **0.66** |
+
+**On an M1 Max,** 0.7 and 0.045 were measured before the speed work: about twice the test machine. If that still holds, it
+should reach about 1 calm and 0.2 in the seizure now, 3-4 calm with the switch, and over 1 even in the seizure on a grid.
+This isn't measured.
+
+## Step 1: the switch (nothing to build)
+
+`in_neurons = true` in an input file, or **Drawn inside the neurons (faster)** in the app's source editor, for the sources
+`outside-exc` and `outside-inh`. It is off unless a file asks for it, and no input file in this repository does.
+
+- **It changes results in detail,** as another random seed does: see [pruning.md](pruning.md#1-the-outside-input-88-of-all-events).
+  There, the replay after the lessons was weaker by 9%, which comes from a more exact slow current.
+- **It gains nothing in a seizure,** where nearly all signals come from the network itself.
+
+## Step 2: a time grid, as an option
+
+### What it is
+
+Today each signal is handled at its exact time, one after the other. On a grid, time goes in steps of 0.1 ms. All signals of
+one step count together, and then all neurons take the step together. So the processor does the same calculation for 4 to 8
+connections or neurons at once, and there is less bookkeeping. NEST, the best known simulator of this kind, works in steps of
+0.1 ms by default.
+
+### What the test program showed
+
+[`grid-prototype.rs`](grid-prototype.rs) has t10's cells, connections, learning rules, outside input and first lesson, but its
+own wiring and random numbers. Nothing in it is adjusted to make the results fit.
+
+| Spikes per second | exc0 | exc1 | exc2 | exc3 | exc4 | exc5 | exc6 | exc7 | inh |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Calm, from 1 to 4 s: engine | 11.5 | 7.5 | 5.6 | 4.2 | 3.2 | 2.3 | 1.4 | 0.6 | 4.6 |
+| Grid | 11.7 | 7.5 | 5.7 | 4.3 | 3.2 | 2.3 | 1.5 | 0.7 | 4.7 |
+| Grid, another wiring | 11.1 | 7.2 | 5.3 | 4.1 | 3.0 | 2.1 | 1.4 | 0.6 | 4.4 |
+| At the seizure's peak: engine | 421 | 406 | 398 | 392 | 386 | 379 | 371 | 351 | 58 |
+| Grid | 407 | 393 | 383 | 375 | 368 | 357 | 345 | 315 | 62 |
+
+- **The seizure** starts at the first lesson, grows alike, and fades after about 1.4 s in both. Afterwards both fire at about
+  3.7 Hz.
+- **Steps of 0.05 ms** gave the same calm rates, and took 1.8 times as long.
+
+| | Engine | Grid | |
+| --- | --- | --- | --- |
+| Seizure at 300 Hz, 1 thread | 0.029 | 0.163 | 5.6 times |
+| Seizure at 300 Hz, 4 threads | 0.121 | 0.66 | 5.5 times |
+| Calm, 1 thread (engine: drawn in the neurons) | 0.59 | 2.8 | 4.8 times |
+| Calm, 4 threads (the same) | 1.9 | 10 | 5.6 times |
+| Per signal in the seizure, everything included | 0.13 µs | 0.025 µs | |
+| Bytes per learning connection | 40 | 24 | |
+
+**The engine will be slower than the test program,** as it also has to record, show, take input, and give the same results on
+any number of threads. The goal is at least 4 times today's speed.
+
+### What changes for you
+
+| | Exact, as now | On a grid |
+| --- | --- | --- |
+| Spike times | Exact | Multiples of 0.1 ms |
+| Delays | Exact | Rounded to 0.1 ms: 30 µm of distance at 0.3 m/s |
+| Several signals within 0.1 ms | One after the other | Together |
+| Single spikes | | Differ, as with another seed |
+| Rates, learning, seizures | | Alike. To be tested on replay and learning, not only on t10 |
+| The same results on any number of threads and machines | Yes | Yes |
+| The same results on a Mac and a PC | Not to the last digit | Yes |
+
+- **Off unless asked for.** A network says `time_step=0.1 ms`, or a run asks for it. Everything else stays exact, to the last bit.
+- **When to stay exact:** where less than 0.1 ms matters, and in small or quiet networks. A grid costs the same for a neuron
+  that does nothing.
+
+### How it fits in
+
+A shard keeps its neurons and connections in dense lists instead of one object per neuron. The rest of the engine stays: threads
+meet once per shortest delay, a spike travels as one entry per sender, and names, inputs, recording, views and clusters
+go by the same neurons. Random numbers come from the connection and the time, so they don't depend on the threads.
+
+### Stages
+
+| | What | Done when |
+| --- | --- | --- |
+| **A. The core** | Cells and connections of the sheets: fast and slow currents, tiring, failing signals, learning by pairs, triplets and inhibitory, scaling, homeostasis, outside input, pulses. In the CLI | At least 4 times as fast as now for t10 and `h6-a`, calm and in the seizure. Rates within the spread of several seeds. The same results on 1, 2 and 4 threads |
+| **B. Does it learn the same?** | Lessons and cues of t10 and `h6-a`, several wirings each, exact and on the grid | Replay and weights within the spread of the exact runs. **If not, it stops here** |
+| **C. The rest of the app** | Recording, weights view, changes while running, saved states, clusters, the setting in the app | All existing tests, with networks on a grid as well |
+
+- **What isn't covered at first** keeps running exactly as now: resonators, bistable cells, membrane noise, modulators, very
+  short delays. The app says which part of a network keeps it from running on a grid.
+- **Size:** A is about as large as handling events neuron by neuron was, which took about four hours from its prototype to its
+  merge. C is about as large again. Each stage goes on a branch of its own.
+
+## Not worth it now
+
+| Idea | Gain | Why not |
+| --- | --- | --- |
+| Making the exact way faster still | At most 1.4 times in a seizure (estimated from where the time goes) | About three quarters of the time are equations worked out signal by signal, at exact times. Only a sixth is bookkeeping |
+| Threads waiting less for each other | About 10% in a seizure, 20% calm, on 4 threads | Small, and a grid makes the work more even by itself |
+| Leaving out `scaling` | 8% in a seizure | Changes the model. Can still be decided for the next search |
+| Turning learning off when a trained sheet is only tested | 18% in a seizure | Exists already: `--freeze-plasticity` |
+| Graphics cards | Not measured | They need a grid too, so this comes first. They pay off with far more neurons than 5,000 |
+
+## What it means for a billion neurons
+
+At 5 Hz and 1,000 connections per neuron, on 128 machines of 64 cores: about 20 s per simulated second instead of a minute,
+if connections come from memory as fast as in the test program. That isn't tested at such sizes.

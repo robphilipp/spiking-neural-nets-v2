@@ -6,7 +6,8 @@ messages, as an option, [cheap events](#cheap-events-are-built), after [a protot
 [several signals at once](#several-signals-at-once), and [phase 1](#nodes-keep-their-events), except for a store on disk. Next is
 [phase 2](phase-2.md), which has a plan of its own. The plan builds on the early
 design note [actors/08](../actors/08-scaling-to-billions.md) and replaces its estimates with measurements of
-today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md).
+today's engine. What can be dropped from today's calculations is in [pruning.md](pruning.md), and how to make runs
+of today's sizes faster in [faster-runs.md](faster-runs.md) (a plan).
 
 ## Short answers
 
