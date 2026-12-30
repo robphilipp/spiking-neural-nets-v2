@@ -7,7 +7,7 @@
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { bendable, Bend3D, FIXED } from "../bend3d";
-import { BENDS_UP_TO, Body, musclesOf, placeBody, USUAL_MOTION } from "../body";
+import { BENDS_UP_TO, Body, leaveBody, musclesOf, placeBody, resumeBody, USUAL_MOTION } from "../body";
 import { fitDistance, roomToBend } from "../fitView";
 import { Muscles3D } from "../muscles3d";
 import { TouchBody } from "../touch3d";
@@ -857,6 +857,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   useEffect(() => {
     const s = scene.current;
     if (!s || !bent || !muscles) return;
+    const view = `${viewKey ?? ""}:${bodyKey}`;
+    resumeBody(frames, view, muscles);
     let moved = true;
     let pulls = muscles.pulls.map((side) => side.slice());
     s.bend = () => {
@@ -885,6 +887,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     });
     return () => {
       sub.unsubscribe();
+      leaveBody(frames, view, muscles);
       s.bend = () => {};
     };
   }, [frames, network, bent, muscles, bending, built]);

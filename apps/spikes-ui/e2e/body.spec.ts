@@ -207,3 +207,28 @@ test("pressing the mouse on the body touches it: the neurons that feel the place
   const turned = await shown();
   expect(Math.hypot(turned.x - after.x, turned.y - after.y)).toBeGreaterThan(10);
 });
+
+test("a stopped run's bend stays in the full window and back, and on another page and back", async ({ page }) => {
+  await openAndBuild(page, "assemblies", files(`${VIEW}\n${VIEW.replace(/^name.*\n/, "").replace('type = "body"', 'type = "network3d"')}`));
+  await page.getByTestId("start").click();
+  await expect.poll(() => view3d<number>(page, "moved"), { timeout: 20_000 }).toBeGreaterThan(5);
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("state")).toHaveText("ready");
+  await page.waitForTimeout(300);
+  const [bent, chart] = [await view3d<number>(page, "moved"), await page.getByTestId("body-view").getAttribute("data-bend")];
+  expect(bent).toBeGreaterThan(5);
+  expect(Math.abs(Number(chart))).toBeGreaterThan(0.5);
+
+  await page.getByTestId("full-window").click();
+  await expect(page.getByTestId("full-window-view")).toBeVisible();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+  await page.getByTestId("exit-full-window").click();
+  await expect(page.getByTestId("full-window-view")).toHaveCount(0);
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+
+  await page.getByTestId("nav-inputs").click();
+  await expect(page.getByTestId("body-view")).toHaveCount(0);
+  await page.getByTestId("nav-run").click();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+  await expect(page.getByTestId("body-view")).toHaveAttribute("data-bend", chart!);
+});

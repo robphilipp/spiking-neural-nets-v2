@@ -217,6 +217,16 @@ export class Body {
     return [this.back.pull, this.belly.pull];
   }
 
+  /** Goes on from where another one is, of the same muscles. */
+  continue(from: Body) {
+    if (from === this || from.back.pull.length !== this.back.pull.length || from.belly.pull.length !== this.belly.pull.length) return;
+    this.back.pull.set(from.back.pull);
+    this.belly.pull.set(from.belly.pull);
+    this.bend.set(from.bend);
+    [this.backHz, this.bellyHz] = [from.backHz, from.bellyHz];
+    this.now = from.now;
+  }
+
   add({ t0Ms, t1Ms, neurons, times }: Pulls) {
     const { pullMs, followMs, fullDifferenceHz, mostBend } = this.motion;
     // Time went back (a new run, or a replay from an earlier place): straight again.
@@ -246,6 +256,23 @@ export class Body {
       this.bend[s]! += (to - this.bend[s]!) * follow;
     }
   }
+}
+
+/** The bodies of views that are gone, by the frames that they followed and their view's name. */
+const left = new WeakMap<object, Map<string, Body>>();
+
+/** Keeps a view's body for the next view of the same name, as when the 3D view goes to the full window and back: a stopped
+ *  run has no more spikes to bend a new one. */
+export function leaveBody(frames: object, view: string, body: Body): void {
+  let bodies = left.get(frames);
+  if (!bodies) left.set(frames, (bodies = new Map()));
+  bodies.set(view, body);
+}
+
+/** Lets a view's body go on from the one that its last view left, if there was one for these frames. */
+export function resumeBody(frames: object, view: string, body: Body): void {
+  const last = left.get(frames)?.get(view);
+  if (last) body.continue(last);
 }
 
 /** A point of the body's center line, and the direction the body goes there (radians). */

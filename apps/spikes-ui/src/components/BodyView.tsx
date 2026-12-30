@@ -1,7 +1,7 @@
 import type { Frame, Network } from "@spikes/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
-import { BACK_COLOR, BELLY_COLOR, Body, centerLine, FULL_COLOR_HZ, halfWidth, musclesOf, placeMuscles, SECTIONS } from "../body";
+import { BACK_COLOR, BELLY_COLOR, Body, centerLine, FULL_COLOR_HZ, halfWidth, leaveBody, musclesOf, placeMuscles, resumeBody, SECTIONS } from "../body";
 import type { BodySpec } from "../chartView";
 import { spikeNeurons, spikeTimes } from "../live";
 import { cssColor, useThemeMode } from "../theme";
@@ -34,6 +34,8 @@ export function BodyView({ network, frames, spec, width, height }: Props) {
     const c = canvas.current;
     if (!body || !c) return;
     const [outline, fill] = [cssColor("--muted-foreground"), cssColor("--muted")];
+    const view = `chart:${key}`;
+    resumeBody(frames, view, body);
     let waiting = 0;
     const draw = () => {
       waiting = 0;
@@ -50,6 +52,7 @@ export function BodyView({ network, frames, spec, width, height }: Props) {
     });
     return () => {
       sub.unsubscribe();
+      leaveBody(frames, view, body);
       cancelAnimationFrame(waiting);
     };
   }, [body, frames, width, height, mode]);
