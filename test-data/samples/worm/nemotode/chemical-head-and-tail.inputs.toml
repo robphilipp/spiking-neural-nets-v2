@@ -1,0 +1,15 @@
+description = "A repellent chemical at the head and the tail at once: steady input to ASHL and ASHR, and to the tail's chemical sensors (PHAL, PHAR, PHBL, PHBR). As in the worm, the backward motor neurons still lead, but by less than with the head alone (chemical-head)."
+
+[[source]]
+name = "chemical at the head"
+kind = "poisson"
+neurons = { regex = "^ASH[LR]$" }
+hz = 50
+mv = 12
+
+[[source]]
+name = "chemical at the tail"
+kind = "poisson"
+neurons = { regex = "^PH[AB][LR]$" }
+hz = 50
+mv = 12

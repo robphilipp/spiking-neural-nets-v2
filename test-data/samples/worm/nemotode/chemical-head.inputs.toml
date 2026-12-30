@@ -1,0 +1,8 @@
+description = "A repellent chemical at the head: steady input to the ASH neurons (ASHL, ASHR). Expect the backward (escape) circuit to answer, about as much as to touching the head."
+
+[[source]]
+name = "chemical at the head"
+kind = "poisson"
+neurons = { regex = "^ASH[LR]$" }
+hz = 50
+mv = 12
