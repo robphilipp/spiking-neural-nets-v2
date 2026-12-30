@@ -39,7 +39,8 @@ const PAGES: &[(&str, &str, &str, &[&str])] = &[
         "reference-neuron-settings.md",
         "Reference: neuron settings",
         "Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, \
-         adaptation, threshold adaptation, receptors and releases, the modulators they refer to, and muscles.",
+         adaptation, threshold adaptation, receptors and releases, the modulators they refer to, muscles, and
+         touch.",
         &[
             "neuronSettings",
             "intrinsicPlasticity",
@@ -51,6 +52,7 @@ const PAGES: &[(&str, &str, &str, &[&str])] = &[
             "modulatorRelease",
             "modulator",
             "muscle",
+            "touch",
         ],
     ),
     (

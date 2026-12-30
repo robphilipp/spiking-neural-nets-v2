@@ -121,6 +121,14 @@ It's a picture of what the muscles do, not a simulation of a body: it has no wei
 **What it does:** the neuron is simulated like any other, and each of its spikes is also a twitch that bends the body toward its `side`, near the neuron's place along the body."#,
     ),
     (
+        "touch",
+        r#"**Purpose:** lets you touch the network's [body](reference-network.md#record-body) with the mouse, and see what it does about it.
+
+**What it does:** the neuron feels the stretch of the body from `behind` it to `ahead` of it. While you touch that, it gets random input: a Poisson process with `rate`, each of `input`. So all neurons that feel the place get input, at times of their own.
+
+A neuron needn't feel where its cell body is: many touch neurons feel along a fiber that runs far from it. With `ahead` alone, it feels from its cell body forward."#,
+    ),
+    (
         "tube",
         r#"**Purpose:** a tube around a line that may bend, with one radius or a changing one.
 

@@ -552,6 +552,17 @@ chart. The harder one pulls, the stronger its color, and the shorter and thicker
 see it). Each lies where its neuron is along and around the body, and reaches halfway to its neighbors in the same row, as
 the network file doesn't give a muscle's length. The **Muscles** switch hides them.
 
+If the network file has neurons that feel [touch](reference-neuron-settings.md#record-touch), there is a **Touch** switch,
+off to start with. With it on, press the mouse on the body to touch it there:
+
+- A ring marks the place, and the neurons that feel it are marked and named. Pointing at the body shows them before you press.
+  Where nothing feels it, the ring is gray.
+- They get input for as long as you hold the button. Move along the body to touch it elsewhere. A quick click counts as a
+  touch of 300 ms in the simulation.
+- Drag beside the body to turn the view.
+- It needs a run at a set speed, not one as fast as possible, and not a replay. The input and what comes of it are in the
+  recording, but a replay doesn't mark the touch.
+
 The view starts zoomed so that the whole network fits, with room for the body to bend if it has one. Once you turn, move or
 zoom it, it stays as you left it.
 

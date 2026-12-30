@@ -1371,6 +1371,15 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                         members: m.neurons.ranges().map(|r| (r.start, r.end)).collect(),
                     })
                     .collect(),
+                touch: (b.touch.iter())
+                    .map(|t| api::Touch {
+                        ahead_um: t.ahead_um,
+                        behind_um: t.behind_um,
+                        rate_hz: t.rate_hz,
+                        input_mv: t.input_mv,
+                        members: t.neurons.ranges().map(|r| (r.start, r.end)).collect(),
+                    })
+                    .collect(),
             })
         }),
     }

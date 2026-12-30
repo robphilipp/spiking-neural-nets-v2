@@ -4,7 +4,8 @@
 
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
-Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, the modulators they refer to, and muscles. A key marked *required* must be given; one with no default is off when absent.
+Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, the modulators they refer to, muscles, and
+         touch. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -73,6 +74,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `receptors` | list of [receptor](#record-receptor) | – | Neuromodulator receptors: how modulators change this neuron. |
 | `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
 | `muscle` | record: [muscle](#record-muscle) | – | Makes the neuron a muscle of the network's `body`. |
+| `touch` | record: [touch](#record-touch) | – | Makes the neuron feel a touch on the network's `body`, which you give it with the mouse. |
 
 ## Record: intrinsicPlasticity
 
@@ -304,3 +306,20 @@ Nothing runs on a clock: each release is computed exactly where and when it's ne
 | --- | --- | --- | --- |
 | `side` | `back`, `belly` | *required* | The side of the body it pulls on, and bends it toward. |
 | `strength` | number | `1` | How strongly it pulls, times the usual. |
+
+## Record: touch
+
+*Written as `touch=(…)` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** lets you touch the network's [body](reference-network.md#record-body) with the mouse, and see what it does about it.
+
+**What it does:** the neuron feels the stretch of the body from `behind` it to `ahead` of it. While you touch that, it gets random input: a Poisson process with `rate`, each of `input`. So all neurons that feel the place get input, at times of their own.
+
+A neuron needn't feel where its cell body is: many touch neurons feel along a fiber that runs far from it. With `ahead` alone, it feels from its cell body forward.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `ahead` | length (µm) | `0 µm` | How far it feels from its own place toward the body's start (its head). |
+| `behind` | length (µm) | `0 µm` | How far it feels from its own place toward the body's end (its tail). |
+| `rate` | frequency (Hz) | `100 Hz` | How often it gets input while it's touched, at random times. |
+| `input` | potential (mV) | `12 mV` | Each of these inputs. |

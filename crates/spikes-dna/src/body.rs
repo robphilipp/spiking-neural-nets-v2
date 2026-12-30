@@ -1,5 +1,5 @@
-//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`). So far the simulation doesn't use it: it's
-//! for drawing the body.
+//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`), and what feels a touch on it (`touch`). So
+//! far the simulation doesn't use it: it's for drawing the body, and for touching it in the app.
 
 use crate::NeuronRuns;
 
@@ -17,6 +17,8 @@ pub struct Body {
     pub most_bend: f64,
     /// Its muscles: those with the same settings together, in order of their first neurons. There are some on each side.
     pub muscles: Vec<Muscles>,
+    /// The neurons that feel a touch on it, those with the same settings together, in order of their first neurons.
+    pub touch: Vec<Touch>,
 }
 
 /// Neurons that are muscles with the same settings.
@@ -26,6 +28,21 @@ pub struct Muscles {
     pub side: BodySide,
     /// How strongly each pulls, times the usual (`strength`).
     pub strength: f64,
+    /// Which neurons they are, in ascending order.
+    pub neurons: NeuronRuns,
+}
+
+/// Neurons that feel a touch on the body, with the same settings.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Touch {
+    /// How far each feels from its own place along the body, in µm: toward the body's start, its head (`ahead`).
+    pub ahead_um: f64,
+    /// The same toward its end (`behind`).
+    pub behind_um: f64,
+    /// While it's touched, a neuron gets input at this rate, in Hz (`rate`).
+    pub rate_hz: f64,
+    /// Each of these inputs, in mV (`input`).
+    pub input_mv: f64,
     /// Which neurons they are, in ascending order.
     pub neurons: NeuronRuns,
 }

@@ -138,3 +138,97 @@ test("the 3D view draws the body's muscles, stronger as they pull, also when it 
   await expect(toggle).not.toBeChecked();
   expect(await muscles()).toBeNull();
 });
+
+test("pressing the mouse on the body touches it: the neurons that feel the place get input", async ({ page }) => {
+  // `head` feels the start of the body only, and drives a muscle. (The file's inputs go to the `exc` cells, which drive nothing.)
+  const at = (x: number, y: number) => `position=[${x}, ${y}, 0]`;
+  const network = `(
+    body=(),
+    shape=(tube=(points=[[0, 0, 0], [400, 0, 0]], radius=30)),
+    neuron_types=[(name=feels, touch=(behind=100 µm)), (name=up, muscle=(side=back)), (name=down, muscle=(side=belly))],
+    neurons=[(name=head, type=feels, ${at(20, 0)}), (name=b1, type=up, ${at(50, 15)}), (name=b2, type=up, ${at(350, 15)}),
+      (name=v1, type=down, ${at(50, -15)}), (name=v2, type=down, ${at(350, -15)})],
+    populations=[(name=exc, count=15, line=(from=[10, 0, 0], to=[390, 0, 0]))],
+    connections=[(from=head, to=b1, weight=5)],
+  )`;
+  const layout = 'name = "body"\n[[chart]]\ntype = "network3d"\nbending = false\n';
+  await openAndBuild(page, "assemblies", { [`${FOLDER}/views/assemblies.view.toml`]: layout, [`${FOLDER}/network.boo`]: network });
+  const canvas = page.locator("canvas[data-engine]");
+  const toggle = page.getByTestId("show-touch");
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  const note = page.getByTestId("touch-note");
+  await expect(note).toHaveText("Start a run to touch the body");
+  await page.getByTestId("start").click();
+  await expect(note).toHaveCount(0);
+
+  await canvas.scrollIntoViewIfNeeded();
+  const place = async (um: number) => {
+    const box = (await canvas.boundingBox())!;
+    const p = await page.evaluate((n) => (window as unknown as { __spikes3d: { bodyAt: (at: number) => { x: number; y: number } } }).__spikes3d.bodyAt(n), um);
+    return [box.x + p.x, box.y + p.y] as const;
+  };
+  // How hard the muscles pull: the one of the back that the touched neuron drives.
+  const pull = () => page.evaluate(() => Math.max(...(window as unknown as { __spikes3d: { muscles: () => [number[], number[]] } }).__spikes3d.muscles()[0]));
+  const shown = () => page.evaluate(() => (window as unknown as { __spikes3d: { project: (n: number) => { x: number; y: number } } }).__spikes3d.project(4));
+  const before = await shown();
+
+  // Where nothing feels it.
+  await page.mouse.move(...(await place(300)));
+  await expect(note).toHaveText("Nothing feels a touch here");
+  expect(await pull()).toBe(0);
+  await page.mouse.move(...(await place(80)));
+  await expect(note).toHaveText("Felt here by: head");
+  await expect(note).toHaveAttribute("data-held", "false");
+  await page.mouse.down();
+  await expect(note).toHaveText("Touching: head");
+  await expect.poll(pull, { timeout: 5000 }).toBeGreaterThan(0.2);
+  await page.screenshot({ path: "test-results/touch-3d.png" });
+  // Held beyond the body, it goes on, and the view doesn't turn.
+  const [x, y] = await place(80);
+  await page.mouse.move(x, y + 90, { steps: 3 });
+  await expect(note).toHaveText("Touching: head");
+  await page.mouse.up();
+  await expect(note).toHaveAttribute("data-held", "false");
+  const after = await shown();
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(1);
+
+  // It's over once it's let go, and it isn't shown as a sensor.
+  await expect.poll(pull, { timeout: 5000 }).toBeLessThan(0.05);
+  await page.mouse.move(0, 0);
+  await expect(note).toHaveCount(0);
+  await expect(page.getByTestId("sensor-legend")).toHaveCount(0);
+
+  // Beside the body, dragging turns the view as usual.
+  await page.mouse.move(x, y + 90);
+  await page.mouse.down();
+  await page.mouse.move(x + 80, y + 120, { steps: 4 });
+  await page.mouse.up();
+  const turned = await shown();
+  expect(Math.hypot(turned.x - after.x, turned.y - after.y)).toBeGreaterThan(10);
+});
+
+test("a stopped run's bend stays in the full window and back, and on another page and back", async ({ page }) => {
+  await openAndBuild(page, "assemblies", files(`${VIEW}\n${VIEW.replace(/^name.*\n/, "").replace('type = "body"', 'type = "network3d"')}`));
+  await page.getByTestId("start").click();
+  await expect.poll(() => view3d<number>(page, "moved"), { timeout: 20_000 }).toBeGreaterThan(5);
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("state")).toHaveText("ready");
+  await page.waitForTimeout(300);
+  const [bent, chart] = [await view3d<number>(page, "moved"), await page.getByTestId("body-view").getAttribute("data-bend")];
+  expect(bent).toBeGreaterThan(5);
+  expect(Math.abs(Number(chart))).toBeGreaterThan(0.5);
+
+  await page.getByTestId("full-window").click();
+  await expect(page.getByTestId("full-window-view")).toBeVisible();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+  await page.getByTestId("exit-full-window").click();
+  await expect(page.getByTestId("full-window-view")).toHaveCount(0);
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+
+  await page.getByTestId("nav-inputs").click();
+  await expect(page.getByTestId("body-view")).toHaveCount(0);
+  await page.getByTestId("nav-run").click();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeCloseTo(bent, 3);
+  await expect(page.getByTestId("body-view")).toHaveAttribute("data-bend", chart!);
+});

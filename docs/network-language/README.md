@@ -233,6 +233,19 @@ Where a muscle is along the body follows from its position: along the network's 
 along the longest side of the space that the muscles take up. A body needs muscles on both sides, and muscles need a
 body.
 
+### Neurons that feel touch
+
+A neuron can feel a touch on the body, along a stretch of it:
+
+```
+(name=touch_neuron, touch=(ahead=200 µm)),
+```
+
+It feels from its own place to 200 µm toward the head (where the network's shape starts); `behind` is the same toward the
+tail. Switch **Touch** on in the [3D view](chart-layouts.md#network3d) and press the mouse on the body: for as long as you
+hold it, the neurons that feel that place get input, 100 random pulses a second of 12 mV each unless their `touch` says
+otherwise ([touch](reference-neuron-settings.md#record-touch)).
+
 This is for drawing only. The simulation is the same with and without it: the neurons don't feel the bend.
 
 ## Connections

@@ -118,7 +118,7 @@ fn the_app_gets_the_networks_body() {
     use spikes_api::protocol::BodySide::{Back, Belly};
     let mut c = Client::new(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("body-recordings"));
     let description = "(body=(follow_time=40 ms), neuron_types=[(name=up, muscle=(side=back))], \
-         neurons=[(name=a, type=up, position=[0, 0, 0]), (name=b, muscle=(side=belly, strength=2), position=[0, 0, 0])], \
+         neurons=[(name=a, type=up, position=[0, 0, 0]), (name=b, muscle=(side=belly, strength=2), touch=(behind=5 µm, rate=50 Hz), position=[0, 0, 0])], \
          populations=[(name=p, type=up, count=3, line=(from=[0, 0, 0], to=[9, 0, 0]))])";
     let Response::Session { session } =
         c.ok(json!({"type": "createSession", "name": "body", "description": description}))
@@ -134,6 +134,10 @@ fn the_app_gets_the_networks_body() {
         (body.pull_ms, body.follow_ms, body.full_difference_hz, body.most_bend),
         (150.0, 40.0, 25.0, 11.0)
     );
+    let touch: Vec<_> = (body.touch.iter())
+        .map(|t| (t.ahead_um, t.behind_um, t.rate_hz, t.input_mv, t.members.clone()))
+        .collect();
+    assert_eq!(touch, [(0.0, 5.0, 50.0, 12.0, vec![(1, 2)])]);
     let muscles: Vec<_> = body
         .muscles
         .into_iter()

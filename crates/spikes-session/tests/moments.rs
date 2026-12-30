@@ -389,7 +389,7 @@ fn a_replay_has_the_body() {
             "body",
             "(body=(), neuron_types=[(name=up, muscle=(side=back)), (name=down, muscle=(side=belly))],
               populations=[(name=a, type=up, count=20, line=(from=[0, 0, 0], to=[90, 0, 0])),
-                  (name=x, count=5, line=(from=[0, 0, 0], to=[90, 0, 0])),
+                  (name=x, count=5, touch=(ahead=30 µm), line=(from=[0, 0, 0], to=[90, 0, 0])),
                   (name=b, type=down, count=20, line=(from=[0, 0, 0], to=[90, 0, 0]))])"
                 .to_string(),
         )
@@ -416,4 +416,16 @@ fn a_replay_has_the_body() {
     };
     assert_eq!(muscles(&live)[1].len(), 20);
     assert_eq!(muscles(&replay), muscles(&live));
+    let feels = |s: &Session| -> Vec<String> {
+        let network = s.network();
+        let touch = &network.body.as_ref().unwrap().touch;
+        assert_eq!((touch.len(), touch[0].ahead_um), (1, 30.0));
+        let mut names: Vec<_> = (touch[0].neurons.iter())
+            .map(|i| network.neurons.get(i).unwrap().name.to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(feels(&live).len(), 5);
+    assert_eq!(feels(&replay), feels(&live));
 }

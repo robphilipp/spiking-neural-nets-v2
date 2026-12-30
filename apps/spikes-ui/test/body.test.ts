@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Network } from "@spikes/client";
-import { Body, centerLine, halfWidth, type Muscle, musclesOf, placeMuscles, SECTIONS, USUAL_MOTION } from "../src/body";
+import { Body, centerLine, halfWidth, leaveBody, musclesOf, placeMuscles, resumeBody, SECTIONS, type Muscle, USUAL_MOTION } from "../src/body";
 import { parseView, serializeView } from "../src/chartView";
 
 const row = (first: number, count: number): Muscle[] => Array.from({ length: count }, (_, i) => ({ index: first + i, at: i / (count - 1) }));
@@ -65,6 +65,22 @@ describe("a body", () => {
     const times = Array.from({ length: 20 }, (_, k) => BACK.map(() => k * 50 + 5)).flat();
     long.add({ t0Ms: 0, t1Ms: 1000, neurons: Array.from({ length: 20 }, () => BACK).flat(), times });
     expect(long.backHz[30]! / usual.backHz[30]!).toBeCloseTo(1, 1);
+  });
+  it("goes on from where the view before it left it, for the same frames and view only", () => {
+    const [frames, body] = [{}, new Body(muscles)];
+    run(body, 1000, every(50, BACK));
+    leaveBody(frames, "3d", body);
+    const [next, chart, other] = [new Body(muscles), new Body(muscles), new Body(muscles)];
+    resumeBody(frames, "3d", next);
+    resumeBody(frames, "chart", chart);
+    resumeBody({}, "3d", other);
+    expect(next.bend).toEqual(body.bend);
+    expect([mean(chart.bend), mean(other.bend)]).toEqual([0, 0]);
+    // It's a body of its own, and moves on the same.
+    run(next, 100, () => [], 1000);
+    expect(mean(next.bend)).toBeLessThan(mean(body.bend));
+    run(body, 100, () => [], 1000);
+    expect(next.bend).toEqual(body.bend);
   });
   it("starts anew when time goes back", () => {
     const body = new Body(muscles);

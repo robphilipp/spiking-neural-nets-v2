@@ -11,7 +11,7 @@ use spikes_model::{
 
 use spikes_signal::formula::Formula;
 
-use crate::body::{Body, BodySide, Muscles};
+use crate::body::{Body, BodySide, Muscles, Touch};
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
     PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
@@ -548,6 +548,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     let mut neurons = Neurons::new();
     let mut taken: HashMap<String, Span> = HashMap::new();
     let mut muscles = MuscleList::default();
+    let mut touch = TouchList::default();
     for node in list(&top, "neurons", &mut errors) {
         let Some(rec) = Rec::of(node, "neuron", &mut errors) else {
             continue;
@@ -570,6 +571,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             n.span = rec.span;
             let i = neurons.len() as u32;
             muscles.add(&settings, i..i + 1, &n.id, &mut errors);
+            touch.add(&settings, i..i + 1, &n.id, &mut errors);
             neurons.push(n);
         }
     }
@@ -604,6 +606,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         let first = neurons.len() as u32;
         let count = locations.len() as u32;
         muscles.add(&settings, first..first + count, &name, &mut errors);
+        touch.add(&settings, first..first + count, &name, &mut errors);
         neurons.push_population(name.clone(), template, locations, own_names);
         populations.push(PopulationDescription {
             name,
@@ -634,7 +637,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     if let Some(shape) = &shape {
         check_inside(shape, &neurons, &mut errors);
     }
-    let body = body(top.get("body"), muscles, &mut errors);
+    let body = body(top.get("body"), muscles, touch, &mut errors);
 
     // Sets, in order (a set may use earlier ones).
     let mut sets: Vec<SetDescription> = Vec::new();
@@ -794,6 +797,59 @@ impl MuscleList {
     }
 }
 
+/// The neurons that feel a touch, as they're read.
+#[derive(Default)]
+struct TouchList {
+    /// By their settings.
+    groups: Vec<Touch>,
+    /// The first one, or its population, and where it is.
+    first: Option<(String, Span)>,
+}
+
+impl TouchList {
+    /// Adds these neurons, called `name`, if their settings make them feel touch.
+    fn add(&mut self, settings: &Rec<'_>, neurons: std::ops::Range<u32>, name: &str, errors: &mut Errors) {
+        let Some(rec) = settings.record("touch", "touch", errors) else {
+            return;
+        };
+        rec.check_keys(&schema::keys("touch", None), errors);
+        let mut reach = |key| {
+            let v = rec.quantity(key, Quantity::Length, Some(0.0), errors);
+            if v < 0.0 || v.is_infinite() {
+                errors.add(rec.span_of(key), format!("'{key}' can't be below 0 or infinite"));
+            }
+            v
+        };
+        let (ahead_um, behind_um) = (reach("ahead"), reach("behind"));
+        if ahead_um == 0.0 && behind_um == 0.0 {
+            errors.add(
+                rec.span,
+                "a 'touch' needs `ahead` or `behind`: how far along the body the neuron feels, e.g. `touch=(ahead=100 µm)`",
+            );
+        }
+        let rate_hz = above_zero(&rec, "rate", Quantity::Frequency, 100.0, errors);
+        let input_mv = above_zero(&rec, "input", Quantity::Potential, 12.0, errors);
+        if self.first.is_none() {
+            self.first = Some((name.into(), settings.span));
+        }
+        let new = Touch {
+            ahead_um,
+            behind_um,
+            rate_hz,
+            input_mv,
+            neurons: NeuronRuns::new(),
+        };
+        let same = |t: &Touch| {
+            (t.ahead_um, t.behind_um, t.rate_hz, t.input_mv) == (new.ahead_um, new.behind_um, new.rate_hz, new.input_mv)
+        };
+        let at = self.groups.iter().position(same).unwrap_or_else(|| {
+            self.groups.push(new);
+            self.groups.len() - 1
+        });
+        self.groups[at].neurons.push_range(neurons);
+    }
+}
+
 /// A setting that has to be above 0.
 fn above_zero(rec: &Rec<'_>, key: &str, quantity: Quantity, default: f64, errors: &mut Errors) -> f64 {
     let v = rec.quantity(key, quantity, Some(default), errors);
@@ -803,8 +859,8 @@ fn above_zero(rec: &Rec<'_>, key: &str, quantity: Quantity, default: f64, errors
     v
 }
 
-/// The network's `body`, with its muscles.
-fn body(node: Option<&Node>, muscles: MuscleList, errors: &mut Errors) -> Option<Body> {
+/// The network's `body`, with its muscles and what feels a touch on it.
+fn body(node: Option<&Node>, muscles: MuscleList, touch: TouchList, errors: &mut Errors) -> Option<Body> {
     let Some(node) = node else {
         if let Some((name, span)) = muscles.first {
             let others = muscles.groups.iter().map(|m| m.neurons.len()).sum::<usize>() - 1;
@@ -815,6 +871,12 @@ fn body(node: Option<&Node>, muscles: MuscleList, errors: &mut Errors) -> Option
             errors.add(
                 span,
                 format!("{who}, but the network has no 'body': add `body=()` for the usual one"),
+            );
+        }
+        if let Some((name, span)) = touch.first {
+            errors.add(
+                span,
+                format!("'{name}' feels touch, but the network has no 'body' to touch: it needs a `body` and muscles"),
             );
         }
         return None;
@@ -835,6 +897,7 @@ fn body(node: Option<&Node>, muscles: MuscleList, errors: &mut Errors) -> Option
         full_difference_hz: above_zero(&rec, "full_difference", Quantity::Frequency, 25.0, errors),
         most_bend: above_zero(&rec, "most_bend", Quantity::Angle, 11.0, errors),
         muscles: muscles.groups,
+        touch: touch.groups,
     })
 }
 

@@ -77,6 +77,7 @@ import type { Range } from "../overview";
 import { COLORMAPS, DIVERGING, HeatmapChart } from "../components/HeatmapChart";
 import { connectLearning, learningClasses, learningSeries, useLearning } from "../learning";
 import { inputBands } from "../inputBands";
+import { TOUCH_SENSOR, TouchInput } from "../touch";
 import { ChartEditButton, ChartStack, type StackItem } from "../components/ChartStack";
 import { HelpDrawer } from "../components/HelpDrawer";
 import { languageHelpPages } from "../languageHelp";
@@ -242,7 +243,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const canFire = useCanFire(inputsName, inputs);
   const [rasterRef, width] = useWidth();
   // Connected sensors (from this page, the Inputs page or any other client), refreshed every second.
-  const [sensors, setSensors] = useState<SensorInfo[]>([]);
+  const [allSensors, setSensors] = useState<SensorInfo[]>([]);
+  // (The one for touches is the page's own.)
+  const sensors = useMemo(() => allSensors.filter((x) => x.name !== TOUCH_SENSOR), [allSensors]);
   useEffect(() => {
     if (!client || id === null || !network) return setSensors([]);
     let live = true;
@@ -638,11 +641,42 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
     return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
   })();
+  // Touching the body with the mouse, if any neurons feel it: on until it's switched off (not kept in the layout).
+  const [touchOn, setTouchOn] = useState(false);
+  const canTouch = !replay && !!body3d && !!network?.body?.touch.length;
+  const touchable = canTouch && touchOn && !asFastAsPossible;
+  const touchInput = useRef<TouchInput | null>(null);
+  useEffect(() => {
+    if (!touchable || !client || id === null || !network) return;
+    const input = new TouchInput(client, id, network, setError);
+    touchInput.current = input;
+    return () => {
+      touchInput.current = null;
+      input.close();
+    };
+  }, [touchable, client, id, network]);
+  const touch = touchable
+    ? {
+        press: (neurons: number[]) => touchInput.current?.press(neurons),
+        release: () => touchInput.current?.release(speed ?? 1),
+        ...(state === "running" ? {} : { note: state === "paused" ? "Resume the run to touch the body" : "Start a run to touch the body" }),
+      }
+    : null;
   const bodyToggles = (testId: string) =>
     body3d && (
       <>
         <Toggle label="Bend" checked={bending} onChange={setBending} testId={testId} title="Bend the network with its body, as the muscles pull" />
         <Toggle label="Muscles" checked={muscles} onChange={setMuscles} testId={testId.replace("bending", "muscles")} title="Draw the body's muscles: blue along the back, red along the belly, stronger the harder they pull" />
+        {canTouch && (
+          <Toggle
+            label="Touch"
+            checked={touchOn && !asFastAsPossible}
+            onChange={setTouchOn}
+            disabled={asFastAsPossible}
+            testId={testId.replace("bending", "touch")}
+            title={asFastAsPossible ? "A run as fast as possible can't be touched: set a speed" : "Touch the body with the mouse: the neurons that feel the place get input for as long as you hold it. Drag beside the body to turn the view"}
+          />
+        )}
       </>
     );
   /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
@@ -698,6 +732,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         body={body3d}
         bending={bending}
         showMuscles={muscles}
+        touch={touch}
         viewKey="run"
       />
     );
