@@ -10,13 +10,10 @@
 //!
 //! - **Time is rounded.** What comes within a step counts as of that step, and a neuron spikes at the beginning of one.
 //!   Between steps everything decays as exactly as before. Where a sum over the signals of a step would be wrong on
-//!   average, it is corrected: in the first step after the refractory period, only a part of them counts, and with a
-//!   reversal potential each finds the potential as half of the others leave it. So a neuron spikes as often as event by
-//!   event, to a percent or two at 0.1 ms. (What remains: a neuron that a step's excitation carries over its threshold, and
-//!   its inhibition back, doesn't spike.)
-//! - **A refractory neuron stays at its reset potential.** Event by event it drifts away from it a little between signals,
-//!   which changes how much charge they bring. In a seizure, when neurons are refractory much of the time, excitation is
-//!   a few percent weaker for that.
+//!   average, it is corrected: in the first step after the refractory period, only a part of them counts; with a reversal
+//!   potential, each finds the potential as half of the others leave it; and the threshold is compared with the highest
+//!   potential on the way, not with the last. So a neuron spikes as often as event by event, to a percent or two at
+//!   0.1 ms. (Somewhat more is left where strong excitation and inhibition meet in every step, as in a seizure.)
 //! - **Random numbers** are others (and depend only on the seed, the neuron, the connection and the step: so results don't
 //!   depend on who shares a grid with whom, or where runs stop). A neuron's outside input is as many signals as come in a
 //!   step.
@@ -139,6 +136,8 @@ struct Input {
     jumps: bool,
     /// The current they add to (its place in [`Grid::currents`]), and the charge per mV.
     current: Option<(usize, f64)>,
+    /// How far they jump per mV: by way of this row, or of another that has the same signals.
+    jump: f64,
 }
 
 /// How a neuron's excitability changes slowly.
@@ -202,6 +201,8 @@ const PAST: u64 = 1 << 30;
 
 /// In place of the step of the last spike, for a neuron that has never fired: long enough ago for anything.
 const NEVER: i32 = -(1 << 20);
+/// With a step's number: random numbers for its cells (without, they are for its signals).
+const FREED: u64 = 1 << 62;
 
 /// Neurons and their incoming connections, computed together in steps (see the module docs).
 #[derive(Clone, Debug)]
@@ -383,6 +384,7 @@ impl Grid {
             sign: Sign::Excitatory,
             jumps: true,
             current: None,
+            jump: 1.0,
         };
         self.inputs = vec![outside];
         self.currents.clear();
@@ -441,15 +443,11 @@ impl Grid {
         });
         // A signal counts at the beginning of its step, and so does a spike: on average, a step's signals come half a step
         // before that to half a step after, and the spike when it says. Then in the first step after the refractory period,
-        // only some of the signals come late enough: half of them, if the period is a whole number of steps. (With all of
-        // them, a cell with a refractory period of 1 ms would fire up to a tenth too often at steps of 0.1 ms.)
+        // only some of the signals come late enough: half of them on average, if the period is a whole number of steps. (With
+        // all of them, a cell with a refractory period of 1 ms would fire up to a tenth too often at steps of 0.1 ms.)
         let steps = p.refractory_ms / step_ms;
         let refractory = steps.round();
-        let first = if self.on_the_dot {
-            (1.0, 1.0)
-        } else {
-            ((refractory + 0.5 - steps) as f32, (refractory - steps) as f32)
-        };
+        let first = (refractory - steps) as f32;
         let mut constants = Population {
             leak: p.leak() as f32,
             fade: decay(step_ms, p.decay_ms) as f32,
@@ -510,6 +508,7 @@ impl Grid {
             reversal: reversal(p, input.sign).map(|(e, span)| (e as f32, (1.0 / span) as f32)),
             sign: input.sign.factor() as f32,
             jumps: input.jumps,
+            jump: input.jump as f32,
             current: input.current.map(|(current, per_mv)| {
                 let tau_ms = self.currents[current].0;
                 (current, (per_mv / tau_ms) as f32)
@@ -535,17 +534,18 @@ impl Grid {
         let current = p.current.map(|c| (self.current(c.tau_ms, c.gate), c.ratio));
         let (mut most, mut charge, mut most_charge, mut charge_row) = (ANY, 0.0, 0.0, None);
         let row = match current {
-            None => self.input(population, input_of(sign, true, None)),
+            None => self.input(population, input_of(sign, true, None, 1.0)),
             Some((current, None)) => {
                 most = distance.unwrap_or(ANY);
-                self.input(population, input_of(sign, false, Some((current, 1.0))))
+                self.input(population, input_of(sign, false, Some((current, 1.0)), 0.0))
             }
             Some((current, Some(ratio))) => match distance.filter(|most| upper_mv * ratio > *most) {
-                None => self.input(population, input_of(sign, true, Some((current, ratio)))),
+                None => self.input(population, input_of(sign, true, Some((current, ratio)), 1.0)),
                 Some(distance) => {
                     (charge, most_charge) = (ratio, distance);
-                    charge_row = Some(self.input(population, input_of(sign, false, Some((current, 1.0)))));
-                    self.input(population, input_of(sign, true, None))
+                    let charges = input_of(sign, false, Some((current, 1.0)), 1.0 / ratio);
+                    charge_row = Some(self.input(population, charges));
+                    self.input(population, input_of(sign, true, None, 1.0))
                 }
             },
         };
@@ -1033,6 +1033,7 @@ impl Grid {
         }
         let moment = Moment {
             now,
+            dice: self.dice(FREED | step),
             streams: &self.streams,
         };
         for m in &self.members {
@@ -1299,8 +1300,13 @@ impl Grid {
 }
 
 /// See [`Input`].
-fn input_of(sign: Sign, jumps: bool, current: Option<(usize, f64)>) -> Input {
-    Input { sign, jumps, current }
+fn input_of(sign: Sign, jumps: bool, current: Option<(usize, f64)>, jump: f64) -> Input {
+    Input {
+        sign,
+        jumps,
+        current,
+        jump,
+    }
 }
 
 /// The potential that signals of this sign pull toward, and how far from the leak reversal it is. (See

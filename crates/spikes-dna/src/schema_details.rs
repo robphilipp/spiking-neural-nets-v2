@@ -333,7 +333,7 @@ Without it, integrators relax toward 0 mV and start at `resting_potential`, as i
 
 After a spike, and during the `refractory_period`, the potential is held here.
 
-**Values:** not below `resting_potential`. Default: `resting_potential`.",
+**Values:** not below `resting_potential`, and best a few mV below `threshold`: a neuron that is reset to its threshold can fire again as soon as the refractory period ends. Default: `resting_potential`.",
     ),
     (
         "neuronSettings",

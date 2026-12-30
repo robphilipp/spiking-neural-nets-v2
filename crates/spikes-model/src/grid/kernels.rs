@@ -478,6 +478,8 @@ pub(super) struct Sink {
     pub(super) sign: f32,
     /// Whether they move the potential at once.
     pub(super) jumps: bool,
+    /// How far the same signals do per mV here, be it by way of another row.
+    pub(super) jump: f32,
     /// The row of the current they add to, and how much per mV.
     pub(super) current: Option<(usize, f32)>,
 }
@@ -512,9 +514,9 @@ pub(super) struct Population {
     pub(super) reset: f32,
     /// The absolute refractory period, in steps.
     pub(super) refractory: i32,
-    /// How much of what comes in the first step after that counts, and of what the potential would have done by itself
-    /// since the step before.
-    pub(super) first: (f32, f32),
+    /// How much of what the potential would have done by itself since the step before it does in the first step after that:
+    /// as much as the period is shorter than so many steps.
+    pub(super) first: f32,
     /// How much higher the threshold is half a step after that.
     pub(super) refractoriness: f32,
     /// What is left of a raised threshold after a step.
@@ -599,9 +601,9 @@ impl Stream {
         self.least + self.more.iter().filter(|&&bound| random >= bound).count() as f32
     }
 
-    /// Adds a step's signals to each cell. Takes the random numbers on by one.
+    /// Adds a step's signals to each cell, and their squares. Takes the random numbers on by one.
     #[inline(always)]
-    fn add(&self, state: &mut [u32; L], to: &mut F) {
+    fn add(&self, state: &mut [u32; L], to: &mut F, squares: &mut F) {
         let mut random = [0; L];
         for l in 0..L {
             state[l] = next_random(state[l]);
@@ -624,7 +626,9 @@ impl Stream {
             }
         }
         for l in 0..L {
-            to[l] += (self.least + n[l] as f32) * self.mv;
+            let mv = (self.least + n[l] as f32) * self.mv;
+            to[l] += mv;
+            squares[l] += mv * self.mv;
         }
     }
 }
@@ -676,6 +680,8 @@ pub(super) struct Hit {
 #[derive(Copy, Clone, Debug)]
 pub(super) struct Moment<'a> {
     pub(super) now: i32,
+    /// For when in the first step after its refractory period a cell is free.
+    pub(super) dice: Dice,
     /// The kinds of random signals: [`Cells::drive`] is one more than the number here.
     pub(super) streams: &'a [Vec<Stream>],
 }
@@ -704,6 +710,27 @@ impl Cells {
 }
 
 pub(super) const TIDY_STEPS: u64 = 64;
+
+/// Added to what may be 0 and is divided by.
+const TINY: f32 = 1e-12;
+
+/// How far above where it begins the potential comes within a step, on average, when signals raise it by `up` in all (the
+/// sum of their squares is `squares`), others lower it by `down`, and it goes down by `drift` by itself.
+///
+/// Signals count as of the middle of their step, as they come at random times. But the potential is highest right after one
+/// that raises it, mostly the last, and the last of n comes `n/(n + 1)` into the step: so more of what lowers it has
+/// happened by then than half. If that is more than what raises it, the highest point is rather after one of the first.
+/// (The numbers are fitted to random steps. Without this, a cell with strong excitation and inhibition fires up to 17% too
+/// often at steps of 0.1 ms.)
+#[inline(always)]
+fn highest(up: f32, squares: f32, down: f32, drift: f32) -> f32 {
+    // (The square of the sum, over the sum of squares, is the number of signals.)
+    let square = up * up;
+    let later = 0.8 * square / (square + squares + TINY) - 0.4;
+    let lasts = min(max(1.5 + 0.75 * (down + drift) / (up + TINY), 0.0), 1.0);
+    let late = later * lasts;
+    up + down * (0.5 + late) + drift * late
+}
 
 /// One step of a population's cells: see [`crate::Model`]'s integrator. Those that fire are noted.
 #[inline(never)]
@@ -740,10 +767,15 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
         }
         // What it would be without this step's signals, and how much of those counts.
         let mut before = [0.0; L];
+        // How far it goes by itself in a step.
+        let mut drift = [0.0; L];
         for l in 0..L {
             before[l] = p.leak + (u[l] - p.leak) * p.fade + added[l];
+            drift[l] = before[l] - u[l];
         }
         let mut counts = [1.0; L];
+        // Whether the refractory period of any of them has just ended.
+        let mut freed = false;
         // (Mostly, no cell of a block has fired of late.)
         let rested = m.now - cells.last[b] > p.refractory;
         let mut free = [true; L];
@@ -759,23 +791,32 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
                 }
             }
             for l in 0..L {
-                let first = p.reset + (before[l] - p.reset) * p.first.1;
-                let held = if p.on_the_dot { before[l] } else { p.reset };
+                let first = p.reset + (before[l] - p.reset) * p.first;
                 let after = if since[l] == 0 { first } else { before[l] };
-                before[l] = if free[l] { after } else { held };
-                let share = if since[l] == 0 { p.first.0 } else { 1.0 };
-                counts[l] = if free[l] { share } else { 0.0 };
+                before[l] = if free[l] { after } else { p.reset };
+                counts[l] = if free[l] { 1.0 } else { 0.0 };
+            }
+            freed = !p.on_the_dot && since.iter().fold(0, |any, &s| any | i32::from(s == 0)) != 0;
+            if freed {
+                for l in 0..L {
+                    let free_for = min(max(m.dice.unit(cells.key[b][l]) + p.first, 0.0), 1.0);
+                    counts[l] = if since[l] == 0 { free_for } else { counts[l] };
+                }
             }
         }
         for l in 0..L {
             before[l] = max(before[l], p.floor);
         }
-        // What comes from outside.
+        // What comes from outside, and the squares of its signals. (Those sent to the cell count as one.)
         let mut outside = [0.0; L];
+        let mut squares = [0.0; L];
         if cells.touched[b] != 0 {
             cells.touched[b] = 0;
             outside = mv(&cells.inputs[b]);
             cells.inputs[b] = [Sum::default(); L];
+            for l in 0..L {
+                squares[l] = outside[l] * outside[l];
+            }
         }
         match cells.drives[b] {
             0 => {}
@@ -787,13 +828,15 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
                     for (i, stream) in m.streams[drive].iter().enumerate() {
                         let random = &mut cells.random[i * row + b][l];
                         *random = next_random(*random);
-                        outside[l] += stream.count(*random) * stream.mv;
+                        let mv = stream.count(*random) * stream.mv;
+                        outside[l] += mv;
+                        squares[l] += mv * stream.mv;
                     }
                 }
             }
             drive => {
                 for (i, stream) in m.streams[usize::from(drive) - 1].iter().enumerate() {
-                    stream.add(&mut cells.random[i * row + b], &mut outside);
+                    stream.add(&mut cells.random[i * row + b], &mut outside, &mut squares);
                 }
             }
         }
@@ -812,7 +855,11 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
                 }
             }
         }
-        let mut moves = outside;
+        let (mut up, mut down) = ([0.0; L], [0.0; L]);
+        for l in 0..L {
+            up[l] = max(outside[l], 0.0);
+            down[l] = min(outside[l], 0.0);
+        }
         for sink in &p.sinks {
             if std::mem::take(&mut cells.touched[sink.row * row + b]) == 0 {
                 continue;
@@ -820,14 +867,14 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
             let input = &mut cells.inputs[sink.row * row + b];
             let mv = mv(input);
             let mut at = before;
-            if p.pulled {
-                let mut own = [0.0; L];
-                if sink.jumps {
-                    for l in 0..L {
-                        own[l] = input[l].mean();
-                    }
-                    own = sink.moves(&before, &own);
+            let mut own = [0.0; L];
+            if sink.jump > 0.0 {
+                for l in 0..L {
+                    own[l] = input[l].mean() * sink.jump;
                 }
+                own = sink.moves(&before, &own);
+            }
+            if p.pulled {
                 for l in 0..L {
                     let most = max(needed[l] - before[l], 0.0);
                     at[l] = max(before[l] + 0.5 * counts[l] * min(others[l] - own[l], most), p.floor);
@@ -837,7 +884,10 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
             if sink.jumps {
                 let jumps = sink.moves(&at, &mv);
                 for l in 0..L {
-                    moves[l] += jumps[l];
+                    let mv = max(jumps[l], 0.0);
+                    up[l] += mv;
+                    down[l] += min(jumps[l], 0.0);
+                    squares[l] += mv * own[l];
                 }
             }
             if let Some((level, per_unit)) = sink.current {
@@ -857,18 +907,43 @@ pub(super) fn step(p: &Population, blocks: Range<usize>, m: Moment<'_>, cells: &
                 }
             }
         }
+        if freed {
+            // Of n signals of the first step, any number from none to all is as likely to come after the refractory period.
+            // (Not all of them with a part of their strength: one that is strong enough would always make the cell fire.)
+            for l in 0..L {
+                let n = max((up[l] * up[l] / (squares[l] + TINY) + 0.5) as i32 as f32, 1.0);
+                let come = min(((n + 1.0) * counts[l]) as i32 as f32 / n, 1.0);
+                up[l] *= come;
+                squares[l] *= come;
+                down[l] *= counts[l];
+            }
+        } else if !rested {
+            for l in 0..L {
+                up[l] *= counts[l];
+                down[l] *= counts[l];
+            }
+        }
         let mut hit = [0; L];
+        let mut near = 0;
         for l in 0..L {
-            let after = max(before[l] + moves[l] * counts[l], p.floor);
-            hit[l] = u32::from(free[l] & (after >= needed[l]));
+            let after = max(before[l] + up[l] + down[l], p.floor);
             u[l] = if free[l] { after } else { p.reset };
+            hit[l] = u32::from(free[l] & (after >= needed[l]));
+            // (See `highest`: it is no more than this.)
+            near |= u32::from(before[l] + up[l] + max(-0.4 * drift[l], 0.0) >= needed[l]);
+        }
+        if near != 0 && !p.on_the_dot {
+            for l in 0..L {
+                let highest = before[l] + highest(up[l], squares[l], down[l], min(drift[l], 0.0) * counts[l]);
+                hit[l] = u32::from(free[l] & (highest >= needed[l]));
+            }
         }
         // (Not `!= [0; L]`: that is a call.)
         if hit.iter().fold(0, |any, h| any | h) != 0 {
             hits.extend((0..L).filter(|&l| hit[l] != 0).map(|l| Hit {
                 cell: (b * L + l) as u32,
                 before: before[l],
-                after: u[l],
+                after: max(u[l], needed[l]),
                 needed: needed[l],
             }));
         }
@@ -962,7 +1037,7 @@ mod tests {
                     random = std::array::from_fn(|l| random_before(step, l as u32 * 7919, 0, seed));
                 }
                 let mut n = [0.0; L];
-                stream.add(&mut random, &mut n);
+                stream.add(&mut random, &mut n, &mut [0.0; L]);
                 for l in 0..L {
                     assert_eq!(n[l], stream.count(random[l]));
                     sum += f64::from(n[l]);
