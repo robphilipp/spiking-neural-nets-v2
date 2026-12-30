@@ -122,8 +122,9 @@ Built on the branch `claude/time-grid`. Seconds for a run on the 4-core test mac
 - **Speed:** on 4 threads just under the goal of 4 times. The computing itself is spread perfectly over the threads, but they
   wait for each other about 13% of the time, once per shortest delay. (The table below expected a grid to make that better.
   It didn't.) Threads that may run a little ahead of each other would win most of it back.
-- **Rates:** within about 1% in every population, calm (6 seeds of t10, 5 of `h6-a`). With several signals per step, sums
-  had to be corrected for signals finding the potential as others before them left it. Without that, rates were too high.
+- **Rates:** calm, most populations are within about 1% (6 seeds of t10, 5 of `h6-a`). The quietest of t10 differ by up to
+  4% (0.70 instead of 0.67 Hz), which is within the spread of the seeds. Where several signals come in a step, their sum
+  had to be corrected, since each would find the potential as those before it left it.
 - **The seizure** grows about 6% slower, which is half the spread from seed to seed. The cause is known: event by event, a
   refractory neuron drifts from its reset potential between signals, and on the grid it stays there.
 - **The same results** on 1, 2 and 4 threads, wherever a run stops, and after saving and loading.
