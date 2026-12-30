@@ -204,6 +204,8 @@ pub struct NetworkInfo {
     pub learning_rules: Vec<String>,
     /// The description's sets: name and members (neuron indices), in description order.
     pub sets: Vec<(String, spikes_dna::NeuronRuns)>,
+    /// What the network has to fit in, if the description says.
+    pub shape: Option<spikes_dna::Shape>,
     ids: NeuronIds,
     /// The corners of the box around all neurons.
     corners: [[f64; 3]; 2],
@@ -238,6 +240,7 @@ impl NetworkInfo {
                 .iter()
                 .map(|s| (s.name.clone(), s.members.clone()))
                 .collect(),
+            shape: description.shape.clone(),
             ids: net.ids.clone(),
         }
     }
@@ -259,6 +262,7 @@ impl NetworkInfo {
             modulators: Vec::new(),
             learning_rules: Vec::new(),
             sets: Vec::new(),
+            shape: None,
         }
     }
 

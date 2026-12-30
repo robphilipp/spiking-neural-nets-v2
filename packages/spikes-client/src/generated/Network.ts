@@ -2,6 +2,7 @@
 import type { Neuron } from "./Neuron";
 import type { NeuronSet } from "./NeuronSet";
 import type { Population } from "./Population";
+import type { Shape } from "./Shape";
 import type { Synapse } from "./Synapse";
 
 /**
@@ -41,4 +42,8 @@ learningRules: Array<string>,
 /**
  * The description's sets, in description order.
  */
-sets: Array<NeuronSet>, };
+sets: Array<NeuronSet>, 
+/**
+ * What the network has to fit in, if the description says.
+ */
+shape: Shape | null, };

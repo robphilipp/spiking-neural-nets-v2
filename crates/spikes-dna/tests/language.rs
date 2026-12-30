@@ -567,3 +567,84 @@ neurons=[(name=a, position=[0, 0, 0]), (name=b, type=t, position=[1 µm, 0, 0])]
     assert_eq!(cortical.neuron("b").unwrap().params().noise_mv, 0.3, "a setting given is kept");
     assert!(parse(&net("defaults=v3,")).is_err());
 }
+
+/// A network of these neurons and populations, in a bent tube.
+fn in_a_tube(tube: &str, rest: &str) -> Result<spikes_dna::NetworkDescription, Vec<spikes_dna::ParseError>> {
+    parse(&format!("(shape=(tube=({tube})),\n{rest})"))
+}
+
+#[test]
+fn neurons_have_to_be_inside_the_shape() {
+    let bent = "points=[[0, 0, 0], [100, 50, 0], [0.2 mm, 0, 0]], radius=20 µm";
+    let d = in_a_tube(
+        bent,
+        "neurons=[(name=a, position=[100, 60, 0]), (name=b, position=[-20, 0, 0])]",
+    )
+    .unwrap();
+    let Some(spikes_dna::Shape::Tube(tube)) = &d.shape else {
+        panic!("{:?}", d.shape)
+    };
+    assert_eq!(tube.line().first(), Some(&([0.0; 3], 20.0)));
+    assert_eq!(tube.line().last(), Some(&([200.0, 0.0, 0.0], 20.0)));
+
+    // Every neuron listed on its own that is outside, where it is written; of a population, the first ten.
+    let neurons = "neurons=[(name=a, position=[100, 0, 0]),\n(name=b, position=[100, 60, 0]),\n(name=c, position=[-30, 0, 0])],\n\
+                   populations=[(name=p, positions=[[0, 0, 0], [0, 0, 1 mm]]),\n(name=q, count=15, line=(from=[0, 500, 0], to=[0, 900, 0]))]";
+    let errors = in_a_tube(bent, neurons).unwrap_err();
+    let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(errors.len(), 2 + 1 + 11, "{messages:#?}");
+    assert!(
+        messages[0].starts_with("line 2")
+            && messages[0].contains("neuron 'a' at [100, 0, 0] µm is outside the shape, by")
+    );
+    assert!(
+        messages[1].starts_with("line 4")
+            && messages[1].contains("neuron 'c' at [-30, 0, 0] µm is outside the shape, by 10 µm")
+    );
+    assert!(messages[2].contains("neuron 'p-1' at [0, 0, 1000] µm is outside the shape, by 980 µm"));
+    assert!(messages[3].contains("neuron 'q-0' at [0, 500, 0]"), "{}", messages[3]);
+    assert!(
+        messages[13].contains("5 more of population 'q' are outside the shape"),
+        "{}",
+        messages[13]
+    );
+}
+
+#[test]
+fn neurons_on_the_wall_are_inside() {
+    let ring = "populations=[(name=r, count=360, ring=(center=[50, 0, 0], radius=20, axis=x))]";
+    in_a_tube("points=[[0, 0, 0], [100, 0, 0]], radius=20", ring).unwrap();
+}
+
+#[test]
+fn mistakes_in_a_shape_are_explained() {
+    let neuron = "neurons=[(name=a, position=[0, 0, 0])]";
+    for (tube, expected) in [
+        ("points=[[0, 0, 0]], radius=5", "at least two points"),
+        ("points=[[0, 0, 0], [0, 0, 0]], radius=5", "same as the one before"),
+        ("points=[[0, 0, 0], [9, 0, 0]], radius=0", "must be positive"),
+        (
+            "points=[[0, 0, 0], [9, 0, 0]], radius=[5, 5, 5]",
+            "one for each point (3 for 2 points)",
+        ),
+        ("points=[[0, 0, 0], [9, 0, 0]]", "needs 'radius'"),
+        ("radius=5", "needs 'points'"),
+        ("points=[[0, 0, 0], [9, 0, 0]], radius=5 ms", "not a unit"),
+    ] {
+        let errors = in_a_tube(tube, neuron).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(expected)),
+            "{tube}: {errors:?}"
+        );
+        assert!(
+            !errors.iter().any(|e| e.message.contains("outside")),
+            "{tube}: {errors:?}"
+        );
+    }
+    assert!(
+        parse(&format!("(shape=(), {neuron})")).unwrap_err()[0]
+            .message
+            .contains("needs 'tube'")
+    );
+    assert!(in_a_tube("points=[[0, 0, 0], [0, 9, 0]], radius=[5, 2 µm]", neuron).is_ok());
+}

@@ -83,6 +83,37 @@ impl Client {
 }
 
 #[test]
+fn the_app_gets_the_networks_shape() {
+    let mut c = Client::new(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("shape-recordings"));
+    let mut network = |description: &str| {
+        let Response::Session { session } =
+            c.ok(json!({"type": "createSession", "name": "tube", "description": description}))
+        else {
+            panic!()
+        };
+        c.ok(json!({"type": "build", "session": session.id}));
+        let Response::Network { network } = c.ok(json!({"type": "getNetwork", "session": session.id})) else {
+            panic!()
+        };
+        network
+    };
+    let tube = "(shape=(tube=(points=[[0, 0, 0], [50, 20, 0], [100, 0, 0]], radius=[5, 10, 20])), neurons=[(name=a, position=[0, 0, 0])])";
+    let Some(spikes_api::protocol::Shape::Tube { points, radii }) = network(tube).shape else {
+        panic!()
+    };
+    assert_eq!(points.len(), radii.len());
+    assert_eq!((points[0], radii[0]), ([0.0; 3], 5.0));
+    assert!(
+        points
+            .iter()
+            .zip(&radii)
+            .any(|(p, r)| *p == [50.0, 20.0, 0.0] && *r == 10.0)
+    );
+    assert_eq!((points.last(), radii.last()), (Some(&[100.0, 0.0, 0.0]), Some(&20.0)));
+    assert_eq!(network("(neurons=[(name=a, position=[0, 0, 0])])").shape, None);
+}
+
+#[test]
 fn a_session_through_the_protocol() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("connection-recordings");
     let _ = std::fs::remove_dir_all(&dir);

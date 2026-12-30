@@ -81,6 +81,28 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 **What it does:** it makes neurons named `<name>-0`, `<name>-1`, …, `<name>-(n−1)` (unless `positions` names them), and its name stands for all of them in connections and sets. It takes one placement: `positions`, `random`, `grid`, `line` or `ring`. `count` gives $n$ for `random`, `line` and `ring`; a grid's size comes from its shape, and listed positions from their number. Like a single neuron, it takes a `type` and can override any neuron setting."#,
     ),
     (
+        "shape",
+        r#"**Purpose:** says what the network has to fit in, such as a curved body.
+
+**What it does:** every neuron has to be inside the shape. One that isn't is an error, with its name, its coordinates and how far outside it is. (Of a population's neurons, the first ten are named and the rest counted.) The 3D view draws the shape around the network. It doesn't move or place neurons, and connections are still straight lines."#,
+    ),
+    (
+        "tube",
+        r#"**Purpose:** a tube around a line that may bend, with one radius or a changing one.
+
+**What it does:** it is every point $\mathbf p$ within the radius of the center line,
+
+$$
+\lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
+$$
+
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline)
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next
+- $s$: the place along the line
+
+So the ends are round, and reach $R$ beyond the first and last point."#,
+    ),
+    (
         "namedPosition",
         r#"**Purpose:** gives one of a population's neurons its own name, as well as its position.
 

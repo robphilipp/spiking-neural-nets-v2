@@ -1209,6 +1209,22 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+    /// What the network has to fit in, if the description says.
+    pub shape: Option<Shape>,
+}
+
+/// What a network has to fit in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
+pub enum Shape {
+    /// A tube with round ends: every point within the radius of its center line.
+    Tube {
+        /// Points of the center line, in µm, close enough together to go straight from each to the next.
+        points: Vec<[f64; 3]>,
+        /// The radius at each of them, in µm.
+        radii: Vec<f64>,
+    },
 }
 
 impl Network {

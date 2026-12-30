@@ -14,6 +14,7 @@ use crate::description::{
     PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
 };
 use crate::schema;
+use crate::shape::{Shape, TOLERANCE_UM, Tube};
 use crate::syntax::{Field, Node, ParseError, Span, Value};
 use crate::units::Quantity;
 use crate::{NeuronRuns, Neurons};
@@ -611,6 +612,11 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         }
     }
 
+    let shape = top.get("shape").and_then(|node| shape(node, &mut errors));
+    if let Some(shape) = &shape {
+        check_inside(shape, &neurons, &mut errors);
+    }
+
     // Sets, in order (a set may use earlier ones).
     let mut sets: Vec<SetDescription> = Vec::new();
     for node in list(&top, "sets", &mut errors) {
@@ -713,6 +719,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     if errors.0.is_empty() {
         Ok(NetworkDescription {
             wiring,
+            shape,
             nodes,
             neurons,
             populations,
@@ -727,6 +734,117 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         errors.0.dedup();
         Err(errors.0)
     }
+}
+
+/// The network's `shape`.
+fn shape(node: &Node, errors: &mut Errors) -> Option<Shape> {
+    let rec = Rec::of(node, "shape", errors)?;
+    rec.check_keys(&schema::keys("shape", None), errors);
+    if rec.get("tube").is_none() {
+        rec.missing("tube", errors);
+    }
+    let tube = rec.record("tube", "tube", errors)?;
+    tube.check_keys(&schema::keys("tube", None), errors);
+    let before = errors.0.len();
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    match tube.get("points").map(|n| &n.value) {
+        Some(Value::List(items)) => {
+            for item in items {
+                let p = point(item, errors);
+                if points.last() == Some(&p) {
+                    errors.add(item.span, "this point is the same as the one before it");
+                }
+                points.push(p);
+            }
+            if points.len() < 2 {
+                errors.add(tube.span_of("points"), "a tube needs at least two points");
+            }
+        }
+        Some(_) => errors.add(tube.span_of("points"), "'points' must be a list of points"),
+        None => tube.missing("points", errors),
+    }
+    let positive = |node: &Node, errors: &mut Errors| {
+        let r = number(node, "radius", Quantity::Length, errors);
+        if r.is_nan() || r <= 0.0 {
+            errors.add(node.span, "a tube's radius must be positive");
+        }
+        r
+    };
+    let radii: Vec<f64> = match tube.get("radius") {
+        Some(node) => match &node.value {
+            Value::List(items) => {
+                if items.len() != points.len() {
+                    let (radii, points) = (items.len(), points.len());
+                    errors.add(
+                        node.span,
+                        format!("'radius' must be one length, or one for each point ({radii} for {points} points)"),
+                    );
+                }
+                items.iter().map(|item| positive(item, errors)).collect()
+            }
+            _ => vec![positive(node, errors); points.len()],
+        },
+        None => {
+            tube.missing("radius", errors);
+            Vec::new()
+        }
+    };
+    (errors.0.len() == before).then(|| Shape::Tube(Tube::through(&points, &radii)))
+}
+
+/// Reports each neuron outside the shape: each one listed on its own, and each population's first ones and how many more.
+fn check_inside(shape: &Shape, neurons: &Neurons, errors: &mut Errors) {
+    const OF_A_POPULATION: usize = 10;
+    // Coordinates to at most three decimals.
+    let short = |v: f64| ((v * 1e3).round() / 1e3 + 0.0).to_string();
+    // The population that the last neurons were in, and how many of its neurons are outside.
+    let mut of: Option<(&str, Span, usize)> = None;
+    let more = |of: Option<(&str, Span, usize)>, errors: &mut Errors| {
+        if let Some((name, span, count)) = of
+            && count > OF_A_POPULATION
+        {
+            let rest = count - OF_A_POPULATION;
+            errors.add(
+                span,
+                format!("{rest} more of population '{name}' are outside the shape"),
+            );
+        }
+    };
+    for n in neurons.iter() {
+        let at = n.location_um();
+        let outside = shape.outside_um(at);
+        if outside <= TOLERANCE_UM {
+            continue;
+        }
+        if let Some(population) = n.population() {
+            if of.is_none_or(|(name, ..)| name != population) {
+                more(of.take(), errors);
+                of = Some((population, n.span(), 0));
+            }
+            let count = of.as_mut().map_or(0, |(.., count)| {
+                *count += 1;
+                *count
+            });
+            if count > OF_A_POPULATION {
+                continue;
+            }
+        }
+        // (A neuron just outside isn't "0 µm" outside.)
+        let far = if outside < 0.01 {
+            "less than 0.01".into()
+        } else {
+            format!("{}", (outside * 100.0).round() / 100.0)
+        };
+        let [x, y, z] = at.map(short);
+        errors.add(
+            n.span(),
+            format!(
+                "neuron '{}' at [{x}, {y}, {z}] µm is outside the shape, by {far} µm",
+                n.id()
+            ),
+        );
+    }
+    more(of, errors);
 }
 
 /// The neurons a `from`, `to` or `members` names: populations, sets, neuron names, id ranges, or a list of them.

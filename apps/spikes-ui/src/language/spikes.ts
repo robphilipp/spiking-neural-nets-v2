@@ -17,6 +17,7 @@ export type Value =
   | { type: "weight" }
   | { type: "point" }
   | { type: "points" }
+  | { type: "lengths" }
   | { type: "record"; record: string }
   | { type: "list"; record: string };
 
@@ -290,7 +291,9 @@ export function describeValue(k: Key): string {
                       ? "point: [x, y, z], (r=…, phi=…, z=…) or (r=…, theta=…, phi=…)"
                       : v.type === "points"
                         ? "points: [[x, y, z], …] or [(name=…, at=…), …]"
-                        : v.type;
+                        : v.type === "lengths"
+                          ? "length (µm), or a list [a, b, …]"
+                          : v.type;
   return [what, k.default ? `default ${k.default}` : k.required ? "required" : ""].filter(Boolean).join(", ");
 }
 
@@ -305,7 +308,7 @@ function placeholder(k: Key, n: number): string {
   if (v.type === "record") return `${recordSnippet(v.record).replace("$0", "")}`;
   if (v.type === "list") return `[${recordSnippet(v.record).replace("$0", "")}]`;
   if (v.type === "choice") return `\${${n}|${v.values.filter((x) => x !== "stdp").join(",")}|}`;
-  return `\${${n}:${k.default ?? (v.type === "quantity" ? `1 ${v.unit}` : "")}}`;
+  return `\${${n}:${k.default ?? (v.type === "quantity" ? `1 ${v.unit}` : v.type === "lengths" ? "10 µm" : "")}}`;
 }
 
 export function suggestions(text: string, offset: number): Suggestion[] {
@@ -351,6 +354,8 @@ export function suggestions(text: string, offset: number): Suggestion[] {
       return [value("[0, 0, 0]")];
     case "quantity":
       return [value(k.default ?? `1 ${k.value.unit}`)];
+    case "lengths":
+      return [value("10 µm")];
     default:
       return k.default ? [value(k.default)] : [];
   }

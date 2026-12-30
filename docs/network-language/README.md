@@ -147,6 +147,7 @@ The top-level record has these lists, all optional except that there must be at 
 | `populations` | Groups of neurons of one type, placed together |
 | `sets` | Named groups of neurons, mixing populations and single neurons |
 | `connections` | Which neurons connect to which, and with what synapses |
+| `shape` | What the network has to fit in, such as a tube (a single record, not a list) |
 | `learning_rules` | STDP rules, for synapses' `learning` |
 | `stickiness` | Functions that protect learned weights from decay |
 | `modulators` | Neuromodulators, for neurons' `receptors` and `releases` |
@@ -175,6 +176,21 @@ A neuron in `neurons` has a `position`. A population is placed by one of:
 Positions matter: they set conduction delays, limit connections with `within`, and set how far modulators reach.
 
 Neurons are numbered in the order written: the `neurons` list first, then each population.
+
+### A shape around the network
+
+`shape` says what the neurons have to be inside of. So far it can be a tube, around a smooth line through some points:
+
+```
+shape=(tube=(points=[[0, 0, 0], [100, 40, 0], [200, 0, 0]], radius=25 µm)),
+```
+
+`radius` can also be a list with a radius for each point: `radius=[10, 25, 15]`. The tube's ends are round, and reach a
+radius beyond the first and last point. A neuron outside the shape is an error, which gives its name, its coordinates and
+how far outside it is. The 3D view draws the shape around the network, with a **Shape** switch.
+
+The shape doesn't move neurons, and doesn't change connections yet: they are still straight lines, even where such a line
+leaves the shape.
 
 ## Connections
 

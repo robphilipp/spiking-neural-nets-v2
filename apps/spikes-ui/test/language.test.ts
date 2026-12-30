@@ -142,6 +142,17 @@ describe("hover", () => {
   });
 });
 
+describe("a network's shape", () => {
+  it("is suggested with what a tube needs", () => {
+    const text = "(\n  ";
+    const shape = suggestions(text, text.length).find((s) => s.label === "shape")!;
+    expect(shape.insert).toMatch(/^shape=\(tube=\(points=.*, radius=\$\{2:10 µm\}/);
+    const inside = "(shape=(tube=(";
+    expect(suggestions(inside, inside.length).map((s) => s.label)).toEqual(["points", "radius"]);
+    expect(suggestions(inside, inside.length)[1]!.detail).toBe("length (µm), or a list [a, b, …], required");
+  });
+});
+
 describe("applicable keys", () => {
   it("all of a record's keys before its kind is written", () => {
     const text = "(neurons=[(name=a, ";

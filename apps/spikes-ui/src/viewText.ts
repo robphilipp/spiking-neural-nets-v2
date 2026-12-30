@@ -108,6 +108,7 @@ export const KEYS: Record<string, Docs> = {
       "How neurons are colored, and the 3D view's Color choice to start with: `none` (Type: excitatory and inhibitory in their own colors, the default), `style` (Layout: the color rules, the first that matches, others gray; inhibitory neurons as rings) `population` (a color per population; inhibitory as rings) or `set` (a color per set in the network file, each neuron's smallest; those in none gray; inhibitory as rings).",
     shown: "Whether the 3D view starts shown (default true).",
     connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
+    shape: "Whether the 3D view starts with the network's shape drawn around it, if the network file gives one (default true).",
     neuron_size: "How large the 3D view draws the neurons to start with, times their usual size: 0.25 to 16 (default 1).",
   },
   "chart.overview": {
@@ -144,7 +145,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "auto", "show", "relative", "scale_auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {

@@ -94,6 +94,15 @@
         "details": "**Neuromodulator:** a chemical, such as dopamine, acetylcholine, serotonin or noradrenaline, that a few neurons release to many others at once, and that changes how those neurons behave (their excitability, or how they learn) rather than making them fire directly.\n\nNeuromodulators such as dopamine or acetylcholine. Neurons that `releases` one send it out when they spike; it spreads through space and fades; neurons with `receptors` for it change how they respond (more or less excitable, faster or slower learning, reward-driven learning).\n\n**Note:** nothing is simulated on a clock. Each release reaches each neuron at a computed time and then fades exponentially. Releases are remembered for 60 s (or 20 clearance times, if longer)."
       },
       {
+        "key": "shape",
+        "doc": "A shape that all neurons have to be inside of, such as a tube around a curved body.",
+        "value": {
+          "type": "record",
+          "record": "shape"
+        },
+        "details": "A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.\n\nA neuron outside it is an error, which says which neuron, where it is and how far outside.\n\n**Note:** it doesn't move neurons or place them. Connections aren't affected by it yet: they are still straight lines, even where such a line leaves the shape.\n\n**Ignored:** when absent, neurons may be anywhere."
+      },
+      {
         "key": "wiring",
         "doc": "What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were).",
         "value": {
@@ -1459,6 +1468,46 @@
           "record": "modulatorRelease"
         },
         "details": "**Neuromodulator release:** a neuron sending out a neuromodulator when it fires. The modulator spreads to the neurons around it (volume transmission), not only to the ones it's connected to.\n\nMakes this neuron release a modulator each time it spikes, from where it is. The release spreads as the modulator describes (`reach`, `speed`, `latency`, `falloff`). It affects only neurons that have a receptor for it, the releasing neuron included.\n\n**Tip:** for reward learning, have a small group of “reward” neurons release dopamine, and give the learning neurons a receptor with three-factor learning."
+      }
+    ]
+  },
+  {
+    "name": "shape",
+    "doc": "A shape that all neurons have to be inside of.",
+    "keys": [
+      {
+        "key": "tube",
+        "doc": "A tube around a center line.",
+        "value": {
+          "type": "record",
+          "record": "tube"
+        },
+        "required": true,
+        "details": "A tube around a center line: `tube=(points=[…], radius=…)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."
+      }
+    ]
+  },
+  {
+    "name": "tube",
+    "doc": "A tube with round ends, around a smooth line through some points.",
+    "keys": [
+      {
+        "key": "points",
+        "doc": "Points of its center line, from one end to the other (at least two).",
+        "value": {
+          "type": "points"
+        },
+        "required": true,
+        "details": "Points that the tube's center line goes through, in order from one end to the other, each written like any position. Between them the line is a smooth curve, so a few points are enough for a gentle bend; add more where it bends sharply.\n\n**Values:** at least two, with no point given twice in a row."
+      },
+      {
+        "key": "radius",
+        "doc": "Its radius: one, or a list with one for each point.",
+        "value": {
+          "type": "lengths"
+        },
+        "required": true,
+        "details": "How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly.\n\n**Values:** positive."
       }
     ]
   },

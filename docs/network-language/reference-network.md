@@ -28,6 +28,7 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `learning_rules` | list of [learningRule](reference-synapses.md#record-learningrule) | – | Learning rules, referred to by synapses' `learning`. |
 | `stickiness` | list of [stickiness](reference-synapses.md#record-stickiness) | – | Weight-stickiness functions, referred to by synapses' `stickiness`. |
 | `modulators` | list of [modulator](reference-neuron-settings.md#record-modulator) | – | Neuromodulators (dopamine, acetylcholine, …), referred to by receptors and releases. |
+| `shape` | record: [shape](#record-shape) | – | A shape that all neurons have to be inside of, such as a tube around a curved body. |
 | `wiring` | `by_position`, `by_name` | `by_position` | What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were). |
 | `defaults` | `v1`, `cortical` | `v1` | Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, no relative refractoriness, no rise time, no noise). Settings a file gives are used either way. |
 
@@ -92,9 +93,44 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `seed` | number | `1` | Seed for random positions. |
 | `node` | name of a node | – | The machine it runs on (default: placed automatically). |
 
+## Record: shape
+
+*Written as `shape=(…)` in [network](#record-network).*
+
+**Purpose:** says what the network has to fit in, such as a curved body.
+
+**What it does:** every neuron has to be inside the shape. One that isn't is an error, with its name, its coordinates and how far outside it is. (Of a population's neurons, the first ten are named and the rest counted.) The 3D view draws the shape around the network. It doesn't move or place neurons, and connections are still straight lines.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `tube` | record: [tube](#record-tube) | *required* | A tube around a center line. |
+
+## Record: tube
+
+*Written as `tube=(…)` in [shape](#record-shape).*
+
+**Purpose:** a tube around a line that may bend, with one radius or a changing one.
+
+**What it does:** it is every point $\mathbf p$ within the radius of the center line,
+
+$$
+\lVert \mathbf p - \mathbf c(s) \rVert \le R(s) \quad \text{for some } s
+$$
+
+- $\mathbf c(s)$: the center line, a smooth curve through `points` (a centripetal Catmull–Rom spline)
+- $R(s)$: `radius`; when it is a list, it changes evenly from each point to the next
+- $s$: the place along the line
+
+So the ends are round, and reach $R$ beyond the first and last point.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `points` | list of points | *required* | Points of its center line, from one end to the other (at least two). |
+| `radius` | length (µm), or a list of them | *required* | Its radius: one, or a list with one for each point. |
+
 ## Record: namedPosition
 
-*Written as an item of `positions=[…]` in [population](#record-population).*
+*Written as an item of `positions=[…]` in [population](#record-population); an item of `points=[…]` in [tube](#record-tube).*
 
 **Purpose:** gives one of a population's neurons its own name, as well as its position.
 

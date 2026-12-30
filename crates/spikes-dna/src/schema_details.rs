@@ -111,6 +111,36 @@ Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one s
     ),
     (
         "network",
+        "shape",
+        r"A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.
+
+A neuron outside it is an error, which says which neuron, where it is and how far outside.
+
+**Note:** it doesn't move neurons or place them. Connections aren't affected by it yet: they are still straight lines, even where such a line leaves the shape.
+
+**Ignored:** when absent, neurons may be anywhere.",
+    ),
+    (
+        "shape",
+        "tube",
+        r"A tube around a center line: `tube=(points=[…], radius=…)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point.",
+    ),
+    (
+        "tube",
+        "points",
+        r"Points that the tube's center line goes through, in order from one end to the other, each written like any position. Between them the line is a smooth curve, so a few points are enough for a gentle bend; add more where it bends sharply.
+
+**Values:** at least two, with no point given twice in a row.",
+    ),
+    (
+        "tube",
+        "radius",
+        r"How far the tube reaches from its center line, in µm. One length makes it equally wide everywhere. A list, with a length for each of `points`, makes it narrower or wider along the way (`radius=[15, 40, 40, 10]`); between two points it changes evenly.
+
+**Values:** positive.",
+    ),
+    (
+        "network",
         "wiring",
         r"What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.
 

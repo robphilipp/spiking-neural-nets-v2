@@ -36,6 +36,9 @@ pub struct NetworkDescription {
     /// What seeds each receiving neuron's random draws (`wiring`).
     #[serde(default)]
     pub wiring: WiringSeed,
+    /// What every neuron is inside of (`shape`), if anything.
+    #[serde(default)]
+    pub shape: Option<crate::Shape>,
 }
 
 /// What seeds the random draws (weights, random patterns) of each connection onto each receiving neuron (`wiring`).

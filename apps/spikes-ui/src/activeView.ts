@@ -87,6 +87,10 @@ function pushSettings(before: ChartView, after: ChartView) {
     const c = v.charts.find((x) => x.type === "network3d");
     return c?.type === "network3d" ? c.connections : undefined;
   };
+  const shape = (v: ChartView) => {
+    const c = v.charts.find((x) => x.type === "network3d");
+    return c?.type === "network3d" ? c.shape : undefined;
+  };
   const neuronSize = (v: ChartView) => {
     const c = v.charts.find((x) => x.type === "network3d");
     return c?.type === "network3d" ? c.neuronSize : undefined;
@@ -98,6 +102,7 @@ function pushSettings(before: ChartView, after: ChartView) {
     ...(shown(after) !== undefined && shown(after) !== shown(before) ? { show3d: shown(after)! } : {}),
     ...(colorBy(after) !== undefined && colorBy(after) !== colorBy(before) ? { colorBy: colorBy(after)! } : {}),
     ...(connections(after) !== undefined && connections(after) !== connections(before) ? { connections: connections(after)! } : {}),
+    ...(shape(after) !== undefined && shape(after) !== shape(before) ? { shape: shape(after)! } : {}),
     ...(neuronSize(after) !== undefined && neuronSize(after) !== neuronSize(before) ? { neuronSize: neuronSize(after)! } : {}),
   });
 }
@@ -105,7 +110,7 @@ function pushSettings(before: ChartView, after: ChartView) {
 /** A layout's charts, styles, name and legend: what the editor changes beyond the page's settings. */
 function structure(v: ChartView): string {
   const { windowMs: _w, filter: _f, stream: _s, ...rest } = v;
-  return serializeView({ ...rest, stream: {}, charts: v.charts.map((c) => (c.type === "network3d" ? { ...c, shown: true, colorBy: "none", connections: true, neuronSize: 1 } : c)) });
+  return serializeView({ ...rest, stream: {}, charts: v.charts.map((c) => (c.type === "network3d" ? { ...c, shown: true, colorBy: "none", connections: true, shape: true, neuronSize: 1 } : c)) });
 }
 
 export function useActiveView(): ActiveView {
@@ -146,16 +151,16 @@ export function applyView({ view, key }: Pick<ActiveView, "view" | "key">) {
   viewChanged("run", {
     ...(view.windowMs !== undefined ? { windowMs: view.windowMs } : {}),
     ...(view.filter ? { filter: view.filter } : {}),
-    ...(network3d && network3d.type === "network3d" ? { show3d: network3d.shown, colorBy: network3d.colorBy, connections: network3d.connections, neuronSize: network3d.neuronSize } : {}),
+    ...(network3d && network3d.type === "network3d" ? { show3d: network3d.shown, colorBy: network3d.colorBy, connections: network3d.connections, shape: network3d.shape, neuronSize: network3d.neuronSize } : {}),
   });
   viewChanged("layout", { applied: key, snapshot: pageSettings() });
 }
 
 /** The Run page's settings now. */
 export function pageSettings(): PageSettings {
-  const { windowMs, filter, show3d, colorBy, connections, neuronSize } = useViews.getState().run;
+  const { windowMs, filter, show3d, colorBy, connections, shape, neuronSize } = useViews.getState().run;
   const { bufferMs, updateMs, keepMs, cadence } = useChartSettings.getState();
-  return { windowMs, filter, show3d, colorBy, connections, neuronSize, stream: { bufferMs, updateMs, keepMs, cadence } };
+  return { windowMs, filter, show3d, colorBy, connections, shape, neuronSize, stream: { bufferMs, updateMs, keepMs, cadence } };
 }
 
 const same = (a: PageSettings, b: PageSettings) =>
@@ -165,6 +170,7 @@ const same = (a: PageSettings, b: PageSettings) =>
   a.show3d === b.show3d &&
   a.colorBy === b.colorBy &&
   a.connections === b.connections &&
+  a.shape === b.shape &&
   a.neuronSize === b.neuronSize &&
   a.stream.bufferMs === b.stream.bufferMs &&
   a.stream.updateMs === b.stream.updateMs &&
@@ -189,6 +195,7 @@ export function useLayoutModified(active?: Pick<ActiveView, "base" | "view" | "d
     show3d: run.show3d,
     colorBy: run.colorBy,
     connections: run.connections,
+    shape: run.shape,
     neuronSize: run.neuronSize,
     stream: { bufferMs: chart.bufferMs, updateMs: chart.updateMs, keepMs: chart.keepMs, cadence: chart.cadence },
   };
@@ -204,7 +211,7 @@ export function revertView() {
   settings.setUpdateMs(snapshot.stream.updateMs);
   settings.setKeepMs(snapshot.stream.keepMs);
   settings.setCadence(snapshot.stream.cadence);
-  viewChanged("run", { windowMs: snapshot.windowMs, filter: snapshot.filter, show3d: snapshot.show3d, colorBy: snapshot.colorBy, connections: snapshot.connections, neuronSize: snapshot.neuronSize });
+  viewChanged("run", { windowMs: snapshot.windowMs, filter: snapshot.filter, show3d: snapshot.show3d, colorBy: snapshot.colorBy, connections: snapshot.connections, shape: snapshot.shape, neuronSize: snapshot.neuronSize });
 }
 
 /** A new view file's path for a name: `views/<name>.view.toml` (the name made safe for a file name). */

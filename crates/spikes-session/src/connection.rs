@@ -1344,5 +1344,12 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                 members: members.ranges().map(|r| (r.start, r.end)).collect(),
             })
             .collect(),
+        shape: network
+            .shape
+            .as_ref()
+            .map(|spikes_dna::Shape::Tube(tube)| api::Shape::Tube {
+                points: tube.line().iter().map(|&(p, _)| p).collect(),
+                radii: tube.line().iter().map(|&(_, r)| r).collect(),
+            }),
     }
 }

@@ -6,6 +6,7 @@
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { cssColor, useThemeMode } from "../theme";
+import { glass, tubeGeometry } from "../tubeGeometry";
 import { type Frame, type ListedNeuron, listedPlaces, type Network, type NeuronState, type SensorInfo } from "@spikes/client";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
@@ -341,6 +342,8 @@ interface Props {
   /** Draw the connections: all of them faintly, and the selected neurons' (default on). The hovered neuron's are drawn
    *  either way. */
   connections?: boolean;
+  /** Draw the network's shape around it, if it has one (default on). */
+  shape?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -368,7 +371,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -401,6 +404,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     sensors: THREE.Group;
     /** Marks the hovered neuron. */
     halo: THREE.Mesh;
+    /** The network's shape, if it has one. */
+    shape: THREE.Mesh | null;
   } | null>(null);
   /** The neuron under the pointer, and where the pointer is (in the view). */
   const [hover, setHover] = useState<{ neuron: number; x: number; y: number } | null>(null);
@@ -442,6 +447,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     // Fit the network into view.
     const bounds = new THREE.Box3();
     for (const neuron of shown) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
+    // (With the shape that it's in, shown or not, so switching it doesn't move the view.)
+    const tube = network.shape ? tubeGeometry(network.shape.points, network.shape.radii) : null;
+    if (tube) {
+      tube.computeBoundingBox();
+      bounds.union(tube.boundingBox!);
+    }
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 1);
     const camera = new THREE.PerspectiveCamera(45, width / height, size / 1000, size * 20);
@@ -529,6 +540,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     );
     world.add(lines);
 
+    const surface = tube && new THREE.Mesh(tube, glass(cssColor("--muted-foreground")));
+    if (surface) world.add(surface);
+
     const flash = new Float32Array(n); // wall time (ms) each shown neuron last spiked
     const litSet = new Set<number>();
     const flashColor = new THREE.Color(FLASH);
@@ -601,6 +615,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       radius,
       sensors: sensorGroup,
       halo,
+      shape: surface,
     };
     setBuilt((b) => b + 1); // the selection's lines go into the new scene
     return () => {
@@ -611,6 +626,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       neurons.dispose();
       lines.geometry.dispose();
       allGeometry.dispose();
+      surface?.geometry.dispose();
+      surface?.material.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
       hoverLines.geometry.dispose();
@@ -732,9 +749,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
   }, [connections, built]);
 
+  useEffect(() => {
+    const s = scene.current;
+    if (!s?.shape) return;
+    s.shape.visible = shape;
+    s.invalidate();
+  }, [shape, built]);
+
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
-  const shape = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
+  const wiring = sensors.map((x) => `${x.id}:${x.name}:${x.channels.map((c) => c.join(",")).join(";")}`).join("|");
   const samples = useRef(new Map<number, number>());
   useEffect(() => {
     const s = scene.current;
@@ -775,7 +799,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.invalidate();
     // (Only when the sensors' shape changes; their counters are handled below.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape, network, built, mode]);
+  }, [wiring, network, built, mode]);
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
@@ -829,6 +853,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         connectionsShown: () => {
           const s = scene.current;
           return s && [s.faint.visible, s.lines.visible];
+        },
+        // Whether the network's shape is drawn (null: it has none), and the box around it.
+        shape: () => {
+          const s = scene.current?.shape;
+          const box = s?.geometry.boundingBox;
+          return s && box ? { visible: s.visible, min: box.min.toArray(), max: box.max.toArray() } : null;
         },
         // The other connections' opacity: [all, the selection's].
         dimmed: () => {

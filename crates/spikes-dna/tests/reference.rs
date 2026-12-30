@@ -22,6 +22,8 @@ const PAGES: &[(&str, &str, &str, &[&str])] = &[
             "neuronType",
             "neuron",
             "population",
+            "shape",
+            "tube",
             "namedPosition",
             "randomPlacement",
             "box",
@@ -106,6 +108,7 @@ fn value(v: &Value) -> String {
         Value::Weight => "number, `uniform(…)` or `normal(…)`".into(),
         Value::Point => "point".into(),
         Value::Points => "list of points".into(),
+        Value::Lengths => "length (µm), or a list of them".into(),
         Value::Record { record } => format!("record: {}", link(record)),
         Value::List { record } => format!("list of {}", link(record)),
     }
