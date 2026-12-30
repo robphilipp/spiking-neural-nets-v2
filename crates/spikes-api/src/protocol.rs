@@ -1230,6 +1230,25 @@ pub struct Body {
     pub most_bend: f64,
     /// Its muscles, those with the same settings together. There are some on each side.
     pub muscles: Vec<Muscles>,
+    /// The neurons that feel a touch on it, those with the same settings together.
+    pub touch: Vec<Touch>,
+}
+
+/// Neurons that feel a touch on the body, with the same settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Touch {
+    /// How far each feels from its own place along the body, µm: toward the body's start (its head).
+    pub ahead_um: f64,
+    /// The same toward its end.
+    pub behind_um: f64,
+    /// While it's touched, a neuron gets input at this rate, Hz.
+    pub rate_hz: f64,
+    /// Each of these inputs, mV.
+    pub input_mv: f64,
+    /// Which neurons they are, as ranges of indices: from the first, up to but not including the second.
+    pub members: Vec<(u32, u32)>,
 }
 
 /// Neurons that are muscles with the same settings.

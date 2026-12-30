@@ -10,6 +10,7 @@ import { bendable, Bend3D, FIXED } from "../bend3d";
 import { BENDS_UP_TO, Body, musclesOf, placeBody, USUAL_MOTION } from "../body";
 import { fitDistance, roomToBend } from "../fitView";
 import { Muscles3D } from "../muscles3d";
+import { TouchBody } from "../touch3d";
 import type { BodySpec } from "../chartView";
 import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
@@ -376,6 +377,9 @@ interface Props {
   bending?: boolean;
   /** Whether the body's muscles are drawn (default on). */
   showMuscles?: boolean;
+  /** Pressing the mouse on the body touches it there, if this is given: `press` gets the neurons that feel it, again when
+   *  the pointer moves on while it's held, and `release` its end. `note`: what to say while it can't be touched. */
+  touch?: { press: (neurons: number[]) => void; release: () => void; note?: string } | null;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -401,9 +405,20 @@ const fitOf = (center: THREE.Vector3, size: number) => [center.x, center.y, cent
 /** How often the hovered neuron's state is refreshed, ms. */
 const HOVER_REFRESH_MS = 250;
 
+/** A thin end of a body is found within this many pixels. */
+const TOUCH_REACH = 6;
+/** The mark of a touch that no neuron feels. */
+const UNFELT = 0x8a8a8a;
+
+/** What a touch says: who feels it. */
+const feltBy = (names: string[], held: boolean) =>
+  names.length === 0
+    ? "Nothing feels a touch here"
+    : `${held ? "Touching" : "Felt here by"}: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}`;
+
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, body = null, bending = true, showMuscles = true, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, body = null, bending = true, showMuscles = true, touch = null, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -442,6 +457,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     shape: THREE.Mesh | null;
     /** The body's muscles, if it has one. */
     muscles: Muscles3D | null;
+    /** Where the body is touched, or would be: a ring around it, and the neurons that feel it. */
+    ring: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
+    feeling: THREE.InstancedMesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
     /** Where each neuron is drawn, in their order. */
     places: Float32Array;
     /** Moves everything to where it is now, before the next draw. */
@@ -474,6 +492,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const space = new Bend3D(placed);
     return { placed, space, stations: network.listed.map((n) => space.placeOf(n.position)) };
   }, [network, bodyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const touchBody = useMemo(() => (touch && bent && network.body?.touch.length ? new TouchBody(network, bent.placed, bent.space) : null), [touch === null, bent, network]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The place under the pointer that a press touches, or that is being touched, and the neurons that feel it. */
+  const [touched, setTouched] = useState<{ at: number; neurons: number[]; held: boolean } | null>(null);
   const strength = body?.bend ?? 1;
   const muscles = useMemo(() => bent && new Body(bent.placed, strength, network.body ?? undefined), [bent, strength]) // (`bent` changes with the network);
   /** A connection's way as it's drawn now. */
@@ -687,6 +708,16 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     hoverLines.renderOrder = 9;
     hoverLines.visible = false;
     world.add(hoverLines);
+    // Where the body is touched: seen through everything, as the neurons are inside.
+    const over = { color: SENSOR, transparent: true, depthTest: false };
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 8, 48), new THREE.MeshBasicMaterial(over));
+    const feeling = new THREE.InstancedMesh(new THREE.SphereGeometry(Math.max(radius * 2, size * 0.007), 14, 10), new THREE.MeshBasicMaterial(over), Math.max(1, bent ? n : 0));
+    feeling.frustumCulled = false;
+    for (const mark of [ring, feeling]) {
+      mark.renderOrder = 8;
+      mark.visible = false;
+      world.add(mark);
+    }
     scene.current = {
       renderer,
       camera,
@@ -708,6 +739,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       radius,
       sensors: sensorGroup,
       halo,
+      ring,
+      feeling,
       shape: surface,
       muscles: strips,
       places: Float32Array.from(shown.flatMap((neuron) => neuron.position)),
@@ -727,6 +760,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       strips?.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
+      for (const mark of [ring, feeling]) {
+        mark.geometry.dispose();
+        mark.material.dispose();
+      }
+      feeling.dispose();
       hoverLines.geometry.dispose();
       hoverMaterial.dispose();
       (halo.material as THREE.Material).dispose();
@@ -815,6 +853,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   // The body bends with its muscles' spikes, and everything with it. (It's drawn once for each drawn picture, however many
   // frames come.)
   const hoverAgain = useRef(() => {});
+  const touchAgain = useRef(() => {});
   useEffect(() => {
     const s = scene.current;
     if (!s || !bent || !muscles) return;
@@ -829,6 +868,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       s.neurons.move?.(s.places);
       if (s.muscles?.mesh.visible) s.muscles.set(muscles);
       hoverAgain.current();
+      touchAgain.current();
     };
     s.invalidate();
     const sub = frames.subscribe((f) => {
@@ -1011,6 +1051,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
           const m = scene.current?.muscles;
           return m?.mesh.visible ? m.shown : null;
         },
+        // Where the body's center is now, this far along it (µm), if it can be touched.
+        bodyAt: (at: number) => {
+          const v = scene.current && touchBody?.now(at).center.project(scene.current.camera);
+          return v ? { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height } : null;
+        },
         // How far the neurons are from where the network has them, at the most, µm.
         moved: () => {
           const s = scene.current;
@@ -1030,7 +1075,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         },
       },
     });
-  }, [network, width, height, direction, placeOf]);
+  }, [network, width, height, direction, placeOf, touchBody]);
 
   // Tooltips turned off: nothing is hovered.
   useEffect(() => {
@@ -1105,6 +1150,79 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
   hoverAgain.current = () => void ((hover || link) && highlight());
   useEffect(highlight, [hover?.neuron, link?.synapse, network, outgoing, incoming, direction, built]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Marks where the body is touched, or would be, and the neurons that feel it: faintly until it's pressed.
+  const markTouch = () => {
+    const s = scene.current;
+    if (!s) return;
+    s.ring.visible = s.feeling.visible = touched !== null && touchBody !== null;
+    if (touched && touchBody) {
+      const { center, direction, radius } = touchBody.now(touched.at);
+      s.ring.position.copy(center);
+      s.ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
+      s.ring.scale.setScalar(Math.max(radius * 1.15, s.radius * 2));
+      s.ring.material.color.set(touched.neurons.length ? SENSOR : UNFELT);
+      s.ring.material.opacity = touched.held ? 1 : 0.4;
+      s.feeling.material.opacity = touched.held ? 0.7 : 0.25;
+      const m = new THREE.Matrix4();
+      let count = 0;
+      for (const n of touched.neurons) {
+        const place = placeOf(n);
+        if (place === undefined) continue;
+        m.makeScale(neuronSize, neuronSize, neuronSize).setPosition(s.places[place * 3]!, s.places[place * 3 + 1]!, s.places[place * 3 + 2]!);
+        s.feeling.setMatrixAt(count++, m);
+      }
+      s.feeling.count = count;
+      s.feeling.instanceMatrix.needsUpdate = true;
+    }
+  };
+  touchAgain.current = () => void (touched && markTouch());
+  useEffect(() => {
+    markTouch();
+    scene.current?.invalidate();
+  }, [touched, touchBody, neuronSize, built]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const touching = useRef(false);
+  const touchCallbacks = useRef(touch);
+  touchCallbacks.current = touch ?? touchCallbacks.current;
+  /** Looks for the body under the pointer; `held`: and touches it there. False if it isn't there. */
+  const touchAt = (x: number, y: number, held: boolean): boolean => {
+    const s = scene.current;
+    if (!touchBody || !s) return false;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((x / width) * 2 - 1, -(y / height) * 2 + 1), s.camera);
+    const pixel = (2 * Math.tan(THREE.MathUtils.degToRad(s.camera.fov / 2))) / s.camera.zoom / height; // (at a distance of 1)
+    const at = touchBody.hit(ray.ray, (distance) => TOUCH_REACH * pixel * distance);
+    // (Held beyond the body, the touch stays where it was.)
+    if (at === undefined) {
+      if (!held && touched) setTouched(null);
+      return false;
+    }
+    const neurons = touchBody.feel(at);
+    setTouched({ at, neurons, held });
+    if (held && !touchCallbacks.current?.note) touchCallbacks.current?.press(neurons);
+    return true;
+  };
+  const letGo = () => {
+    if (!touching.current) return;
+    touching.current = false;
+    if (scene.current) scene.current.controls.enabled = true;
+    touchCallbacks.current?.release();
+    setTouched((t) => t && { ...t, held: false });
+  };
+  // Another network or no more touching: it's let go, also if the button is still down.
+  useEffect(
+    () => () => {
+      letGo();
+      setTouched(null);
+    },
+    [touchBody], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // (The window may lose the pointer while it's held.)
+  useEffect(() => {
+    window.addEventListener("blur", letGo);
+    return () => window.removeEventListener("blur", letGo);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The hovered neuron's state, refreshed while it's hovered.
   const hovered = hover?.neuron;
   useEffect(() => {
@@ -1158,6 +1276,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     if (e.shiftKey && scene.current) {
       scene.current.controls.enabled = false;
       setBox({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+    } else if (e.button === 0 && scene.current && touchAt(p.x, p.y, true)) {
+      // (It doesn't turn the view then.)
+      touching.current = true;
+      scene.current.controls.enabled = false;
+      setHover(null);
+      setLink(null);
     }
     (e.currentTarget as HTMLElement).dataset.down = `${p.x},${p.y}`;
   };
@@ -1167,6 +1291,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       setBox({ ...box, x1: p.x, y1: p.y });
       return;
     }
+    if (touching.current) return void touchAt(p.x, p.y, true);
+    if (touchBody && !e.buttons) touchAt(p.x, p.y, false);
     // While dragging (orbiting), or with tooltips off, no tooltip; otherwise look for a neuron, at most once per
     // animation frame.
     if (e.buttons || !tooltips) {
@@ -1186,10 +1312,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     cancelAnimationFrame(hoverFrame.current);
     setHover(null);
     setLink(null);
+    if (!touching.current) setTouched(null);
   };
   const onPointerUp = (e: React.PointerEvent) => {
     const s = scene.current;
     if (!s) return;
+    if (touching.current) return letGo();
     const p = pointer(e);
     const [dx, dy] = ((e.currentTarget as HTMLElement).dataset.down ?? "0,0").split(",").map(Number) as [number, number];
     if (box) {
@@ -1237,7 +1365,13 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerLeave}
+        onPointerCancel={letGo}
       >
+        {touchBody && (touched || touch?.note) && (
+          <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded-md border bg-popover/90 px-2 py-1 text-xs text-popover-foreground" data-testid="touch-note" data-held={touched?.held ?? false}>
+            {touch?.note ?? feltBy(touched!.neurons.map((n) => network.neurons.at(n)?.name ?? `${n}`), touched!.held)}
+          </div>
+        )}
         {/* (hidden while shift or ctrl is held, to show the neuron's connections unobstructed) */}
         {hover && hoveredNeuron && !keys.shift && !keys.ctrl && (
           <div
@@ -1328,6 +1462,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
           : "Drag"}{" "}
         to orbit, shift- or ctrl-scroll (or pinch) to zoom,{" "}
         {pickHint ?? "click a neuron to inspect it, shift-drag to select a region for the raster."}
+        {touchBody && " Press on the body to touch it, for as long as you hold it."}
         {" Blue connections are excitatory, pink inhibitory."}
         {sensors.length > 0 && " Green diamonds are sensors, with lines to the neurons they drive; they light up while their data flows."}
       </p>

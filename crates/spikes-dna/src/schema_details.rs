@@ -185,6 +185,45 @@ Where a muscle is along the body follows from its position: along the network's 
 **Values:** above 0.",
     ),
     (
+        "neuronSettings",
+        "touch",
+        r"Makes the neuron feel a touch on the network's `body`: `touch=(ahead=200 µm)` feels it from the neuron's own place to 200 µm toward the head. In the 3D view of the Run page, switch **Touch** on and press the mouse on the body: as long as you hold it, the neurons that feel that place get input.
+
+A neuron feels its stretch all the way around the body, whichever side is touched. Its own place along the body follows from its position, like a muscle's.
+
+**Values:** needs a `body`, and `ahead` or `behind`.
+
+**Ignored:** for the simulation, until you touch the body.",
+    ),
+    (
+        "touch",
+        "ahead",
+        r"Along the body's center line, from the neuron's own place toward where the body starts: the first point of the network's `shape`, or without a shape, the end with the lowest coordinate. For a worm, start with the head.
+
+**Values:** 0 or more. It may reach beyond the body's end.",
+    ),
+    (
+        "touch",
+        "behind",
+        r"As `ahead`, but the other way: toward the last point of the network's `shape`.
+
+**Values:** 0 or more.",
+    ),
+    (
+        "touch",
+        "rate",
+        r"While the neuron is touched, it gets inputs at random times (a Poisson process), this many a second on average, in simulated time.
+
+**Values:** above 0.",
+    ),
+    (
+        "touch",
+        "input",
+        r"How far each input moves the membrane potential up, as with an input file's `mv`.
+
+**Values:** above 0.",
+    ),
+    (
         "shape",
         "tube",
         r#"A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x="600*s", y="60*sin(2*pi*s)", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."#,

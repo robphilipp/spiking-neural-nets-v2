@@ -816,3 +816,51 @@ fn a_body_and_its_muscles_need_each_other() {
         assert!(found.iter().any(|m| m.contains(part)), "{part}: {found:#?}");
     }
 }
+
+/// Neurons with the same `touch` are together, and say how far along the body they feel.
+#[test]
+fn neurons_feel_touch_on_a_stretch_of_the_body() {
+    let messages = |text: &str| -> Vec<String> { parse(text).unwrap_err().iter().map(ToString::to_string).collect() };
+    let at = "position=[0, 0, 0]";
+    let muscles = format!("(name=a, muscle=(side=back), {at}), (name=b, muscle=(side=belly), {at})");
+    let d = parse(&format!(
+        "(body=(), neuron_types=[(name=feels, touch=(ahead=0.2 mm))],
+          neurons=[{muscles}, (name=c, type=feels, {at}), (name=d, touch=(ahead=1 µm, behind=2 µm, rate=50 Hz, input=3 mV), {at})],
+          populations=[(name=p, type=feels, count=2, line=(from=[0, 0, 0], to=[9, 0, 0]))])"
+    ))
+    .unwrap();
+    let touch: Vec<_> = (d.body.unwrap().touch.iter())
+        .map(|t| {
+            (
+                t.ahead_um,
+                t.behind_um,
+                t.rate_hz,
+                t.input_mv,
+                t.neurons.iter().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        touch,
+        [(200.0, 0.0, 100.0, 12.0, vec![2, 4, 5]), (1.0, 2.0, 50.0, 3.0, vec![3])]
+    );
+
+    let found = messages(&format!("(neurons=[(name=c, touch=(ahead=1 µm), {at})])"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("'c' feels touch, but the network has no 'body'"),
+        "{found:#?}"
+    );
+    let found = messages(&format!(
+        "(body=(), neurons=[{muscles}, (name=c, touch=(), {at}), (name=d, touch=(ahead=-1 µm), {at}), \
+         (name=e, touch=(ahead=1 µm, rate=0 Hz), {at})])"
+    ));
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for text in [
+        "needs `ahead` or `behind`",
+        "'ahead' can't be below 0",
+        "'rate' must be above 0",
+    ] {
+        assert!(found.iter().any(|f| f.contains(text)), "{text}: {found:#?}");
+    }
+}

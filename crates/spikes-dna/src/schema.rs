@@ -402,6 +402,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 "Makes the neuron a muscle of the network's `body`.",
                 Value::Record { record: "muscle" },
             ),
+            key(
+                "touch",
+                "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
+                Value::Record { record: "touch" },
+            ),
         ],
     },
     RecordSchema {
@@ -550,6 +555,18 @@ pub static RECORDS: &[RecordSchema] = &[
             )
             .required(),
             key("strength", "How strongly it pulls, times the usual.", Value::Number).default("1"),
+        ],
+    },
+    RecordSchema {
+        name: "touch",
+        doc: "Which stretch of the body a neuron feels a touch on, and what it gets then.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key("ahead", "How far it feels from its own place toward the body's start (its head).", UM).default("0 µm"),
+            key("behind", "How far it feels from its own place toward the body's end (its tail).", UM).default("0 µm"),
+            key("rate", "How often it gets input while it's touched, at random times.", q("frequency", "Hz")).default("100 Hz"),
+            key("input", "Each of these inputs.", MV).default("12 mV"),
         ],
     },
     RecordSchema {

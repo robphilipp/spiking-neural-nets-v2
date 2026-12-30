@@ -310,12 +310,15 @@ impl NetworkInfo {
                 here[there as usize] = Some(i);
             }
         }
-        for m in &mut body.muscles {
-            let mut found: Vec<u32> = m.neurons.iter().filter_map(|i| here[i as usize]).collect();
+        let renumber = |neurons: &mut spikes_dna::NeuronRuns| {
+            let mut found: Vec<u32> = neurons.iter().filter_map(|i| here[i as usize]).collect();
             found.sort_unstable();
-            m.neurons = found.into();
-        }
+            *neurons = found.into();
+        };
+        body.muscles.iter_mut().for_each(|m| renumber(&mut m.neurons));
+        body.touch.iter_mut().for_each(|t| renumber(&mut t.neurons));
         body.muscles.retain(|m| !m.neurons.is_empty());
+        body.touch.retain(|t| !t.neurons.is_empty());
         let has = |side| body.muscles.iter().any(|m| m.side == side);
         (has(spikes_dna::BodySide::Back) && has(spikes_dna::BodySide::Belly)).then_some(body)
     }

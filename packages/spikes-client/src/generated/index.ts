@@ -46,6 +46,7 @@ export type * from "./SynapseState";
 export type * from "./TestGroup";
 export type * from "./TestGroupResult";
 export type * from "./TestRunResult";
+export type * from "./Touch";
 export type * from "./Trial";
 export type * from "./Trigger";
 export type * from "./TriggerOf";

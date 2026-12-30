@@ -1,6 +1,6 @@
 # Plan: a body in the network
 
-Status: **steps 1 and 5 done** (2026-12-30), step 6 designed, the others proposed. The engine parts marked **[engine]** are open: the
+Status: **steps 1, 5 and 6 done** (2026-12-30), the others proposed. The engine parts marked **[engine]** are open: the
 questions are with the "Spikes engine performance" session.
 
 ## Goal
@@ -109,8 +109,8 @@ hides them. This is work in the app only, for any network with a `body`, and dep
 ### 6. Touching the body with the mouse
 
 With a **Touch** switch on, pressing the mouse on the body in the 3D view touches it there for as long as the button is
-down. The neurons that feel that place get input, and what the worm does about it shows in the view. Designed
-(2026-12-30), not built.
+down. The neurons that feel that place get input, and what the worm does about it shows in the view. Built
+(2026-12-30).
 
 **In the network file:** a neuron that feels touch says which stretch of the body it feels.
 
@@ -138,6 +138,7 @@ needs **no change to the simulation**. Tried with the worm, connecting in the mi
 - It's in the recording (`sensor_inputs`), and so are the spikes it causes, so a replay shows what the worm did. The mark for
   the touch itself wouldn't show in a replay at first.
 - If the app stops sending, the touch ends by itself within 20 ms.
+- A quick click counts as a touch of 300 ms in the simulation.
 - Not while a run goes as fast as possible: it takes no realtime input. The switch is off then, and says why.
 
 `Stimulate` would be simpler but isn't recorded, and its pulses would be as uneven as the app's timers.

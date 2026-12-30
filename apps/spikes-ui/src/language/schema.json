@@ -466,6 +466,15 @@
           "record": "muscle"
         },
         "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
+      },
+      {
+        "key": "touch",
+        "doc": "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
+        "value": {
+          "type": "record",
+          "record": "touch"
+        },
+        "details": "Makes the neuron feel a touch on the network's `body`: `touch=(ahead=200 µm)` feels it from the neuron's own place to 200 µm toward the head. In the 3D view of the Run page, switch **Touch** on and press the mouse on the body: as long as you hold it, the neurons that feel that place get input.\n\nA neuron feels its stretch all the way around the body, whichever side is touched. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`, and `ahead` or `behind`.\n\n**Ignored:** for the simulation, until you touch the body."
       }
     ]
   },
@@ -789,6 +798,15 @@
           "record": "muscle"
         },
         "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
+      },
+      {
+        "key": "touch",
+        "doc": "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
+        "value": {
+          "type": "record",
+          "record": "touch"
+        },
+        "details": "Makes the neuron feel a touch on the network's `body`: `touch=(ahead=200 µm)` feels it from the neuron's own place to 200 µm toward the head. In the 3D view of the Run page, switch **Touch** on and press the mouse on the body: as long as you hold it, the neurons that feel that place get input.\n\nA neuron feels its stretch all the way around the body, whichever side is touched. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`, and `ahead` or `behind`.\n\n**Ignored:** for the simulation, until you touch the body."
       }
     ]
   },
@@ -1130,6 +1148,15 @@
           "record": "muscle"
         },
         "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
+      },
+      {
+        "key": "touch",
+        "doc": "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
+        "value": {
+          "type": "record",
+          "record": "touch"
+        },
+        "details": "Makes the neuron feel a touch on the network's `body`: `touch=(ahead=200 µm)` feels it from the neuron's own place to 200 µm toward the head. In the 3D view of the Run page, switch **Touch** on and press the mouse on the body: as long as you hold it, the neurons that feel that place get input.\n\nA neuron feels its stretch all the way around the body, whichever side is touched. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`, and `ahead` or `behind`.\n\n**Ignored:** for the simulation, until you touch the body."
       }
     ]
   },
@@ -1523,6 +1550,15 @@
           "record": "muscle"
         },
         "details": "Makes the neuron one of the muscles of the network's `body`: `muscle=(side=back)`. It fires like any other neuron, and each of its spikes also pulls the body toward its side, near where it is.\n\nWhere a muscle is along the body follows from its position: along the network's `shape`, if it has one, and otherwise along the longest side of the space that the muscles take up.\n\n**Tip:** give it to a neuron type for each side, and the muscles their side's type.\n\n**Ignored:** for the simulation. It's for drawing the body only."
+      },
+      {
+        "key": "touch",
+        "doc": "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
+        "value": {
+          "type": "record",
+          "record": "touch"
+        },
+        "details": "Makes the neuron feel a touch on the network's `body`: `touch=(ahead=200 µm)` feels it from the neuron's own place to 200 µm toward the head. In the 3D view of the Run page, switch **Touch** on and press the mouse on the body: as long as you hold it, the neurons that feel that place get input.\n\nA neuron feels its stretch all the way around the body, whichever side is touched. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`, and `ahead` or `behind`.\n\n**Ignored:** for the simulation, until you touch the body."
       }
     ]
   },
@@ -1667,6 +1703,56 @@
         },
         "default": "1",
         "details": "How strongly each of its spikes pulls, times the usual: a muscle with 2 pulls as hard as one with 1 that fires twice as fast.\n\n**Values:** above 0."
+      }
+    ]
+  },
+  {
+    "name": "touch",
+    "doc": "Which stretch of the body a neuron feels a touch on, and what it gets then.",
+    "keys": [
+      {
+        "key": "ahead",
+        "doc": "How far it feels from its own place toward the body's start (its head).",
+        "value": {
+          "type": "quantity",
+          "quantity": "length",
+          "unit": "µm"
+        },
+        "default": "0 µm",
+        "details": "Along the body's center line, from the neuron's own place toward where the body starts: the first point of the network's `shape`, or without a shape, the end with the lowest coordinate. For a worm, start with the head.\n\n**Values:** 0 or more. It may reach beyond the body's end."
+      },
+      {
+        "key": "behind",
+        "doc": "How far it feels from its own place toward the body's end (its tail).",
+        "value": {
+          "type": "quantity",
+          "quantity": "length",
+          "unit": "µm"
+        },
+        "default": "0 µm",
+        "details": "As `ahead`, but the other way: toward the last point of the network's `shape`.\n\n**Values:** 0 or more."
+      },
+      {
+        "key": "rate",
+        "doc": "How often it gets input while it's touched, at random times.",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "default": "100 Hz",
+        "details": "While the neuron is touched, it gets inputs at random times (a Poisson process), this many a second on average, in simulated time.\n\n**Values:** above 0."
+      },
+      {
+        "key": "input",
+        "doc": "Each of these inputs.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "default": "12 mV",
+        "details": "How far each input moves the membrane potential up, as with an input file's `mv`.\n\n**Values:** above 0."
       }
     ]
   },

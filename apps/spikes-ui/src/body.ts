@@ -13,7 +13,7 @@ export const BENDS_UP_TO = 5000;
 /** How a body moves: how long a muscle keeps pulling after a spike and how long the body takes to follow (time constants, in
  *  simulated ms), how many Hz more one side fires to bend it about 3/4 of the most it can, and that most, in radians over its
  *  whole length (a full circle is 2π). */
-export type BodyMotion = Omit<NetworkBody, "muscles">;
+export type BodyMotion = Omit<NetworkBody, "muscles" | "touch">;
 /** That of a body that the network file doesn't describe: the same as the file's defaults. */
 export const USUAL_MOTION: BodyMotion = { pullMs: 150, followMs: 80, fullDifferenceHz: 25, mostBend: 11 };
 
