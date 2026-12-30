@@ -760,6 +760,12 @@ impl<'a> ClockView<'a> {
             (self.version, self.state) = self.handle.snapshot();
         }
     }
+
+    /// Whether events at simulation time `t` may be processed now.
+    pub(crate) fn allows(&mut self, t: SimTime) -> bool {
+        self.refresh();
+        self.state.horizon(Instant::now()).is_none_or(|h| h >= t)
+    }
 }
 
 /// Longest single sleep while waiting, so clock changes (speed, pause, stop) take effect promptly.
@@ -777,14 +783,14 @@ pub(crate) fn wait_for(
         if abort() {
             return false;
         }
-        view.refresh();
-        let now = Instant::now();
-        match view.state.horizon(now) {
-            None => return true,
-            Some(h) if h >= t => return true,
-            Some(_) => {}
+        if view.allows(t) {
+            return true;
         }
-        match view.state.wall_for(t).map(|w| w.saturating_duration_since(now)) {
+        match view
+            .state
+            .wall_for(t)
+            .map(|w| w.saturating_duration_since(Instant::now()))
+        {
             Some(remaining) if remaining > spin_threshold => {
                 std::thread::sleep((remaining - spin_threshold).min(MAX_SLEEP))
             }

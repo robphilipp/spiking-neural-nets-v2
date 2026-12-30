@@ -18,7 +18,7 @@ use crate::modulators::{ModulatorField, ModulatorKind, release};
 use crate::senders::Senders;
 
 /// Parameters shared by every neuron in a network: population and synapse tables, and recording options.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct NetworkParams {
     /// Neuron parameter sets, indexed by [`NeuronActor::population`].
     pub neurons: Vec<NeuronParams>,

@@ -16,6 +16,7 @@ use crate::ids::NeuronIds;
 use crate::messages::{ModulatorRef, NeuronRef};
 use crate::modulators::{ModulatorField, ModulatorKind, ModulatorRelease};
 use crate::neuron::{NetworkParams, NeuronActor};
+use crate::steps::{self, NeuronsInSteps};
 
 /// How to build a network.
 #[derive(Clone, Debug)]
@@ -39,6 +40,9 @@ pub struct BuildOptions {
     /// How many threads build a large network, at most (0: as many as the machine has cores). The network is the same with
     /// any number.
     pub threads: usize,
+    /// Compute all neurons together in steps of this length ([`Runtime::run_in_steps`]) instead of each event at its own
+    /// time, if everything in the network can be: [`Network::time_step`], [`Network::not_in_steps`].
+    pub time_step: Option<SimDuration>,
 }
 
 impl Default for BuildOptions {
@@ -51,6 +55,7 @@ impl Default for BuildOptions {
             freeze_plasticity: false,
             nodes: HashMap::new(),
             threads: 0,
+            time_step: None,
         }
     }
 }
@@ -122,6 +127,10 @@ pub struct Network {
     pub params: Arc<NetworkParams>,
     /// Connections onto this node's neurons (on a cluster each node builds only those; without one, all of them).
     pub synapse_count: u64,
+    /// The length of the steps that the neurons are computed in together, if they are.
+    pub time_step: Option<SimDuration>,
+    /// Why they aren't, although it was asked for ([`BuildOptions::time_step`]).
+    pub not_in_steps: Option<String>,
     /// What new connections need, besides the neurons.
     wiring: Arc<Wiring>,
     names: Arc<spikes_dna::NeuronNames>,
@@ -261,6 +270,10 @@ impl<T: std::fmt::Debug> Table<T> {
         i
     }
 }
+
+/// Neurons computed in steps are numbered on their shard with 20 bits. (Fewer than that, as the shares of the shards
+/// differ a little.)
+const MOST_NEURONS_IN_STEPS: usize = 900_000;
 
 /// A population: dynamics, receptors, and modulator release on spiking.
 type Population = (NeuronParams, Vec<Receptor>, Option<(u16, f64)>);
@@ -510,10 +523,12 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     }
     .make(&own, threads);
     let mut synapse_count = 0;
+    let mut shortest = u32::MAX;
     let mut synapse_runs = BuiltRuns::default();
     let mut edges = Vec::with_capacity(made.len());
     for made in made {
         synapse_count += made.edges.edges.len() as u64;
+        shortest = made.edges.edges.iter().map(|e| e.delay_ns).fold(shortest, u32::min);
         edges.push(made.edges);
         for receiver in made.receivers {
             let actor = (rt.actor_mut::<NeuronActor>(ids.at(receiver.index))).expect("receivers are on this node");
@@ -528,10 +543,34 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             actor.sends = true;
         }
     }
+    let not_in_steps = options.time_step.and_then(|step| {
+        let populations = neuron_kinds.iter().map(|&k| kinds[k as usize].population);
+        let shortest = SimDuration::from_nanos(u64::from(shortest));
+        if clustered {
+            Some("the network runs on several machines".to_string())
+        } else if !matches!(options.jitter, Jitter::None) {
+            Some("delays have random timing noise".to_string())
+        } else if n > MOST_NEURONS_IN_STEPS * rt.shards() {
+            Some(format!(
+                "there are more than {MOST_NEURONS_IN_STEPS} neurons to a thread"
+            ))
+        } else if shortest < step {
+            Some(format!("a connection takes only {shortest}"))
+        } else {
+            steps::why_not(description, &params, step, populations, &connection_params)
+        }
+    });
+    let time_step = options.time_step.filter(|_| not_in_steps.is_none());
+    if let Some(step) = time_step {
+        let seed = rt.seed();
+        rt.run_in_steps(step, |_| NeuronsInSteps::new(step, seed));
+    }
     Network {
         ids,
         params,
         synapse_count,
+        time_step,
+        not_in_steps,
         wiring: Arc::new(Wiring {
             params: new_params,
             min_delay: options.min_delay,

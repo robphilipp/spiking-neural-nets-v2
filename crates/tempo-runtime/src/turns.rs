@@ -71,7 +71,7 @@ impl Place {
 #[derive(Copy, Clone, Debug, Default)]
 pub(crate) struct Signal {
     /// When it arrives, in ns since its day began.
-    at: u32,
+    pub(crate) at: u32,
     pub(crate) edge: u32,
     /// Which send it is part of (see [`Calendar::sent`]).
     send: u32,
@@ -103,6 +103,34 @@ pub(crate) struct Mail<M> {
     pub(crate) to: Place,
     pub(crate) edge: Option<EdgeIdx>,
     pub(crate) msg: M,
+}
+
+/// Takes some of a shard's events before they are sorted for its actors' turns (see [`crate::steps`]).
+pub(crate) trait Apart<M> {
+    /// Whether it ever does.
+    const ANY: bool;
+    /// The signals after this are of a send of `msg`.
+    fn send(&mut self, msg: &M);
+    /// Whether it takes this one.
+    fn signal(&mut self, to: Place, signal: &Signal) -> bool;
+    /// Any other event: gives it back if it doesn't take it.
+    fn mail(&mut self, mail: Mail<M>) -> Option<Mail<M>>;
+}
+
+/// Takes none.
+impl<M> Apart<M> for () {
+    const ANY: bool = false;
+
+    fn send(&mut self, _: &M) {}
+
+    #[inline(always)]
+    fn signal(&mut self, _: Place, _: &Signal) -> bool {
+        false
+    }
+
+    fn mail(&mut self, mail: Mail<M>) -> Option<Mail<M>> {
+        Some(mail)
+    }
 }
 
 #[derive(Debug)]
@@ -163,6 +191,11 @@ impl<M> Calendar<M> {
     pub(crate) fn fits(&self, day: SimDuration, ahead: SimDuration) -> bool {
         self.day_ns == day.as_nanos()
             && (self.days.len() as u64 == MOST_DAYS || ahead.as_nanos() / self.day_ns + 3 <= self.days.len() as u64)
+    }
+
+    /// The beginning of the day that `t` is in.
+    pub(crate) fn day_start(&self, t: SimTime) -> SimTime {
+        SimTime::from_nanos(t.as_nanos() / self.day_ns * self.day_ns)
     }
 
     /// The end of the day that `t` is in.
@@ -277,14 +310,15 @@ impl<M> Calendar<M> {
     }
 
     /// Takes the events before `limit` out of the day `from` is in, in no order: passes the signals to `put`, and adds
-    /// the others to `mail`. Returns when that day began.
+    /// the others to `mail`, except for those that `apart` takes. Returns when that day began.
     #[inline(never)] // (The loop over the edges needs the registers.)
-    fn take(
+    fn take<A: Apart<M>>(
         &mut self,
         from: SimTime,
         limit: OrderKey,
         mut put: impl FnMut(Place, Signal),
         mail: &mut Vec<Mail<M>>,
+        apart: &mut A,
     ) -> SimTime {
         let number = from.as_nanos() / self.day_ns;
         let start = SimTime::from_nanos(number * self.day_ns);
@@ -297,17 +331,16 @@ impl<M> Calendar<M> {
         let mut going = std::mem::replace(&mut day.going, std::mem::take(&mut self.spare));
         let mut taken = 0;
         if !day.mail.is_empty() {
-            let before = mail.len();
             let mut first = SimTime::MAX;
-            mail.extend(day.mail.extract_if(.., |m| {
+            let now = day.mail.extract_if(.., |m| {
                 let now = m.key < limit;
                 if !now {
                     first = first.min(m.key.at);
                 }
                 now
-            }));
+            });
+            mail.extend(now.inspect(|_| taken += 1).filter_map(|m| apart.mail(m)));
             day.first = first;
-            taken += mail.len() - before;
         }
         if !day.signals.is_empty() {
             let mut signals = std::mem::take(&mut day.signals);
@@ -315,7 +348,12 @@ impl<M> Calendar<M> {
             signals.retain(|&(to, s)| {
                 let key = self.key(start, &s);
                 if key < limit {
-                    put(to, s);
+                    if A::ANY {
+                        apart.send(&self.sent(s.send).msg);
+                    }
+                    if !apart.signal(to, &s) {
+                        put(to, s);
+                    }
                     taken += 1;
                 } else {
                     first = first.min(key.at);
@@ -343,10 +381,16 @@ impl<M> Calendar<M> {
             // (May be less than 0, but not with the delay added.)
             let since = g.base.as_nanos().wrapping_sub(start.as_nanos()) as u32;
             let send = g.send;
+            if A::ANY {
+                apart.send(&sent.msg);
+            }
             let (number, next) = g.edges.pass(before, |e| {
                 let at = since.wrapping_add(e.delay().as_nanos() as u32);
                 let edge = e.edge.0;
-                put(e.to, Signal { at, edge, send });
+                let signal = Signal { at, edge, send };
+                if !apart.signal(e.to, &signal) {
+                    put(e.to, signal);
+                }
             });
             taken += number;
             if let Some(delay) = next {
@@ -536,18 +580,23 @@ impl<M: Clone> Round<M> {
     }
 
     /// Takes the calendar's events before `limit` from the day `from` is in, and sorts them by actor (there are
-    /// `actors`): the signals only roughly, for [`Self::sort_more`].
-    pub(crate) fn gather(
+    /// `actors`): the signals only roughly, for [`Self::sort_more`]. Some go to `apart` instead.
+    pub(crate) fn gather<A: Apart<M>>(
         &mut self,
         calendar: &mut Calendar<M>,
         from: SimTime,
         limit: OrderKey,
         homes: &[Home],
         actors: u32,
+        apart: &mut A,
     ) {
         let bits = group_bits(actors);
         self.groups.resize_with((actors >> bits) as usize + 1, Vec::new);
         let groups = &mut self.groups[..];
+        let mut mail = std::mem::take(&mut self.mail);
+        if A::ANY {
+            mail = mail.into_iter().filter_map(|m| apart.mail(m)).collect();
+        }
         self.day = calendar.take(
             from,
             limit,
@@ -555,8 +604,10 @@ impl<M: Clone> Round<M> {
                 let number = number(homes, to);
                 groups[number >> bits].push((number as u32, s));
             },
-            &mut self.mail,
+            &mut mail,
+            apart,
         );
+        self.mail = mail;
         if let Some((signals, mut mail)) = self.pieces.pop_front() {
             for (to, s) in signals {
                 let number = number(homes, to);
@@ -728,7 +779,7 @@ impl<M: Clone> Round<M> {
         }
         let (mut signals, mut mail) = (Vec::new(), Vec::new());
         let put = |to, s| signals.push((to, s));
-        let day = calendar.take(from, Limit::Time(to).key(), put, &mut mail);
+        let day = calendar.take(from, Limit::Time(to).key(), put, &mut mail, &mut ());
         self.pieces
             .extend((0..=changes.len()).map(|_| (Vec::new(), Vec::new())));
         for (to, s) in signals {
@@ -1276,45 +1327,6 @@ impl<M, E> std::fmt::Debug for Turn<'_, M, E> {
     }
 }
 
-/// Has the processor fetch `item` from memory while it goes on: for data that is needed soon, in no order the processor
-/// could foresee (see [`Actor::prefetch`]).
-#[inline(always)]
-pub fn fetch_ahead<T: ?Sized>(item: &T) {
-    let start = std::ptr::from_ref(item).cast::<i8>();
-    fetch_line(start);
-    // (What is larger than its alignment may begin in the middle of a line and end in another.)
-    let size = size_of_val(item);
-    if size > align_of_val(item) {
-        fetch_line(start.wrapping_add(size - 1));
-        let mut line = LINE;
-        while line < size - 1 {
-            fetch_line(start.wrapping_add(line));
-            line += LINE;
-        }
-    }
-}
-
-/// Memory is fetched in pieces of this many bytes (at least).
-const LINE: usize = 64;
-
-#[inline(always)]
-#[allow(unsafe_code)]
-fn fetch_line(start: *const i8) {
-    // SAFETY: fetching ahead reads nothing, and any address is allowed.
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-        _mm_prefetch::<_MM_HINT_T0>(start);
-    }
-    // SAFETY: as above.
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        std::arch::asm!("prfm pldl1keep, [{}]", in(reg) start, options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let _ = start;
-}
-
 #[cfg(test)]
 mod tests {
     use rand_core::{Rng, SeedableRng};
@@ -1342,7 +1354,7 @@ mod tests {
         let (mut round, mut from, mut seen) = (Round::default(), SimTime::ZERO, Vec::new());
         for limit in limits {
             calendar.go_to(from);
-            round.gather(calendar, from, limit.key(), &homes, actors);
+            round.gather(calendar, from, limit.key(), &homes, actors, &mut ());
             let (mut cursor, mut fetched, mut last) = (Cursor::default(), 0, None);
             loop {
                 loop {

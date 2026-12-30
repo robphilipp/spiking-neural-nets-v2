@@ -1270,6 +1270,33 @@ impl Model<'_> {
         (now, self.fire_own(st, syns, &event, potentials, rng, changes))
     }
 
+    /// Brings a monostable integrator without membrane noise up to `now`, if nothing has happened to it since its last
+    /// update, and it doesn't fire on the way.
+    pub(crate) fn bring_to(&self, st: &mut NeuronState, now: SimTime) {
+        let p = self.neuron;
+        if let Some(own) = &mut st.background.0 {
+            st.u = own.come_to(now);
+            own.way.settle(&mut st.currents);
+            self.elapse(st, now);
+        } else {
+            let dt = self.elapse(st, now);
+            let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
+            let decayed = p.leak() + (st.u - p.leak()) * decay(dt, p.decay_ms) + from_currents;
+            st.u = decayed.max(p.min_potential_mv);
+        }
+        if self.refractoriness(st, now).is_none() {
+            st.u = p.reset();
+        }
+    }
+
+    /// Has a neuron go on with its own random input from the state it is in.
+    pub(crate) fn begin_background(&self, st: &mut NeuronState, now: SimTime) {
+        let refractory_until = self.refractory_end(st).filter(|&until| now <= until);
+        if let Some(own) = &mut st.background.0 {
+            own.begin(self.neuron, &st.currents, now, st.u, refractory_until);
+        }
+    }
+
     /// For a neuron that draws its own random input and has been taken through it up to `now` without looking ahead
     /// ([`Self::wakes`]): when it has to be woken, if nothing else happens.
     pub fn next_wakeup(&self, st: &mut NeuronState, now: SimTime) -> Wakeup {

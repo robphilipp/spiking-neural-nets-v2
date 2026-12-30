@@ -103,6 +103,10 @@ pub struct BuildSettings {
     pub record_weights: bool,
     /// Build with plasticity off (see [`BuildOptions::freeze_plasticity`]), to test a trained network.
     pub freeze_plasticity: bool,
+    /// Compute all neurons together in steps of this length (see [`BuildOptions::time_step`]), if the network allows it:
+    /// [`NetworkInfo::time_step`] says. `None` does as the description says (and a [saved](Session::save) run always
+    /// goes on like that); zero computes each event at its own time, whatever the description says.
+    pub time_step: Option<SimDuration>,
 }
 
 impl Default for BuildSettings {
@@ -115,6 +119,7 @@ impl Default for BuildSettings {
             jitter: options.jitter,
             record_weights: true,
             freeze_plasticity: false,
+            time_step: None,
         }
     }
 }
@@ -678,6 +683,15 @@ impl Session {
                 "at most {MAX_SHARDS} shards are possible"
             )));
         }
+        if let Some(step) = settings.time_step
+            && step > SimDuration::ZERO
+            && !spikes_dna::TIME_STEPS_MS.contains(&step.as_millis_f64())
+        {
+            let (from, to) = (spikes_dna::TIME_STEPS_MS.start(), spikes_dna::TIME_STEPS_MS.end());
+            return Err(SessionError::Invalid(format!(
+                "a time step must be from {from} ms to {to} ms, not {step}"
+            )));
+        }
         let mut inner = self.inner();
         expect_not_running(&inner)?;
         if let Some(data) = inner.replay.clone() {
@@ -913,6 +927,7 @@ impl Session {
             by_actor: true,
             ..RuntimeConfig::default()
         });
+        let described = inner.description.time_step_ms.map(SimDuration::from_millis_f64);
         let options = BuildOptions {
             seed: settings.seed,
             min_delay: settings.min_delay,
@@ -921,6 +936,10 @@ impl Session {
             freeze_plasticity: settings.freeze_plasticity,
             nodes: node.map(|n| n.node_names.clone()).unwrap_or_default(),
             threads: 0,
+            time_step: settings
+                .time_step
+                .or(described)
+                .filter(|&step| step > SimDuration::ZERO),
         };
         let net = spikes_network::build(&mut rt, &inner.description, &options);
         // Sensors belong to a built network: numbering them afresh makes a rebuilt network with the same inputs
@@ -2145,6 +2164,7 @@ impl Session {
             record_weights: saved.record_weights,
             // A saved run continues as it was described: plastic.
             freeze_plasticity: false,
+            time_step: None,
         })?;
         if routes_by_number {
             // (Each neuron had a route, in order.)

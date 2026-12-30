@@ -19,6 +19,7 @@ mod schema_details;
 mod syntax;
 pub mod units;
 
+pub use convert::TIME_STEPS_MS;
 pub use description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
     PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,

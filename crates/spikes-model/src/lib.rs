@@ -13,6 +13,7 @@
 //! - [`modulation`]: neuromodulator receptors and their effects.
 //! - [`crossing`]: predicting threshold crossings between events.
 //! - [`currents`]: slow synaptic currents (NMDA-like) and adaptation, for integrators.
+//! - [`grid`]: many neurons computed together in equal steps of time, instead of one at a time.
 //!
 //! The model follows the documented v1 model (wiki, `dna-defs.md`, paper), not v1's code where the two differ;
 //! the differences are listed in `docs/plans/neurons/README.md`.
@@ -21,6 +22,7 @@ mod at_spike;
 pub mod background;
 pub mod crossing;
 pub mod currents;
+pub mod grid;
 pub mod intrinsic;
 pub mod modulation;
 pub mod neuron;

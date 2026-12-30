@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime};
+use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime, fetch_ahead};
 use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
 
 use crate::activity::{Activity, EventCounts};
@@ -29,10 +29,9 @@ use crate::field::AnyField;
 use crate::metrics::{PacingStats, Stats};
 use crate::route::{Edge, Edges, Jitter};
 use crate::slices::Slices;
+use crate::steps::{StepClock, Stepping};
 use crate::system::{SystemBus, SystemEvent};
-use crate::turns::{
-    Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn, fetch_ahead,
-};
+use crate::turns::{Calendar, Cursor, Home, Limit, Mail, Place, Restless, Round, SHORTEST_ROUND, Signal, ToSelf, Turn};
 use crate::{Actor, Ctx, EdgeIdx};
 
 /// What kind of delivery a [`TraceEntry`] records.
@@ -894,6 +893,8 @@ pub(crate) struct Shard<M, E> {
     pub(crate) routes: Routes,
     /// While running by actor, the actors that do things by themselves.
     restless: Restless,
+    /// Who computes some of the actors together, in steps (see [`crate::steps`]).
+    pub(crate) stepping: Option<Stepping<M, E>>,
     /// What the queue had for the current round, in order.
     queued: VecDeque<(OrderKey, Item<M>)>,
     /// The events of the current round.
@@ -961,6 +962,8 @@ pub(crate) struct RunPlan {
     pub(crate) node_lookahead: SimDuration,
     /// How long rounds are, if the shards run by actor (see [`crate::turns`]), and how far ahead its routes reach.
     pub(crate) rounds: Option<(SimDuration, SimDuration)>,
+    /// If some actors are computed in steps: `start` and `end`, and all windows, are between two steps then.
+    pub(crate) steps: Option<StepClock>,
     /// Longest window while paced, so shards never run more than this far ahead of the clock.
     pub(crate) max_paced_window: SimDuration,
     /// Longest window in any case, so events are handed to subscribers at least this often.
@@ -1010,6 +1013,17 @@ impl Window {
             if past < (self.end - self.start).as_nanos() {
                 self.end = SimTime::from_nanos(self.end.as_nanos() - past);
             }
+        }
+        self
+    }
+
+    /// With actors that are computed in steps, has it end between two steps (it starts there).
+    fn in_steps(mut self, plan: &RunPlan) -> Self {
+        if let Some(clock) = plan.steps
+            && self.end < plan.end
+        {
+            let next = clock.floor(self.start) + clock.step();
+            self.end = clock.floor(self.end).max(next).min(plan.end);
         }
         self
     }
@@ -1072,6 +1086,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             pending_starts: Vec::new(),
             routes: Routes::default(),
             restless: Restless::default(),
+            stepping: None,
             queued: VecDeque::new(),
             round: Round::default(),
             pacing: PacingStats::default(),
@@ -1155,6 +1170,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     self.core.lookahead_proposal = self.core.lookahead_proposal.min(delay.max(SimDuration::NANOSECOND));
                 } else {
                     let delay = edge.delay.saturating_sub(world.jitter.max_reduction());
+                    // (Rounds are whole steps. What would arrive sooner arrives at the end of a round.)
+                    let delay = (self.stepping.as_ref()).map_or(delay, |s| s.clock.whole(delay));
                     self.core.round = self.core.round.min(delay.max(SimDuration::NANOSECOND));
                 }
                 let Some(slot) = world.locate(edge.target) else {
@@ -1234,7 +1251,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// Runs the control commands queued for this shard.
     pub(crate) fn apply_commands(&mut self, control: &ControlShared<M, E>, world: &World, window_start: SimTime) {
-        for command in control.take(self.core.shard) {
+        let commands = control.take(self.core.shard);
+        if !commands.is_empty() {
+            self.release();
+        }
+        for command in commands {
             command(self, world, window_start);
         }
     }
@@ -1340,9 +1361,16 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             core.calendar = Calendar::new(day, ahead);
         }
         core.calendar.go_to(now);
+        core.events.flush(core.by_actor);
         core.by_actor = true;
         self.restless.take();
+        if let Some(stepping) = &mut self.stepping {
+            stepping.look(&self.stores);
+        }
         for (store, actors) in self.stores.iter().enumerate() {
+            if self.stepping.as_ref().is_some_and(|s| s.is_theirs(store)) {
+                continue;
+            }
             for (i, due) in actors.restless() {
                 self.restless.push(Place::new(store as u32, i), due);
             }
@@ -1354,9 +1382,22 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         if !self.core.by_actor {
             return;
         }
+        self.release();
         self.core.empty_calendar();
+        self.core.events.flush(true);
         self.core.by_actor = false;
-        for place in self.restless.take() {
+        let mut places = self.restless.take();
+        if let Some(stepping) = &self.stepping {
+            let theirs = |entry: &&BlockEntry| {
+                entry.node == world.dir.node
+                    && entry.shard == self.core.shard
+                    && stepping.is_theirs(entry.store as usize)
+            };
+            let entries = world.dir.blocks.iter().flatten().filter(theirs);
+            places.extend(entries.flat_map(|e| (0..e.count).map(|i| Place::new(e.store, i))));
+            places.sort_unstable();
+        }
+        for place in places {
             let me = self.core.actor_at(place);
             self.stores[place.store()].end_turns(place.index(), &mut self.core, &self.routes, world, now, me);
         }
@@ -1374,18 +1415,35 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
+    /// Has the stepper, if there is one, give the actors' states back to them.
+    fn release(&mut self) {
+        if let Some(stepping) = &mut self.stepping {
+            stepping.release(&mut self.stores, &self.core.blocks);
+        }
+    }
+
+    /// Whether actors do things by themselves: then no time is skipped.
+    fn is_restless(&self) -> bool {
+        self.stepping.is_some() || !self.restless.is_empty()
+    }
+
     /// Handles all events before `end`, by actor, in rounds.
     fn run_rounds(&mut self, world: &World, start: SimTime, end: SimTime) {
+        if let Some(stepping) = &mut self.stepping {
+            stepping.hold(&mut self.stores, &self.core.blocks, start);
+        }
         let mut from = start;
         loop {
-            if self.restless.is_empty() {
+            if !self.is_restless() {
                 from = from.max(self.core.next_at());
             }
             if from >= end {
                 return;
             }
             let day_end = self.core.calendar.day_end(from);
-            from = self.run_round(world, from, end.min(day_end).min(from.saturating_add(self.core.round)));
+            // (Rounds of whole steps begin with one, but for the first.)
+            let begin = self.stepping.as_ref().map_or(from, |s| s.clock.floor(from));
+            from = self.run_round(world, from, end.min(day_end).min(begin.saturating_add(self.core.round)));
         }
     }
 
@@ -1393,6 +1451,17 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     fn run_round(&mut self, world: &World, mut from: SimTime, mut to: SimTime) -> SimTime {
         while let Some(event) = self.core.queue.pop_before(to) {
             self.queued.push_back(event);
+        }
+        if self.stepping.is_some() {
+            // Whole steps: what changes for all of them is changed at the beginning.
+            self.core.round_end = to;
+            self.core.calendar.go_to(from);
+            while let Some((key, item)) = self.collect(world, to) {
+                self.deliver(world, key, item);
+            }
+            self.take_turns(world, from, Limit::Time(to));
+            self.core.round_end = SimTime::ZERO;
+            return to;
         }
         let changes = self.queued.iter().filter(|(_, item)| item.changes_what_is_shared());
         let changes: Vec<OrderKey> = changes.map(|(key, _)| *key).collect();
@@ -1480,10 +1549,24 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             routes,
             round,
             restless,
+            stepping,
             handled,
             ..
         } = self;
-        round.gather(&mut core.calendar, from, limit.key(), &core.homes, core.actors);
+        // (Only this shard writes these: no need for an atomic addition.)
+        let count = |home: Home, events: u64| {
+            let handled = &handled[home.counted as usize];
+            handled.store(handled.load(Ordering::Relaxed) + events, Ordering::Relaxed);
+        };
+        if let Some(stepping) = stepping {
+            stepping.gather(round, &mut core.calendar, from, limit.key(), &core.homes, core.actors);
+            for (store, events) in stepping.take_counts() {
+                count(core.homes[store], events);
+                core.stats.delivered += events;
+            }
+        } else {
+            round.gather(&mut core.calendar, from, limit.key(), &core.homes, core.actors, &mut ());
+        }
         let mut cursor = Cursor::default();
         restless.begin(limit);
         core.to_self.limit = Some(limit.key());
@@ -1516,25 +1599,24 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             let home = core.homes[place.store()];
             let before = core.stats.delivered;
             let next = stores[place.store()].turn(place, core, routes, world, from, round, &mut cursor, &limit);
-            // (Only this shard writes it: no need for an atomic addition. What it did by itself counts as an event.)
-            let events = core.stats.delivered - before + u64::from(own == Some(place));
-            let count = &handled[home.counted as usize];
-            count.store(count.load(Ordering::Relaxed) + events, Ordering::Relaxed);
+            // (What it did by itself counts as an event.)
+            count(home, core.stats.delivered - before + u64::from(own == Some(place)));
             restless.went(place, next);
         }
         restless.end();
         core.to_self.limit = None;
         round.clear();
+        if let Some(stepping) = stepping
+            && let Limit::Time(to) = limit
+        {
+            stepping.run(core, routes, world, stores, from..to);
+        }
         self.last_event = self.last_event.max(core.last_event);
     }
 
     /// The earliest time this shard knows of: its own next event, or a message it just sent elsewhere.
     fn local_next(&mut self, done: SimTime) -> SimTime {
-        let next = if self.restless.is_empty() {
-            self.core.next_at()
-        } else {
-            done
-        };
+        let next = if self.is_restless() { done } else { self.core.next_at() };
         next.min(self.core.outbound_min).min(self.core.away_min)
     }
 
@@ -1623,10 +1705,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
-    /// End-of-window housekeeping: hand events to subscribers and report route changes (at most every 100 ms).
+    /// End-of-window housekeeping: report route changes (at most every 100 ms). With `force`, also hand events to
+    /// subscribers, however few they are.
     pub(crate) fn publish_outputs(&mut self, sim_time: SimTime, force: bool) {
-        self.core.events.flush(self.core.by_actor);
         let core = &mut self.core;
+        if force {
+            core.events.flush(core.by_actor);
+        }
         let changed = core.topology_added + core.topology_pruned > 0;
         if changed && (force || core.last_topology_notice.elapsed() >= Duration::from_millis(100)) {
             core.system.publish(
@@ -1686,7 +1771,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             };
             let node_lookahead = SimDuration::from_nanos(all.node_lookahead);
             let Some(link) = shared.link else {
-                let w = next_window(plan, shared.clock, last_end, next, span).aligned(plan);
+                let w = next_window(plan, shared.clock, last_end, next, span);
+                let w = w.aligned(plan).in_steps(plan);
                 let end = w.end;
                 return decision(w, node_lookahead, end, true, shared.stop_requested());
             };
@@ -1758,6 +1844,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
     ) -> bool {
         let me = self.core.shard;
         let _waiting = shared.activity.wait(me);
+        if self.core.events.has_pending() && !clock.allows(t) {
+            self.core.events.flush(self.core.by_actor); // (nothing more for a while)
+        }
         loop {
             if wait_for(clock, t, plan.spin_threshold, || {
                 shared.should_abort() || shared.control.has_pending(me)
@@ -1771,8 +1860,15 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
-    /// This shard's part of a run: the window loop. Every shard runs it, in parallel.
+    /// This shard's part of a run. Every shard does its own, in parallel.
     pub(crate) fn work(&mut self, shared: &RunShared<'_, M, E>, plan: &RunPlan, n: usize) -> ShardOutcome {
+        let outcome = self.work_in_windows(shared, plan, n);
+        self.release();
+        outcome
+    }
+
+    /// The window loop.
+    fn work_in_windows(&mut self, shared: &RunShared<'_, M, E>, plan: &RunPlan, n: usize) -> ShardOutcome {
         let world = shared.world;
         let leader = self.core.shard == 0;
         // A node that follows the clock on its own can fall behind the others: it notes how it is doing.
@@ -1895,6 +1991,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                     self.drain_link(shared, start);
                 }
                 self.core.window_end = end;
+                self.core.events.flush_if_due(self.core.by_actor, end, plan.max_window);
                 if self.core.by_actor && self.core.round < SHORTEST_ROUND {
                     self.end_rounds(world, start); // (a new connection is too short)
                 }
@@ -1913,6 +2010,10 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             }
 
             self.flush_outbox(shared, n);
+            if shared.link.is_some() {
+                // (Waiting for the other nodes can take a while.)
+                self.core.events.flush(self.core.by_actor);
+            }
             self.publish_outputs(last_end, false);
             decision = self.arrive(shared, plan, last_end);
         }

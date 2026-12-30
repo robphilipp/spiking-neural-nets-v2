@@ -8,6 +8,7 @@
 //!   [`Location`] says where an actor physically runs.
 //! - **Messages and ordering**: [`Envelope`] wraps a message with its delivery time and addressing. [`OrderKey`]
 //!   defines the order events are processed in: `(time, sender, sender sequence number, sub-index)`.
+//! - **Memory**: [`fetch_ahead`], for data that lies far apart.
 //!
 //! This crate has no runtime, threads or I/O, and must not depend on any `spikes-*` crate.
 //! The design is in `docs/plans/actors/`.
@@ -17,8 +18,10 @@
 
 mod envelope;
 mod id;
+mod memory;
 mod time;
 
 pub use envelope::{Envelope, OrderKey, SeqCounter};
 pub use id::{ActorId, BlockId, Location, NodeId, ShardId};
+pub use memory::fetch_ahead;
 pub use time::{FromFloatError, SimDuration, SimTime};

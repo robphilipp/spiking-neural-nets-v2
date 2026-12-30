@@ -29,6 +29,7 @@ mod near;
 pub mod neuron;
 pub mod senders;
 pub mod snapshot;
+mod steps;
 
 pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
 pub use ids::NeuronIds;
