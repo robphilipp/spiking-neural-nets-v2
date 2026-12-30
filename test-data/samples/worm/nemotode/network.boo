@@ -7,24 +7,27 @@
 // transmitters, owmeta.
 //
 // How it maps onto this language:
-// - 3,638 chemical connections between neurons, weighing 0.2 mV per synapse counted in the
-//   electron micrographs (each line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME,
-//   RIS, AVL, DVB, RIB) are inhibitory and all others excitatory: real signs also depend on the receptors (glutamate
-//   can inhibit, through chloride channels), which the connectome doesn't give. Where there is other evidence that
-//   glutamate inhibits, the connection has the type `glutamate_inhibitory`: so far 15. The 7 from the anterior
-//   touch neurons (ALM, AVM) onto the forward command interneurons (PVC, AVB) are presumed inhibitory from behavior
-//   (touching the head stops forward movement), not measured. The 4 from PHB, a chemical sensor in the tail, onto AVA
-//   have good evidence: stimulating the tail inhibits AVA through the glutamate-gated chloride channel AVR-14
-//   ("Integration of spatially opposing cues by a single interneuron guides decision-making in C. elegans", Cell
-//   Reports 2023). So do the 4 from AIB onto RIM, through AVR-14 too (Piggott et al. 2011, "The neural circuits and
-//   synaptic mechanisms underlying motor initiation in C. elegans", Cell).
-// - Three more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
+// - 3,638 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
+//   line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME, RIS, AVL, DVB, RIB) are inhibitory
+//   and all others excitatory: real signs also depend on the receptors (glutamate can inhibit, through chloride
+//   channels), which the connectome doesn't give. Where there is other evidence that glutamate inhibits, the connection
+//   has the type `glutamate_inhibitory`: so far 15. The 7 from the anterior touch neurons (ALM, AVM) onto the forward
+//   command interneurons (PVC, AVB) are presumed inhibitory from behavior (touching the head stops forward movement),
+//   not measured. The 4 from PHB, a chemical sensor in the tail, onto AVA have good evidence: stimulating the tail
+//   inhibits AVA through the glutamate-gated chloride channel AVR-14 (Gat et al. 2023, "Integration of spatially
+//   opposing cues by a single interneuron guides decision-making in C. elegans", Cell Reports 42:113075; read in full).
+//   So do the 4 from AIB onto RIM, through AVR-14 too (Piggott et al. 2011, "The neural circuits and synaptic
+//   mechanisms underlying motor initiation in C. elegans", Cell).
+// - Four more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
 //   chloride channel LGC-55 in AVB; Pirri et al. 2009, Neuron 62:526-538), and AVB onto AVA (4, type
-//   `acetylcholine_inhibitory`: proposed in Nature Communications 2023, s41467-023-40286-x; less certain, as a 2025
-//   study, s41467-025-59668-4, finds AVA and AVB not strictly reciprocal). The third is AIY onto AIZ (2, also
-//   `acetylcholine_inhibitory`), with good evidence: AIZ's response needs the acetylcholine-gated chloride channel
-//   ACC-2 (Li et al. 2014, "Encoding of both analog- and digital-like behavioral outputs by one C. elegans
-//   interneuron", Cell). AIY still excites RIB, as reported there.
+//   `acetylcholine_inhibitory`: the usual view, but less certain: Zhang et al. 2025, below, say that the two act on
+//   each other with different signs and at different speeds, citing Meng et al. 2024, Science Advances 10:eadk0002).
+//   The third is AIY onto AIZ (2, also `acetylcholine_inhibitory`), with good evidence: AIZ's response needs the
+//   acetylcholine-gated chloride channel ACC-2 (Li et al. 2014, "Encoding of both analog- and digital-like behavioral
+//   outputs by one C. elegans interneuron", Cell). AIY still excites RIB, as reported there. The fourth is PVP onto AVA
+//   (4, also `acetylcholine_inhibitory`), with good evidence: recordings in AVA, and the acetylcholine-gated chloride
+//   channels ACC-1 and ACC-4 (Zhang et al. 2025, "Hierarchical competing inhibition circuits govern motor stability in
+//   C. elegans", Nature Communications 16:4405; read in full). PVP excites AVB, as reported there.
 // - RIB is GABAergic here, though owmeta gives no transmitter for it: it makes GABA (Gendrel et al. 2016, "A cellular
 //   and regulatory map of the GABAergic nervous system of C. elegans", eLife 5:e17686), and is active in forward
 //   movement. That it inhibits AVE and AVA is inferred from this, not measured.
@@ -52,16 +55,17 @@
 // - The mV per synapse and per junction were tuned so that activity spreads from the senses without taking
 //   over: with no input the network is silent, and a strong kick to every neuron dies away.
 //
-// To drive it, turn on background input (Run page) for neurons starting with a sensory class, e.g. "ASH"
-// (nociceptive), "AWC" (odours), "AFD" (temperature), or stimulate one, and watch the command interneurons
-// (AVA, AVB, AVD, AVE, PVC) and motor neurons (VA/DA backward, VB/DB forward). The sets below group the neurons
-// by sense and role. Noxious input to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and,
-// mostly, the backward motor neurons: the worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act
-// mostly through few gap junctions and need stronger input (50-100 Hz). Touching the head drives the backward motor
-// neurons, as in the worm. Touching the tail, or a chemical there (PHA, PHB), favors the forward ones.
-// KNOWN LIMITATION: a chemical at the tail should hold back the escape from one at the head (ASH). PHB alone does hold
-// AVA back, and hardly adds to the backward motor neurons; with PHA, which excites through several weak paths (PVP, AVG
-// and others), the tail still adds to them.
+// To drive it, turn on background input (Run page) for neurons starting with a sensory class, e.g. "ASH" (nociceptive),
+// "AWC" (odours), "AFD" (temperature), or stimulate one, and watch the command interneurons (AVA, AVB, AVD, AVE, PVC)
+// and motor neurons (VA/DA backward, VB/DB forward). The sets below group the neurons by sense and role. Noxious input
+// to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and, mostly, the backward motor neurons: the
+// worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act mostly through few gap junctions and need stronger
+// input (50-100 Hz), and so does ASH by itself (50 Hz). Touching the head drives the backward motor neurons, as in the
+// worm. Touching the tail, or a chemical there (PHA, PHB), favors the forward ones.
+// With a chemical at both ends (ASH, PHA and PHB, 50 Hz each) the backward ones still lead, but by less than with ASH
+// alone, as in the worm.
+// KNOWN LIMITATION: a strong chemical at the tail should quiet AVA, also when there is one at the head. Here AVA gets
+// more active: PHB inhibits it, but PHA and PHB also excite it through other paths.
 (
 neuron_types=[
     // Inhibition can push a neuron up to 10 mV below its resting level, 0 mV, which it returns to by itself.
@@ -2651,8 +2655,8 @@ connections=[
     (from=PVNR, to=VD7, type=chemical, weight=0.2),  // 1
     (from=PVPL, to=ADAL, type=chemical, weight=0.2),  // 1
     (from=PVPL, to=AQR, type=chemical, weight=1.6),  // 8
-    (from=PVPL, to=AVAL, type=chemical, weight=0.8),  // 4
-    (from=PVPL, to=AVAR, type=chemical, weight=0.6),  // 3
+    (from=PVPL, to=AVAL, type=acetylcholine_inhibitory, weight=0.8),  // 4
+    (from=PVPL, to=AVAR, type=acetylcholine_inhibitory, weight=0.6),  // 3
     (from=PVPL, to=AVBL, type=chemical, weight=2.6),  // 13
     (from=PVPL, to=AVBR, type=chemical, weight=2.4),  // 12
     (from=PVPL, to=AVDR, type=chemical, weight=0.6),  // 3
@@ -2665,8 +2669,8 @@ connections=[
     (from=PVPR, to=ADFR, type=chemical, weight=0.4),  // 2
     (from=PVPR, to=AQR, type=chemical, weight=1),  // 5
     (from=PVPR, to=ASHR, type=chemical, weight=0.4),  // 2
-    (from=PVPR, to=AVAL, type=chemical, weight=0.2),  // 1
-    (from=PVPR, to=AVAR, type=chemical, weight=1),  // 5
+    (from=PVPR, to=AVAL, type=acetylcholine_inhibitory, weight=0.2),  // 1
+    (from=PVPR, to=AVAR, type=acetylcholine_inhibitory, weight=1),  // 5
     (from=PVPR, to=AVBL, type=chemical, weight=1.6),  // 8
     (from=PVPR, to=AVBR, type=chemical, weight=2.2),  // 11
     (from=PVPR, to=AVG, type=chemical, weight=0.2),  // 1
