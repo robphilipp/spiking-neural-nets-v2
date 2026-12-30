@@ -23,8 +23,9 @@ function outermost(points: ReadonlyArray<readonly [number, number, number]>, rad
   return kept;
 }
 
-/** The surface of the tube with these center points and the radius at each. */
-export function tubeGeometry(points: ReadonlyArray<readonly [number, number, number]>, radii: readonly number[]): THREE.BufferGeometry {
+/** The surface of the tube with these center points and the radius at each. `steps`: how many bands to make of each band of the
+ *  surface along the line (the same surface, with more vertices to bend it by). */
+export function tubeGeometry(points: ReadonlyArray<readonly [number, number, number]>, radii: readonly number[], steps = 1): THREE.BufferGeometry {
   const balls = outermost(points, radii);
   const centers = balls.map((b) => b.at);
   const last = centers.length - 1;
@@ -41,8 +42,8 @@ export function tubeGeometry(points: ReadonlyArray<readonly [number, number, num
   const first = ahead[0]!;
   const across = new THREE.Vector3(...(Math.abs(first.x) < 0.9 ? ([1, 0, 0] as const) : ([0, 1, 0] as const))).cross(first).normalize();
 
-  const positions: number[] = [];
-  const normals: number[] = [];
+  let positions: number[] = [];
+  let normals: number[] = [];
   const ring = (center: THREE.Vector3, radius: number, along: THREE.Vector3, tilt: number) => {
     // `tilt`: how far the surface faces along the line there (-90° to 90°; 0 on the tube's side).
     const other = new THREE.Vector3().crossVectors(along, across);
@@ -68,6 +69,14 @@ export function tubeGeometry(points: ReadonlyArray<readonly [number, number, num
 
   const index: number[] = [];
   const wide = AROUND + 1;
+  /** With `steps - 1` rings in between each two. */
+  const refined = (values: number[]) => {
+    const out = values.slice(0, wide * 3);
+    for (let r = wide * 3; r < values.length; r += wide * 3)
+      for (let k = 1; k <= steps; k++) for (let i = 0; i < wide * 3; i++) out.push(values[r - wide * 3 + i]! + ((values[r + i]! - values[r - wide * 3 + i]!) * k) / steps);
+    return out;
+  };
+  if (steps > 1) [positions, normals] = [refined(positions), refined(normals)];
   for (let r = 0; r + 1 < positions.length / 3 / wide; r++) {
     for (let k = 0; k < AROUND; k++) {
       const a = r * wide + k;

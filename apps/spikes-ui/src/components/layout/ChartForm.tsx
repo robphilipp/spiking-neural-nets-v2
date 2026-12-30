@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Choice, Field, NumberField, Toggle } from "@/components/kit";
-import type { ChartSpec, ChartView, ColorBy, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
+import type { BodySpec, ChartSpec, ChartView, ColorBy, Colormap, GroupBy, LearningShow, RasterOrder } from "../../chartView";
 import { ACTIVITY_DEFAULT, COLORMAP_CHOICES, LEARNING_DEFAULT, legendOf, MAX_NEURON_SIZE, MAX_ROWS, MIN_NEURON_SIZE, SYNCHRONY_CHART_DEFAULT } from "../../chartView";
 import { useChartSettings } from "../../chartSettings";
 import type { LayoutWarning, Neurons } from "../../layoutHelpers";
@@ -148,11 +148,7 @@ export function ChartForm({
 
       {chart.type === "body" && (
         <>
-          <SelectorField label="Muscles along the back" value={chart.back} onChange={(back) => set({ back })} neurons={neurons} testId="layout-body-back" />
-          <SelectorField label="Muscles along the belly" value={chart.belly} onChange={(belly) => set({ belly })} neurons={neurons} testId="layout-body-belly" />
-          <Row>
-            <NumberField label="Bend" width={110} min={0.05} value={chart.bend} onChange={(bend) => set({ bend })} help="times the usual" data-testid="layout-body-bend" />
-          </Row>
+          <BodyFields body={chart} onChange={set} neurons={neurons} />
         </>
       )}
 
@@ -183,6 +179,22 @@ export function ChartForm({
           </Unlabeled>
         </Row>
       )}
+      {chart.type === "network3d" && (
+        <>
+          <Toggle
+            label="Has a body that bends as its muscles pull"
+            checked={chart.body !== undefined}
+            onChange={(on) => set({ body: on ? newBody(view) : undefined })}
+            testId="layout-3d-body"
+          />
+          {chart.body && (
+            <>
+              <BodyFields body={chart.body} onChange={(patch) => set({ body: { ...chart.body!, ...patch } })} neurons={neurons} />
+              <Toggle label="Bending at first" checked={chart.bending} onChange={(bending) => set({ bending })} testId="layout-bending" />
+            </>
+          )}
+        </>
+      )}
       {chart.type === "overview" && (
         <Row>
           <Choice
@@ -210,6 +222,25 @@ export function ChartForm({
         </p>
       )}
     </div>
+  );
+}
+
+/** A body to start with: that of the layout's body chart, if it has one. */
+function newBody(view: ChartView): BodySpec {
+  const chart = view.charts.find((c) => c.type === "body");
+  return chart?.type === "body" ? { back: chart.back, belly: chart.belly, bend: chart.bend } : { back: { names: [] }, belly: { names: [] }, bend: 1 };
+}
+
+/** A body's settings: its muscles, and how strongly it bends. */
+function BodyFields({ body, onChange, neurons }: { body: BodySpec; onChange: (patch: Partial<BodySpec>) => void; neurons: Neurons | null }) {
+  return (
+    <>
+      <SelectorField label="Muscles along the back" value={body.back} onChange={(back) => onChange({ back })} neurons={neurons} testId="layout-body-back" />
+      <SelectorField label="Muscles along the belly" value={body.belly} onChange={(belly) => onChange({ belly })} neurons={neurons} testId="layout-body-belly" />
+      <Row>
+        <NumberField label="Bend" width={110} min={0.05} value={body.bend} onChange={(bend) => onChange({ bend })} help="times the usual" data-testid="layout-body-bend" />
+      </Row>
+    </>
   );
 }
 

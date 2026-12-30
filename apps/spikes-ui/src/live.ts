@@ -449,7 +449,7 @@ export function spikeNeurons(frame: Frame): ArrayLike<number> | null {
 }
 
 /** A frame's spikes' times, ms (absent when the frame doesn't have them). */
-const spikeTimes = (frame: Frame) => (frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined);
+export const spikeTimes = (frame: Frame) => (frame.spikes ? Float64Array.from(frame.spikes.offset, (o) => timeMs(frame.header, o)) : undefined);
 
 /** An activity heatmap's points from a frame: its spikes, in their rows. */
 function spikeRateData({ groups, binMs }: RateSpec): (frame: Frame) => TimeSeriesChartData {
