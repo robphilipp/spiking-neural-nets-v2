@@ -58,8 +58,8 @@ Each is its own branch, and is useful without the next one.
 ### 1. The network file describes the muscles
 
 Parser, schema, errors, the language reference, and the protocol, so that the app learns which neurons are muscles. The
-simulation doesn't change. `stretch` isn't in the language yet: a setting that does nothing would mislead. The `body` chart and the 3D view then need no `back` and `belly` in the layout; a layout that
-gives them still wins.
+simulation doesn't change. `stretch` isn't in the language yet: a setting that does nothing would mislead. The `body`
+chart and the 3D view then need no `back` and `belly` in the layout; a layout that gives them still wins.
 
 **Doesn't depend on the open engine questions.** It touches the places that `shape` did: `spikes-dna` (schema, details,
 conversion, description), the generated schema and reference pages, `spikes-api` and its generated types,
