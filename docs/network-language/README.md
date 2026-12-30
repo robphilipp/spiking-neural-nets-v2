@@ -189,8 +189,12 @@ shape=(tube=(points=[[0, 0, 0], [100, 40, 0], [200, 0, 0]], radius=25 µm)),
 radius beyond the first and last point. A neuron outside the shape is an error, which gives its name, its coordinates and
 how far outside it is. The 3D view draws the shape around the network, with a **Shape** switch.
 
-The shape doesn't move neurons, and doesn't change connections yet: they are still straight lines, even where such a line
-leaves the shape.
+Connections stay inside the shape as well. Each takes the shortest way there is: a straight line where that fits, and
+otherwise around the bend, along the inner wall. So a shape only makes a difference to connections where it bends or
+narrows. For those, the length of the way around sets the delay, and it is what `within` limits: adding a shape can change
+which neurons connect. The 3D view still draws connections as straight lines.
+
+The shape doesn't move neurons, and modulators spread straight, through its wall.
 
 ## Connections
 
@@ -203,7 +207,8 @@ A connection connects `from` neurons to `to` neurons with a **pattern**:
 | `fan_in` | each receiver to `count` different senders, chosen at random |
 | `random` | each sender–receiver pair, with `probability` |
 
-`within=150 µm` keeps only pairs at most that far apart (random patterns then choose among nearby senders only). A
+`within=150 µm` keeps only pairs at most that far apart (inside a [shape](#a-shape-around-the-network), by the way a
+connection takes; random patterns then choose among nearby senders only). A
 neuron doesn't connect to itself unless `self=true`. A connection also takes every synapse setting, usually from a
 synapse type (`type=ee`), and needs a `weight` from one or the other.
 

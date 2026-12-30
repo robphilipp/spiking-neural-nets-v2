@@ -1076,6 +1076,58 @@ fn an_input_set_runs_the_same_on_a_cluster() {
     )
 }
 
+/// Runs the network in a bent tube (on `nodes`, if any), and connects its ends meanwhile; returns every neuron's final state.
+fn bent_tube(engine: &Engine, nodes: Vec<String>, shards: usize) -> Vec<String> {
+    let session = engine.create("bent-tube", data("examples", "bent-tube.boo")).unwrap();
+    session.set_nodes(nodes).unwrap();
+    let network = session
+        .build(BuildSettings {
+            shards,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    let start: Vec<u32> = (0..12)
+        .map(|i| network.neurons.index(&format!("start-{i}")).unwrap())
+        .collect();
+    let end = network.neurons.index("end-3").unwrap();
+    session
+        .add_input(InputSpec::Poisson {
+            targets: start.clone(),
+            rate_hz: 200.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    run(&session, 200, None);
+    session.connect(start[0], end, 4.0, None, None).unwrap();
+    run(&session, 200, None);
+    let states = (0..network.neurons.len() as u32)
+        .map(|i| format!("{:?}", session.query_neuron(i).unwrap()))
+        .collect();
+    engine.close(session.id()).unwrap();
+    states
+}
+
+/// How long the connections are, inside the shape, is worked out by each node for its own neurons.
+#[test]
+fn a_network_in_a_shape_runs_the_same_on_a_cluster() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_network_in_a_shape_runs_the_same_on_a_cluster",
+        || {
+            let engine = Engine::new();
+            let alone = bent_tube(&engine, Vec::new(), 1);
+            assert!(
+                alone.iter().filter(|state| !state.contains("spikes: 0,")).count() > 100,
+                "{:?}",
+                alone.last()
+            );
+            assert_eq!(bent_tube(&engine, Vec::new(), 8), alone);
+            assert_eq!(bent_tube(&engine, agents(2), 2), alone);
+        },
+    )
+}
+
 /// Background input to every neuron: each node drives its own, so no input crosses between nodes.
 #[test]
 fn input_doesnt_cross_between_nodes() {

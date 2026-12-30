@@ -8,7 +8,7 @@ use spikes_dna::{NetworkDescription, Pattern, SynapseSpec};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
 use tempo_runtime::parallel::cores;
 use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
-use tempo_runtime::{ActorId, Jitter, SimDuration};
+use tempo_runtime::{ActorId, Jitter, SimDuration, parallel};
 
 use crate::Runtime;
 use crate::connect::Connecting;
@@ -81,6 +81,8 @@ struct Wiring {
     /// Learning rule name → the parameter set of a plain synapse with it (for connections made during a run).
     params: HashMap<String, u16>,
     min_delay: SimDuration,
+    /// What the network's connections stay inside of.
+    shape: Option<spikes_dna::Shape>,
 }
 
 /// A neuron's synapses as runs of (connection index, how many).
@@ -201,12 +203,13 @@ impl Network {
         let w = &self.wiring;
         let neurons = self.names.neurons();
         let (from, to) = (neurons.get(pre)?, neurons.get(post)?);
-        let distance_um = (from.location_um().iter().zip(&to.location_um()))
-            .map(|(a, b)| (a - b).powi(2))
-            .sum::<f64>()
-            .sqrt();
+        let (a, b) = (from.location_um(), to.location_um());
+        let length_um = match &w.shape {
+            Some(shape) => shape.length_um((a, shape.whereabouts(a)), (b, shape.whereabouts(b))),
+            None => (a.iter().zip(&b)).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt(),
+        };
         let delay = (SimDuration::from_millis_f64(SynapseSpec::DEFAULT_DELAY_MS)
-            + SimDuration::from_micros_f64(distance_um / from.conduction_m_per_s()))
+            + SimDuration::from_micros_f64(length_um / from.conduction_m_per_s()))
         .max(w.min_delay);
         let params = *w.params.get(learning.unwrap_or("flat"))?;
         Some(NewConnection {
@@ -351,7 +354,8 @@ fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams,
 }
 
 /// Builds `description` into `rt`: one actor per neuron, placed by location; one route per neuron with
-/// connection delays `distance / conduction speed` (at least `min_delay`); synapses on the receiving neurons.
+/// connection delays `length / conduction speed` (at least `min_delay`; a connection is straight, or takes the shortest way
+/// inside the description's shape); synapses on the receiving neurons.
 ///
 /// # Panics
 /// If the description refers to undefined neurons, learning functions or stickiness functions (a description
@@ -496,11 +500,20 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         .collect();
     let connection_keys: Arc<[u64]> = description.connection_keys().into();
     let threads = if options.threads == 0 { cores() } else { options.threads };
+    let whereabouts: Vec<spikes_dna::Whereabouts> = match &description.shape {
+        Some(shape) => {
+            let some: Vec<&[[f64; 3]]> = locations.chunks(10_000).collect();
+            let each = |(): &mut (), some: &[[f64; 3]]| some.iter().map(|&p| shape.whereabouts(p)).collect::<Vec<_>>();
+            parallel::map(threads, some, each).concat()
+        }
+        None => Vec::new(),
+    };
     let made = Connecting {
         description,
         params: &params,
         ids: &ids,
         locations: &locations,
+        whereabouts: &whereabouts,
         neuron_kinds: &neuron_kinds,
         kinds: &kinds,
         synapse_params: &connection_params,
@@ -535,6 +548,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         wiring: Arc::new(Wiring {
             params: new_params,
             min_delay: options.min_delay,
+            shape: description.shape.clone(),
         }),
         names,
         connection_keys,

@@ -116,7 +116,9 @@ Neuromodulators such as dopamine or acetylcholine. Neurons that `releases` one s
 
 A neuron outside it is an error, which says which neuron, where it is and how far outside.
 
-**Note:** it doesn't move neurons or place them. Connections aren't affected by it yet: they are still straight lines, even where such a line leaves the shape.
+Connections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.
+
+**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view still draws every connection as a straight line.
 
 **Ignored:** when absent, neurons may be anywhere.",
     ),
@@ -425,7 +427,7 @@ How fast this neuron's spikes travel along its axon. Together with the distance 
 `arrival delay = delay + distance / conduction_speed`
 
 - `delay`: the synapse's own delay (0.5 ms by default)
-- `distance`: the straight-line distance between the two neurons
+- `distance`: the straight-line distance between the two neurons, or, if the network has a `shape`, the length of the shortest way inside it
 
 At 10 m/s, 100 µm takes 10 µs, small next to the synaptic delay. Slow it down (like unmyelinated axons, around 0.5 m/s) to make distance matter.
 
@@ -1200,7 +1202,7 @@ The time a spike takes to cross the synapse. The total time from spike to arriva
 `delay + distance / conduction_speed`
 
 - `delay`: this setting
-- `distance`: the straight-line distance between the two neurons' positions
+- `distance`: the straight-line distance between the two neurons' positions, or, if the network has a `shape`, the length of the shortest way inside it
 - `conduction_speed`: the sending neuron's setting
 
 and never less than 100 µs (the build's minimum delay).
@@ -1545,6 +1547,8 @@ How quickly used vesicles are replaced (time constant). Longer means a burst lea
         "connection",
         "within",
         r"Only connects neurons at most this far apart (in µm, measured between their positions). Use it for local wiring, such as each neuron connecting only to its neighbors.
+
+If the network has a `shape`, the distance is the length of the shortest way inside it: how far the axon has to reach.
 
 **Note:** for `fan_in` and `random`, the random choice is made only among senders within range.
 

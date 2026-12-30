@@ -78,7 +78,7 @@ impl Tube {
 
 /// How far `p` is from the balls around the points of one straight piece (negative inside): the least, over the piece,
 /// of the distance to its point minus the radius there.
-fn outside_piece(p: [f64; 3], (a, ra): ([f64; 3], f64), (b, rb): ([f64; 3], f64)) -> f64 {
+pub(crate) fn outside_piece(p: [f64; 3], (a, ra): ([f64; 3], f64), (b, rb): ([f64; 3], f64)) -> f64 {
     let ends = (distance(p, a) - ra).min(distance(p, b) - rb);
     let length = distance(a, b);
     let slope = (rb - ra) / length;
@@ -98,7 +98,7 @@ fn outside_piece(p: [f64; 3], (a, ra): ([f64; 3], f64), (b, rb): ([f64; 3], f64)
     ends.min((back * back + aside * aside).sqrt() - r)
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (x * x + y * y + z * z).sqrt()
 }
