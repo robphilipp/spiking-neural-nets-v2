@@ -1,5 +1,5 @@
 // The nervous system of a C. elegans hermaphrodite (the worm's "female" form; the male has 385 neurons): all
-// 302 neurons at their soma positions, wired as in the published connectome.
+// 302 neurons at their soma positions, wired as in the published connectome, and the 95 muscles of its body.
 //
 // Sources (via OpenWorm): connectome, Cook et al. 2019, "Whole-animal connectomes of both Caenorhabditis elegans
 // sexes", Nature 571:63-71 (c302 herm_full_edgelist.csv); neuron positions, CElegansNeuroML morphologies (soma
@@ -7,7 +7,7 @@
 // transmitters, owmeta.
 //
 // How it maps onto this language:
-// - 3,638 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
+// - 3,652 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
 //   line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME, RIS, AVL, DVB, RIB) are inhibitory
 //   and all others excitatory: real signs also depend on the receptors (glutamate can inhibit, through chloride
 //   channels), which the connectome doesn't give. Where there is other evidence that glutamate inhibits, the connection
@@ -41,7 +41,12 @@
 //   type `assumed_inhibitory`: AVA onto PVC (4), and PVC onto AVA, AVD and AVE (12). They were chosen so that the two
 //   groups compete; there's no direct evidence for their signs (gene expression predicts inhibition only for PVC onto
 //   AVE). To undo the assumption, give them the type `chemical`.
-// - 1,086 gap junction pairs, as fast excitatory synapses both ways: 0.3 mV per junction, up to
+// - PLM, the touch neurons of the tail: the edge list has none of their 14 chemical connections (132 synapses), and lacks
+//   some of their gap junctions. All of PLM's connections are therefore from the paper's own tables (SI 5, corrected July
+//   2020; from OpenWorm's ConnectomeToolbox). ASSUMPTION: the 8 onto the backward side (AVA, AVD, VA9) inhibit, type
+//   `assumed_inhibitory`, as ALM and AVM presumably do to the forward side. It's been proposed for AVA and AVD, but not
+//   measured, and it matters: if they excite, touching the tail makes the worm go backward.
+// - 1,090 gap junction pairs, as fast excitatory synapses both ways: 0.3 mV per junction, up to
 //   6 mV, 0.1 ms delay. (The language has no electrical synapses.)
 // - TUNING: three groups of gap junctions depart from that rule, marked `tuned` on their lines. Those between the
 //   anterior touch neurons and AVD are doubled, as head touch hardly reaches the command interneurons otherwise.
@@ -49,7 +54,17 @@
 //   both ways, they make the forward side drive the backward one. None of it comes from the connectome.
 // - Inhibition can push a neuron below rest, as in real ones, so that it is harder to excite for a while. The limit,
 //   10 mV, is a choice.
-// - 1,573 connections onto muscles and other end organs are left out: there are no muscles here.
+// - The 95 body muscles are cells of the types `dorsal_muscle` (MDL and MDR: along the back, left and right) and
+//   `ventral_muscle` (MVL and MVR: along the belly), numbered from the head. Neurons drive them through 924 connections of the same connectome, and DD and VD
+//   inhibit them. They fire real spikes in the worm too, and one is enough for a contraction (Gao & Zhen 2011, "Action
+//   potentials drive body wall muscle contractions in C. elegans", PNAS 108:2557).
+//   The strength is a choice: 1 mV per synapse counted, up to 12 mV, as at the neurons' 0.2 mV the muscles behind the
+//   head hardly fire. The positions are estimates: along the body from the muscles that the DD and VD neurons reach,
+//   and across it about halfway to the wall both ways. Nothing goes from the muscles back to the neurons.
+// - KNOWN LIMITATION: the muscles don't make the worm crawl. Back and belly contract together, not in turn: there
+//   is no rhythm here, and no sense of the body's bending. See docs/notes.md.
+// - Left out: 192 gap junctions between body muscles (96 pairs), 5 between them and neurons, and everything onto the
+//   muscles of the pharynx, the vulva and the gut, and other end organs.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
 //   real wiring, not a model of its physiology.
 // - The mV per synapse and per junction were tuned so that activity spreads from the senses without taking
@@ -59,7 +74,7 @@
 // "AWC" (odours), "AFD" (temperature), or stimulate one, and watch the command interneurons (AVA, AVB, AVD, AVE, PVC)
 // and motor neurons (VA/DA backward, VB/DB forward). The sets below group the neurons by sense and role. Noxious input
 // to ASH, ADL, FLP and PVD (20 Hz each) drives the command interneurons and, mostly, the backward motor neurons: the
-// worm's escape reversal. The touch neurons (ALM, AVM, PLM, PVM) act mostly through few gap junctions and need stronger
+// worm's escape reversal. The touch neurons (ALM, AVM, PLM) need stronger
 // input (50-100 Hz), and so does ASH by itself (50 Hz). Touching the head drives the backward motor neurons, as in the
 // worm. Touching the tail, or a chemical there (PHA, PHB), favors the forward ones.
 // With a chemical at both ends (ASH, PHA and PHB, 50 Hz each) the backward ones still lead, but by less than with ASH
@@ -67,11 +82,27 @@
 // KNOWN LIMITATION: a strong chemical at the tail should quiet AVA, also when there is one at the head. Here AVA gets
 // more active: PHB inhibits it, but PHA and PHB also excite it through other paths.
 (
+// The body: a tube that all neurons and muscles are in, and that connections stay inside of.
+shape=(tube=(points=[[-300, 45, -2], [-240, 20, -2], [-170, -26, -2], [-100, -39, -1], [-40, -52, -1], [20, -24, -1], [80, -12, -1], [160, 10, -1], [230, -1, 11], [300, -24, -1], [350, -11, -2], [395, -3, -1]], radius=[26, 43, 42, 38, 36, 41, 36, 35, 30, 24, 22, 20])),
+// It bends as its muscles pull, with the usual settings. For drawing only: the simulation is the same without it.
+body=(),
 neuron_types=[
     // Inhibition can push a neuron up to 10 mV below its resting level, 0 mV, which it returns to by itself.
     (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s,
         resting_potential=-10 mV, leak_reversal=0 mV, reset_potential=0 mV),
     (name=gabaergic, extends=neuron, inhibitory=true),
+    // The gentle-touch neurons: each feels a stretch of the body, along its fiber, all the way around. Press the mouse on
+    // the body in the app's 3D view (Touch) to touch it. The lengths are estimates from where the fibers end in WormAtlas:
+    // ALM's near the nose, AVM's near the front bulb of the pharynx, PLM's next to ALM's cell body.
+    (name=alm, extends=neuron, touch=(ahead=230 µm)),
+    (name=avm, extends=neuron, touch=(ahead=200 µm)),
+    (name=plm, extends=neuron, touch=(ahead=470 µm)),
+    // PVM is a touch neuron too, but left out: in the worm it can't cause a response by itself, and here it muddles PLM's.
+    // A body muscle: it fires all-or-none spikes, as in the worm. The settings are the neurons', not measured ones.
+    (name=muscle, extends=neuron),
+    // The side says which way the muscle bends the body, for the body chart and the 3D view. The neurons don't feel it.
+    (name=dorsal_muscle, extends=muscle, muscle=(side=back)),
+    (name=ventral_muscle, extends=muscle, muscle=(side=belly)),
 ],
 synapse_types=[
     (name=chemical, delay=1 ms),
@@ -83,6 +114,8 @@ synapse_types=[
     // ASSUMED to inhibit, without direct evidence (see the top of the file): as `chemical`, but it inhibits.
     (name=assumed_inhibitory, extends=chemical, sign=inhibitory),
     (name=gap, delay=0.1 ms, sign=excitatory),
+    // A motor neuron onto a muscle. A GABAergic neuron's inhibits, as the neuron type says.
+    (name=neuromuscular, delay=1 ms),
 ],
 neurons=[
     (name=ADAL, type=neuron, position=[-239.25, 31.05, 8.65]),  // interneuron; Glutamate
@@ -108,8 +141,8 @@ neurons=[
     (name=AIZL, type=neuron, position=[-258.75, 37.45, 5.6]),  // interneuron; Glutamate
     (name=AIZR, type=neuron, position=[-258.75, 37.45, -9.95]),  // interneuron; Glutamate
     (name=ALA, type=neuron, position=[-271, 50.85, -1.35]),  // interneuron; unknown transmitter
-    (name=ALML, type=neuron, position=[-60.75, -37.15, 22.675]),  // sensory; Glutamate
-    (name=ALMR, type=neuron, position=[-60.75, -37.15, -24.15]),  // sensory; Glutamate
+    (name=ALML, type=alm, position=[-60.75, -37.15, 22.675]),  // sensory; Glutamate
+    (name=ALMR, type=alm, position=[-60.75, -37.15, -24.15]),  // sensory; Glutamate
     (name=ALNL, type=neuron, position=[406.7, 12.375, 0.325]),  // sensory; Acetylcholine
     (name=ALNR, type=neuron, position=[406.7, 12.375, -2.925]),  // sensory; Acetylcholine
     (name=AQR, type=neuron, position=[-243.05, 33.95, -14.8]),  // sensory; Glutamate
@@ -156,7 +189,7 @@ neurons=[
     (name=AVKL, type=neuron, position=[-255, 22.575, 1.65]),  // interneuron; unknown transmitter
     (name=AVKR, type=neuron, position=[-246.95, 19, -4.583]),  // interneuron; unknown transmitter
     (name=AVL, type=gabaergic, position=[-263.45, 36.35, -7.5]),  // interneuron/motor; GABA
-    (name=AVM, type=neuron, position=[-55.65, -44.6, -20.5]),  // sensory; Glutamate
+    (name=AVM, type=avm, position=[-55.65, -44.6, -20.5]),  // sensory; Glutamate
     (name=AWAL, type=neuron, position=[-265.875, 42.75, 3.9]),  // sensory; unknown transmitter
     (name=AWAR, type=neuron, position=[-265.875, 42.75, -8.2]),  // sensory; unknown transmitter
     (name=AWBL, type=neuron, position=[-266.225, 43.1, 5.5]),  // sensory; unknown transmitter
@@ -252,8 +285,8 @@ neurons=[
     (name=PHBR, type=neuron, position=[405.6, 5.475, -3.725]),  // sensory; Glutamate, Serotonin
     (name=PHCL, type=neuron, position=[408.775, 7.275, 0.75]),  // sensory; Glutamate
     (name=PHCR, type=neuron, position=[408.775, 7.275, -3.425]),  // sensory; Glutamate
-    (name=PLML, type=neuron, position=[410.15, 8.175, 2.5]),  // sensory; Glutamate
-    (name=PLMR, type=neuron, position=[410.15, 8.175, -3.675]),  // sensory; Glutamate
+    (name=PLML, type=plm, position=[410.15, 8.175, 2.5]),  // sensory; Glutamate
+    (name=PLMR, type=plm, position=[410.15, 8.175, -3.675]),  // sensory; Glutamate
     (name=PLNL, type=neuron, position=[402.3, 6.9, 4.225]),  // interneuron/sensory; Acetylcholine
     (name=PLNR, type=neuron, position=[402.3, 6.9, -6.225]),  // interneuron/sensory; Acetylcholine
     (name=PQR, type=neuron, position=[407.3, 7.65, -0.325]),  // sensory; Glutamate
@@ -387,6 +420,102 @@ neurons=[
     (name=VD7, type=gabaergic, position=[57.95, -14.2, -12.35]),  // motor; GABA
     (name=VD8, type=gabaergic, position=[135.1, 3.95, -0.75]),  // motor; GABA
     (name=VD9, type=gabaergic, position=[191.5, -3.8, -0.8]),  // motor; GABA
+    // The 95 body muscles, in 4 rows from head (1) to tail (24): MDL, MDR (dorsal left, right), MVL, MVR (ventral).
+    (name=MDL1, type=dorsal_muscle, position=[-300.0, 59.3, 12.3]),  // muscle; dorsal left 1
+    (name=MDL2, type=dorsal_muscle, position=[-291.3, 57.0, 13.7]),  // muscle; dorsal left 2
+    (name=MDL3, type=dorsal_muscle, position=[-282.6, 54.8, 15.0]),  // muscle; dorsal left 3
+    (name=MDL4, type=dorsal_muscle, position=[-273.9, 52.5, 16.4]),  // muscle; dorsal left 4
+    (name=MDL5, type=dorsal_muscle, position=[-265.1, 50.2, 17.7]),  // muscle; dorsal left 5
+    (name=MDL6, type=dorsal_muscle, position=[-256.4, 47.9, 19.1]),  // muscle; dorsal left 6
+    (name=MDL7, type=dorsal_muscle, position=[-247.7, 45.7, 20.4]),  // muscle; dorsal left 7
+    (name=MDL8, type=dorsal_muscle, position=[-239.0, 43.0, 21.6]),  // muscle; dorsal left 8
+    (name=MDL9, type=dorsal_muscle, position=[-212.8, 25.5, 21.4]),  // muscle; dorsal left 9
+    (name=MDL10, type=dorsal_muscle, position=[-186.5, 8.1, 21.2]),  // muscle; dorsal left 10
+    (name=MDL11, type=dorsal_muscle, position=[-160.2, -5.0, 20.9]),  // muscle; dorsal left 11
+    (name=MDL12, type=dorsal_muscle, position=[-134.0, -10.7, 20.5]),  // muscle; dorsal left 12
+    (name=MDL13, type=dorsal_muscle, position=[-70.5, -25.0, 19.4]),  // muscle; dorsal left 13
+    (name=MDL14, type=dorsal_muscle, position=[-7.0, -15.3, 20.3]),  // muscle; dorsal left 14
+    (name=MDL15, type=dorsal_muscle, position=[56.5, 4.2, 19.9]),  // muscle; dorsal left 15
+    (name=MDL16, type=dorsal_muscle, position=[120.0, 18.5, 18.5]),  // muscle; dorsal left 16
+    (name=MDL17, type=dorsal_muscle, position=[152.0, 27.1, 18.3]),  // muscle; dorsal left 17
+    (name=MDL18, type=dorsal_muscle, position=[184.0, 24.5, 21.4]),  // muscle; dorsal left 18
+    (name=MDL19, type=dorsal_muscle, position=[216.0, 18.2, 25.7]),  // muscle; dorsal left 19
+    (name=MDL20, type=dorsal_muscle, position=[248.0, 8.7, 23.6]),  // muscle; dorsal left 20
+    (name=MDL21, type=dorsal_muscle, position=[283.5, -4.6, 15.8]),  // muscle; dorsal left 21
+    (name=MDL22, type=dorsal_muscle, position=[319.0, -6.3, 11.4]),  // muscle; dorsal left 22
+    (name=MDL23, type=dorsal_muscle, position=[354.5, 1.8, 10.1]),  // muscle; dorsal left 23
+    (name=MDL24, type=dorsal_muscle, position=[390.0, 7.2, 10.0]),  // muscle; dorsal left 24
+    (name=MDR1, type=dorsal_muscle, position=[-300.0, 59.3, -16.3]),  // muscle; dorsal right 1
+    (name=MDR2, type=dorsal_muscle, position=[-291.3, 57.0, -17.7]),  // muscle; dorsal right 2
+    (name=MDR3, type=dorsal_muscle, position=[-282.6, 54.8, -19.0]),  // muscle; dorsal right 3
+    (name=MDR4, type=dorsal_muscle, position=[-273.9, 52.5, -20.4]),  // muscle; dorsal right 4
+    (name=MDR5, type=dorsal_muscle, position=[-265.1, 50.2, -21.7]),  // muscle; dorsal right 5
+    (name=MDR6, type=dorsal_muscle, position=[-256.4, 47.9, -23.1]),  // muscle; dorsal right 6
+    (name=MDR7, type=dorsal_muscle, position=[-247.7, 45.7, -24.4]),  // muscle; dorsal right 7
+    (name=MDR8, type=dorsal_muscle, position=[-239.0, 43.0, -25.6]),  // muscle; dorsal right 8
+    (name=MDR9, type=dorsal_muscle, position=[-212.8, 25.5, -25.4]),  // muscle; dorsal right 9
+    (name=MDR10, type=dorsal_muscle, position=[-186.5, 8.1, -25.2]),  // muscle; dorsal right 10
+    (name=MDR11, type=dorsal_muscle, position=[-160.2, -5.0, -24.7]),  // muscle; dorsal right 11
+    (name=MDR12, type=dorsal_muscle, position=[-134.0, -10.7, -23.5]),  // muscle; dorsal right 12
+    (name=MDR13, type=dorsal_muscle, position=[-70.5, -25.0, -21.4]),  // muscle; dorsal right 13
+    (name=MDR14, type=dorsal_muscle, position=[-7.0, -15.3, -22.3]),  // muscle; dorsal right 14
+    (name=MDR15, type=dorsal_muscle, position=[56.5, 4.2, -21.9]),  // muscle; dorsal right 15
+    (name=MDR16, type=dorsal_muscle, position=[120.0, 18.5, -20.5]),  // muscle; dorsal right 16
+    (name=MDR17, type=dorsal_muscle, position=[152.0, 27.1, -20.3]),  // muscle; dorsal right 17
+    (name=MDR18, type=dorsal_muscle, position=[184.0, 24.5, -15.2]),  // muscle; dorsal right 18
+    (name=MDR19, type=dorsal_muscle, position=[216.0, 18.2, -8.4]),  // muscle; dorsal right 19
+    (name=MDR20, type=dorsal_muscle, position=[248.0, 8.7, -7.7]),  // muscle; dorsal right 20
+    (name=MDR21, type=dorsal_muscle, position=[283.5, -4.6, -12.1]),  // muscle; dorsal right 21
+    (name=MDR22, type=dorsal_muscle, position=[319.0, -6.3, -14.2]),  // muscle; dorsal right 22
+    (name=MDR23, type=dorsal_muscle, position=[354.5, 1.8, -13.9]),  // muscle; dorsal right 23
+    (name=MDR24, type=dorsal_muscle, position=[390.0, 7.2, -12.2]),  // muscle; dorsal right 24
+    (name=MVL1, type=ventral_muscle, position=[-300.0, 30.7, 12.3]),  // muscle; ventral left 1
+    (name=MVL2, type=ventral_muscle, position=[-291.3, 25.7, 13.7]),  // muscle; ventral left 2
+    (name=MVL3, type=ventral_muscle, position=[-282.6, 20.7, 15.0]),  // muscle; ventral left 3
+    (name=MVL4, type=ventral_muscle, position=[-273.9, 15.7, 16.4]),  // muscle; ventral left 4
+    (name=MVL5, type=ventral_muscle, position=[-265.1, 10.7, 17.7]),  // muscle; ventral left 5
+    (name=MVL6, type=ventral_muscle, position=[-256.4, 5.8, 19.1]),  // muscle; ventral left 6
+    (name=MVL7, type=ventral_muscle, position=[-247.7, 0.8, 20.4]),  // muscle; ventral left 7
+    (name=MVL8, type=ventral_muscle, position=[-239.0, -4.3, 21.6]),  // muscle; ventral left 8
+    (name=MVL9, type=ventral_muscle, position=[-212.8, -21.3, 21.4]),  // muscle; ventral left 9
+    (name=MVL10, type=ventral_muscle, position=[-186.5, -38.4, 21.2]),  // muscle; ventral left 10
+    (name=MVL11, type=ventral_muscle, position=[-160.2, -50.6, 20.9]),  // muscle; ventral left 11
+    (name=MVL12, type=ventral_muscle, position=[-134.0, -54.7, 20.5]),  // muscle; ventral left 12
+    (name=MVL13, type=ventral_muscle, position=[-70.5, -65.8, 19.4]),  // muscle; ventral left 13
+    (name=MVL14, type=ventral_muscle, position=[-7.0, -57.9, 20.3]),  // muscle; ventral left 14
+    (name=MVL15, type=ventral_muscle, position=[56.5, -37.6, 19.9]),  // muscle; ventral left 15
+    (name=MVL16, type=ventral_muscle, position=[120.0, -20.5, 18.5]),  // muscle; ventral left 16
+    (name=MVL17, type=ventral_muscle, position=[152.0, -11.5, 18.3]),  // muscle; ventral left 17
+    (name=MVL18, type=ventral_muscle, position=[184.0, -12.1, 21.4]),  // muscle; ventral left 18
+    (name=MVL19, type=ventral_muscle, position=[216.0, -15.9, 25.7]),  // muscle; ventral left 19
+    (name=MVL20, type=ventral_muscle, position=[248.0, -22.6, 23.6]),  // muscle; ventral left 20
+    (name=MVL21, type=ventral_muscle, position=[283.5, -32.6, 15.8]),  // muscle; ventral left 21
+    (name=MVL22, type=ventral_muscle, position=[319.0, -31.8, 11.4]),  // muscle; ventral left 22
+    (name=MVL23, type=ventral_muscle, position=[354.5, -22.2, 10.1]),  // muscle; ventral left 23
+    (name=MVR1, type=ventral_muscle, position=[-300.0, 30.7, -16.3]),  // muscle; ventral right 1
+    (name=MVR2, type=ventral_muscle, position=[-291.3, 25.7, -17.7]),  // muscle; ventral right 2
+    (name=MVR3, type=ventral_muscle, position=[-282.6, 20.7, -19.0]),  // muscle; ventral right 3
+    (name=MVR4, type=ventral_muscle, position=[-273.9, 15.7, -20.4]),  // muscle; ventral right 4
+    (name=MVR5, type=ventral_muscle, position=[-265.1, 10.7, -21.7]),  // muscle; ventral right 5
+    (name=MVR6, type=ventral_muscle, position=[-256.4, 5.8, -23.1]),  // muscle; ventral right 6
+    (name=MVR7, type=ventral_muscle, position=[-247.7, 0.8, -24.4]),  // muscle; ventral right 7
+    (name=MVR8, type=ventral_muscle, position=[-239.0, -4.3, -25.6]),  // muscle; ventral right 8
+    (name=MVR9, type=ventral_muscle, position=[-212.8, -21.3, -25.4]),  // muscle; ventral right 9
+    (name=MVR10, type=ventral_muscle, position=[-186.5, -38.4, -25.2]),  // muscle; ventral right 10
+    (name=MVR11, type=ventral_muscle, position=[-160.2, -50.6, -24.7]),  // muscle; ventral right 11
+    (name=MVR12, type=ventral_muscle, position=[-134.0, -54.7, -23.5]),  // muscle; ventral right 12
+    (name=MVR13, type=ventral_muscle, position=[-70.5, -65.8, -21.4]),  // muscle; ventral right 13
+    (name=MVR14, type=ventral_muscle, position=[-7.0, -57.9, -22.3]),  // muscle; ventral right 14
+    (name=MVR15, type=ventral_muscle, position=[56.5, -37.6, -21.9]),  // muscle; ventral right 15
+    (name=MVR16, type=ventral_muscle, position=[120.0, -20.5, -20.5]),  // muscle; ventral right 16
+    (name=MVR17, type=ventral_muscle, position=[152.0, -11.5, -20.3]),  // muscle; ventral right 17
+    (name=MVR18, type=ventral_muscle, position=[184.0, -12.1, -15.2]),  // muscle; ventral right 18
+    (name=MVR19, type=ventral_muscle, position=[216.0, -15.9, -8.4]),  // muscle; ventral right 19
+    (name=MVR20, type=ventral_muscle, position=[248.0, -22.6, -7.7]),  // muscle; ventral right 20
+    (name=MVR21, type=ventral_muscle, position=[283.5, -32.6, -12.1]),  // muscle; ventral right 21
+    (name=MVR22, type=ventral_muscle, position=[319.0, -31.8, -14.2]),  // muscle; ventral right 22
+    (name=MVR23, type=ventral_muscle, position=[354.5, -22.2, -13.9]),  // muscle; ventral right 23
+    (name=MVR24, type=ventral_muscle, position=[390.0, -15.0, -12.2]),  // muscle; ventral right 24
 ],
 sets=[
     // Every sensory neuron (OpenWorm's classification).
@@ -405,8 +534,8 @@ sets=[
     (name=thermosensory, members=[AFDL, AFDR]),
     // Gentle touch to the front of the body: ALM, AVM.
     (name=touch_anterior, members=[ALML, ALMR, AVM]),
-    // Gentle touch to the back of the body: PLM, PVM.
-    (name=touch_posterior, members=[PLML, PLMR, PVM]),
+    // Gentle touch to the back of the body: PLM. (PVM can't cause a response by itself.)
+    (name=touch_posterior, members=[PLML, PLMR]),
     // Harsh touch and noxious stimuli: ASH, ADL, FLP, PVD.
     (name=nociceptive, members=[ADLL, ADLR, ASHL, ASHR, FLPL, FLPR, PVDL, PVDR]),
     // Touch to the nose: OLQ, IL1, CEP.
@@ -423,6 +552,10 @@ sets=[
     (name=inhibitory_motor, members=[DD1, DD2, DD3, DD4, DD5, DD6, VD1, VD10, VD11, VD12, VD13, VD2, VD3, VD4, VD5, VD6, VD7, VD8, VD9]),
     // The pharyngeal nervous system (feeding), nearly separate from the rest.
     (name=pharynx, members=[I1L, I1R, I2L, I2R, I3, I4, I5, I6, M1, M2L, M2R, M3L, M3R, M4, M5, MCL, MCR, MI, NSML, NSMR]),
+    // Body muscles along the back.
+    (name=dorsal_muscles, members=[MDL1, MDL2, MDL3, MDL4, MDL5, MDL6, MDL7, MDL8, MDL9, MDL10, MDL11, MDL12, MDL13, MDL14, MDL15, MDL16, MDL17, MDL18, MDL19, MDL20, MDL21, MDL22, MDL23, MDL24, MDR1, MDR2, MDR3, MDR4, MDR5, MDR6, MDR7, MDR8, MDR9, MDR10, MDR11, MDR12, MDR13, MDR14, MDR15, MDR16, MDR17, MDR18, MDR19, MDR20, MDR21, MDR22, MDR23, MDR24]),
+    // Body muscles along the belly.
+    (name=ventral_muscles, members=[MVL1, MVL2, MVL3, MVL4, MVL5, MVL6, MVL7, MVL8, MVL9, MVL10, MVL11, MVL12, MVL13, MVL14, MVL15, MVL16, MVL17, MVL18, MVL19, MVL20, MVL21, MVL22, MVL23, MVR1, MVR2, MVR3, MVR4, MVR5, MVR6, MVR7, MVR8, MVR9, MVR10, MVR11, MVR12, MVR13, MVR14, MVR15, MVR16, MVR17, MVR18, MVR19, MVR20, MVR21, MVR22, MVR23, MVR24]),
 ],
 connections=[
     // Chemical synapses: weight from the synapse count.
@@ -2476,6 +2609,20 @@ connections=[
     (from=PHCR, to=PVCR, type=chemical, weight=5),  // 25
     (from=PHCR, to=PVQR, type=chemical, weight=0.8),  // 4
     (from=PHCR, to=VA12, type=chemical, weight=1.6),  // 8
+    (from=PLML, to=AVAL, type=assumed_inhibitory, weight=0.8),  // 4
+    (from=PLML, to=AVAR, type=assumed_inhibitory, weight=1),  // 5
+    (from=PLML, to=AVDR, type=assumed_inhibitory, weight=1),  // 5
+    (from=PLML, to=DVA, type=chemical, weight=1.8),  // 9
+    (from=PLML, to=PDEL, type=chemical, weight=3.2),  // 16
+    (from=PLML, to=PDER, type=chemical, weight=3.8),  // 19
+    (from=PLML, to=VA9, type=assumed_inhibitory, weight=1.2),  // 6
+    (from=PLMR, to=AVAL, type=assumed_inhibitory, weight=0.6),  // 3
+    (from=PLMR, to=AVAR, type=assumed_inhibitory, weight=1),  // 5
+    (from=PLMR, to=AVDL, type=assumed_inhibitory, weight=1.6),  // 8
+    (from=PLMR, to=AVDR, type=assumed_inhibitory, weight=1),  // 5
+    (from=PLMR, to=DVA, type=chemical, weight=3.8),  // 19
+    (from=PLMR, to=PDEL, type=chemical, weight=3.6),  // 18
+    (from=PLMR, to=PDER, type=chemical, weight=2),  // 10
     (from=PLNL, to=RMDVL, type=chemical, weight=0.2),  // 1
     (from=PLNL, to=SAADR, type=chemical, weight=1.6),  // 8
     (from=PLNL, to=SAAVL, type=chemical, weight=0.2),  // 1
@@ -4377,6 +4524,8 @@ connections=[
     (from=AVAL, to=LUAR, type=gap, weight=0.6),  // 2
     (from=AVAL, to=PHCL, type=gap, weight=0.3),  // 1
     (from=AVAL, to=PHCR, type=gap, weight=0.9),  // 3
+    (from=AVAL, to=PLML, type=gap, weight=0.6),  // 2
+    (from=AVAL, to=PLMR, type=gap, weight=0.3),  // 1
     (from=AVAL, to=PVCL, type=gap, weight=0.375),  // 5; tuned x0.25
     (from=AVAL, to=PVCR, type=gap, weight=1.125),  // 15; tuned x0.25
     (from=AVAL, to=PVDR, type=gap, weight=1.8),  // 6
@@ -4423,6 +4572,7 @@ connections=[
     (from=AVAR, to=LUAR, type=gap, weight=1.2),  // 4
     (from=AVAR, to=PHBL, type=gap, weight=0.3),  // 1
     (from=AVAR, to=PHCR, type=gap, weight=0.3),  // 1
+    (from=AVAR, to=PLML, type=gap, weight=0.9),  // 3
     (from=AVAR, to=PVCL, type=gap, weight=0.75),  // 10; tuned x0.25
     (from=AVAR, to=PVCR, type=gap, weight=1.5),  // 22; tuned x0.25
     (from=AVAR, to=PVDL, type=gap, weight=1.2),  // 4
@@ -4515,6 +4665,7 @@ connections=[
     (from=AVDL, to=AVM, type=gap, weight=4.8),  // 8; tuned x2
     (from=AVDL, to=FLPL, type=gap, weight=1.5),  // 5
     (from=AVDL, to=FLPR, type=gap, weight=2.7),  // 9
+    (from=AVDL, to=PLML, type=gap, weight=0.9),  // 3
     (from=AVDL, to=PQR, type=gap, weight=0.6),  // 2
     (from=AVDL, to=PVNR, type=gap, weight=0.3),  // 1
     (from=AVDL, to=PVT, type=gap, weight=0.3),  // 1
@@ -4528,6 +4679,7 @@ connections=[
     (from=AVDR, to=AVDL, type=gap, weight=1.8),  // 6
     (from=AVDR, to=AVJL, type=gap, weight=1.8),  // 6
     (from=AVDR, to=FLPR, type=gap, weight=0.6),  // 2
+    (from=AVDR, to=PLML, type=gap, weight=0.6),  // 2
     (from=AVDR, to=PQR, type=gap, weight=0.9),  // 3
     (from=AVDR, to=PVCR, type=gap, weight=0.6),  // 2
     (from=AVDR, to=PVNL, type=gap, weight=0.3),  // 1
@@ -5246,7 +5398,6 @@ connections=[
     (from=PHCL, to=DA8, type=gap, weight=0.6),  // 2
     (from=PHCL, to=PHAL, type=gap, weight=0.3),  // 1
     (from=PHCL, to=PHCR, type=gap, weight=0.6),  // 2
-    (from=PHCL, to=PLML, type=gap, weight=3.3),  // 11
     (from=PHCL, to=PLNL, type=gap, weight=0.6),  // 2
     (from=PHCL, to=VA12, type=gap, weight=0.3),  // 1
     (from=PHCR, to=AVAL, type=gap, weight=0.9),  // 3
@@ -5259,12 +5410,16 @@ connections=[
     (from=PHCR, to=PHBR, type=gap, weight=0.3),  // 1
     (from=PHCR, to=PHCL, type=gap, weight=0.6),  // 2
     (from=PHCR, to=PVCR, type=gap, weight=1.5),  // 5
+    (from=PLML, to=AVAL, type=gap, weight=0.6),  // 2
+    (from=PLML, to=AVAR, type=gap, weight=0.9),  // 3
+    (from=PLML, to=AVDL, type=gap, weight=0.9),  // 3
+    (from=PLML, to=AVDR, type=gap, weight=0.6),  // 2
     (from=PLML, to=LUAL, type=gap, weight=2.4),  // 8
     (from=PLML, to=PDEL, type=gap, weight=0.6),  // 2
     (from=PLML, to=PDER, type=gap, weight=0.9),  // 3
-    (from=PLML, to=PHCL, type=gap, weight=3.3),  // 11
-    (from=PLML, to=PLNL, type=gap, weight=0.3),  // 1
     (from=PLML, to=PVCL, type=gap, weight=1.2),  // 4
+    (from=PLML, to=PVR, type=gap, weight=4.5),  // 15
+    (from=PLMR, to=AVAL, type=gap, weight=0.3),  // 1
     (from=PLMR, to=LUAR, type=gap, weight=2.7),  // 9
     (from=PLMR, to=PDEL, type=gap, weight=1.2),  // 4
     (from=PLMR, to=PDER, type=gap, weight=0.6),  // 2
@@ -5274,7 +5429,6 @@ connections=[
     (from=PLNL, to=PHAL, type=gap, weight=0.3),  // 1
     (from=PLNL, to=PHBL, type=gap, weight=0.3),  // 1
     (from=PLNL, to=PHCL, type=gap, weight=0.6),  // 2
-    (from=PLNL, to=PLML, type=gap, weight=0.3),  // 1
     (from=PLNL, to=PVWL, type=gap, weight=0.3),  // 1
     (from=PLNL, to=VA2, type=gap, weight=0.6),  // 2
     (from=PLNR, to=PHAR, type=gap, weight=1.8),  // 6
@@ -5495,6 +5649,7 @@ connections=[
     (from=PVR, to=PDER, type=gap, weight=2.7),  // 9
     (from=PVR, to=PHAR, type=gap, weight=0.6),  // 2
     (from=PVR, to=PHBR, type=gap, weight=0.3),  // 1
+    (from=PVR, to=PLML, type=gap, weight=4.5),  // 15
     (from=PVR, to=PLMR, type=gap, weight=0.9),  // 3
     (from=PVR, to=PVCR, type=gap, weight=5.7),  // 19
     (from=PVR, to=PVM, type=gap, weight=0.3),  // 1
@@ -6238,5 +6393,930 @@ connections=[
     (from=VD9, to=PVM, type=gap, weight=0.3),  // 1
     (from=VD9, to=VD10, type=gap, weight=1.8),  // 6
     (from=VD9, to=VD8, type=gap, weight=1.8),  // 6
+    // Neurons onto body muscles: weight from the synapse count.
+    (from=ADER, to=MDR4, type=neuromuscular, weight=1),  // 1
+    (from=AIZL, to=MVL7, type=neuromuscular, weight=1),  // 1
+    (from=AS1, to=MDL6, type=neuromuscular, weight=4),  // 4
+    (from=AS1, to=MDL7, type=neuromuscular, weight=6),  // 6
+    (from=AS1, to=MDR6, type=neuromuscular, weight=10),  // 10
+    (from=AS1, to=MDR7, type=neuromuscular, weight=10),  // 10
+    (from=AS2, to=MDL7, type=neuromuscular, weight=2),  // 2
+    (from=AS2, to=MDL8, type=neuromuscular, weight=5),  // 5
+    (from=AS2, to=MDL9, type=neuromuscular, weight=6),  // 6
+    (from=AS2, to=MDR7, type=neuromuscular, weight=3),  // 3
+    (from=AS2, to=MDR8, type=neuromuscular, weight=4),  // 4
+    (from=AS2, to=MDR9, type=neuromuscular, weight=2),  // 2
+    (from=AS3, to=MDL9, type=neuromuscular, weight=1),  // 1
+    (from=AS3, to=MDL10, type=neuromuscular, weight=7),  // 7
+    (from=AS3, to=MDR9, type=neuromuscular, weight=8),  // 8
+    (from=AS3, to=MDR10, type=neuromuscular, weight=5),  // 5
+    (from=AS4, to=MDL10, type=neuromuscular, weight=5),  // 5
+    (from=AS4, to=MDL11, type=neuromuscular, weight=5),  // 5
+    (from=AS4, to=MDL12, type=neuromuscular, weight=2),  // 2
+    (from=AS4, to=MDR11, type=neuromuscular, weight=4),  // 4
+    (from=AS4, to=MDR12, type=neuromuscular, weight=5),  // 5
+    (from=AS5, to=MDL11, type=neuromuscular, weight=2),  // 2
+    (from=AS5, to=MDL12, type=neuromuscular, weight=8),  // 8
+    (from=AS5, to=MDR12, type=neuromuscular, weight=2),  // 2
+    (from=AS6, to=MDL13, type=neuromuscular, weight=2),  // 2
+    (from=AS6, to=MDL14, type=neuromuscular, weight=3),  // 3
+    (from=AS6, to=MDR13, type=neuromuscular, weight=5),  // 5
+    (from=AS6, to=MDR14, type=neuromuscular, weight=9),  // 9
+    (from=AS7, to=MDL15, type=neuromuscular, weight=2),  // 2
+    (from=AS7, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=AS7, to=MDR15, type=neuromuscular, weight=2),  // 2
+    (from=AS7, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=AS8, to=MDL17, type=neuromuscular, weight=2),  // 2
+    (from=AS8, to=MDL18, type=neuromuscular, weight=3),  // 3
+    (from=AS8, to=MDR17, type=neuromuscular, weight=2),  // 2
+    (from=AS8, to=MDR18, type=neuromuscular, weight=3),  // 3
+    (from=AS9, to=MDL19, type=neuromuscular, weight=3),  // 3
+    (from=AS9, to=MDL20, type=neuromuscular, weight=2),  // 2
+    (from=AS9, to=MDR19, type=neuromuscular, weight=2),  // 2
+    (from=AS9, to=MDR20, type=neuromuscular, weight=3),  // 3
+    (from=AS10, to=MDL20, type=neuromuscular, weight=3),  // 3
+    (from=AS10, to=MDL21, type=neuromuscular, weight=2),  // 2
+    (from=AS10, to=MDR21, type=neuromuscular, weight=3),  // 3
+    (from=AS10, to=MDR22, type=neuromuscular, weight=2),  // 2
+    (from=AS11, to=MDL21, type=neuromuscular, weight=3),  // 3
+    (from=AS11, to=MDL22, type=neuromuscular, weight=2),  // 2
+    (from=AS11, to=MDR22, type=neuromuscular, weight=3),  // 3
+    (from=AS11, to=MDR23, type=neuromuscular, weight=2),  // 2
+    (from=AVBR, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=AVFL, to=MVL10, type=neuromuscular, weight=1),  // 1
+    (from=AVFL, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=AVFL, to=MVL13, type=neuromuscular, weight=1),  // 1
+    (from=AVFR, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=AVFR, to=MVL12, type=neuromuscular, weight=1),  // 1
+    (from=AVFR, to=MVR10, type=neuromuscular, weight=1),  // 1
+    (from=AVFR, to=MVR14, type=neuromuscular, weight=2),  // 2
+    (from=AVG, to=MVL10, type=neuromuscular, weight=1),  // 1
+    (from=AVG, to=MVL11, type=neuromuscular, weight=2),  // 2
+    (from=AVG, to=MVL16, type=neuromuscular, weight=2),  // 2
+    (from=AVHR, to=MVR9, type=neuromuscular, weight=1),  // 1
+    (from=AVKL, to=MVL11, type=neuromuscular, weight=3),  // 3
+    (from=AVKL, to=MVR6, type=neuromuscular, weight=2),  // 2
+    (from=AVKR, to=MVL9, type=neuromuscular, weight=2),  // 2
+    (from=AVKR, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=AVL, to=MVL10, type=neuromuscular, weight=5),  // 5
+    (from=AVL, to=MVL11, type=neuromuscular, weight=4),  // 4
+    (from=AVL, to=MVL12, type=neuromuscular, weight=1),  // 1
+    (from=AVL, to=MVL15, type=neuromuscular, weight=1),  // 1
+    (from=AVL, to=MVR8, type=neuromuscular, weight=4),  // 4
+    (from=BDUL, to=MDL5, type=neuromuscular, weight=3),  // 3
+    (from=BDUR, to=MDR6, type=neuromuscular, weight=1),  // 1
+    (from=CEPDL, to=MDL5, type=neuromuscular, weight=2),  // 2
+    (from=CEPDR, to=MDR3, type=neuromuscular, weight=5),  // 5
+    (from=CEPDR, to=MDR5, type=neuromuscular, weight=2),  // 2
+    (from=CEPVL, to=MVL5, type=neuromuscular, weight=1),  // 1
+    (from=CEPVL, to=MVL7, type=neuromuscular, weight=2),  // 2
+    (from=CEPVR, to=MVR3, type=neuromuscular, weight=1),  // 1
+    (from=CEPVR, to=MVR5, type=neuromuscular, weight=2),  // 2
+    (from=CEPVR, to=MVR8, type=neuromuscular, weight=2),  // 2
+    (from=DA1, to=MDL6, type=neuromuscular, weight=9),  // 9
+    (from=DA1, to=MDL7, type=neuromuscular, weight=8),  // 8
+    (from=DA1, to=MDL8, type=neuromuscular, weight=3),  // 3
+    (from=DA1, to=MDR6, type=neuromuscular, weight=8),  // 8
+    (from=DA1, to=MDR7, type=neuromuscular, weight=9),  // 9
+    (from=DA2, to=MDL7, type=neuromuscular, weight=1),  // 1
+    (from=DA2, to=MDL8, type=neuromuscular, weight=5),  // 5
+    (from=DA2, to=MDL9, type=neuromuscular, weight=4),  // 4
+    (from=DA2, to=MDL10, type=neuromuscular, weight=2),  // 2
+    (from=DA2, to=MDR7, type=neuromuscular, weight=3),  // 3
+    (from=DA2, to=MDR8, type=neuromuscular, weight=6),  // 6
+    (from=DA2, to=MDR9, type=neuromuscular, weight=7),  // 7
+    (from=DA3, to=MDL9, type=neuromuscular, weight=3),  // 3
+    (from=DA3, to=MDL10, type=neuromuscular, weight=12),  // 17
+    (from=DA3, to=MDL11, type=neuromuscular, weight=12),  // 12
+    (from=DA3, to=MDR9, type=neuromuscular, weight=3),  // 3
+    (from=DA3, to=MDR10, type=neuromuscular, weight=12),  // 14
+    (from=DA3, to=MDR11, type=neuromuscular, weight=4),  // 4
+    (from=DA3, to=MDR12, type=neuromuscular, weight=2),  // 2
+    (from=DA4, to=MDL11, type=neuromuscular, weight=6),  // 6
+    (from=DA4, to=MDL12, type=neuromuscular, weight=10),  // 10
+    (from=DA4, to=MDL13, type=neuromuscular, weight=1),  // 1
+    (from=DA4, to=MDR11, type=neuromuscular, weight=5),  // 5
+    (from=DA4, to=MDR12, type=neuromuscular, weight=4),  // 4
+    (from=DA4, to=MDR13, type=neuromuscular, weight=9),  // 9
+    (from=DA5, to=MDL12, type=neuromuscular, weight=1),  // 1
+    (from=DA5, to=MDL13, type=neuromuscular, weight=10),  // 10
+    (from=DA5, to=MDL14, type=neuromuscular, weight=7),  // 7
+    (from=DA5, to=MDR12, type=neuromuscular, weight=2),  // 2
+    (from=DA5, to=MDR13, type=neuromuscular, weight=7),  // 7
+    (from=DA5, to=MDR14, type=neuromuscular, weight=8),  // 8
+    (from=DA6, to=MDL11, type=neuromuscular, weight=1),  // 1
+    (from=DA6, to=MDL12, type=neuromuscular, weight=1),  // 1
+    (from=DA6, to=MDL13, type=neuromuscular, weight=5),  // 5
+    (from=DA6, to=MDL14, type=neuromuscular, weight=4),  // 4
+    (from=DA6, to=MDL15, type=neuromuscular, weight=4),  // 4
+    (from=DA6, to=MDL16, type=neuromuscular, weight=4),  // 4
+    (from=DA6, to=MDR10, type=neuromuscular, weight=1),  // 1
+    (from=DA6, to=MDR11, type=neuromuscular, weight=1),  // 1
+    (from=DA6, to=MDR12, type=neuromuscular, weight=1),  // 1
+    (from=DA6, to=MDR13, type=neuromuscular, weight=5),  // 5
+    (from=DA6, to=MDR14, type=neuromuscular, weight=4),  // 4
+    (from=DA6, to=MDR15, type=neuromuscular, weight=4),  // 4
+    (from=DA6, to=MDR16, type=neuromuscular, weight=4),  // 4
+    (from=DA7, to=MDL14, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDL15, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDL17, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDL18, type=neuromuscular, weight=4),  // 4
+    (from=DA7, to=MDL19, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDR14, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDR15, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDR17, type=neuromuscular, weight=3),  // 3
+    (from=DA7, to=MDR18, type=neuromuscular, weight=4),  // 4
+    (from=DA7, to=MDR19, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDL17, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDL18, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDL19, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDL20, type=neuromuscular, weight=4),  // 4
+    (from=DA8, to=MDL21, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDR17, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDR18, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDR19, type=neuromuscular, weight=3),  // 3
+    (from=DA8, to=MDR20, type=neuromuscular, weight=4),  // 4
+    (from=DA8, to=MDR21, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL19, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL20, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL21, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL22, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL23, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDL24, type=neuromuscular, weight=4),  // 4
+    (from=DA9, to=MDR19, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDR20, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDR21, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDR22, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDR23, type=neuromuscular, weight=3),  // 3
+    (from=DA9, to=MDR24, type=neuromuscular, weight=4),  // 4
+    (from=DB1, to=MDL6, type=neuromuscular, weight=3),  // 3
+    (from=DB1, to=MDL8, type=neuromuscular, weight=3),  // 3
+    (from=DB1, to=MDL9, type=neuromuscular, weight=6),  // 6
+    (from=DB1, to=MDR8, type=neuromuscular, weight=6),  // 6
+    (from=DB1, to=MDR9, type=neuromuscular, weight=2),  // 2
+    (from=DB2, to=MDL9, type=neuromuscular, weight=2),  // 2
+    (from=DB2, to=MDL10, type=neuromuscular, weight=4),  // 4
+    (from=DB2, to=MDL11, type=neuromuscular, weight=5),  // 5
+    (from=DB2, to=MDL12, type=neuromuscular, weight=1),  // 1
+    (from=DB2, to=MDR9, type=neuromuscular, weight=1),  // 1
+    (from=DB2, to=MDR10, type=neuromuscular, weight=6),  // 6
+    (from=DB2, to=MDR11, type=neuromuscular, weight=8),  // 8
+    (from=DB3, to=MDL11, type=neuromuscular, weight=6),  // 6
+    (from=DB3, to=MDL12, type=neuromuscular, weight=1),  // 1
+    (from=DB3, to=MDL13, type=neuromuscular, weight=3),  // 3
+    (from=DB3, to=MDL14, type=neuromuscular, weight=1),  // 1
+    (from=DB3, to=MDR11, type=neuromuscular, weight=2),  // 2
+    (from=DB3, to=MDR12, type=neuromuscular, weight=12),  // 13
+    (from=DB3, to=MDR13, type=neuromuscular, weight=1),  // 1
+    (from=DB4, to=MDL13, type=neuromuscular, weight=4),  // 4
+    (from=DB4, to=MDL14, type=neuromuscular, weight=1),  // 1
+    (from=DB4, to=MDL15, type=neuromuscular, weight=3),  // 3
+    (from=DB4, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=DB4, to=MDR13, type=neuromuscular, weight=3),  // 3
+    (from=DB4, to=MDR14, type=neuromuscular, weight=5),  // 5
+    (from=DB4, to=MDR15, type=neuromuscular, weight=3),  // 3
+    (from=DB4, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=DB5, to=MDL14, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDL15, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDL16, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDL17, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDL18, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDL19, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR14, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR15, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR16, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR17, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR18, type=neuromuscular, weight=2),  // 2
+    (from=DB5, to=MDR19, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL16, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL17, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL18, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL19, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL20, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDL21, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR16, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR17, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR18, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR19, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR20, type=neuromuscular, weight=2),  // 2
+    (from=DB6, to=MDR21, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL19, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL20, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL21, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL22, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL23, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDL24, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR19, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR20, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR21, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR22, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR23, type=neuromuscular, weight=2),  // 2
+    (from=DB7, to=MDR24, type=neuromuscular, weight=2),  // 2
+    (from=DD1, to=MDL6, type=neuromuscular, weight=1),  // 1
+    (from=DD1, to=MDL7, type=neuromuscular, weight=4),  // 4
+    (from=DD1, to=MDL8, type=neuromuscular, weight=9),  // 9
+    (from=DD1, to=MDL9, type=neuromuscular, weight=12),  // 13
+    (from=DD1, to=MDR6, type=neuromuscular, weight=3),  // 3
+    (from=DD1, to=MDR7, type=neuromuscular, weight=2),  // 2
+    (from=DD1, to=MDR8, type=neuromuscular, weight=10),  // 10
+    (from=DD1, to=MDR9, type=neuromuscular, weight=8),  // 8
+    (from=DD1, to=MDR10, type=neuromuscular, weight=2),  // 2
+    (from=DD2, to=MDL10, type=neuromuscular, weight=4),  // 4
+    (from=DD2, to=MDL11, type=neuromuscular, weight=9),  // 9
+    (from=DD2, to=MDL12, type=neuromuscular, weight=6),  // 6
+    (from=DD2, to=MDR10, type=neuromuscular, weight=2),  // 2
+    (from=DD2, to=MDR11, type=neuromuscular, weight=10),  // 10
+    (from=DD2, to=MDR12, type=neuromuscular, weight=1),  // 1
+    (from=DD3, to=MDL12, type=neuromuscular, weight=4),  // 4
+    (from=DD3, to=MDL13, type=neuromuscular, weight=6),  // 6
+    (from=DD3, to=MDL14, type=neuromuscular, weight=2),  // 2
+    (from=DD3, to=MDL15, type=neuromuscular, weight=5),  // 5
+    (from=DD3, to=MDR11, type=neuromuscular, weight=1),  // 1
+    (from=DD3, to=MDR12, type=neuromuscular, weight=8),  // 8
+    (from=DD3, to=MDR13, type=neuromuscular, weight=8),  // 8
+    (from=DD3, to=MDR14, type=neuromuscular, weight=3),  // 3
+    (from=DD3, to=MDR15, type=neuromuscular, weight=5),  // 5
+    (from=DD4, to=MDL16, type=neuromuscular, weight=5),  // 5
+    (from=DD4, to=MDL17, type=neuromuscular, weight=9),  // 9
+    (from=DD4, to=MDL18, type=neuromuscular, weight=5),  // 5
+    (from=DD4, to=MDR13, type=neuromuscular, weight=1),  // 1
+    (from=DD4, to=MDR14, type=neuromuscular, weight=2),  // 2
+    (from=DD4, to=MDR15, type=neuromuscular, weight=2),  // 2
+    (from=DD4, to=MDR16, type=neuromuscular, weight=5),  // 5
+    (from=DD4, to=MDR17, type=neuromuscular, weight=9),  // 9
+    (from=DD4, to=MDR18, type=neuromuscular, weight=5),  // 5
+    (from=DD5, to=MDL19, type=neuromuscular, weight=5),  // 5
+    (from=DD5, to=MDL20, type=neuromuscular, weight=9),  // 9
+    (from=DD5, to=MDL21, type=neuromuscular, weight=5),  // 5
+    (from=DD5, to=MDR19, type=neuromuscular, weight=5),  // 5
+    (from=DD5, to=MDR20, type=neuromuscular, weight=9),  // 9
+    (from=DD5, to=MDR21, type=neuromuscular, weight=5),  // 5
+    (from=DD6, to=MDL22, type=neuromuscular, weight=5),  // 5
+    (from=DD6, to=MDL23, type=neuromuscular, weight=9),  // 9
+    (from=DD6, to=MDL24, type=neuromuscular, weight=5),  // 5
+    (from=DD6, to=MDR22, type=neuromuscular, weight=5),  // 5
+    (from=DD6, to=MDR23, type=neuromuscular, weight=9),  // 9
+    (from=DD6, to=MDR24, type=neuromuscular, weight=5),  // 5
+    (from=DVC, to=MVR20, type=neuromuscular, weight=2),  // 2
+    (from=HSNL, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=HSNL, to=MVL15, type=neuromuscular, weight=3),  // 3
+    (from=HSNL, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=HSNL, to=MVR11, type=neuromuscular, weight=1),  // 1
+    (from=HSNR, to=MVR9, type=neuromuscular, weight=1),  // 1
+    (from=HSNR, to=MVR10, type=neuromuscular, weight=4),  // 4
+    (from=HSNR, to=MVR15, type=neuromuscular, weight=1),  // 1
+    (from=HSNR, to=MVR16, type=neuromuscular, weight=2),  // 2
+    (from=IL1DL, to=MDL1, type=neuromuscular, weight=11),  // 11
+    (from=IL1DL, to=MDL2, type=neuromuscular, weight=4),  // 4
+    (from=IL1DL, to=MDL3, type=neuromuscular, weight=5),  // 5
+    (from=IL1DL, to=MDL6, type=neuromuscular, weight=9),  // 9
+    (from=IL1DL, to=MDR7, type=neuromuscular, weight=2),  // 2
+    (from=IL1DR, to=MDR1, type=neuromuscular, weight=12),  // 14
+    (from=IL1DR, to=MDR2, type=neuromuscular, weight=6),  // 6
+    (from=IL1DR, to=MDR3, type=neuromuscular, weight=12),  // 12
+    (from=IL1L, to=MDL3, type=neuromuscular, weight=12),  // 16
+    (from=IL1L, to=MDL4, type=neuromuscular, weight=12),  // 15
+    (from=IL1L, to=MDL5, type=neuromuscular, weight=7),  // 7
+    (from=IL1L, to=MVL1, type=neuromuscular, weight=12),  // 20
+    (from=IL1L, to=MVL2, type=neuromuscular, weight=6),  // 6
+    (from=IL1L, to=MVL4, type=neuromuscular, weight=4),  // 4
+    (from=IL1R, to=MDR3, type=neuromuscular, weight=12),  // 16
+    (from=IL1R, to=MDR4, type=neuromuscular, weight=3),  // 3
+    (from=IL1R, to=MDR5, type=neuromuscular, weight=12),  // 13
+    (from=IL1R, to=MVR4, type=neuromuscular, weight=12),  // 19
+    (from=IL1VL, to=MVL1, type=neuromuscular, weight=12),  // 15
+    (from=IL1VL, to=MVL2, type=neuromuscular, weight=12),  // 18
+    (from=IL1VR, to=MVR2, type=neuromuscular, weight=12),  // 16
+    (from=IL1VR, to=MVR4, type=neuromuscular, weight=12),  // 24
+    (from=OLQDL, to=MDL6, type=neuromuscular, weight=1),  // 1
+    (from=PDA, to=MDL21, type=neuromuscular, weight=4),  // 4
+    (from=PDA, to=MDL22, type=neuromuscular, weight=4),  // 4
+    (from=PDA, to=MDL23, type=neuromuscular, weight=5),  // 5
+    (from=PDA, to=MDL24, type=neuromuscular, weight=6),  // 6
+    (from=PDA, to=MDR21, type=neuromuscular, weight=4),  // 4
+    (from=PDA, to=MDR22, type=neuromuscular, weight=4),  // 4
+    (from=PDA, to=MDR23, type=neuromuscular, weight=5),  // 5
+    (from=PDA, to=MDR24, type=neuromuscular, weight=6),  // 6
+    (from=PDB, to=MDL23, type=neuromuscular, weight=2),  // 2
+    (from=PDB, to=MDL24, type=neuromuscular, weight=3),  // 3
+    (from=PDB, to=MDR23, type=neuromuscular, weight=3),  // 3
+    (from=PDB, to=MDR24, type=neuromuscular, weight=2),  // 2
+    (from=PVM, to=MVR10, type=neuromuscular, weight=2),  // 2
+    (from=PVNL, to=MVL11, type=neuromuscular, weight=5),  // 5
+    (from=PVPL, to=MVL10, type=neuromuscular, weight=2),  // 2
+    (from=PVPR, to=MVR10, type=neuromuscular, weight=1),  // 1
+    (from=PVPR, to=MVR11, type=neuromuscular, weight=1),  // 1
+    (from=PVQL, to=MVR10, type=neuromuscular, weight=1),  // 1
+    (from=PVR, to=MVR11, type=neuromuscular, weight=1),  // 1
+    (from=RIAR, to=MVL6, type=neuromuscular, weight=2),  // 2
+    (from=RID, to=MDL13, type=neuromuscular, weight=1),  // 1
+    (from=RID, to=MDL14, type=neuromuscular, weight=1),  // 1
+    (from=RID, to=MDR10, type=neuromuscular, weight=1),  // 1
+    (from=RIFL, to=MDL5, type=neuromuscular, weight=2),  // 2
+    (from=RIML, to=MDR5, type=neuromuscular, weight=6),  // 6
+    (from=RIML, to=MVR4, type=neuromuscular, weight=2),  // 2
+    (from=RIMR, to=MDL5, type=neuromuscular, weight=12),  // 15
+    (from=RIMR, to=MVL4, type=neuromuscular, weight=5),  // 5
+    (from=RIVL, to=MVR5, type=neuromuscular, weight=6),  // 6
+    (from=RIVL, to=MVR6, type=neuromuscular, weight=3),  // 3
+    (from=RIVL, to=MVR7, type=neuromuscular, weight=12),  // 18
+    (from=RIVR, to=MDR7, type=neuromuscular, weight=1),  // 1
+    (from=RIVR, to=MVL3, type=neuromuscular, weight=2),  // 2
+    (from=RIVR, to=MVL4, type=neuromuscular, weight=1),  // 1
+    (from=RIVR, to=MVL7, type=neuromuscular, weight=9),  // 9
+    (from=RIVR, to=MVR6, type=neuromuscular, weight=8),  // 8
+    (from=RIVR, to=MVR7, type=neuromuscular, weight=12),  // 14
+    (from=RMDDL, to=MDR1, type=neuromuscular, weight=8),  // 8
+    (from=RMDDL, to=MDR2, type=neuromuscular, weight=4),  // 4
+    (from=RMDDL, to=MDR3, type=neuromuscular, weight=8),  // 8
+    (from=RMDDL, to=MDR4, type=neuromuscular, weight=12),  // 12
+    (from=RMDDL, to=MDR5, type=neuromuscular, weight=12),  // 13
+    (from=RMDDL, to=MDR6, type=neuromuscular, weight=2),  // 2
+    (from=RMDDL, to=MVL1, type=neuromuscular, weight=1),  // 1
+    (from=RMDDR, to=MDL1, type=neuromuscular, weight=2),  // 2
+    (from=RMDDR, to=MDL2, type=neuromuscular, weight=12),  // 12
+    (from=RMDDR, to=MDL3, type=neuromuscular, weight=1),  // 1
+    (from=RMDDR, to=MDL4, type=neuromuscular, weight=12),  // 17
+    (from=RMDDR, to=MDL6, type=neuromuscular, weight=3),  // 3
+    (from=RMDDR, to=MDR1, type=neuromuscular, weight=3),  // 3
+    (from=RMDDR, to=MDR2, type=neuromuscular, weight=7),  // 7
+    (from=RMDDR, to=MDR6, type=neuromuscular, weight=3),  // 3
+    (from=RMDDR, to=MDR7, type=neuromuscular, weight=3),  // 3
+    (from=RMDDR, to=MVL1, type=neuromuscular, weight=2),  // 2
+    (from=RMDL, to=MDL3, type=neuromuscular, weight=1),  // 1
+    (from=RMDL, to=MDL5, type=neuromuscular, weight=2),  // 2
+    (from=RMDL, to=MDR3, type=neuromuscular, weight=4),  // 4
+    (from=RMDL, to=MDR4, type=neuromuscular, weight=6),  // 6
+    (from=RMDL, to=MVL1, type=neuromuscular, weight=4),  // 4
+    (from=RMDL, to=MVR4, type=neuromuscular, weight=8),  // 8
+    (from=RMDL, to=MVR8, type=neuromuscular, weight=1),  // 1
+    (from=RMDR, to=MDL5, type=neuromuscular, weight=2),  // 2
+    (from=RMDR, to=MVL4, type=neuromuscular, weight=2),  // 2
+    (from=RMDR, to=MVL5, type=neuromuscular, weight=2),  // 2
+    (from=RMDVL, to=MVR2, type=neuromuscular, weight=12),  // 20
+    (from=RMDVL, to=MVR3, type=neuromuscular, weight=11),  // 11
+    (from=RMDVL, to=MVR4, type=neuromuscular, weight=12),  // 31
+    (from=RMDVL, to=MVR6, type=neuromuscular, weight=12),  // 18
+    (from=RMDVL, to=MVR7, type=neuromuscular, weight=3),  // 3
+    (from=RMDVR, to=MDL3, type=neuromuscular, weight=5),  // 5
+    (from=RMDVR, to=MVL1, type=neuromuscular, weight=12),  // 21
+    (from=RMDVR, to=MVL2, type=neuromuscular, weight=12),  // 15
+    (from=RMDVR, to=MVL3, type=neuromuscular, weight=8),  // 8
+    (from=RMDVR, to=MVL4, type=neuromuscular, weight=12),  // 19
+    (from=RMDVR, to=MVL5, type=neuromuscular, weight=8),  // 8
+    (from=RMDVR, to=MVL6, type=neuromuscular, weight=5),  // 5
+    (from=RMDVR, to=MVL7, type=neuromuscular, weight=2),  // 2
+    (from=RMDVR, to=MVR3, type=neuromuscular, weight=2),  // 2
+    (from=RMDVR, to=MVR6, type=neuromuscular, weight=2),  // 2
+    (from=RMDVR, to=MVR7, type=neuromuscular, weight=2),  // 2
+    (from=RMED, to=MVL2, type=neuromuscular, weight=12),  // 15
+    (from=RMED, to=MVL3, type=neuromuscular, weight=10),  // 10
+    (from=RMED, to=MVR2, type=neuromuscular, weight=12),  // 25
+    (from=RMED, to=MVR3, type=neuromuscular, weight=12),  // 26
+    (from=RMED, to=MVR6, type=neuromuscular, weight=2),  // 2
+    (from=RMEL, to=MDR3, type=neuromuscular, weight=12),  // 22
+    (from=RMEL, to=MDR5, type=neuromuscular, weight=7),  // 7
+    (from=RMEL, to=MVR4, type=neuromuscular, weight=9),  // 9
+    (from=RMER, to=MDL3, type=neuromuscular, weight=12),  // 45
+    (from=RMER, to=MDL4, type=neuromuscular, weight=4),  // 4
+    (from=RMER, to=MVL1, type=neuromuscular, weight=12),  // 14
+    (from=RMER, to=MVL4, type=neuromuscular, weight=7),  // 7
+    (from=RMEV, to=MDL1, type=neuromuscular, weight=1),  // 1
+    (from=RMEV, to=MDL2, type=neuromuscular, weight=5),  // 5
+    (from=RMEV, to=MDR1, type=neuromuscular, weight=9),  // 9
+    (from=RMEV, to=MDR2, type=neuromuscular, weight=5),  // 5
+    (from=RMEV, to=MDR6, type=neuromuscular, weight=5),  // 5
+    (from=RMEV, to=MDR7, type=neuromuscular, weight=4),  // 4
+    (from=RMGL, to=MDL4, type=neuromuscular, weight=7),  // 7
+    (from=RMGL, to=MDL5, type=neuromuscular, weight=1),  // 1
+    (from=RMGL, to=MVL5, type=neuromuscular, weight=2),  // 2
+    (from=RMGR, to=MDR5, type=neuromuscular, weight=3),  // 3
+    (from=RMGR, to=MVR8, type=neuromuscular, weight=2),  // 2
+    (from=RMHL, to=MDR3, type=neuromuscular, weight=7),  // 7
+    (from=RMHL, to=MDR4, type=neuromuscular, weight=2),  // 2
+    (from=RMHL, to=MDR5, type=neuromuscular, weight=2),  // 2
+    (from=RMHR, to=MDL3, type=neuromuscular, weight=1),  // 1
+    (from=RMHR, to=MDL4, type=neuromuscular, weight=7),  // 7
+    (from=RMHR, to=MDL5, type=neuromuscular, weight=8),  // 8
+    (from=RMHR, to=MVL1, type=neuromuscular, weight=3),  // 3
+    (from=SAADL, to=MDR3, type=neuromuscular, weight=7),  // 7
+    (from=SAADL, to=MDR4, type=neuromuscular, weight=3),  // 3
+    (from=SAADL, to=MDR6, type=neuromuscular, weight=2),  // 2
+    (from=SAADR, to=MDL3, type=neuromuscular, weight=7),  // 7
+    (from=SAADR, to=MDL4, type=neuromuscular, weight=3),  // 3
+    (from=SAADR, to=MDL6, type=neuromuscular, weight=2),  // 2
+    (from=SAAVL, to=MVL9, type=neuromuscular, weight=1),  // 1
+    (from=SAAVL, to=MVR3, type=neuromuscular, weight=7),  // 7
+    (from=SAAVL, to=MVR4, type=neuromuscular, weight=3),  // 3
+    (from=SAAVL, to=MVR6, type=neuromuscular, weight=2),  // 2
+    (from=SAAVR, to=MVL3, type=neuromuscular, weight=7),  // 7
+    (from=SAAVR, to=MVL4, type=neuromuscular, weight=3),  // 3
+    (from=SAAVR, to=MVL6, type=neuromuscular, weight=2),  // 2
+    (from=SABD, to=MDL1, type=neuromuscular, weight=12),  // 15
+    (from=SABD, to=MDL3, type=neuromuscular, weight=12),  // 67
+    (from=SABD, to=MDL4, type=neuromuscular, weight=12),  // 63
+    (from=SABD, to=MDL6, type=neuromuscular, weight=12),  // 20
+    (from=SABD, to=MDR1, type=neuromuscular, weight=12),  // 15
+    (from=SABD, to=MDR3, type=neuromuscular, weight=12),  // 67
+    (from=SABD, to=MDR4, type=neuromuscular, weight=12),  // 63
+    (from=SABD, to=MDR6, type=neuromuscular, weight=12),  // 20
+    (from=SABVL, to=MVL1, type=neuromuscular, weight=12),  // 15
+    (from=SABVL, to=MVL3, type=neuromuscular, weight=12),  // 67
+    (from=SABVL, to=MVL4, type=neuromuscular, weight=12),  // 63
+    (from=SABVL, to=MVL6, type=neuromuscular, weight=12),  // 20
+    (from=SABVR, to=MVR1, type=neuromuscular, weight=12),  // 15
+    (from=SABVR, to=MVR3, type=neuromuscular, weight=12),  // 67
+    (from=SABVR, to=MVR4, type=neuromuscular, weight=12),  // 63
+    (from=SABVR, to=MVR6, type=neuromuscular, weight=12),  // 20
+    (from=SDQR, to=MVR7, type=neuromuscular, weight=1),  // 1
+    (from=SIADL, to=MDR5, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR6, type=neuromuscular, weight=3),  // 3
+    (from=SIADL, to=MDR7, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR8, type=neuromuscular, weight=12),  // 12
+    (from=SIADL, to=MDR9, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR10, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR11, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR12, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR13, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR14, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR15, type=neuromuscular, weight=8),  // 8
+    (from=SIADL, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=SIADR, to=MDL5, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL6, type=neuromuscular, weight=3),  // 3
+    (from=SIADR, to=MDL7, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL8, type=neuromuscular, weight=12),  // 12
+    (from=SIADR, to=MDL9, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL10, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL11, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL12, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL13, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL14, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL15, type=neuromuscular, weight=8),  // 8
+    (from=SIADR, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=SIAVL, to=MVL5, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL6, type=neuromuscular, weight=1),  // 1
+    (from=SIAVL, to=MVL7, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL8, type=neuromuscular, weight=5),  // 5
+    (from=SIAVL, to=MVL9, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL10, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL11, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL12, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL13, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL14, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL15, type=neuromuscular, weight=4),  // 4
+    (from=SIAVL, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=SIAVR, to=MVR5, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR6, type=neuromuscular, weight=1),  // 1
+    (from=SIAVR, to=MVR7, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR8, type=neuromuscular, weight=5),  // 5
+    (from=SIAVR, to=MVR9, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR10, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR11, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR12, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR13, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR14, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR15, type=neuromuscular, weight=4),  // 4
+    (from=SIAVR, to=MVR16, type=neuromuscular, weight=1),  // 1
+    (from=SIBDL, to=MDR5, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR6, type=neuromuscular, weight=1),  // 1
+    (from=SIBDL, to=MDR7, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR8, type=neuromuscular, weight=4),  // 4
+    (from=SIBDL, to=MDR9, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR10, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR11, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR12, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR13, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR14, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR15, type=neuromuscular, weight=3),  // 3
+    (from=SIBDL, to=MDR16, type=neuromuscular, weight=1),  // 1
+    (from=SIBDR, to=MDL5, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL6, type=neuromuscular, weight=1),  // 1
+    (from=SIBDR, to=MDL7, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL8, type=neuromuscular, weight=4),  // 4
+    (from=SIBDR, to=MDL9, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL10, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL11, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL12, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL13, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL14, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL15, type=neuromuscular, weight=3),  // 3
+    (from=SIBDR, to=MDL16, type=neuromuscular, weight=1),  // 1
+    (from=SIBDR, to=MDR4, type=neuromuscular, weight=1),  // 1
+    (from=SIBVL, to=MVL2, type=neuromuscular, weight=1),  // 1
+    (from=SIBVL, to=MVR5, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR6, type=neuromuscular, weight=3),  // 3
+    (from=SIBVL, to=MVR7, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR8, type=neuromuscular, weight=12),  // 13
+    (from=SIBVL, to=MVR9, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR10, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR11, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR12, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR13, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR14, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR15, type=neuromuscular, weight=10),  // 10
+    (from=SIBVL, to=MVR16, type=neuromuscular, weight=4),  // 4
+    (from=SIBVR, to=MVL5, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL6, type=neuromuscular, weight=3),  // 3
+    (from=SIBVR, to=MVL7, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL8, type=neuromuscular, weight=12),  // 13
+    (from=SIBVR, to=MVL9, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL10, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL11, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL12, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL13, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL14, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL15, type=neuromuscular, weight=10),  // 10
+    (from=SIBVR, to=MVL16, type=neuromuscular, weight=4),  // 4
+    (from=SMBDL, to=MDR1, type=neuromuscular, weight=4),  // 4
+    (from=SMBDL, to=MDR2, type=neuromuscular, weight=11),  // 11
+    (from=SMBDL, to=MDR3, type=neuromuscular, weight=6),  // 6
+    (from=SMBDL, to=MDR4, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR5, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR6, type=neuromuscular, weight=10),  // 10
+    (from=SMBDL, to=MDR7, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR8, type=neuromuscular, weight=12),  // 12
+    (from=SMBDL, to=MDR9, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR10, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR11, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR12, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR13, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR14, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR15, type=neuromuscular, weight=9),  // 9
+    (from=SMBDL, to=MDR16, type=neuromuscular, weight=3),  // 3
+    (from=SMBDR, to=MDL1, type=neuromuscular, weight=5),  // 5
+    (from=SMBDR, to=MDL2, type=neuromuscular, weight=11),  // 11
+    (from=SMBDR, to=MDL4, type=neuromuscular, weight=3),  // 3
+    (from=SMBDR, to=MDL5, type=neuromuscular, weight=12),  // 20
+    (from=SMBDR, to=MDL6, type=neuromuscular, weight=7),  // 7
+    (from=SMBDR, to=MDL7, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL8, type=neuromuscular, weight=12),  // 12
+    (from=SMBDR, to=MDL9, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL10, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL11, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL12, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL13, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL14, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL15, type=neuromuscular, weight=9),  // 9
+    (from=SMBDR, to=MDL16, type=neuromuscular, weight=3),  // 3
+    (from=SMBDR, to=MDR1, type=neuromuscular, weight=3),  // 3
+    (from=SMBDR, to=MDR2, type=neuromuscular, weight=3),  // 3
+    (from=SMBDR, to=MDR7, type=neuromuscular, weight=9),  // 9
+    (from=SMBVL, to=MVL1, type=neuromuscular, weight=3),  // 3
+    (from=SMBVL, to=MVL2, type=neuromuscular, weight=8),  // 8
+    (from=SMBVL, to=MVL3, type=neuromuscular, weight=5),  // 5
+    (from=SMBVL, to=MVL4, type=neuromuscular, weight=6),  // 6
+    (from=SMBVL, to=MVL5, type=neuromuscular, weight=5),  // 5
+    (from=SMBVL, to=MVL6, type=neuromuscular, weight=12),  // 17
+    (from=SMBVL, to=MVL7, type=neuromuscular, weight=9),  // 9
+    (from=SMBVL, to=MVL8, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL9, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL10, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL11, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL12, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL13, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL14, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL15, type=neuromuscular, weight=2),  // 2
+    (from=SMBVL, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=SMBVR, to=MDR4, type=neuromuscular, weight=1),  // 1
+    (from=SMBVR, to=MVR1, type=neuromuscular, weight=7),  // 7
+    (from=SMBVR, to=MVR2, type=neuromuscular, weight=3),  // 3
+    (from=SMBVR, to=MVR3, type=neuromuscular, weight=10),  // 10
+    (from=SMBVR, to=MVR4, type=neuromuscular, weight=12),  // 12
+    (from=SMBVR, to=MVR5, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR6, type=neuromuscular, weight=12),  // 12
+    (from=SMBVR, to=MVR7, type=neuromuscular, weight=12),  // 12
+    (from=SMBVR, to=MVR8, type=neuromuscular, weight=5),  // 5
+    (from=SMBVR, to=MVR9, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR10, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR11, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR12, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR13, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR14, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR15, type=neuromuscular, weight=2),  // 2
+    (from=SMBVR, to=MVR16, type=neuromuscular, weight=1),  // 1
+    (from=SMDDL, to=MDL1, type=neuromuscular, weight=4),  // 4
+    (from=SMDDL, to=MDL2, type=neuromuscular, weight=3),  // 3
+    (from=SMDDL, to=MDL7, type=neuromuscular, weight=1),  // 1
+    (from=SMDDL, to=MDR1, type=neuromuscular, weight=3),  // 3
+    (from=SMDDL, to=MDR4, type=neuromuscular, weight=1),  // 1
+    (from=SMDDL, to=MDR5, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR6, type=neuromuscular, weight=2),  // 2
+    (from=SMDDL, to=MDR7, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR8, type=neuromuscular, weight=8),  // 8
+    (from=SMDDL, to=MDR9, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR10, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR11, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR12, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR13, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR14, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR15, type=neuromuscular, weight=6),  // 6
+    (from=SMDDL, to=MDR16, type=neuromuscular, weight=2),  // 2
+    (from=SMDDL, to=MVL2, type=neuromuscular, weight=7),  // 7
+    (from=SMDDL, to=MVL3, type=neuromuscular, weight=7),  // 7
+    (from=SMDDR, to=MDL2, type=neuromuscular, weight=3),  // 3
+    (from=SMDDR, to=MDL5, type=neuromuscular, weight=11),  // 11
+    (from=SMDDR, to=MDL6, type=neuromuscular, weight=4),  // 4
+    (from=SMDDR, to=MDL7, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL8, type=neuromuscular, weight=8),  // 8
+    (from=SMDDR, to=MDL9, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL10, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL11, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL12, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL13, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL14, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL15, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MDL16, type=neuromuscular, weight=2),  // 2
+    (from=SMDDR, to=MVL2, type=neuromuscular, weight=3),  // 3
+    (from=SMDDR, to=MVR2, type=neuromuscular, weight=6),  // 6
+    (from=SMDDR, to=MVR6, type=neuromuscular, weight=2),  // 2
+    (from=SMDVL, to=MDL1, type=neuromuscular, weight=3),  // 3
+    (from=SMDVL, to=MDL2, type=neuromuscular, weight=3),  // 3
+    (from=SMDVL, to=MVR2, type=neuromuscular, weight=7),  // 7
+    (from=SMDVL, to=MVR3, type=neuromuscular, weight=8),  // 8
+    (from=SMDVL, to=MVR5, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR6, type=neuromuscular, weight=12),  // 16
+    (from=SMDVL, to=MVR7, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR8, type=neuromuscular, weight=12),  // 20
+    (from=SMDVL, to=MVR9, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR10, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR11, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR12, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR13, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR14, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR15, type=neuromuscular, weight=12),  // 15
+    (from=SMDVL, to=MVR16, type=neuromuscular, weight=7),  // 7
+    (from=SMDVR, to=MVL2, type=neuromuscular, weight=9),  // 9
+    (from=SMDVR, to=MVL3, type=neuromuscular, weight=9),  // 9
+    (from=SMDVR, to=MVL4, type=neuromuscular, weight=5),  // 5
+    (from=SMDVR, to=MVL5, type=neuromuscular, weight=12),  // 19
+    (from=SMDVR, to=MVL6, type=neuromuscular, weight=12),  // 14
+    (from=SMDVR, to=MVL7, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL8, type=neuromuscular, weight=12),  // 19
+    (from=SMDVR, to=MVL9, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL10, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL11, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL12, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL13, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL14, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL15, type=neuromuscular, weight=12),  // 15
+    (from=SMDVR, to=MVL16, type=neuromuscular, weight=7),  // 7
+    (from=URADL, to=MDL1, type=neuromuscular, weight=2),  // 2
+    (from=URADL, to=MDL2, type=neuromuscular, weight=7),  // 7
+    (from=URADL, to=MDL6, type=neuromuscular, weight=11),  // 11
+    (from=URADR, to=MDR1, type=neuromuscular, weight=12),  // 15
+    (from=URADR, to=MDR2, type=neuromuscular, weight=5),  // 5
+    (from=URADR, to=MDR3, type=neuromuscular, weight=4),  // 4
+    (from=URADR, to=MDR4, type=neuromuscular, weight=4),  // 4
+    (from=URADR, to=MDR5, type=neuromuscular, weight=7),  // 7
+    (from=URAVL, to=MVL1, type=neuromuscular, weight=12),  // 20
+    (from=URAVL, to=MVL2, type=neuromuscular, weight=12),  // 17
+    (from=URAVL, to=MVL3, type=neuromuscular, weight=5),  // 5
+    (from=URAVR, to=MVR2, type=neuromuscular, weight=12),  // 14
+    (from=URAVR, to=MVR3, type=neuromuscular, weight=7),  // 7
+    (from=URAVR, to=MVR4, type=neuromuscular, weight=12),  // 18
+    (from=URAVR, to=MVR6, type=neuromuscular, weight=1),  // 1
+    (from=URYDR, to=MDR2, type=neuromuscular, weight=2),  // 2
+    (from=VA1, to=MVL7, type=neuromuscular, weight=12),  // 13
+    (from=VA1, to=MVL8, type=neuromuscular, weight=1),  // 1
+    (from=VA1, to=MVR7, type=neuromuscular, weight=2),  // 2
+    (from=VA1, to=MVR8, type=neuromuscular, weight=2),  // 2
+    (from=VA2, to=MVL7, type=neuromuscular, weight=1),  // 1
+    (from=VA2, to=MVL8, type=neuromuscular, weight=10),  // 10
+    (from=VA2, to=MVL9, type=neuromuscular, weight=3),  // 3
+    (from=VA2, to=MVR7, type=neuromuscular, weight=5),  // 5
+    (from=VA2, to=MVR8, type=neuromuscular, weight=7),  // 7
+    (from=VA2, to=MVR9, type=neuromuscular, weight=5),  // 5
+    (from=VA3, to=MVL8, type=neuromuscular, weight=1),  // 1
+    (from=VA3, to=MVL9, type=neuromuscular, weight=4),  // 4
+    (from=VA3, to=MVL10, type=neuromuscular, weight=11),  // 11
+    (from=VA3, to=MVL11, type=neuromuscular, weight=3),  // 3
+    (from=VA3, to=MVR9, type=neuromuscular, weight=3),  // 3
+    (from=VA3, to=MVR10, type=neuromuscular, weight=5),  // 5
+    (from=VA3, to=MVR11, type=neuromuscular, weight=7),  // 7
+    (from=VA4, to=MVL12, type=neuromuscular, weight=5),  // 5
+    (from=VA4, to=MVL13, type=neuromuscular, weight=3),  // 3
+    (from=VA4, to=MVR11, type=neuromuscular, weight=8),  // 8
+    (from=VA4, to=MVR12, type=neuromuscular, weight=5),  // 5
+    (from=VA4, to=MVR13, type=neuromuscular, weight=1),  // 1
+    (from=VA5, to=MVL12, type=neuromuscular, weight=3),  // 3
+    (from=VA5, to=MVL13, type=neuromuscular, weight=6),  // 6
+    (from=VA5, to=MVR12, type=neuromuscular, weight=6),  // 6
+    (from=VA5, to=MVR13, type=neuromuscular, weight=4),  // 4
+    (from=VA5, to=MVR14, type=neuromuscular, weight=4),  // 4
+    (from=VA6, to=MVL13, type=neuromuscular, weight=2),  // 2
+    (from=VA6, to=MVL14, type=neuromuscular, weight=10),  // 10
+    (from=VA6, to=MVL15, type=neuromuscular, weight=1),  // 1
+    (from=VA6, to=MVR12, type=neuromuscular, weight=2),  // 2
+    (from=VA6, to=MVR13, type=neuromuscular, weight=1),  // 1
+    (from=VA6, to=MVR14, type=neuromuscular, weight=5),  // 5
+    (from=VA6, to=MVR15, type=neuromuscular, weight=1),  // 1
+    (from=VA7, to=MVL14, type=neuromuscular, weight=2),  // 2
+    (from=VA7, to=MVL15, type=neuromuscular, weight=8),  // 8
+    (from=VA7, to=MVL16, type=neuromuscular, weight=6),  // 6
+    (from=VA7, to=MVR14, type=neuromuscular, weight=3),  // 3
+    (from=VA7, to=MVR15, type=neuromuscular, weight=10),  // 10
+    (from=VA7, to=MVR16, type=neuromuscular, weight=2),  // 2
+    (from=VA8, to=MVL16, type=neuromuscular, weight=3),  // 3
+    (from=VA8, to=MVL17, type=neuromuscular, weight=4),  // 4
+    (from=VA8, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VA8, to=MVR15, type=neuromuscular, weight=1),  // 1
+    (from=VA8, to=MVR16, type=neuromuscular, weight=3),  // 3
+    (from=VA8, to=MVR17, type=neuromuscular, weight=4),  // 4
+    (from=VA8, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VA9, to=MVL17, type=neuromuscular, weight=3),  // 3
+    (from=VA9, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VA9, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VA9, to=MVR17, type=neuromuscular, weight=3),  // 3
+    (from=VA9, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VA9, to=MVR19, type=neuromuscular, weight=4),  // 4
+    (from=VA10, to=MVL18, type=neuromuscular, weight=3),  // 3
+    (from=VA10, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VA10, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VA10, to=MVR18, type=neuromuscular, weight=3),  // 3
+    (from=VA10, to=MVR19, type=neuromuscular, weight=3),  // 3
+    (from=VA10, to=MVR20, type=neuromuscular, weight=3),  // 3
+    (from=VA10, to=MVR21, type=neuromuscular, weight=2),  // 2
+    (from=VA11, to=MVL19, type=neuromuscular, weight=3),  // 3
+    (from=VA11, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VA11, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VA11, to=MVR20, type=neuromuscular, weight=3),  // 3
+    (from=VA11, to=MVR21, type=neuromuscular, weight=3),  // 3
+    (from=VA11, to=MVR22, type=neuromuscular, weight=3),  // 3
+    (from=VA11, to=MVR23, type=neuromuscular, weight=2),  // 2
+    (from=VA12, to=MVL21, type=neuromuscular, weight=3),  // 3
+    (from=VA12, to=MVL22, type=neuromuscular, weight=4),  // 4
+    (from=VA12, to=MVL23, type=neuromuscular, weight=4),  // 4
+    (from=VA12, to=MVR22, type=neuromuscular, weight=3),  // 3
+    (from=VA12, to=MVR23, type=neuromuscular, weight=4),  // 4
+    (from=VA12, to=MVR24, type=neuromuscular, weight=4),  // 4
+    (from=VB1, to=MVL7, type=neuromuscular, weight=2),  // 2
+    (from=VB1, to=MVR7, type=neuromuscular, weight=5),  // 5
+    (from=VB1, to=MVR9, type=neuromuscular, weight=1),  // 1
+    (from=VB2, to=MVL8, type=neuromuscular, weight=2),  // 2
+    (from=VB2, to=MVL9, type=neuromuscular, weight=12),  // 14
+    (from=VB2, to=MVL10, type=neuromuscular, weight=4),  // 4
+    (from=VB2, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=VB2, to=MVR8, type=neuromuscular, weight=6),  // 6
+    (from=VB2, to=MVR10, type=neuromuscular, weight=10),  // 10
+    (from=VB2, to=MVR11, type=neuromuscular, weight=6),  // 6
+    (from=VB3, to=MVL10, type=neuromuscular, weight=1),  // 1
+    (from=VB3, to=MVL11, type=neuromuscular, weight=8),  // 8
+    (from=VB3, to=MVL12, type=neuromuscular, weight=8),  // 8
+    (from=VB3, to=MVL13, type=neuromuscular, weight=3),  // 3
+    (from=VB3, to=MVR10, type=neuromuscular, weight=4),  // 4
+    (from=VB3, to=MVR11, type=neuromuscular, weight=6),  // 6
+    (from=VB3, to=MVR12, type=neuromuscular, weight=8),  // 8
+    (from=VB3, to=MVR13, type=neuromuscular, weight=4),  // 4
+    (from=VB4, to=MVL12, type=neuromuscular, weight=3),  // 3
+    (from=VB4, to=MVL13, type=neuromuscular, weight=5),  // 5
+    (from=VB4, to=MVR12, type=neuromuscular, weight=3),  // 3
+    (from=VB4, to=MVR13, type=neuromuscular, weight=3),  // 3
+    (from=VB4, to=MVR14, type=neuromuscular, weight=4),  // 4
+    (from=VB5, to=MVL12, type=neuromuscular, weight=3),  // 3
+    (from=VB5, to=MVL13, type=neuromuscular, weight=1),  // 1
+    (from=VB5, to=MVL14, type=neuromuscular, weight=8),  // 8
+    (from=VB5, to=MVL15, type=neuromuscular, weight=7),  // 7
+    (from=VB5, to=MVR13, type=neuromuscular, weight=7),  // 7
+    (from=VB5, to=MVR14, type=neuromuscular, weight=6),  // 6
+    (from=VB5, to=MVR15, type=neuromuscular, weight=1),  // 1
+    (from=VB6, to=MVL15, type=neuromuscular, weight=4),  // 4
+    (from=VB6, to=MVL16, type=neuromuscular, weight=3),  // 3
+    (from=VB6, to=MVR14, type=neuromuscular, weight=6),  // 6
+    (from=VB6, to=MVR15, type=neuromuscular, weight=12),  // 12
+    (from=VB6, to=MVR16, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVL16, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVL17, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVR16, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVR17, type=neuromuscular, weight=4),  // 4
+    (from=VB7, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVR19, type=neuromuscular, weight=4),  // 4
+    (from=VB8, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVR19, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VB9, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVL22, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VB10, to=MVR22, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVL22, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVL23, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVR22, type=neuromuscular, weight=4),  // 4
+    (from=VB11, to=MVR23, type=neuromuscular, weight=4),  // 4
+    (from=VC1, to=MVL7, type=neuromuscular, weight=1),  // 1
+    (from=VC1, to=MVL9, type=neuromuscular, weight=1),  // 1
+    (from=VC1, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=VC1, to=MVR12, type=neuromuscular, weight=3),  // 3
+    (from=VC2, to=MVL8, type=neuromuscular, weight=2),  // 2
+    (from=VC2, to=MVL9, type=neuromuscular, weight=4),  // 4
+    (from=VC2, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=VC2, to=MVL13, type=neuromuscular, weight=1),  // 1
+    (from=VC2, to=MVL14, type=neuromuscular, weight=3),  // 3
+    (from=VC2, to=MVR8, type=neuromuscular, weight=1),  // 1
+    (from=VC2, to=MVR9, type=neuromuscular, weight=2),  // 2
+    (from=VC2, to=MVR11, type=neuromuscular, weight=1),  // 1
+    (from=VC2, to=MVR12, type=neuromuscular, weight=1),  // 1
+    (from=VC2, to=MVR13, type=neuromuscular, weight=3),  // 3
+    (from=VC3, to=MVL11, type=neuromuscular, weight=1),  // 1
+    (from=VC3, to=MVL12, type=neuromuscular, weight=1),  // 1
+    (from=VC3, to=MVL13, type=neuromuscular, weight=1),  // 1
+    (from=VC3, to=MVL14, type=neuromuscular, weight=1),  // 1
+    (from=VC3, to=MVL15, type=neuromuscular, weight=3),  // 3
+    (from=VC3, to=MVL16, type=neuromuscular, weight=2),  // 2
+    (from=VC3, to=MVR11, type=neuromuscular, weight=2),  // 2
+    (from=VC3, to=MVR13, type=neuromuscular, weight=1),  // 1
+    (from=VC3, to=MVR15, type=neuromuscular, weight=2),  // 2
+    (from=VC4, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=VC4, to=MVR16, type=neuromuscular, weight=3),  // 3
+    (from=VC5, to=MVL15, type=neuromuscular, weight=4),  // 4
+    (from=VC5, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=VC6, to=MVL17, type=neuromuscular, weight=1),  // 1
+    (from=VC6, to=MVR17, type=neuromuscular, weight=1),  // 1
+    (from=VD1, to=MVL7, type=neuromuscular, weight=11),  // 11
+    (from=VD1, to=MVL8, type=neuromuscular, weight=3),  // 3
+    (from=VD2, to=MVL7, type=neuromuscular, weight=2),  // 2
+    (from=VD2, to=MVL8, type=neuromuscular, weight=8),  // 8
+    (from=VD2, to=MVL9, type=neuromuscular, weight=12),  // 12
+    (from=VD2, to=MVR7, type=neuromuscular, weight=3),  // 3
+    (from=VD2, to=MVR8, type=neuromuscular, weight=12),  // 12
+    (from=VD2, to=MVR9, type=neuromuscular, weight=5),  // 5
+    (from=VD3, to=MVL10, type=neuromuscular, weight=6),  // 6
+    (from=VD3, to=MVL11, type=neuromuscular, weight=8),  // 8
+    (from=VD3, to=MVR10, type=neuromuscular, weight=6),  // 6
+    (from=VD3, to=MVR11, type=neuromuscular, weight=12),  // 12
+    (from=VD4, to=MVL12, type=neuromuscular, weight=5),  // 5
+    (from=VD4, to=MVL13, type=neuromuscular, weight=6),  // 6
+    (from=VD4, to=MVR11, type=neuromuscular, weight=4),  // 4
+    (from=VD4, to=MVR12, type=neuromuscular, weight=4),  // 4
+    (from=VD4, to=MVR13, type=neuromuscular, weight=3),  // 3
+    (from=VD5, to=MVL12, type=neuromuscular, weight=4),  // 4
+    (from=VD5, to=MVL13, type=neuromuscular, weight=7),  // 7
+    (from=VD5, to=MVL14, type=neuromuscular, weight=1),  // 1
+    (from=VD5, to=MVR12, type=neuromuscular, weight=3),  // 3
+    (from=VD5, to=MVR13, type=neuromuscular, weight=10),  // 10
+    (from=VD6, to=MVL13, type=neuromuscular, weight=1),  // 1
+    (from=VD6, to=MVL14, type=neuromuscular, weight=10),  // 10
+    (from=VD6, to=MVL15, type=neuromuscular, weight=3),  // 3
+    (from=VD6, to=MVL16, type=neuromuscular, weight=1),  // 1
+    (from=VD6, to=MVR13, type=neuromuscular, weight=4),  // 4
+    (from=VD6, to=MVR14, type=neuromuscular, weight=7),  // 7
+    (from=VD6, to=MVR15, type=neuromuscular, weight=1),  // 1
+    (from=VD7, to=MVL14, type=neuromuscular, weight=1),  // 1
+    (from=VD7, to=MVL15, type=neuromuscular, weight=8),  // 8
+    (from=VD7, to=MVL16, type=neuromuscular, weight=7),  // 7
+    (from=VD7, to=MVR14, type=neuromuscular, weight=6),  // 6
+    (from=VD7, to=MVR15, type=neuromuscular, weight=7),  // 7
+    (from=VD7, to=MVR16, type=neuromuscular, weight=1),  // 1
+    (from=VD8, to=MVL15, type=neuromuscular, weight=4),  // 4
+    (from=VD8, to=MVL16, type=neuromuscular, weight=4),  // 4
+    (from=VD8, to=MVL17, type=neuromuscular, weight=4),  // 4
+    (from=VD8, to=MVR16, type=neuromuscular, weight=4),  // 4
+    (from=VD8, to=MVR17, type=neuromuscular, weight=4),  // 4
+    (from=VD8, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVL17, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVR18, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVR19, type=neuromuscular, weight=4),  // 4
+    (from=VD9, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVL18, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVR19, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VD10, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVL19, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVR20, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VD11, to=MVR22, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVL20, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVL22, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVR21, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVR22, type=neuromuscular, weight=4),  // 4
+    (from=VD12, to=MVR23, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVL21, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVL22, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVL23, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVR22, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVR23, type=neuromuscular, weight=4),  // 4
+    (from=VD13, to=MVR24, type=neuromuscular, weight=4),  // 4
 ],
 )
