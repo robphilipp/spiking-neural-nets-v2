@@ -39,3 +39,9 @@ describe("each neuron's connections", () => {
     expect([0, 1, 2].map((i) => of(incomingOf(net(3, [])), i))).toEqual([[], [], []]);
   });
 });
+
+it("says which of the network's synapses each connection is", () => {
+  const network = net(3, [[2, 0], [0, 1], [2, 1]]);
+  expect(Array.from(outgoingOf(network).synapses)).toEqual([1, 0, 2]);
+  expect(Array.from(incomingOf(network).synapses)).toEqual([0, 1, 2]);
+});

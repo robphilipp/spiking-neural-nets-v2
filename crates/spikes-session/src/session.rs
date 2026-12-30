@@ -2354,6 +2354,7 @@ impl Session {
                 pre,
                 weight,
                 inhibitory: sign == spikes_model::Sign::Inhibitory,
+                delay_ns: u32::try_from(new.delay.as_nanos()).ok(),
             });
         }
         self.inner().network = Arc::new(updated);

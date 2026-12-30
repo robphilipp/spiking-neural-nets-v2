@@ -100,7 +100,7 @@
           "type": "record",
           "record": "shape"
         },
-        "details": "A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.\n\nA neuron outside it is an error, which says which neuron, where it is and how far outside.\n\nConnections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.\n\n**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view still draws every connection as a straight line.\n\n**Ignored:** when absent, neurons may be anywhere."
+        "details": "A shape that the network has to fit in, such as a tube around a worm's curved body. The 3D view draws it, see-through, around the neurons.\n\nA neuron outside it is an error, which says which neuron, where it is and how far outside.\n\nConnections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.\n\n**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view draws the ways they take: point at one for its length and delay.\n\n**Ignored:** when absent, neurons may be anywhere."
       },
       {
         "key": "wiring",

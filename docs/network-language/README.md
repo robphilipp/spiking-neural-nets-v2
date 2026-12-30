@@ -192,7 +192,8 @@ how far outside it is. The 3D view draws the shape around the network, with a **
 Connections stay inside the shape as well. Each takes the shortest way there is: a straight line where that fits, and
 otherwise around the bend, along the inner wall. So a shape only makes a difference to connections where it bends or
 narrows. For those, the length of the way around sets the delay, and it is what `within` limits: adding a shape can change
-which neurons connect. The 3D view still draws connections as straight lines.
+which neurons connect. The 3D view draws the ways that connections take. Point at one for its length and its delay (in a
+network with more than 2,000 connections, click a neuron first: then you can point at its connections).
 
 The shape doesn't move neurons, and modulators spread straight, through its wall.
 

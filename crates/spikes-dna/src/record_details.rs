@@ -86,7 +86,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 
 **What it does:** every neuron has to be inside the shape. One that isn't is an error, with its name, its coordinates and how far outside it is. (Of a population's neurons, the first ten are named and the rest counted.) The 3D view draws the shape around the network. It doesn't move or place neurons.
 
-Each connection takes the shortest way inside the shape: a straight line where that fits, and otherwise around the bend, along the inner wall. That way's length $d$ sets the connection's delay, $\text{delay} + d / v$ (with $v$ the sender's `conduction_speed`), and is what `within` limits. It is at most about half a percent longer than the shortest there is. The 3D view still draws connections as straight lines."#,
+Each connection takes the shortest way inside the shape: a straight line where that fits, and otherwise around the bend, along the inner wall. That way's length $d$ sets the connection's delay, $\text{delay} + d / v$ (with $v$ the sender's `conduction_speed`), and is what `within` limits. It is at most about half a percent longer than the shortest there is. The 3D view draws the ways they take: point at one for its length and delay."#,
     ),
     (
         "tube",

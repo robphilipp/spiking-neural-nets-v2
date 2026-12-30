@@ -1427,6 +1427,16 @@ pub struct Synapse {
     pub weight: f32,
     /// Inhibitory.
     pub inhibitory: bool,
+    /// How long after a spike of the sender it arrives: the synaptic delay and the way along the axon. (Left out where it
+    /// isn't known, as in some recordings.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delay_ms: Option<f64>,
+    /// Where it bends to stay inside the network's shape, µm, from the sending neuron to the receiving one. Left out if it is
+    /// straight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub corners: Option<Vec<[f64; 3]>>,
 }
 
 /// A neuron's state as of its last update.

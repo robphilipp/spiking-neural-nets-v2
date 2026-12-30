@@ -6,7 +6,7 @@ use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 use spikes_dna::{NetworkDescription, NeuronNames};
 use spikes_network::{Network, NeuronIds};
-use tempo_runtime::ActorId;
+use tempo_runtime::{ActorId, parallel};
 
 /// Networks with more synapses than this don't list them (in summaries, over the API, in the UI).
 pub const SYNAPSE_LIST_LIMIT: u64 = 500_000;
@@ -66,6 +66,8 @@ pub struct SynapseInfo {
     pub weight: f32,
     /// Inhibitory or excitatory.
     pub inhibitory: bool,
+    /// How long after a spike of the sender it arrives, ns, if known.
+    pub delay_ns: Option<u32>,
 }
 
 /// A network's neurons, by index: those of its description, which this shares, with each [`NeuronInfo`] made when asked for.
@@ -224,6 +226,7 @@ impl NetworkInfo {
                 pre: index_of(r.pre),
                 weight: r.weight,
                 inhibitory: r.inhibitory,
+                delay_ns: r.delay_ns,
             })
             .collect();
         // Grouped by receiving neuron, in synapse order, whichever node each came from.
@@ -243,6 +246,24 @@ impl NetworkInfo {
             shape: description.shape.clone(),
             ids: net.ids.clone(),
         }
+    }
+
+    /// The corners of the listed synapses that aren't straight, in the synapses' order (none for a straight one): inside the
+    /// network's shape, each takes the shortest way (see [`spikes_dna::Shape::path`]). Nothing at all without a shape.
+    pub fn corners_of_paths(&self) -> Vec<Vec<[f64; 3]>> {
+        let Some(shape) = &self.shape else {
+            return Vec::new();
+        };
+        let corners = |s: &SynapseInfo| {
+            let (Some(a), Some(b)) = (self.neurons.position(s.pre), self.neurons.position(s.post)) else {
+                return Vec::new(); // (a pruned one)
+            };
+            let path = shape.path(a, b);
+            path[1..path.len() - 1].to_vec()
+        };
+        let some: Vec<&[SynapseInfo]> = self.synapses.chunks(2_000).collect();
+        let each = |(): &mut (), some: &[SynapseInfo]| some.iter().map(corners).collect::<Vec<_>>();
+        parallel::map(parallel::cores(), some, each).concat()
     }
 
     /// The actor behind neuron `index`.

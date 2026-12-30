@@ -1307,6 +1307,7 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
     } else {
         network.neurons.populations()
     };
+    let mut corners = network.corners_of_paths().into_iter();
     api::Network {
         neuron_count: network.neurons.len() as u32,
         neurons: shown.iter().filter_map(|&i| api_neuron(network, i)).collect(),
@@ -1331,6 +1332,9 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                 pre: s.pre,
                 weight: s.weight,
                 inhibitory: s.inhibitory,
+                delay_ms: s.delay_ns.map(|ns| f64::from(ns) / 1e6),
+                corners: (corners.next().filter(|c| !c.is_empty()))
+                    .map(|c| c.into_iter().map(|p| p.map(|x| (x * 100.0).round() / 100.0)).collect()),
             })
             .collect(),
         synapse_count: network.synapse_count,

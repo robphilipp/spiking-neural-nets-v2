@@ -2,6 +2,8 @@
 //
 // Update the 3D view (below, on the Network page) to see the tube around the neurons, and switch it off with Shape. Move a
 // neuron out of it (say end-2 to [330, 90, 0]) and the editor says which neuron is outside, where it is and by how much.
+//
+// Connections stay inside too: point at one that goes from start to end to see how much longer the way around the bends is.
 (
 shape=(tube=(points=[[0, 0, 0], [80, 60, 0], [160, 0, 0], [240, -60, 0], [320, 0, 0]], radius=[14, 24, 24, 24, 14])),
 neuron_types=[(name=cell, threshold=5 mV, membrane_noise=0 mV, conduction_speed=0.5 m/s)],

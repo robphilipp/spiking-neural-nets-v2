@@ -49,6 +49,59 @@ test("the 3D view draws the network's shape, and can leave it out", async ({ pag
   await page.screenshot({ path: "test-results/shape-layout.png" });
 });
 
+type Point = [number, number, number];
+interface View {
+  hoverLines: () => Point[][];
+  projectPoint: (p: Point) => { x: number; y: number };
+  pieces: () => [number, number];
+  project: (neuron: number) => { x: number; y: number };
+}
+
+test("connections bend to stay inside the shape, and pointing at one tells its length and delay", async ({ page }) => {
+  await open(page, "bent-tube");
+  await page.getByTestId("network-view-update").click();
+  await expect(page.getByTestId("network-view-status")).toContainText("624 connections");
+  await page.getByTestId("network-view-panel").scrollIntoViewIfNeeded();
+  // More pieces than connections: some are bent.
+  const pieces = () => page.evaluate(() => (window as unknown as { __spikes3d: View }).__spikes3d.pieces());
+  await expect.poll(async () => (await pieces())[0]).toBeGreaterThan(624);
+  const box = (await page.getByTestId("network-3d").boundingBox())!;
+
+  // The ways out of start-0: one goes all along the tube to the end, by some corners.
+  const at = await page.evaluate(() => (window as unknown as { __spikes3d: View }).__spikes3d.project(0));
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await expect(page.getByTestId("neuron-tooltip")).toBeVisible();
+  const lines = () => page.evaluate(() => (window as unknown as { __spikes3d: View }).__spikes3d.hoverLines());
+  await expect.poll(async () => (await lines()).some((l) => l.at(-1)![0] === 320 && l.length > 2)).toBe(true);
+  await page.screenshot({ path: "test-results/shape-ways.png" });
+  const way = (await lines()).find((l) => l.at(-1)![0] === 320)!;
+
+  // Pick the neuron, so only its connections are pointed at; and point at places along the way.
+  await page.mouse.click(box.x + at.x, box.y + at.y);
+  await expect.poll(async () => (await pieces())[1]).toBeGreaterThan(0);
+  const tooltip = page.getByTestId("connection-tooltip");
+  await expect(async () => {
+    for (const f of [0.35, 0.5, 0.65]) {
+      const k = Math.min(way.length - 2, Math.floor(f * (way.length - 1)));
+      const [a, b] = [way[k]!, way[k + 1]!];
+      const middle = a.map((x, d) => (x + b[d]!) / 2) as Point;
+      const p = await page.evaluate((m) => (window as unknown as { __spikes3d: View }).__spikes3d.projectPoint(m), middle);
+      await page.mouse.move(box.x + p.x, box.y + p.y);
+      if (await tooltip.isVisible()) break;
+      await page.waitForTimeout(100);
+    }
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+  await expect(tooltip).toContainText(/start-\d+ → end-\d+/);
+  await expect(tooltip).toContainText(/Length\s*3[2-9]\d\.\d µm/);
+  await expect(tooltip).toContainText(/Straight line\s*3\d\d\.\d µm/);
+  await expect(tooltip).toContainText(/Delay\s*1\.[12]\d\d ms/); // 0.5 ms, and some 350 µm at 0.5 m/s
+  expect(await lines()).toHaveLength(1);
+  await page.screenshot({ path: "test-results/shape-connection.png" });
+  await page.mouse.move(box.x + 5, box.y + 5);
+  await expect(tooltip).toBeHidden();
+});
+
 test("a network without a shape has no switch for it", async ({ page }) => {
   await open(page, "pinned-nodes");
   await page.getByTestId("network-view-update").click();

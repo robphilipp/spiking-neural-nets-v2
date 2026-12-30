@@ -118,7 +118,7 @@ A neuron outside it is an error, which says which neuron, where it is and how fa
 
 Connections stay inside it too. Each takes the shortest way there is: a straight line where that fits, and otherwise around the bend, along the inner wall. The length of that way sets the connection's delay (`length / conduction_speed`) and is what a connection's `within` limits.
 
-**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view still draws every connection as a straight line.
+**Note:** it doesn't move neurons or place them. Modulators spread straight, through the wall. The 3D view draws the ways they take: point at one for its length and delay.
 
 **Ignored:** when absent, neurons may be anywhere.",
     ),
