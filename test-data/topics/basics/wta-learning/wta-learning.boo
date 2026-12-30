@@ -24,7 +24,7 @@ neurons=[
     (name=out-2, type=output, position=[100, 50, 0]),
 ],
 synapse_types=[
-    (name=plastic, weight=uniform(0.4, 0.6), equilibrium=0, learning=stdp, limits=(min=0, max=3), decay=(time=30 s)),
+    (name=plastic, weight=uniform(0.3, 0.4), equilibrium=0, learning=stdp, limits=(min=0, max=3), decay=(time=30 s)),
     (name=inhibition, weight=10, sign=inhibitory),
 ],
 connections=[
