@@ -319,3 +319,47 @@ test("connections are colored by their sign, and a hovered neuron's more intense
   }
   expect([...seen].sort()).toEqual([excitatory, inhibitory].sort());
 });
+
+test("the 3D view starts zoomed to the network, and again when its size changes, unless it was moved", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("connection")).toHaveText("connected");
+  await page.getByTestId("nav-network").click();
+  await page.getByLabel("Open an example").click();
+  await page.getByRole("option", { name: "ring", exact: true }).click();
+  await page.getByTestId("apply").click();
+  await page.getByTestId("nav-run").click();
+  await page.getByTestId("build").click();
+  await expect(page.getByText("25 neurons")).toBeVisible();
+  const view = page.getByTestId("network-3d");
+  /** How much of the view the neurons take up, from its middle to its edge: of the width or the height, whichever is more. */
+  const filled = async () => {
+    const b = (await view.locator("canvas").boundingBox())!;
+    const at = await page.evaluate(() => {
+      const s = (window as unknown as { __spikes3d: { project: (i: number) => { x: number; y: number } } }).__spikes3d;
+      return Array.from({ length: 25 }, (_, i) => s.project(i));
+    });
+    return Math.max(...at.flatMap((p) => [Math.abs((2 * p.x) / b.width - 1), Math.abs((2 * p.y) / b.height - 1)]));
+  };
+  const fits = async () => {
+    await expect.poll(filled).toBeGreaterThan(0.7);
+    expect(await filled()).toBeLessThan(0.95);
+  };
+  await fits();
+  // A click doesn't count as moving it.
+  const b = (await view.boundingBox())!;
+  await page.mouse.click(b.x + 5, b.y + 5);
+  await page.getByTestId("full-window").click();
+  await expect.poll(async () => (await view.locator("canvas").boundingBox())!.height).toBeGreaterThan(700);
+  await fits();
+  // Zoomed out by hand, it stays that way.
+  await page.mouse.move(700, 500);
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 300);
+  await page.keyboard.up("Shift");
+  await expect.poll(filled).toBeLessThan(0.5);
+  await page.getByTestId("exit-full-window").click();
+  await expect(page.getByTestId("full-window-view")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await filled()).toBeLessThan(0.5);
+});

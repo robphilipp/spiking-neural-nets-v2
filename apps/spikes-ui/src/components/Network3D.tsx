@@ -7,7 +7,8 @@
 import { lastSpikeText } from "../neuronText";
 import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { bendable, Bend3D, FIXED } from "../bend3d";
-import { BENDS_UP_TO, Body, musclesOf, placeBody } from "../body";
+import { BENDS_UP_TO, Body, musclesOf, placeBody, USUAL_MOTION } from "../body";
+import { fitDistance, roomToBend } from "../fitView";
 import type { BodySpec } from "../chartView";
 import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
@@ -423,6 +424,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     lit: Set<number>;
     base: THREE.Color[];
     controls: OrbitControls;
+    /** Moves the camera so that the network fills the view, unless someone has moved it. */
+    fitView: () => void;
     /** Something changed: draw the next animation frame. */
     invalidate: () => void;
     bounds: THREE.Box3;
@@ -494,7 +497,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     renderer.setClearColor(cssColor("--card"));
     el.appendChild(renderer.domElement);
 
-    // Fit the network into view.
+    // What there is to see.
     const bounds = new THREE.Box3();
     for (const neuron of shown) bounds.expandByPoint(new THREE.Vector3(...neuron.position));
     // (With the shape that it's in, shown or not, so switching it doesn't move the view.)
@@ -506,7 +509,6 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const center = bounds.getCenter(new THREE.Vector3());
     const size = Math.max(bounds.getSize(new THREE.Vector3()).length(), 1);
     const camera = new THREE.PerspectiveCamera(45, width / height, size / 1000, size * 20);
-    camera.position.copy(center).add(new THREE.Vector3(0, -size * 0.2, size * 1.4));
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(center);
     // Zoom is shift + scroll (as on the charts) or ctrl + scroll, which is also how a trackpad pinch arrives; scrolling
@@ -525,9 +527,25 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       const distance = Math.min(Math.max(offset.length(), camera.near * 2), camera.far / 2);
       camera.position.copy(controls.target).add(offset.setLength(distance));
       controls.update();
-      save();
+      noteView();
     };
     renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+    // Neuron size: a small fraction of the typical spacing, so the structure and connections show; clicks reach a
+    // little further than the drawn neuron.
+    const spacing = Math.min(nearestSpacing(shown), size / Math.cbrt(Math.max(n, 1)));
+    const radius = Math.max(spacing * 0.22, size / 4000);
+    const pickRadius = Math.max(spacing * 0.4, radius);
+    // It starts as near as the whole network fits, with room to bend if it has a body.
+    const outline = shown.flatMap((neuron) => neuron.position);
+    if (tube) for (const v of tubeGeometry(network.shape!.points, network.shape!.radii).getAttribute("position").array) outline.push(v);
+    const inView = bent ? roomToBend(outline, bent.placed, (network.body ?? USUAL_MOTION).mostBend * Math.tanh(1)) : outline;
+    const direction = new THREE.Vector3(0, -0.2, 1.4).normalize();
+    let left = false; // whether someone has moved the view: from then on it stays as they left it
+    const fitView = () => {
+      if (left) return;
+      camera.position.copy(center).addScaledVector(direction, fitDistance(inView, center, direction, camera.fov, camera.aspect, pickRadius));
+      controls.update();
+    };
     // Where this view was left, if it was looking at a network of the same extent.
     const fit = fitOf(center, size);
     const saved = viewKey ? savedViews.get(viewKey) : undefined;
@@ -537,10 +555,12 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       camera.zoom = saved.zoom;
       camera.updateProjectionMatrix();
       controls.target.copy(saved.target);
+      left = true;
     }
+    fitView();
     controls.update();
     const save = () => {
-      if (!viewKey) return;
+      if (!viewKey || !left) return;
       savedViews.set(viewKey, {
         fit,
         position: camera.position.clone(),
@@ -550,17 +570,17 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       });
     };
 
+    const noteView = () => {
+      left = true;
+      save();
+    };
+
     const world = new THREE.Scene();
     world.add(new THREE.AmbientLight(0xffffff, 1.2));
     const light = new THREE.DirectionalLight(0xffffff, 1.5);
     light.position.set(1, 1, 2);
     world.add(light);
 
-    // Neuron size: a small fraction of the typical spacing, so the structure and connections show; clicks reach a
-    // little further than the drawn neuron.
-    const spacing = Math.min(nearestSpacing(shown), size / Math.cbrt(Math.max(n, 1)));
-    const radius = Math.max(spacing * 0.22, size / 4000);
-    const pickRadius = Math.max(spacing * 0.4, radius);
     const excitatory = new THREE.Color(EXCITATORY);
     const inhibitory = new THREE.Color(INHIBITORY);
     const base = shown.map((neuron) => (neuron.inhibitory ? inhibitory : excitatory));
@@ -615,7 +635,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       dirty = true;
     };
     controls.addEventListener("change", invalidate);
-    controls.addEventListener("end", save);
+    // (A click starts and ends a drag as well, without moving anything.)
+    const lookingFrom = () => [...camera.position.toArray(), ...controls.target.toArray()].join();
+    let before = "";
+    controls.addEventListener("start", () => void (before = lookingFrom()));
+    controls.addEventListener("end", () => void (lookingFrom() !== before && noteView()));
     const draw = () => {
       frame = requestAnimationFrame(draw);
       controls.update();
@@ -669,6 +693,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       lit: litSet,
       base,
       controls,
+      fitView,
       invalidate,
       bounds,
       size,
@@ -738,6 +763,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.hoverLines.material.resolution.set(width, height);
     s.camera.aspect = width / height;
     s.camera.updateProjectionMatrix();
+    s.fitView();
     s.invalidate();
   }, [width, height]);
 
