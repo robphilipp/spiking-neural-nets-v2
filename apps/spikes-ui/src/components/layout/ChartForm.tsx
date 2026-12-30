@@ -182,7 +182,8 @@ export function ChartForm({
       {chart.type === "network3d" && (
         <>
           <Toggle label="Bend with the body" checked={chart.bending} onChange={(bending) => set({ bending })} title="Bend the network as its muscles pull, if it has a body" testId="layout-bending" />
-          {chart.bending && (
+          <Toggle label="Draw the body's muscles" checked={chart.muscles} onChange={(muscles) => set({ muscles })} title="Strips along the back and the belly, stronger in color the harder they pull" testId="layout-muscles" />
+          {(chart.bending || chart.muscles) && (
             <BodyFields
               body={chart.body ?? { bend: 1 }}
               view={view}

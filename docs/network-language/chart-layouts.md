@@ -539,12 +539,18 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | `back`, `belly` | the network's | The muscles along the back and the belly of the body it bends with, as in a [`body`](#body) chart: a [selector](#neuron-selectors) each. Both or neither |
 | `bend` | `1` | How strongly the body bends, times the usual; above 0 |
 | `bending` | `true` | Whether the 3D view bends, if there is a body, and its **Bend** switch to start with |
+| `muscles` | `true` | Whether the 3D view draws the body's muscles, if there is a body, and its **Muscles** switch to start with |
 
 If the network file gives a [`body`](reference-network.md#record-body), or the layout says which neurons are its muscles,
 the 3D view bends as they pull, the same way as the [`body`](#body) chart, and takes the network's shape, neurons and
 connections along. The bend comes on top of the curve that the network has at rest, in the plane of its back and belly.
 The middle of the body stays in place. This is for looks only: the neurons' positions in the network, the connections'
 lengths and their delays stay as they are. A network of more than 5,000 neurons doesn't bend.
+
+The body's muscles are drawn as strips just inside its wall: blue along the back and red along the belly, as in the body
+chart. The harder one pulls, the stronger its color, and the shorter and thicker it gets (that much is a choice, so that you
+see it). Each lies where its neuron is along and around the body, and reaches halfway to its neighbors in the same row, as
+the network file doesn't give a muscle's length. The **Muscles** switch hides them.
 
 The view starts zoomed so that the whole network fits, with room for the body to bend if it has one. Once you turn, move or
 zoom it, it stays as you left it.

@@ -185,7 +185,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
    *  regular expression. */
   // What the page shows, kept in the store (see `useViews`), so it's as it was after leaving the page and coming back.
-  const { filter, region, picked, show3d, colorBy, connections, shape, neuronSize, bending, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
+  const { filter, region, picked, show3d, colorBy, connections, shape, neuronSize, bending, muscles, windowMs, wholeRun, lockstep, record, panelCollapsed } = useViews((s) => s.run);
   // The chart layout: the project's view for this network and input file (or the default), its settings applied once.
   const active = useActiveView();
   useEffect(() => applyView(active), [active]);
@@ -206,6 +206,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const setConnections = viewSetter("run", "connections");
   const setShape = viewSetter("run", "shape");
   const setBending = viewSetter("run", "bending");
+  const setMuscles = viewSetter("run", "muscles");
   const setNeuronSize = viewSetter("run", "neuronSize");
   /** The 3D view filling the whole window, with the run's main numbers at its top. */
   const [full3d, setFull3d] = useState(false);
@@ -637,8 +638,13 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
     return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
   })();
-  const bendingToggle = (testId: string) =>
-    body3d && <Toggle label="Bend" checked={bending} onChange={setBending} testId={testId} title="Bend the network with its body, as the muscles pull" />;
+  const bodyToggles = (testId: string) =>
+    body3d && (
+      <>
+        <Toggle label="Bend" checked={bending} onChange={setBending} testId={testId} title="Bend the network with its body, as the muscles pull" />
+        <Toggle label="Muscles" checked={muscles} onChange={setMuscles} testId={testId.replace("bending", "muscles")} title="Draw the body's muscles: blue along the back, red along the belly, stronger the harder they pull" />
+      </>
+    );
   /** The 3D view's Color choice (in its panel's header, and in the full-window view's strip). */
   const colorChoice = (testId: string) => (
     <div className="flex items-center gap-1.5 text-sm" title={COLOR_TIPS[colorMode]}>
@@ -691,6 +697,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         neuronSize={neuronSize}
         body={body3d}
         bending={bending}
+        showMuscles={muscles}
         viewKey="run"
       />
     );
@@ -1023,7 +1030,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
               {show3d && sizeSlider("neuron-size")}
               {show3d && connectionsToggle("show-connections")}
               {show3d && shapeToggle("show-shape")}
-              {show3d && bendingToggle("show-bending")}
+              {show3d && bodyToggles("show-bending")}
               {show3d && tooltipsToggle("Show tooltips")}
               {show3d && (
                 <Button variant="outline" size="sm" onClick={() => setFull3d(true)} title="Fill the window with the 3D view" data-testid="full-window">
@@ -1056,7 +1063,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                       {sizeSlider("neuron-size-full")}
                       {connectionsToggle("show-connections-full")}
                       {shapeToggle("show-shape-full")}
-                      {bendingToggle("show-bending-full")}
+                      {bodyToggles("show-bending-full")}
                       {tooltipsToggle("Tooltips")}
                     </>
                   }

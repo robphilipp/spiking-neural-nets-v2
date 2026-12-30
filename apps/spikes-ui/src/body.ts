@@ -17,6 +17,11 @@ export type BodyMotion = Omit<NetworkBody, "muscles">;
 /** That of a body that the network file doesn't describe: the same as the file's defaults. */
 export const USUAL_MOTION: BodyMotion = { pullMs: 150, followMs: 80, fullDifferenceHz: 25, mostBend: 11 };
 
+/** The sides' colors, for their muscles: as strong as they pull, and full at this rate (Hz). */
+export const BACK_COLOR = "#2a78d6";
+export const BELLY_COLOR = "#e34948";
+export const FULL_COLOR_HZ = 40;
+
 /** `strength`: how strongly it pulls, times the usual (1 if left out). */
 type Placed = Pick<Neuron, "index" | "position"> & { strength?: number };
 export interface Muscle {
@@ -46,7 +51,7 @@ export function musclesOf(network: Pick<Network, "neurons" | "body">, spec: Part
 }
 
 /** Where along the line a point is, in the line's length so far: at the nearest point of the line. */
-function along(points: Shape["points"], p: readonly number[]): number {
+export function along(points: Shape["points"], p: readonly number[]): number {
   let best = Infinity;
   let at = 0;
   let before = 0;
@@ -143,7 +148,7 @@ export function placeBody(back: ListOf<Placed> | Placed[], belly: ListOf<Placed>
 /** One side's muscles: how hard each pulls, and how that adds up in each section. */
 class Side {
   /** Each muscle's recent rate, Hz, times its strength. */
-  private readonly pull: Float64Array;
+  readonly pull: Float64Array;
   private readonly order = new Map<number, number>();
   /** Each section's muscles and their shares, which add up to 1. */
   private readonly shares: { muscle: number; share: number }[][];
@@ -205,6 +210,11 @@ export class Body {
   ) {
     this.back = new Side(muscles.back);
     this.belly = new Side(muscles.belly);
+  }
+
+  /** How hard each muscle pulls, of the back and of the belly, as {@link backHz}. */
+  get pulls(): [Float64Array, Float64Array] {
+    return [this.back.pull, this.belly.pull];
   }
 
   add({ t0Ms, t1Ms, neurons, times }: Pulls) {

@@ -9,6 +9,7 @@ import { type ConnectionIndex, incomingOf, outgoingOf } from "../connections";
 import { bendable, Bend3D, FIXED } from "../bend3d";
 import { BENDS_UP_TO, Body, musclesOf, placeBody, USUAL_MOTION } from "../body";
 import { fitDistance, roomToBend } from "../fitView";
+import { Muscles3D } from "../muscles3d";
 import type { BodySpec } from "../chartView";
 import { lengthOf, nearestPath, pathOf, pushPieces } from "../connectionPath";
 import { cssColor, useThemeMode } from "../theme";
@@ -373,6 +374,8 @@ interface Props {
   body?: BodySpec | null;
   /** Whether it bends now (default on); otherwise everything is where the network has it. */
   bending?: boolean;
+  /** Whether the body's muscles are drawn (default on). */
+  showMuscles?: boolean;
   /** More about a neuron, for its tooltip. */
   describe?: (neuron: number) => ReactNode;
   /** Names this view, so its camera (rotation, position, zoom) is kept while the app runs: a view of the same name
@@ -400,7 +403,7 @@ const HOVER_REFRESH_MS = 250;
 
 const fmt = (v: number, digits = 1) => (Number.isFinite(v) ? v.toFixed(digits) : "—");
 
-export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, body = null, bending = true, describe, viewKey }: Props) {
+export function Network3D({ network, frames, width, height, selected, sensors = [], onPick, onRegion, onHover, queryState, tooltips = true, pickHint, colors, inhibitoryRings = false, emphasis = null, neuronSize = 1, connections = true, shape = true, body = null, bending = true, showMuscles = true, describe, viewKey }: Props) {
   const mode = useThemeMode();
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<{
@@ -437,6 +440,8 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     halo: THREE.Mesh;
     /** The network's shape, if it has one. */
     shape: THREE.Mesh | null;
+    /** The body's muscles, if it has one. */
+    muscles: Muscles3D | null;
     /** Where each neuron is drawn, in their order. */
     places: Float32Array;
     /** Moves everything to where it is now, before the next draw. */
@@ -623,6 +628,9 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     // (Bent, they may be in view where they aren't at rest.)
     if (bent) for (const o of [faint, lines, surface]) if (o) o.frustumCulled = false;
 
+    const strips = bent && new Muscles3D(bent.placed, (i) => network.neurons.at(i)!.position!, network.shape, bent.space);
+    if (strips) world.add(strips.mesh);
+
     const flash = new Float32Array(n); // wall time (ms) each shown neuron last spiked
     const litSet = new Set<number>();
     const flashColor = new THREE.Color(FLASH);
@@ -701,6 +709,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       sensors: sensorGroup,
       halo,
       shape: surface,
+      muscles: strips,
       places: Float32Array.from(shown.flatMap((neuron) => neuron.position)),
       bend: () => {},
     };
@@ -715,6 +724,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       allGeometry.dispose();
       surface?.geometry.dispose();
       surface?.material.dispose();
+      strips?.dispose();
       disposeGroup(sensorGroup);
       halo.geometry.dispose();
       hoverLines.geometry.dispose();
@@ -809,6 +819,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     const s = scene.current;
     if (!s || !bent || !muscles) return;
     let moved = true;
+    let pulls = muscles.pulls.map((side) => side.slice());
     s.bend = () => {
       if (!moved) return;
       moved = false;
@@ -816,6 +827,7 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       else bent.space.rest();
       network.listed.forEach((neuron, i) => void bent.space.move(neuron.position, bent.stations[i]!, s.places, i * 3));
       s.neurons.move?.(s.places);
+      if (s.muscles?.mesh.visible) s.muscles.set(muscles);
       hoverAgain.current();
     };
     s.invalidate();
@@ -823,7 +835,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
       const times = spikeTimes(f);
       const still = muscles.bend.every((b) => Math.abs(b) < 1e-3);
       muscles.add({ t0Ms: f.header.t0Ms, t1Ms: f.header.t1Ms, neurons: spikeNeurons(f) ?? [], ...(times ? { times } : {}) });
-      if (!bending || (still && muscles.bend.every((b) => Math.abs(b) < 1e-3))) return;
+      // (Its muscles show how hard they pull, also if it doesn't bend.)
+      const same = (now: Float64Array, before: Float64Array) => now.every((v, i) => Math.abs(v - before[i]!) < 0.05);
+      const quiet = muscles.pulls.every((side, k) => same(side, pulls[k]!));
+      if (quiet && (!bending || (still && muscles.bend.every((b) => Math.abs(b) < 1e-3)))) return;
+      if (!quiet) pulls = muscles.pulls.map((side) => side.slice());
       moved = true;
       s.invalidate();
     });
@@ -876,6 +892,15 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
     s.shape.visible = shape;
     s.invalidate();
   }, [shape, built]);
+
+  // The muscles, if they're wanted.
+  useEffect(() => {
+    const s = scene.current;
+    if (!s?.muscles) return;
+    s.muscles.mesh.visible = showMuscles;
+    if (showMuscles) s.muscles.set(muscles); // (hidden, they weren't kept up)
+    s.invalidate();
+  }, [showMuscles, built, muscles]);
 
   // Sensors: a diamond each, above the network near the neurons it drives, labeled, with lines to them. Rebuilt when
   // the sensors change; a sensor glows while its data flows.
@@ -980,6 +1005,11 @@ export function Network3D({ network, frames, width, height, selected, sensors = 
         connectionsShown: () => {
           const s = scene.current;
           return s && [s.faint.visible, s.lines.visible];
+        },
+        // How hard the muscles are drawn to pull, the back's and the belly's (null: not drawn).
+        muscles: () => {
+          const m = scene.current?.muscles;
+          return m?.mesh.visible ? m.shown : null;
         },
         // How far the neurons are from where the network has them, at the most, µm.
         moved: () => {

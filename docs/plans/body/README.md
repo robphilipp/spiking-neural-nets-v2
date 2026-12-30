@@ -1,7 +1,7 @@
 # Plan: a body in the network
 
-Status: **step 1 done** (2026-12-30), steps 2–6 proposed. The engine parts marked **[engine]** are open: the questions
-are with the "Spikes engine performance" session.
+Status: **steps 1 and 5 done** (2026-12-30), the others proposed. The engine parts marked **[engine]** are open: the
+questions are with the "Spikes engine performance" session.
 
 ## Goal
 
@@ -95,9 +95,9 @@ This adds `stretch` to the language, and the drive to the engine.
 In `snn-worm`, on a branch: the muscles' sides, and the sense for the B neurons (forward crawling only). In the file and
 the notes, two things are marked as **assumptions**, not findings: that DB senses more than VB, and that the sense fades.
 
-### 5. The 3D view shows the muscles
+### 5. The 3D view shows the muscles (done)
 
-Today a muscle is a dot in the 3D view, like any neuron. This draws the muscles as muscles: strips along the back and the
+A muscle was a dot in the 3D view, like any neuron. This draws the muscles as muscles: strips along the back and the
 belly, just inside the body's wall, that bend with it. A strip's color gets stronger the harder it pulls, in the body
 chart's colors (blue for the back, red for the belly), and it gets shorter and thicker as it does. A **Muscles** switch
 hides them. This is work in the app only, for any network with a `body`, and depends on none of the steps above.
