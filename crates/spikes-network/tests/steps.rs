@@ -38,7 +38,7 @@ synapse_types=[
 populations=[
     (name=driven, type=exc, count=150, random=(box=(corner=[0, 0, 0], size=[500, 500, 100])),
         homeostasis=(target_rate=5 Hz, strength=0.05, window=1 s, min_shift=-10 mV, max_shift=10 mV)),
-    (name=follower, type=exc, count=50, threshold=-60 mV, random=(box=(corner=[0, 0, 0], size=[500, 500, 100]))),
+    (name=follower, type=exc, count=50, threshold=-58 mV, random=(box=(corner=[0, 0, 0], size=[500, 500, 100]))),
     (name=inh, type=inh, count=50, random=(box=(corner=[0, 0, 0], size=[500, 500, 100])), seed=2),
 ],
 connections=[

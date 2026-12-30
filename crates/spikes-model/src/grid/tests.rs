@@ -17,12 +17,12 @@ fn at(step: u64) -> SimTime {
     SimTime::from_start(STEP * step)
 }
 
-/// As the cells of a cortex. (The refractory period is half a step shorter than 2 ms: a grid's ends at a step's beginning,
-/// and the exact one right after that.)
+/// As the cells of a cortex. (The refractory period is a little shorter than 2 ms: a grid's ends at a step's beginning, and
+/// the exact one right after that.)
 fn cell() -> NeuronParams {
     NeuronParams {
         threshold_mv: -50.0,
-        refractory_ms: 1.950_001,
+        refractory_ms: 1.999_999,
         base_refractoriness: 0.0,
         min_potential_mv: -90.0,
         decay_ms: 20.0,
@@ -420,6 +420,10 @@ fn cells_fire_as_often_as_with_signals_at_their_own_times() {
         refractory_ms,
         ..cell()
     };
+    let interneuron = NeuronParams {
+        decay_ms: 10.0,
+        ..refractory(1.0)
+    };
     // (Signals per ms, streams of the cell's own in Hz and mV, and how far off its rate may be in percent.)
     type Case = (
         &'static str,
@@ -466,7 +470,24 @@ fn cells_fire_as_often_as_with_signals_at_their_own_times() {
             vec![],
             3.0,
         ),
+        // (Within a step, the inhibition pulls as far down as the excitation pushes up.)
+        (
+            "excitation against slow inhibition",
+            interneuron,
+            vec![jumps(0.85), (current(GABA), Sign::Inhibitory, 10, 3.15)],
+            40.0,
+            vec![(2274.0, 0.34)],
+            4.0,
+        ),
         ("slow excitation", refractory(2.0), vec![slow(0.1)], 30.0, vec![], 1.5),
+        (
+            "adaptation",
+            adapting.clone(),
+            vec![jumps(0.01)],
+            0.1,
+            vec![(4000.0, 2.0)],
+            1.0,
+        ),
         (
             "input of its own",
             cell(),
@@ -562,6 +583,68 @@ fn some_signals(rng: &mut Xoshiro256PlusPlus, neurons: u32) -> Vec<(u32, u32)> {
     signals.sort_unstable();
     signals.dedup();
     signals
+}
+
+/// The potential is the same as event by event, too, whatever rows a signal's jump and its charge are added up in.
+#[test]
+fn signals_bring_as_much_as_event_by_event() {
+    const MS: u32 = 4_000;
+    let step = SimDuration::from_micros(20);
+    let never = NeuronParams {
+        threshold_mv: 100.0,
+        ..cell()
+    };
+    let current = |ratio| SynapticCurrent {
+        tau_ms: 50.0,
+        gate: None,
+        ratio,
+    };
+    let kind = |ratio, upper| SynapseParams {
+        current: Some(current(ratio)),
+        ..bounded(LearningRule::None, upper)
+    };
+    for (what, params, mv) in [
+        ("jumps", bounded(LearningRule::None, 1e6), 4.0),
+        ("a current", kind(None, 1e6), 4.0),
+        ("both, in one row", kind(Some(1.0), 10.0), 2.0),
+        ("both, in two rows", kind(Some(1.0), 1e6), 2.0),
+        ("mostly a current, in two rows", kind(Some(9.0), 1e6), 0.4),
+    ] {
+        let one = One::new(never.clone(), &[(params, Sign::Excitatory, 10, mv)]);
+        let model = Model::new(&one.neuron, &one.table);
+        let (mut st, mut syns) = one.start();
+        let mut grid = Grid::new(step, 1, vec![one.neuron.clone()], one.table.clone(), Vec::new());
+        load(&mut grid, 0, &[(&st, &syns)]);
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(5);
+        let (mut ms, mut steps, mut off) = (0.0, 0, 0.0);
+        for k in 1..=MS {
+            let until = f64::from(k);
+            loop {
+                let next = ms - (1.0 - rng.random::<f64>()).ln() / 0.4;
+                // (Without a memory, it can start afresh each ms.)
+                ms = next.min(until);
+                let now = SimTime::from_start(SimDuration::from_millis_f64(ms));
+                while SimTime::from_start(step * (steps + 1)) <= now {
+                    grid.step(0);
+                    steps += 1;
+                }
+                let synapse = rng.random_range(0..10);
+                let input = if next < until {
+                    grid.signal(0, synapse, 0);
+                    Input::Synaptic { synapse, mv: 1.0 }
+                } else {
+                    Input::External { mv: 0.0 }
+                };
+                model.on_input(&mut st, &mut syns, now, input, &mut rng, &mut Vec::new());
+                if next >= until {
+                    break;
+                }
+            }
+            off += (grid.potential(0) - st.u) / f64::from(MS);
+        }
+        assert!(st.u > -60.0, "{what}: {}", st.u);
+        assert!(off.abs() < 0.03, "{what}: {off}");
+    }
 }
 
 #[test]

@@ -361,7 +361,8 @@ fn a_plasticity_schedule_switches_learning_in_a_run() {
 #[test]
 fn a_run_saved_by_an_earlier_version_continues() {
     // 24 neurons in a ring, each connected to the next, saved at 201 ms with a wave going round. (What follows is what
-    // the version that saved it did.)
+    // the version that saved it did, but that refractory neurons stay at their reset potential since: the wave is a
+    // quarter of a millisecond later in the end.)
     let saved = include_bytes!("golden/ring-SPKSAVE1.save");
     for shards in [1, 3] {
         let session = Engine::new()
@@ -372,6 +373,6 @@ fn a_run_saved_by_an_earlier_version_continues() {
         run_for(&session, ms(300));
         let after = neurons(&session);
         assert_eq!(after.iter().map(|n| n.spikes).sum::<u64>(), 125);
-        assert_eq!(after[0].last_spike, Some(SimTime::from_nanos(461_669_348)));
+        assert_eq!(after[0].last_spike, Some(SimTime::from_nanos(461_926_049)));
     }
 }

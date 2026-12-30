@@ -157,11 +157,16 @@ pub fn advance(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f
 
 fn advance_some(currents: &mut Vec<Current>, tau_m: f64, dt: f64, u_mv: f64) -> f64 {
     let added = contribution(currents, tau_m, dt, u_mv);
+    fade(currents, dt);
+    added
+}
+
+/// Lets `dt` ms pass for the currents, without a membrane that they flow into.
+pub(crate) fn fade(currents: &mut Vec<Current>, dt: f64) {
     for c in currents.iter_mut() {
         c.level *= decay(dt, c.tau_ms);
     }
     drop_negligible(currents);
-    added
 }
 
 /// Drops the currents that have faded.

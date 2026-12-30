@@ -15,7 +15,7 @@ fn post_fires(current: &str) -> (Option<f64>, u64) {
         "(
 neurons=[
     (name=pre, threshold=5 mV, membrane_noise=0 mV, position=[0, 0, 0]),
-    (name=post, threshold=10 mV, decay_time=20 ms, membrane_noise=0 mV, position=[0, 0, 0]),
+    (name=post, threshold=10 mV, decay_time=20 ms, refractory_period=5 ms, membrane_noise=0 mV, position=[0, 0, 0]),
 ],
 connections=[(from=pre, to=post, weight=100, delay=5 ms{current})],
 )"

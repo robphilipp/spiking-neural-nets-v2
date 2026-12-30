@@ -684,6 +684,26 @@ impl Model<'_> {
         dt
     }
 
+    /// A monostable integrator stays at its reset potential until its absolute refractory period ends, whatever flows into
+    /// it. If that was in the last `dt` ms or is still to come: for how many ms its potential has been free since.
+    #[inline]
+    pub(crate) fn freed(&self, st: &NeuronState, now: SimTime, dt: f64) -> Option<f64> {
+        let free = since_ms(now, self.refractory_end(st)?);
+        (free < dt && self.neuron.kind == NeuronKind::MonostableIntegrator).then_some(free)
+    }
+
+    /// As [`Self::elapse`], but returns the time in which the potential moves from where it is then (see
+    /// [`Self::freed`]).
+    fn elapse_free(&self, st: &mut NeuronState, now: SimTime) -> f64 {
+        let dt = self.elapse(st, now);
+        let Some(free) = self.freed(st, now, dt) else {
+            return dt;
+        };
+        currents::fade(&mut st.currents, dt - free);
+        st.u = self.neuron.reset();
+        free
+    }
+
     /// The neuron's three-factor learning receptor, if any.
     fn three_factor(&self, rule: u16) -> Option<(u16, ThreeFactor)> {
         let bit = 1u64.checked_shl(u32::from(rule)).unwrap_or(0);
@@ -1120,7 +1140,9 @@ impl Model<'_> {
 
     /// For an integrator below threshold: when will its slow currents and direct-potential modulators carry it to
     /// `target`? Without currents, see [`Self::predict_direct_crossing`]. With them the potential is
-    /// `u·e^(−t/τm) + Σ I·κ(t) + Σ m·e^(−t/τ)`: a bound rules most cases out cheaply, and the rest are scanned.
+    /// `u·e^(−t/τm) + Σ I·κ(t) + Σ m·e^(−t/τ)`: a bound rules most cases out cheaply, and the rest are scanned. The
+    /// relative refractoriness as of `now`, which `target` has in it, fades meanwhile. (It is without bound right after the
+    /// refractory period: held as it is, it would rule everything out.)
     #[inline]
     fn predict_crossing(&self, st: &NeuronState, u: f64, now: SimTime, target: f64) -> Wakeup {
         if st.currents.is_empty() {
@@ -1128,7 +1150,14 @@ impl Model<'_> {
         }
         // Relative to the leak reversal, the potential decays toward 0 (the gates still see the real potential).
         let (v, leak) = (u, self.neuron.leak());
-        let (u, target) = (u - leak, target - leak);
+        let (base, free) = match st.last_fire {
+            Some(fired) => (
+                self.neuron.base_refractoriness,
+                since_ms(now, fired) - self.neuron.refractory_ms,
+            ),
+            None => (0.0, 1.0),
+        };
+        let (u, target) = (u - leak, target - base / free - leak);
         let tau_m = self.neuron.decay_ms;
         let terms = self.moving_terms(st, now);
         let bound = u.max(0.0)
@@ -1141,6 +1170,7 @@ impl Model<'_> {
             u * decay(t, tau_m)
                 + currents::contribution(&st.currents, tau_m, t, v)
                 + terms.iter().map(|(m, tau)| m * decay(t, *tau)).sum::<f64>()
+                - base / (free + t)
         };
         let horizon = 5.0
             * st.currents
@@ -1279,7 +1309,7 @@ impl Model<'_> {
             own.way.settle(&mut st.currents);
             self.elapse(st, now);
         } else {
-            let dt = self.elapse(st, now);
+            let dt = self.elapse_free(st, now);
             let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
             let decayed = p.leak() + (st.u - p.leak()) * decay(dt, p.decay_ms) + from_currents;
             st.u = decayed.max(p.min_potential_mv);
@@ -1410,7 +1440,7 @@ impl Model<'_> {
         let (mut charge, mut tau_ms) = (0.0, 1.0);
         if let Some((c, q)) = event.current {
             // With a reversal potential, the driving force is taken at arrival and held for the current's course.
-            (charge, tau_ms) = (p.synaptic_jump(q, met), c.tau_ms);
+            (charge, tau_ms) = (p.synaptic_jump(q, before), c.tau_ms);
             currents::add(&mut st.currents, tau_ms, charge, c.gate);
         }
         if self.wakes {
@@ -1479,13 +1509,20 @@ impl Model<'_> {
         }
         let p = self.neuron;
         let now = event.now;
-        let dt = self.elapse(st, now);
+        let since = since_ms(now, st.last_event);
+        let dt = self.elapse_free(st, now);
         let from_currents = currents::advance(&mut st.currents, p.decay_ms, dt, st.u);
         let d = decay(dt, p.decay_ms);
         // Membrane noise is exact Ornstein–Uhlenbeck: its spread saturates at σ·√(τ/2) however long the gap.
+        let noise = if dt > 0.0 {
+            ou_noise(p.noise_mv, dt, d, rng)
+        } else {
+            // (Drawn while it is refractory, too, so that random numbers don't depend on who is.)
+            ou_noise(p.noise_mv, since, 1.0, rng);
+            0.0
+        };
         let leak = p.leak();
-        let decayed =
-            (leak + (st.u - leak) * d + ou_noise(p.noise_mv, dt, d, rng) + from_currents).max(p.min_potential_mv);
+        let decayed = (leak + (st.u - leak) * d + noise + from_currents).max(p.min_potential_mv);
         if let Some((c, q)) = event.current {
             // With a reversal potential, the driving force is taken at arrival and held for the current's course.
             currents::add(&mut st.currents, c.tau_ms, p.synaptic_jump(q, decayed), c.gate);
@@ -1552,14 +1589,11 @@ impl Model<'_> {
             }
             _ => {
                 st.u = p.reset();
-                // Slow excitatory currents may carry it over again once the refractory period ends.
+                // Slow excitatory currents may carry it over again once the refractory period ends: look then, as the
+                // potential stays where it is until.
                 let wakeup = match self.refractory_end(st) {
                     Some(end) if st.currents.iter().any(|c| c.level > 0.0) => {
-                        let rest = end.saturating_duration_since(now);
-                        match self.predict_crossing(st, st.u, now, threshold - st.b - st.h) {
-                            Wakeup::In(t) => Wakeup::In(t.max(rest).max(SimDuration::NANOSECOND)),
-                            other => other,
-                        }
+                        Wakeup::In(end.saturating_duration_since(now).max(SimDuration::NANOSECOND))
                     }
                     _ => Wakeup::Keep,
                 };

@@ -254,8 +254,8 @@ impl Own {
         self.way.look_to(self.next());
     }
 
-    /// Something happens at `now`, up to where the neuron has been taken: returns its potential. (While refractory, it
-    /// drifts away from the reset potential a little until something puts it back there.)
+    /// Something happens at `now`, up to where the neuron has been taken: returns its potential. (While it is refractory,
+    /// that isn't kept at the reset potential here.)
     pub(crate) fn come_to(&mut self, now: SimTime) -> f64 {
         self.way.go(now);
         self.way.potential()
@@ -363,10 +363,7 @@ impl Own {
                 }
                 if self.way.refractory_until == Some(to) {
                     self.way.refractory_until = None;
-                    // (A neuron that a current drives is looked at now: it starts from the reset potential.)
-                    if currents.iter().any(|c| c.level > 0.0) {
-                        self.way.reset(p);
-                    }
+                    self.way.reset(p);
                     self.way.look_to(self.next());
                     continue;
                 }
@@ -755,8 +752,7 @@ mod tests {
             ),
             ("jumps and currents", cell(None), vec![slow(100.0, None, Some(1.0))]),
             ("no leak", no_leak, vec![SynapseParams::fixed()]),
-            // An inhibitory signal acts by the potential it meets, even while the neuron is refractory: then that
-            // drifts from the reset potential until the next signal puts it back there.
+            // An inhibitory signal acts by the potential it meets: the reset potential while the neuron is refractory.
             (
                 "inhibition",
                 reversals,

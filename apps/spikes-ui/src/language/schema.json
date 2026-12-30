@@ -306,7 +306,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`, and best a few mV below `threshold`: a neuron that is reset to its threshold can fire again as soon as the refractory period ends. Default: `resting_potential`."
       },
       {
         "key": "excitatory_reversal",
@@ -638,7 +638,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`, and best a few mV below `threshold`: a neuron that is reset to its threshold can fire again as soon as the refractory period ends. Default: `resting_potential`."
       },
       {
         "key": "excitatory_reversal",
@@ -988,7 +988,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`, and best a few mV below `threshold`: a neuron that is reset to its threshold can fire again as soon as the refractory period ends. Default: `resting_potential`."
       },
       {
         "key": "excitatory_reversal",
@@ -1390,7 +1390,7 @@
           "quantity": "potential",
           "unit": "mV"
         },
-        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`. Default: `resting_potential`."
+        "details": "**Reset potential:** where the membrane potential goes right after a spike.\n\nAfter a spike, and during the `refractory_period`, the potential is held here.\n\n**Values:** not below `resting_potential`, and best a few mV below `threshold`: a neuron that is reset to its threshold can fire again as soon as the refractory period ends. Default: `resting_potential`."
       },
       {
         "key": "excitatory_reversal",

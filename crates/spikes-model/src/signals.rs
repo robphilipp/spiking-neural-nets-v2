@@ -84,7 +84,8 @@ impl Model<'_> {
                 let dt = since_ms(now, st.last_event);
                 let (mut b, mut h, mut rate_hz) = (st.b, st.h, st.rate_hz);
                 p.intrinsic.advance(&mut b, &mut h, &mut rate_hz, dt);
-                let decayed = (leak + (st.u - leak) * decay(dt, p.decay_ms)).max(p.min_potential_mv);
+                let (from, dt) = self.freed(st, now, dt).map_or((st.u, dt), |free| (p.reset(), free));
+                let decayed = (leak + (from - leak) * decay(dt, p.decay_ms)).max(p.min_potential_mv);
                 let updated = (p.synaptic_jump(jump, decayed) + decayed).max(p.min_potential_mv);
                 let u = match self.refractoriness(st, now) {
                     Some(eta) => (updated + eta + (b + h) < p.threshold_mv).then_some(updated),
