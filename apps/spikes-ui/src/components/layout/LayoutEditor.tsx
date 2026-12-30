@@ -66,7 +66,7 @@ function newChart(type: ChartSpec["type"]): ChartSpec {
     case "body":
       return { type, back: { names: [] }, belly: { names: [] }, bend: 1 };
     case "network3d":
-      return { type, colorBy: "style", shown: true, connections: true, shape: true, neuronSize: 1 };
+      return { type, colorBy: "style", shown: true, connections: true, shape: true, neuronSize: 1, bending: true };
     default:
       return { type };
   }

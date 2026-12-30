@@ -110,6 +110,10 @@ export const KEYS: Record<string, Docs> = {
     connections: "Whether the 3D view starts with lines for the connections (default true). Without them, a hovered neuron's are still drawn.",
     shape: "Whether the 3D view starts with the network's shape drawn around it, if the network file gives one (default true).",
     neuron_size: "How large the 3D view draws the neurons to start with, times their usual size: 0.25 to 16 (default 1).",
+    back: "For a view that bends with the body: the muscles along its back, a selector (as in a `body` chart). Needs `belly` too.",
+    belly: "The muscles along its belly: a selector.",
+    bend: "How strongly the body bends, times the usual (default 1).",
+    bending: "Whether the 3D view starts bending with the body, if `back` and `belly` are given (default true).",
   },
   "chart.overview": {
     ...COMMON,
@@ -151,7 +155,7 @@ const VALUES: Record<string, readonly string[]> = {
   layout: LEGEND_LAYOUT_CHOICES,
   position: LEGEND_POSITION_CHOICES,
 };
-const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "auto", "show", "relative", "scale_auto"]);
+const BOOLEANS = new Set(["legend", "bands", "cadence", "shown", "connections", "shape", "bending", "auto", "show", "relative", "scale_auto"]);
 const SELECTOR_KEYS = new Set(["prefix", "regex", "names"]);
 
 export interface Completion {

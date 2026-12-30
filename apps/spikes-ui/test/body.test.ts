@@ -72,6 +72,13 @@ describe("a body", () => {
     expect(mean(body.bend)).toBe(0);
     expect(mean(body.backHz)).toBe(0);
   });
+  it("stays bent when a run's last frame ends a little before the one before it did", () => {
+    const body = new Body(muscles);
+    run(body, 1000, every(50, BACK));
+    const before = mean(body.bend);
+    body.add({ t0Ms: 996, t1Ms: 998, neurons: [] });
+    expect(mean(body.bend)).toBeCloseTo(before);
+  });
 });
 
 it("a center line is as long as the body, centered, and level when it's straight", () => {

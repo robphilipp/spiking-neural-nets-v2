@@ -536,6 +536,22 @@ A membrane chart draws a line per neuron, named after it, in the selector's orde
 | `connections` | `true` | Whether the 3D view draws the connections (all of them faintly, in a network of up to 50,000, and the selected neurons'), and its **Connections** switch to start with. Without them, a neuron's connections still show while the pointer is on it |
 | `shape` | `true` | Whether the 3D view draws the network's [shape](reference-network.md#record-shape) around it, if the network file gives one, and its **Shape** switch to start with |
 | `neuron_size` | `1` | How large the neurons are drawn, times their usual size (which goes by how far apart they are): 0.25 to 16. The 3D view's **Size** slider starts from it |
+| `back`, `belly` | none | The muscles along the back and the belly of a body to bend with, as in a [`body`](#body) chart: a [selector](#neuron-selectors) each. Both or neither |
+| `bend` | `1` | How strongly the body bends, times the usual; above 0 |
+| `bending` | `true` | Whether the 3D view bends, if it has `back` and `belly`, and its **Bend** switch to start with |
+
+```toml
+[[chart]]
+type = "network3d"
+back = { regex = "^MD" }
+belly = { regex = "^MV" }
+```
+
+With `back` and `belly`, the 3D view bends as the muscles pull, the same way as the [`body`](#body) chart, and takes
+the network's shape, neurons and connections along. The bend comes on top of the curve that the network has at rest,
+in the plane of its back and belly. The middle of the body stays in place. This is for looks only: the neurons'
+positions in the network, the connections' lengths and their delays stay as they are. A network of more than 5,000
+neurons doesn't bend.
 
 ### `overview`
 

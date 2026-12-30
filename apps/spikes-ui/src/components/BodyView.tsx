@@ -1,9 +1,9 @@
-import { type Frame, timeMs, type Network } from "@spikes/client";
+import type { Frame, Network } from "@spikes/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Observable } from "rxjs";
 import { Body, centerLine, halfWidth, placeMuscles, SECTIONS } from "../body";
 import { type NeuronSelector, selectNeurons } from "../chartView";
-import { spikeNeurons } from "../live";
+import { spikeNeurons, spikeTimes } from "../live";
 import { cssColor, useThemeMode } from "../theme";
 
 /** The sides' colors; a side's part is drawn in it as strongly as its muscles pull. */
@@ -50,7 +50,7 @@ export function BodyView({ network, frames, back, belly, bend, width, height }: 
     const sub = frames.subscribe((f) => {
       const neurons = spikeNeurons(f);
       setBlind(neurons === null && !!f.spikeBins);
-      const times = f.spikes ? Float64Array.from(f.spikes.offset, (o) => timeMs(f.header, o)) : undefined;
+      const times = spikeTimes(f);
       body.add({ t0Ms: f.header.t0Ms, t1Ms: f.header.t1Ms, neurons: neurons ?? [], ...(times ? { times } : {}) });
       soon();
     });

@@ -3,9 +3,12 @@
 // network. The body view (components/BodyView.tsx) draws it.
 
 import type { ListOf, Neuron, Shape } from "@spikes/client";
+import { RESTART_MS } from "./synchrony";
 
 /** The body is drawn in this many sections. */
 export const SECTIONS = 60;
+/** The 3D view bends networks of up to this many neurons with their body. */
+export const BENDS_UP_TO = 5000;
 /** How long a muscle keeps pulling after a spike, in simulated ms (its pull fades with this time constant). */
 export const PULL_MS = 150;
 /** How long the body takes to follow, in simulated ms. */
@@ -43,10 +46,42 @@ function along(points: Shape["points"], p: readonly number[]): number {
   return at;
 }
 
+/** The point this far along the line. */
+function pointAlong(points: Shape["points"], at: number): [number, number, number] {
+  let before = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1]!, points[i]!];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (at <= before + length || i === points.length - 1) {
+      const f = length > 0 ? Math.min(1, (at - before) / length) : 0;
+      return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])];
+    }
+    before += length;
+  }
+  return [...points[0]!];
+}
+
 /** The muscles' places along the body: along the network's shape, if it has one, else along the longest side of the
  *  space they take up. The first and the last are at the ends. Those whose position isn't known are left out (in a big
  *  network, the engine lists only some). */
 export function placeMuscles(back: ListOf<Placed> | Placed[], belly: ListOf<Placed> | Placed[], shape?: Shape | null): { back: Muscle[]; belly: Muscle[] } {
+  const { back: b, belly: v } = placeBody(back, belly, shape);
+  return { back: b, belly: v };
+}
+
+type Point = [number, number, number];
+/** The muscles' places along the body, and where the body is while it's at rest. */
+export interface PlacedBody {
+  back: Muscle[];
+  belly: Muscle[];
+  /** Its center line: a point at the start of each section, and the last one's end. */
+  line: Point[];
+  /** The direction (length 1) from its belly to its back. */
+  up: Point;
+}
+
+/** As {@link placeMuscles}, with the body's center line and which way its back is. */
+export function placeBody(back: ListOf<Placed> | Placed[], belly: ListOf<Placed> | Placed[], shape?: Shape | null): PlacedBody {
   const sides = [back, belly].map((side) => side.map((n) => n).flatMap(({ index, position }) => (position ? [{ index, position }] : [])));
   const all = sides.flat();
   const span = (k: number) => {
@@ -67,7 +102,22 @@ export function placeMuscles(back: ListOf<Placed> | Placed[], belly: ListOf<Plac
     high = Math.max(high, v);
   }
   const placed = sides.map((side, i) => side.map(({ index }, j) => ({ index, at: high > low ? (raw[i]![j]! - low) / (high - low) : 0.5 })));
-  return { back: placed[0]!, belly: placed[1]! };
+  // The center line: the shape's, from the first muscle to the last, or straight along the longest side.
+  const middle = [0, 1, 2].map((k) => sides.reduce((sum, side) => sum + side.reduce((s, n) => s + n.position[k]!, 0) / Math.max(side.length, 1), 0) / 2) as Point;
+  const line = Array.from({ length: SECTIONS + 1 }, (_, s): Point => {
+    const at = all.length ? low + ((high - low) * s) / SECTIONS : 0;
+    return shape && shape.points.length > 1 ? pointAlong(shape.points, at) : (middle.map((v, k) => (k === axis ? at : v)) as Point);
+  });
+  // Which way the back is: how far the muscles are from the center line there, the back's one way and the belly's the other.
+  const up: Point = [0, 0, 0];
+  sides.forEach((side, i) =>
+    side.forEach((n, j) => {
+      const c = line[Math.round(placed[i]![j]!.at * SECTIONS)]!;
+      for (const k of [0, 1, 2] as const) up[k] += ((i === 0 ? 1 : -1) * (n.position[k]! - c[k])) / side.length;
+    }),
+  );
+  const length = Math.hypot(...up);
+  return { back: placed[0]!, belly: placed[1]!, line, up: length > 0 ? (up.map((v) => v / length) as Point) : [0, 1, 0] };
 }
 
 /** One side's muscles: how hard each pulls, and how that adds up in each section. */
@@ -135,19 +185,21 @@ export class Body {
 
   add({ t0Ms, t1Ms, neurons, times }: Pulls) {
     // Time went back (a new run, or a replay from an earlier place): straight again.
-    if (this.now !== null && t1Ms < this.now) {
+    // (Not a little back: the last frame of a run may end a few ms before the one before it did.)
+    if (this.now !== null && t1Ms < this.now - RESTART_MS) {
       this.back.fade(0);
       this.belly.fade(0);
       this.bend.fill(0);
       this.now = null;
     }
-    const passed = t1Ms - (this.now ?? t0Ms);
-    this.now = t1Ms;
+    const now = Math.max(t1Ms, this.now ?? t1Ms);
+    const passed = now - (this.now ?? t0Ms);
+    this.now = now;
     const fade = Math.exp(-passed / PULL_MS);
     this.back.fade(fade);
     this.belly.fade(fade);
     for (let i = 0; i < neurons.length; i++) {
-      const amount = (1000 / PULL_MS) * Math.exp(-Math.max(0, t1Ms - (times ? times[i]! : (t0Ms + t1Ms) / 2)) / PULL_MS);
+      const amount = (1000 / PULL_MS) * Math.exp(-Math.max(0, now - (times ? times[i]! : (t0Ms + t1Ms) / 2)) / PULL_MS);
       this.back.spike(neurons[i]!, amount);
       this.belly.spike(neurons[i]!, amount);
     }

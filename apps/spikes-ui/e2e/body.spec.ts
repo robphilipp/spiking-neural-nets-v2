@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { ASSEMBLIES_INPUTS, FOLDER, openAndBuild, sections, written } from "./viewFixtures";
 
 // The body chart: a body that bends toward the side whose muscles fire more. Here half of the cells stand for the
@@ -37,4 +37,46 @@ test("a body chart bends toward the side that fires, and its strength is edited 
 test("a body chart whose muscles aren't in the network says so", async ({ page }) => {
   await openAndBuild(page, "assemblies", files(VIEW.replace("^exc-[0-7]$", "^MD")));
   await expect(page.getByTestId("body-missing")).toContainText("back picks no neurons");
+});
+
+interface View3D {
+  moved: () => number;
+  project: (neuron: number) => { x: number; y: number };
+}
+const view3d = <T>(page: Page, f: "moved") => page.evaluate((k) => (window as unknown as { __spikes3d?: View3D }).__spikes3d?.[k]() as T, f);
+
+test("the 3D view bends with the body's muscles, and can be held straight", async ({ page }) => {
+  const layout = VIEW.replace('type = "body"', 'type = "network3d"');
+  await openAndBuild(page, "assemblies", files(layout));
+  const toggle = page.getByTestId("show-bending");
+  await expect(toggle).toBeChecked();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeLessThan(0.01); // nothing pulls yet
+  await page.getByTestId("start").click();
+  await expect.poll(() => view3d<number>(page, "moved"), { timeout: 20_000 }).toBeGreaterThan(5);
+
+  // Pointing at a neuron finds it where it's drawn now.
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("state")).toHaveText("ready");
+  expect(await view3d<number>(page, "moved")).toBeGreaterThan(5);
+  const canvas = page.locator("canvas[data-engine]");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  let found = 0;
+  for (let i = 0; i < 16; i++) {
+    const at = await page.evaluate((n) => (window as unknown as { __spikes3d: View3D }).__spikes3d.project(n), i);
+    await page.mouse.move(box.x + at.x, box.y + at.y);
+    // (Drawn, hovered and shown over a few pictures.)
+    await page.waitForTimeout(150);
+    const text = (await page.getByTestId("neuron-tooltip").count()) ? await page.getByTestId("neuron-tooltip").textContent() : "";
+    if (new RegExp(`^exc-${i}(?!\\d)`).test(text!)) found++;
+  }
+  // (Not all: some are behind another one, 5 seen like this and 6 unbent.)
+  expect(found).toBeGreaterThanOrEqual(9);
+  await page.screenshot({ path: "test-results/bend-3d.png" });
+
+  await toggle.click();
+  await expect.poll(() => view3d<number>(page, "moved")).toBeLessThan(0.01);
+  await expect(page.getByTestId("view-layout")).toContainText("modified");
+  await page.getByTestId("view-save").click();
+  expect((await written(page, `${FOLDER}/views/assemblies.view.toml`)).chart[0]).toMatchObject({ type: "network3d", back: { regex: "^exc-[0-7]$" }, bending: false });
 });
