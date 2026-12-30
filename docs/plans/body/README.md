@@ -1,6 +1,6 @@
 # Plan: a body in the network
 
-Status: **steps 1 and 5 done** (2026-12-30), the others proposed. The engine parts marked **[engine]** are open: the
+Status: **steps 1 and 5 done** (2026-12-30), step 6 designed, the others proposed. The engine parts marked **[engine]** are open: the
 questions are with the "Spikes engine performance" session.
 
 ## Goal
@@ -108,24 +108,73 @@ hides them. This is work in the app only, for any network with a `body`, and dep
 
 ### 6. Touching the body with the mouse
 
-In the 3D view, a click on the body touches it there: the sensory neurons nearest to that place get input, and what the
-worm does about it shows in the view. It needs a **Touch** switch, as a click on a neuron selects it already. A mark shows
-where the touch is and which neurons feel it. Holding the button down keeps touching.
+With a **Touch** switch on, pressing the mouse on the body in the 3D view touches it there for as long as the button is
+down. The neurons that feel that place get input, and what the worm does about it shows in the view. Designed
+(2026-12-30), not built.
 
-- **Which neurons can feel it:** the network file has to say, for example with a set or a neuron setting. Nearest of *all*
-  neurons would mostly be ones that don't sense touch. In the worm there are the sets `touch_anterior` (ALM, AVM),
-  `touch_posterior` (PLM, PVM) and `nose_touch`.
-- **Nearest to what:** in the worm, not to the cell body. A touch neuron feels along its long process: PLM's cell body
-  is in the tail, but it feels touch from there up to about the middle of the body, and ALM's process goes forward to
-  the nose. So a neuron needs a stretch of the body that it feels, with its position as the default. By cell bodies
-  alone, a touch halfway along the back half would reach PVM and never PLM.
-- **How strong and how long:** the worm's touch input files use 100 Hz of 12 mV; its notes say it takes 50–100 Hz to get
-  past the touch neurons. So a touch is a short burst, not one pulse, with its strength as a setting.
-- **What there is:** the app can send neurons one pulse at any time (`Stimulate`), and fire a pulse source of the
-  input file. To find out: whether a touch is in the recording, so that a replay shows it, and whether a burst sent
-  pulse by pulse from the app is steady enough or the engine should make it.
+**In the network file:** a neuron that feels touch says which stretch of the body it feels.
 
-It doesn't depend on steps 2–4, but is worth the most after them: then a touch could change how the worm crawls.
+```
+(name=alm, extends=neuron, touch=(ahead=230 µm)),
+```
+
+- `ahead` and `behind`: how far it feels from its own place, along the body, toward the head and toward the tail (default
+  0 each, at least one above 0). `ahead` means the same as for `stretch` in step 3.
+- `rate` (default 100 Hz) and `input` (default 12 mV): what it gets while it's touched, as in the worm's touch input files.
+- A neuron feels its stretch all the way around the body, on both sides (see the tests below).
+- A `touch` without a `body` or a `shape` is an error: there would be no body to touch.
+
+**In the app:** the place is the part of the center line nearest to the pointer, as the body is drawn now, bent or not, and
+only if the pointer is on the body. A ring around the body marks it, and the neurons that feel it light up; before pressing,
+hovering shows the same faintly. With the switch on, a press on the body doesn't turn the view; beside the body it does.
+Where no neuron feels anything, the ring is gray and nothing is sent.
+
+**How it gets to the neurons:** as a sensor, which the engine has already. The app connects one called `touch`, with a
+channel for each neuron that feels, encoding `rate`, and sends a sample every 20 ms while the button is down. So this step
+needs **no change to the simulation**. Tried with the worm, connecting in the middle of a run, three presses of 0.5 s:
+
+- The input came to 100–105 Hz per neuron at full speed, for as long as each press, and none of the batches was late. At a
+  quarter of the speed it lasted a quarter of the simulated time, as it should.
+- It's in the recording (`sensor_inputs`), and so are the spikes it causes, so a replay shows what the worm did. The mark for
+  the touch itself wouldn't show in a replay at first.
+- If the app stops sending, the touch ends by itself within 20 ms.
+- Not while a run goes as fast as possible: it takes no realtime input. The switch is off then, and says why.
+
+`Stimulate` would be simpler but isn't recorded, and its pulses would be as uneven as the app's timers.
+
+**What the worm would do.** Spikes of the motor neurons and the muscles in 1.5 s, with 100 Hz of 12 mV (40 runs each, by the
+command line). "Right" is how many runs went the way that the worm goes: backward from the front, forward from the back.
+
+| Touched | Neurons that get input | For | Backward | Forward | Muscles | Right |
+|---|---|---|---|---|---|---|
+| Front | ALM, AVM | 0.3 s | 22 | 1 | 35 | 40 of 40 |
+| Front | ALM, AVM | 1 s | 89 | 4 | 146 | 40 of 40 |
+| Front | ALM, AVM, PVM | 0.3 s | 29 | 3 | 54 | 40 of 40 |
+| Back, ahead of PVM | PLM, PVM | 0.3 s | 1 | 3 | 2 | 35 of 40 |
+| Back, ahead of PVM | PLM, PVM | 1 s | 8 | 14 | 14 | 32 of 40 |
+| Tail, behind PVM | PLM | 0.3 s | 0 | 0 | 0 | 6 of 40 |
+| Tail, behind PVM | PLM | 1 s | 1 | 1 | 0 | 17 of 40 |
+
+- **One side alone does nothing:** ALML or PLML by itself, up to 200 Hz, never made a motor neuron fire (60 runs each). That's
+  why a touch goes all the way around. In the worm, one side is enough, so this is a limit of the network.
+- **A touch on the front will show; one on the back hardly will:** its muscles fire 2 to 14 spikes in all. And neither
+  makes the worm crawl, as it has no rhythm of its own yet (steps 2–4).
+
+**In the worm's file.** The stretches follow the neurons' fibers ([WormAtlas](https://www.wormatlas.org/mechanosensoryneurons.html)):
+
+| Neuron | Cell body | Feels |
+|---|---|---|
+| ALM (left, right) | Middle, x = -61 | Ahead of it, almost to the nose |
+| AVM | Middle, x = -56 | Ahead of it, to the pharynx |
+| PLM (left, right) | Tail, x = 410 | Ahead of it, up to about ALM's cell bodies |
+| PVM | Back half, x = 189 | Ahead of it, into the front of the body. **Behind it: see decision 6** |
+
+The lengths in µm would be estimates, marked as such in the file.
+
+**Parts**, each its own branch: the `touch` setting (parser, reference, protocol); the switch in the app; the worm's file.
+
+Left for later: harsh touch (PVD, FLP) and the nose, which make this network fire several times as much; the touch's mark in
+replays; adjusting the strength in the app.
 
 ### Later, not in this plan
 
@@ -162,4 +211,5 @@ come later.
 | 2 | `strength` at **the most the body can bend**, or per unit of **curvature** | At the most: easy to read. Curvature would compare better with measurements |
 | 3 | `ahead` in **µm**, or as a **share of the body's length** | µm, as for `within` and positions |
 | 4 | Start with **step 1 now**, or wait until the engine questions are answered | Now: it doesn't depend on them |
-| 5 | A touch reaches the **nearest cell bodies**, or the neurons whose **stretch of the body** it is on | The stretch, with the cell body as the default: that's how the worm's touch neurons work |
+| 5 | A touch reaches the **nearest cell bodies**, or the neurons whose **stretch of the body** it is on | The stretch: that's how the worm's touch neurons work. By cell bodies, a press on one side would reach one neuron and do nothing |
+| 6 | PVM, behind its cell body: feels **nothing**, as in the worm, or **down to the tail** | Down to the tail, marked as an assumption. The tail-touch input files do the same; without it, touching the tail does next to nothing here |
