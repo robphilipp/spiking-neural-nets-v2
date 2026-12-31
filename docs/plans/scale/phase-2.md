@@ -119,7 +119,7 @@ The order puts first what also helps networks of 100,000 to a million neurons. *
 | **4. Senders with few connections** (built) | A sorted list instead of a table | Under 30 bytes per connection from anywhere, instead of 78. Not slower. Measured, on one of 64 machines for a million neurons: 27 bytes with 20 connections per neuron, 23 with 100 and 20 with 300 (before: 100, 52 and 38). Runs take the same time, or 2-4% less where senders have few connections. Same results in 70 networks |
 | **5. A machine owns an area** (built) | Areas for every kind of placement: formulas, lists, and the new random places | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB, on a grid and at random. A list of 10 million places: each machine keeps only its part. Neurons that aren't placed at random are where they were. Measured: see [below](#what-came-out-of-step-5) |
 | **6. The rest goes by share, too** (built) | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app. Measured: see [below](#what-came-out-of-step-6) |
-| **7. The whole phase's test** | | 100 million neurons on 8 machines: each uses memory only for its share |
+| **7. The whole phase's test** (done) | A run gives back the memory of its bursts. Machines wait for each other for as long as building takes | 100 million neurons on 8 machines: each uses memory only for its share. Measured: see [below](#what-came-out-of-step-7) |
 
 Step 5 is large, and is only needed from about 10 million neurons. After step 4 is a good place to stop and look.
 
@@ -175,11 +175,45 @@ And a helper with 1/64 of a network, with two inputs to its neurons, recorded:
 - **A saved run comes back in parts:** each machine gets only its own. It is still collected on the engine's machine: phase 6.
 - **Random input that is sent to the neurons has other random numbers with `placement=by_area`:** each partition has a source
   of its own. All other networks give the same results as before.
-- **What a run takes while it goes** now is most of it: 570 bytes for each of a machine's neurons that draws its own random input,
-  and a few hundred bytes more if all neurons get input or fire at the same instant. The engine keeps the space of its largest burst.
-  To be looked at before a billion neurons run.
+- **What a run takes while it goes** was most of it, since the engine kept the space of its largest burst. That changed in
+  step 7.
 - **Still by neuron of the network:** a signal with a channel for each neuron is worked out for all of them on every machine. The
   engine's machine writes the table of all neurons for a recording: about 75 bytes each, so 75 GB for a billion.
+
+### What came out of step 7
+
+There were no 8 machines for this, only one computer with 4 cores and 15 GB. So there are two halves: 8 machines as 8 programs on
+it, with a tenth of the neurons, and one of the 8 shares of 100 million alone.
+
+**8 machines, 10 million neurons** with 6 connections each, random input, recorded and counted for the overview: built in 109 s,
+with about 740 MB on each machine, and 1.1 GB after 20 ms. With 200,000 and 2 million neurons, one machine and 8 give exactly the
+same spikes, also with very different shares, and when a saved run continues.
+
+**One machine's share takes the same memory whatever the size of the network.** Always 1.25 million neurons of its own, with 2.5
+million connections:
+
+| Neurons in the network | Machines | Built | After 50 ms |
+| --- | --- | --- | --- |
+| 10 million | 8 | 651 MB | 1,077 MB |
+| 40 million | 32 | 651 MB | 1,090 MB |
+| 80 million | 64 | 652 MB | 1,095 MB |
+
+**One of 8 shares of 100 million neurons:** 12.5 million of its own, with 25 million connections. Built in 62 s with 6.4 GB (at
+most 9.2 on the way), 10.0 GB after 100 ms with 23 million spikes recorded. At first it didn't fit: the run needed more than
+15 GB. So this was changed (and the share of 500 million neurons in step 6 now takes 4.0 GB when built and 6.4 GB after 100 ms,
+instead of 4.9 and 9.5):
+
+- **A run gives back the memory of its bursts.** At the first instant every neuron is told of its input, and that passed through
+  six lists that each kept their largest size: about 330 bytes for each neuron. And each slot of the calendar of events kept its
+  own largest list: 47 times what was in it, in a test. Now lists keep about what they needed lately. Runs are as fast as before.
+- **Where neurons are is only looked up for modulators.** Without any, that saves another 100 bytes for each neuron.
+- **Machines wait for each other as long as it takes.** With three or more, a build failed if one of the later machines took half a
+  second longer than one before it. And it failed whenever a part took longer than 150 seconds, as large ones do. Now a machine
+  that is building shows every 5 seconds that it's still there. Measured: a build of
+  266 s on 8 machines.
+
+What is left: a saved run is still collected on the engine's machine, with about 3.5 kB for each neuron of the network on the
+way (with 10 connections each). So 100 million neurons can run, but not be saved, until phase 6.
 
 **What it gives,** for a billion neurons with 1,000 connections each, on 128 machines with 64 cores (calculated):
 
