@@ -533,6 +533,27 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     return () => void toast.dismiss(QUIET_TOAST);
   }, [silent]);
 
+  /** The body that the 3D view bends with, if there is one: with the layout's muscles, or the network's own. */
+  const body3d = (() => {
+    const c = view.charts.find((x) => x.type === "network3d");
+    if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
+    return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
+  })();
+  // Touching the body with the mouse, if any neurons feel it: on until it's switched off (not kept in the layout).
+  const [touchOn, setTouchOn] = useState(false);
+  const canTouch = !replay && !!body3d && !!network?.body?.touch.length;
+  const touchable = canTouch && touchOn && !asFastAsPossible;
+  const touchInput = useRef<TouchInput | null>(null);
+  useEffect(() => {
+    if (!touchable || !client || id === null || !network) return;
+    const input = new TouchInput(client, id, network, setError);
+    touchInput.current = input;
+    return () => {
+      touchInput.current = null;
+      input.close();
+    };
+  }, [touchable, client, id, network]);
+
   // (Every hook is above this: the page renders without a session first when one is picked from the Run page.)
   if (id === null) {
     return <Notice>Open or write a network on the Network page and apply it first.</Notice>;
@@ -635,26 +656,6 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   );
   const shapeToggle = (testId: string) =>
     network?.shape && <Toggle label="Shape" checked={shape} onChange={setShape} testId={testId} title="Draw the shape that the network is inside of" />;
-  /** The body that the 3D view bends with, if there is one: with the layout's muscles, or the network's own. */
-  const body3d = (() => {
-    const c = view.charts.find((x) => x.type === "network3d");
-    if (c?.type !== "network3d" || !network || network.listed.length > BENDS_UP_TO) return null;
-    return c.body?.back || network.body ? (c.body ?? { bend: 1 }) : null;
-  })();
-  // Touching the body with the mouse, if any neurons feel it: on until it's switched off (not kept in the layout).
-  const [touchOn, setTouchOn] = useState(false);
-  const canTouch = !replay && !!body3d && !!network?.body?.touch.length;
-  const touchable = canTouch && touchOn && !asFastAsPossible;
-  const touchInput = useRef<TouchInput | null>(null);
-  useEffect(() => {
-    if (!touchable || !client || id === null || !network) return;
-    const input = new TouchInput(client, id, network, setError);
-    touchInput.current = input;
-    return () => {
-      touchInput.current = null;
-      input.close();
-    };
-  }, [touchable, client, id, network]);
   const touch = touchable
     ? {
         press: (neurons: number[]) => touchInput.current?.press(neurons),
