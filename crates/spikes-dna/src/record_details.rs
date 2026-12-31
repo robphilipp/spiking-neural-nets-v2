@@ -148,6 +148,16 @@ $$
 **Input lost:** as all input from outside, what arrives during a neuron's refractory period does nothing."#,
     ),
     (
+        "background",
+        r#"**Purpose:** a neuron that is active at rest, or that gets what the rest of a brain would send it, without an input file.
+
+**What it does:** the same as an input file's `poisson` source for these neurons, with `rate` as its `hz` and `input` as its `mv`: each neuron gets its inputs at the times of a Poisson process of its own, from the start of the run to its end.
+
+**Speed:** from 200 Hz on, an integrator (`monostable_integrator`) with `membrane_noise=0 mV`, and without modulator receptors that move its potential or threshold, draws these inputs itself, which is about twice as fast. The others get them as events. It's the same random process either way.
+
+**In a replay:** the recorded spikes are played, so the background does nothing."#,
+    ),
+    (
         "tube",
         r#"**Purpose:** a tube around a line that may bend, with one radius or a changing one.
 

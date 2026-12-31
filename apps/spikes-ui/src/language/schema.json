@@ -497,6 +497,15 @@
           "record": "stretch"
         },
         "details": "Makes the neuron feel the network's `body` bend: with `stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]`, it's excited while the body bends toward the back between the neuron's own place and 200 µm toward the head, and inhibited while it bends toward the belly there.\n\nSo the muscles' spikes bend the body, and the bend acts on the neurons, which may drive the muscles. That's how a wave can travel along a body: each part follows the one ahead of it.\n\nIt's a list, so a neuron can feel several stretches, each with its own strength. They add up. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`."
+      },
+      {
+        "key": "background",
+        "doc": "Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest.",
+        "value": {
+          "type": "list",
+          "record": "background"
+        },
+        "details": "Input from outside the network that belongs to the neuron, not to an input file: with `background=[(rate=1000 Hz, input=0.3 mV)]`, each neuron gets 0.3 mV about 1,000 times a second, at random times of its own, from the start of every run. That can keep it firing at rest, so that others can quiet it.\n\nIt's a list, so a neuron can have several, such as one that excites and one that inhibits. They add up, also with a run's inputs.\n\n**Example:** with `decay_time=50 ms`, 1,000 Hz of 0.3 mV is a push of 1000 × 0.3 × 0.05 = 15 mV on average. With a threshold of 10 mV the neuron fires about 17 times a second."
       }
     ]
   },
@@ -838,6 +847,15 @@
           "record": "stretch"
         },
         "details": "Makes the neuron feel the network's `body` bend: with `stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]`, it's excited while the body bends toward the back between the neuron's own place and 200 µm toward the head, and inhibited while it bends toward the belly there.\n\nSo the muscles' spikes bend the body, and the bend acts on the neurons, which may drive the muscles. That's how a wave can travel along a body: each part follows the one ahead of it.\n\nIt's a list, so a neuron can feel several stretches, each with its own strength. They add up. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`."
+      },
+      {
+        "key": "background",
+        "doc": "Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest.",
+        "value": {
+          "type": "list",
+          "record": "background"
+        },
+        "details": "Input from outside the network that belongs to the neuron, not to an input file: with `background=[(rate=1000 Hz, input=0.3 mV)]`, each neuron gets 0.3 mV about 1,000 times a second, at random times of its own, from the start of every run. That can keep it firing at rest, so that others can quiet it.\n\nIt's a list, so a neuron can have several, such as one that excites and one that inhibits. They add up, also with a run's inputs.\n\n**Example:** with `decay_time=50 ms`, 1,000 Hz of 0.3 mV is a push of 1000 × 0.3 × 0.05 = 15 mV on average. With a threshold of 10 mV the neuron fires about 17 times a second."
       }
     ]
   },
@@ -1197,6 +1215,15 @@
           "record": "stretch"
         },
         "details": "Makes the neuron feel the network's `body` bend: with `stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]`, it's excited while the body bends toward the back between the neuron's own place and 200 µm toward the head, and inhibited while it bends toward the belly there.\n\nSo the muscles' spikes bend the body, and the bend acts on the neurons, which may drive the muscles. That's how a wave can travel along a body: each part follows the one ahead of it.\n\nIt's a list, so a neuron can feel several stretches, each with its own strength. They add up. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`."
+      },
+      {
+        "key": "background",
+        "doc": "Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest.",
+        "value": {
+          "type": "list",
+          "record": "background"
+        },
+        "details": "Input from outside the network that belongs to the neuron, not to an input file: with `background=[(rate=1000 Hz, input=0.3 mV)]`, each neuron gets 0.3 mV about 1,000 times a second, at random times of its own, from the start of every run. That can keep it firing at rest, so that others can quiet it.\n\nIt's a list, so a neuron can have several, such as one that excites and one that inhibits. They add up, also with a run's inputs.\n\n**Example:** with `decay_time=50 ms`, 1,000 Hz of 0.3 mV is a push of 1000 × 0.3 × 0.05 = 15 mV on average. With a threshold of 10 mV the neuron fires about 17 times a second."
       }
     ]
   },
@@ -1608,6 +1635,15 @@
           "record": "stretch"
         },
         "details": "Makes the neuron feel the network's `body` bend: with `stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]`, it's excited while the body bends toward the back between the neuron's own place and 200 µm toward the head, and inhibited while it bends toward the belly there.\n\nSo the muscles' spikes bend the body, and the bend acts on the neurons, which may drive the muscles. That's how a wave can travel along a body: each part follows the one ahead of it.\n\nIt's a list, so a neuron can feel several stretches, each with its own strength. They add up. Its own place along the body follows from its position, like a muscle's.\n\n**Values:** needs a `body`."
+      },
+      {
+        "key": "background",
+        "doc": "Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest.",
+        "value": {
+          "type": "list",
+          "record": "background"
+        },
+        "details": "Input from outside the network that belongs to the neuron, not to an input file: with `background=[(rate=1000 Hz, input=0.3 mV)]`, each neuron gets 0.3 mV about 1,000 times a second, at random times of its own, from the start of every run. That can keep it firing at rest, so that others can quiet it.\n\nIt's a list, so a neuron can have several, such as one that excites and one that inhibits. They add up, also with a run's inputs.\n\n**Example:** with `decay_time=50 ms`, 1,000 Hz of 0.3 mV is a push of 1000 × 0.3 × 0.05 = 15 mV on average. With a threshold of 10 mV the neuron fires about 17 times a second."
       }
     ]
   },
@@ -1864,6 +1900,34 @@
           "unit": "ms"
         },
         "details": "With it, the neuron feels how much the bend differs from what it has been lately: a bend that stays is felt less and less, and when it ends, the neuron feels the opposite for a while. Without it, a bend is felt for as long as it lasts.\n\n**Values:** above 0. Seconds, for a body that swings about once a second."
+      }
+    ]
+  },
+  {
+    "name": "background",
+    "doc": "Random input that a neuron gets all the time.",
+    "keys": [
+      {
+        "key": "rate",
+        "doc": "How often it comes, at random times.",
+        "value": {
+          "type": "quantity",
+          "quantity": "frequency",
+          "unit": "Hz"
+        },
+        "required": true,
+        "details": "The mean rate of a Poisson process, in simulated time. Each neuron has its own.\n\n**Tip:** many small inputs make a neuron fire more regularly than a few large ones with the same average push (`rate` × `input` × `decay_time`), but take longer to compute.\n\n**Values:** above 0."
+      },
+      {
+        "key": "input",
+        "doc": "Each of these inputs. Below 0, it inhibits.",
+        "value": {
+          "type": "quantity",
+          "quantity": "potential",
+          "unit": "mV"
+        },
+        "required": true,
+        "details": "How far each input moves the membrane potential, as with an input file's `mv`.\n\n**Values:** not 0. Below 0, it inhibits."
       }
     ]
   },

@@ -26,8 +26,8 @@ pub mod units;
 pub use body::{Body, BodySide, Muscles, Stretch, Touch};
 pub use convert::TIME_STEPS_MS;
 pub use description::{
-    ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    Placement, PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,
+    Background, ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription,
+    Pattern, Placement, PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,
 };
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};

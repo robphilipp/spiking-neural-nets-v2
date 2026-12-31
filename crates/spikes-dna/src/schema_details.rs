@@ -270,6 +270,31 @@ It's a list, so a neuron can feel several stretches, each with its own strength.
 **Values:** above 0. Seconds, for a body that swings about once a second.",
     ),
     (
+        "neuronSettings",
+        "background",
+        r"Input from outside the network that belongs to the neuron, not to an input file: with `background=[(rate=1000 Hz, input=0.3 mV)]`, each neuron gets 0.3 mV about 1,000 times a second, at random times of its own, from the start of every run. That can keep it firing at rest, so that others can quiet it.
+
+It's a list, so a neuron can have several, such as one that excites and one that inhibits. They add up, also with a run's inputs.
+
+**Example:** with `decay_time=50 ms`, 1,000 Hz of 0.3 mV is a push of 1000 × 0.3 × 0.05 = 15 mV on average. With a threshold of 10 mV the neuron fires about 17 times a second.",
+    ),
+    (
+        "background",
+        "rate",
+        r"The mean rate of a Poisson process, in simulated time. Each neuron has its own.
+
+**Tip:** many small inputs make a neuron fire more regularly than a few large ones with the same average push (`rate` × `input` × `decay_time`), but take longer to compute.
+
+**Values:** above 0.",
+    ),
+    (
+        "background",
+        "input",
+        r"How far each input moves the membrane potential, as with an input file's `mv`.
+
+**Values:** not 0. Below 0, it inhibits.",
+    ),
+    (
         "shape",
         "tube",
         r#"A tube around a center line: `tube=(points=[…], radius=…)`, or with formulas, `tube=(x="600*s", y="60*sin(2*pi*s)", radius=30)`. It is every point within `radius` of the line, so its ends are round and reach `radius` beyond the first and last point."#,

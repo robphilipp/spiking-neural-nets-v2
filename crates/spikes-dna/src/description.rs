@@ -49,6 +49,21 @@ pub struct NetworkDescription {
     /// The body that its muscles bend (`body`), if any.
     #[serde(default)]
     pub body: Option<crate::Body>,
+    /// The random input that neurons get all the time (`background`), those with the same together. A neuron with several
+    /// is in several.
+    #[serde(default)]
+    pub background: Vec<Background>,
+}
+
+/// Random input that neurons get all the time, each at times of its own.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Background {
+    /// Mean rate for each neuron, in Hz (`rate`).
+    pub rate_hz: f64,
+    /// Each input, in mV (`input`).
+    pub input_mv: f64,
+    /// Which neurons they are, in ascending order.
+    pub neurons: crate::NeuronRuns,
 }
 
 /// What seeds the random draws (weights, random patterns) of each connection onto each receiving neuron (`wiring`).

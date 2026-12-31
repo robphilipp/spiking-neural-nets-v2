@@ -5,7 +5,7 @@
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
 Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, the modulators they refer to, muscles, and
-         what neurons feel of a body. A key marked *required* must be given; one with no default is off when absent.
+         what neurons feel of a body, and the random input they always get. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -76,6 +76,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `muscle` | record: [muscle](#record-muscle) | – | Makes the neuron a muscle of the network's `body`. |
 | `touch` | record: [touch](#record-touch) | – | Makes the neuron feel a touch on the network's `body`, which you give it with the mouse. |
 | `stretch` | list of [stretch](#record-stretch) | – | Makes the neuron feel the network's `body` bend. |
+| `background` | list of [background](#record-background) | – | Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest. |
 
 ## Record: intrinsicPlasticity
 
@@ -353,3 +354,20 @@ $$
 | `ahead` | length (µm) | `0 µm` | How far it feels from its own place toward the body's start (its head). |
 | `behind` | length (µm) | `0 µm` | How far it feels from its own place toward the body's end (its tail). |
 | `fade_time` | time (ms) | – | How long a bend that stays is felt: the time constant with which it stops. |
+
+## Record: background
+
+*Written as `background=[…]` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** a neuron that is active at rest, or that gets what the rest of a brain would send it, without an input file.
+
+**What it does:** the same as an input file's `poisson` source for these neurons, with `rate` as its `hz` and `input` as its `mv`: each neuron gets its inputs at the times of a Poisson process of its own, from the start of the run to its end.
+
+**Speed:** from 200 Hz on, an integrator (`monostable_integrator`) with `membrane_noise=0 mV`, and without modulator receptors that move its potential or threshold, draws these inputs itself, which is about twice as fast. The others get them as events. It's the same random process either way.
+
+**In a replay:** the recorded spikes are played, so the background does nothing.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `rate` | frequency (Hz) | *required* | How often it comes, at random times. |
+| `input` | potential (mV) | *required* | Each of these inputs. Below 0, it inhibits. |
