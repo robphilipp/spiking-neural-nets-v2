@@ -201,6 +201,12 @@ impl Threshold {
         }
     }
 
+    /// It won't be lower than this, without a spike.
+    #[inline]
+    fn lowest(&self) -> f64 {
+        self.fixed_mv + self.adapted_mv.min(0.0)
+    }
+
     fn moving(&self, t: SimTime) -> f64 {
         let refractoriness = if self.refractoriness == 0.0 {
             0.0
@@ -309,8 +315,10 @@ impl Own {
     ) -> Stop {
         loop {
             let to = self.way.to;
-            if to >= limit && !self.way.rises {
-                // (Without a current that raises the potential, it only comes to the threshold with a signal.)
+            if to >= limit && !NOTE_SPARE && !self.way.rises && self.way.potential().max(p.leak()) < threshold.lowest()
+            {
+                // (Without a current that raises the potential, it comes to the threshold only with a signal, unless that
+                // falls to where the potential is.)
                 return Stop::Limit;
             }
             if self.way.refractory_until.is_none() {
@@ -320,10 +328,10 @@ impl Own {
                     *spare = spare.min(needed - u);
                 }
                 if u >= needed {
-                    // The currents carry it over on the way there.
+                    // The currents carry it over on the way there, or the threshold falls to it.
                     let at = self.way.first_over(threshold);
                     if at >= limit {
-                        self.way.u_to = None; // (see `Background::quiet_until`)
+                        (self.way.rises, self.way.u_to) = (true, None); // (see `Background::quiet_until`)
                         return Stop::Limit;
                     }
                     self.way.go(at);
@@ -428,7 +436,8 @@ pub(crate) struct Way {
     end: SimTime,
     /// After a spike: when the absolute refractory period ends.
     pub(crate) refractory_until: Option<SimTime>,
-    /// Whether a current may raise the potential.
+    /// Whether it may get over the threshold on the way to the next point: with a current that raises the potential, or
+    /// because the threshold falls to it.
     rises: bool,
     /// The next point, and `free` and the potential there, once worked out.
     to: SimTime,
@@ -767,6 +776,68 @@ mod tests {
                 3 * events < one_by_one,
                 "{name}: {events} events instead of {one_by_one}"
             );
+        }
+    }
+
+    /// Just after the refractory period the threshold is high, and falls. A strong signal then leaves the potential where the
+    /// threshold comes down to it a little later: that is when the neuron fires, however far it is taken at a time.
+    #[test]
+    fn a_threshold_that_falls_to_the_potential_is_noticed_in_time() {
+        let p = NeuronParams {
+            base_refractoriness: 2.0,
+            ..cell(None)
+        };
+        let table = [SynapseParams::fixed()];
+        let arrivals = arrivals(3_000);
+        let input = Input::Synaptic { synapse: 0, mv: 14.0 };
+        // Takes it so far at a time, or else wakes it when it asks for that: its spikes.
+        let spikes = |step_ms: Option<f64>| {
+            let model = Model {
+                wakes: step_ms.is_none(),
+                ..Model::new(&p, &table)
+            };
+            let mut st = NeuronState::at_rest(&p);
+            let mut syns = Synapses::new(&table, false, [Synapse::new(1.0, 1.0, Sign::Excitatory, 0)]);
+            let (mut rng, mut changes) = (Xoshiro256PlusPlus::seed_from_u64(1), Vec::new());
+            let start = |b: &mut Background| b.start(60.0, 0.5, SimTime::ZERO, 7);
+            let mut last = model.on_background(&mut st, &mut syns, SimTime::ZERO, start, &mut rng, &mut changes);
+            let (mut fired, mut done, mut wake) = (Vec::new(), SimTime::ZERO, SimTime::MAX);
+            for &now in &arrivals {
+                while done < now {
+                    match last.wakeup {
+                        Wakeup::In(d) => wake = done.saturating_add(d),
+                        Wakeup::Cancel => wake = SimTime::MAX,
+                        Wakeup::Keep => {}
+                    }
+                    let Some(step_ms) = step_ms else {
+                        if wake >= now {
+                            break;
+                        }
+                        done = wake;
+                        last = model.on_wakeup(&mut st, &mut syns, done, &mut rng, &mut changes);
+                        fired.extend(last.spike.map(|_| done));
+                        continue;
+                    };
+                    let limit = now.min(done.saturating_add(duration_ms(step_ms)));
+                    while let Some((at, _)) = model.run_background(&mut st, &mut syns, limit, &mut rng, &mut changes) {
+                        assert!((done..limit).contains(&at), "found at {done}, not at {at}");
+                        fired.push(at);
+                    }
+                    done = limit;
+                }
+                done = now;
+                last = model.on_input(&mut st, &mut syns, now, input, &mut rng, &mut changes);
+                fired.extend(last.spike.map(|_| now));
+            }
+            fired
+        };
+        let far = spikes(Some(1e6));
+        let between = far.iter().filter(|t| arrivals.binary_search(t).is_err()).count();
+        assert!(between > 30 && between < far.len(), "{between} of {}", far.len());
+        for step_ms in [Some(5.0), Some(0.5), Some(0.03), None] {
+            let same = spikes(step_ms);
+            assert_eq!(same.len(), far.len(), "{step_ms:?}");
+            assert_eq!(in_both(&same, &far), far.len(), "{step_ms:?}");
         }
     }
 
