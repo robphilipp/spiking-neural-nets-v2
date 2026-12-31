@@ -51,6 +51,12 @@ pub(crate) enum ClockState {
         time_factor: f64,
         share: f64,
     },
+    /// Stands still for as long as the run does ([`ClockHandle::hold`]).
+    Held {
+        at: SimTime,
+        time_factor: f64,
+        share: f64,
+    },
 }
 
 impl ClockState {
@@ -67,7 +73,7 @@ impl ClockState {
                 let wall_ns = now.saturating_duration_since(anchor_wall).as_nanos() as f64;
                 Some(anchor_sim.saturating_add(SimDuration::from_nanos((wall_ns / (time_factor / share)) as u64)))
             }
-            Self::Paused { at, .. } => Some(at),
+            Self::Paused { at, .. } | Self::Held { at, .. } => Some(at),
         }
     }
 
@@ -111,7 +117,9 @@ impl ClockState {
     fn time_factor(&self) -> Option<f64> {
         match *self {
             Self::Unpaced => None,
-            Self::Running { time_factor, .. } | Self::Paused { time_factor, .. } => Some(time_factor),
+            Self::Running { time_factor, .. } | Self::Paused { time_factor, .. } | Self::Held { time_factor, .. } => {
+                Some(time_factor)
+            }
         }
     }
 }
@@ -344,6 +352,15 @@ impl ClockHandle {
                     time_factor,
                     share: kept(share, before),
                 },
+                ClockState::Held {
+                    at,
+                    time_factor: before,
+                    share,
+                } => ClockState::Held {
+                    at,
+                    time_factor,
+                    share: kept(share, before),
+                },
                 ClockState::Unpaced => ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: progress,
@@ -375,6 +392,7 @@ impl ClockHandle {
                     time_factor: 1.0,
                     share: 1.0,
                 },
+                ClockState::Held { at, time_factor, share } => ClockState::Paused { at, time_factor, share },
                 paused @ ClockState::Paused { .. } => paused,
             }
         });
@@ -384,6 +402,40 @@ impl ClockHandle {
     pub fn resume(&self) {
         self.update(|state, now| {
             if let ClockState::Paused { at, time_factor, share } = *state {
+                *state = ClockState::Running {
+                    anchor_wall: now,
+                    anchor_sim: at,
+                    time_factor,
+                    share,
+                };
+            }
+        });
+    }
+
+    /// Has a running clock stand still while the run does, as when its state is saved: that time doesn't count as falling
+    /// behind. Until [`Self::release`].
+    pub(crate) fn hold(&self) {
+        if !matches!(*self.lock(), ClockState::Running { .. }) {
+            return;
+        }
+        self.update(|state, now| {
+            if let ClockState::Running { time_factor, share, .. } = *state {
+                *state = ClockState::Held {
+                    at: state.horizon(now).expect("running clock has a horizon"),
+                    time_factor,
+                    share,
+                };
+            }
+        });
+    }
+
+    /// The run goes on: so does the clock, if it's held.
+    pub(crate) fn release(&self) {
+        if !matches!(*self.lock(), ClockState::Held { .. }) {
+            return;
+        }
+        self.update(|state, now| {
+            if let ClockState::Held { at, time_factor, share } = *state {
                 *state = ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: at,
@@ -567,6 +619,11 @@ impl ClockHandle {
         StopToken(self.stop_epoch())
     }
 
+    /// Whether it's paused, before it has reached simulation time `t`.
+    pub(crate) fn is_paused_before(&self, t: SimTime) -> bool {
+        matches!(*self.lock(), ClockState::Paused { at, .. } if at < t)
+    }
+
     /// `true` while paused.
     pub fn is_paused(&self) -> bool {
         matches!(*self.lock(), ClockState::Paused { .. })
@@ -613,10 +670,13 @@ impl ClockHandle {
                     time_factor: time_factor / share,
                 }
             }
-            ClockState::Paused { at, time_factor, share } => ClockSchedule::Paused {
-                at,
-                time_factor: time_factor / share,
-            },
+            // (Whoever follows it is told again once it goes on.)
+            ClockState::Paused { at, time_factor, share } | ClockState::Held { at, time_factor, share } => {
+                ClockSchedule::Paused {
+                    at,
+                    time_factor: time_factor / share,
+                }
+            }
         }
     }
 
@@ -682,7 +742,7 @@ impl ClockHandle {
         let following = self.shared.following.load(Ordering::Acquire);
         self.update(|state, now| match *state {
             ClockState::Running { .. } if following => {}
-            ClockState::Running { time_factor, .. } => {
+            ClockState::Running { time_factor, .. } | ClockState::Held { time_factor, .. } => {
                 *state = ClockState::Running {
                     anchor_wall: now,
                     anchor_sim: at,
@@ -769,7 +829,7 @@ impl<'a> ClockView<'a> {
 }
 
 /// Longest single sleep while waiting, so clock changes (speed, pause, stop) take effect promptly.
-const MAX_SLEEP: Duration = Duration::from_millis(2);
+pub(crate) const MAX_SLEEP: Duration = Duration::from_millis(2);
 
 /// Waits until the clock allows processing events at simulation time `t`. Sleeps while far away and spins for the
 /// last `spin_threshold`. Returns `false` if `abort` becomes true first.

@@ -134,10 +134,17 @@ pub(crate) enum Frame<M> {
         end: u64,
         lookahead: u64,
         stop: bool,
+        /// The nodes meet before they go on ([`Frame::Here`]), and save the run's state then.
+        save: bool,
         expected: Vec<u64>,
     },
     /// Application data (emitted events, control) for the receiver's application handler.
     App(Vec<u8>),
+    /// The sender waits for all others at the `point`th meeting of run number `run` (the nodes count both). It has done
+    /// everything before the simulated time `at`, and has sent the receiver `sent` events so far.
+    Here { run: u64, point: u64, at: u64, sent: u64 },
+    /// The sender's part of the run is over: it comes to no more meetings.
+    Over { run: u64 },
 }
 
 impl<M> Frame<M> {
@@ -159,6 +166,7 @@ impl<M> Frame<M> {
             end: d.end.as_nanos(),
             lookahead: d.lookahead.as_nanos(),
             stop: d.stop,
+            save: d.save,
             expected,
         }
     }

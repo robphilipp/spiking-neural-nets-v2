@@ -200,6 +200,8 @@ pub struct WindowDecision {
     pub lookahead: SimDuration,
     /// End the run.
     pub stop: bool,
+    /// Save the run's state before going on (there is no epoch then).
+    pub save: bool,
 }
 
 impl WindowDecision {
@@ -209,6 +211,7 @@ impl WindowDecision {
         end: SimTime::MAX,
         lookahead: SimDuration::MAX,
         stop: true,
+        save: false,
     };
 }
 
@@ -233,12 +236,31 @@ pub trait Link<M>: Send + Sync {
 
     /// The barrier across the cluster: given this node's report, returns the next epoch. On the node that
     /// decides (the coordinator), `decide` turns the cluster's reduced report into the decision, using that node's
-    /// clock. While waiting, call `idle` regularly: it applies control commands, so a paused cluster can still be
+    /// clock (which it may wait for). While waiting, call `idle` regularly: it applies control commands, so a paused cluster can still be
     /// inspected. Return [`WindowDecision::STOP`] if the cluster has failed.
     fn decide(
         &self,
         report: WindowReport,
-        decide: &dyn Fn(WindowReport) -> WindowDecision,
+        decide: &dyn Fn(WindowReport, &mut dyn FnMut()) -> WindowDecision,
         idle: &mut dyn FnMut(),
     ) -> WindowDecision;
+
+    /// Waits until every node has called this as often as this one in this run, and what they sent before has arrived.
+    /// Returns the earliest and the latest of the times they called it with. `None` if it can't be: another node's run is
+    /// over, or the cluster has failed.
+    fn meet(&self, at: SimTime) -> Option<(SimTime, SimTime)> {
+        Some((at, at))
+    }
+
+    /// Whether another node waits in [`Self::meet`] for this one. (If the nodes keep in step, [`Self::decide`] tells them all
+    /// to meet at the same time instead.)
+    fn is_called(&self) -> bool {
+        false
+    }
+
+    /// This node's run begins: every node takes part in every run.
+    fn begins(&self) {}
+
+    /// This node's run is over.
+    fn ends(&self) {}
 }

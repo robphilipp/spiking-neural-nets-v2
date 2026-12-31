@@ -4,6 +4,7 @@
 //! boundaries even when the decision depends on the wall clock.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// What all shards do next.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub(crate) struct Decision {
     pub(crate) checked_in: bool,
     /// Stop the run.
     pub(crate) stop: bool,
+    /// Save the run's state before going on.
+    pub(crate) save: bool,
 }
 
 /// What a shard brings to a crossing (each is min-reduced).
@@ -36,7 +39,7 @@ pub(crate) struct Proposal {
 }
 
 impl Decision {
-    const STOP: Self = Self {
+    pub(crate) const STOP: Self = Self {
         start: u64::MAX,
         end: u64::MAX,
         lookahead: u64::MAX,
@@ -44,6 +47,7 @@ impl Decision {
         epoch_end: u64::MAX,
         checked_in: true,
         stop: true,
+        save: false,
     };
 }
 
@@ -60,6 +64,7 @@ struct Slot {
     epoch_end: AtomicU64,
     checked_in: AtomicBool,
     stop: AtomicBool,
+    save: AtomicBool,
 }
 
 impl Slot {
@@ -75,6 +80,7 @@ impl Slot {
             epoch_end: AtomicU64::new(0),
             checked_in: AtomicBool::new(false),
             stop: AtomicBool::new(false),
+            save: AtomicBool::new(false),
         }
     }
 }
@@ -134,6 +140,7 @@ impl WindowBarrier {
             slot.epoch_end.store(decision.epoch_end, Ordering::Relaxed);
             slot.checked_in.store(decision.checked_in, Ordering::Relaxed);
             slot.stop.store(decision.stop, Ordering::Relaxed);
+            slot.save.store(decision.save, Ordering::Relaxed);
             // Prepare the other slot for the next crossing. Every shard has finished reading it: they all had to
             // arrive here, after reading their previous decision.
             let other = &self.slots[1 - (generation & 1) as usize];
@@ -144,12 +151,12 @@ impl WindowBarrier {
             self.generation.store(generation + 1, Ordering::Release);
             decision
         } else {
-            let mut spins = 0u32;
+            let mut waiting = Waiting::default();
             while self.generation.load(Ordering::Acquire) == generation {
                 if self.is_poisoned() {
                     return Decision::STOP;
                 }
-                if backoff(&mut spins) {
+                if waiting.goes_on() {
                     idle();
                 }
             }
@@ -161,6 +168,7 @@ impl WindowBarrier {
                 epoch_end: slot.epoch_end.load(Ordering::Relaxed),
                 checked_in: slot.checked_in.load(Ordering::Relaxed),
                 stop: slot.stop.load(Ordering::Relaxed),
+                save: slot.save.load(Ordering::Relaxed),
             }
         }
     }
@@ -180,15 +188,30 @@ impl WindowBarrier {
     }
 }
 
-/// Spin briefly, then yield the CPU (so oversubscribed runs, with more shards than cores, still make progress).
-/// Returns `true` once spinning has given way to yielding.
-fn backoff(spins: &mut u32) -> bool {
-    if *spins < 128 {
-        std::hint::spin_loop();
-        *spins += 1;
-        false
-    } else {
-        std::thread::yield_now();
+/// How long the shards wait for each other before they sleep in between: longer than windows take.
+const PATIENCE: Duration = Duration::from_millis(20);
+
+/// One shard's wait for the others.
+#[derive(Default)]
+struct Waiting {
+    spins: u32,
+    since: Option<Instant>,
+}
+
+impl Waiting {
+    /// Spins briefly, then yields the CPU (so oversubscribed runs, with more shards than cores, still make progress). When
+    /// it takes long, as in a paused cluster, sleeps in between. Returns `true` once spinning is over.
+    fn goes_on(&mut self) -> bool {
+        if self.spins < 128 {
+            std::hint::spin_loop();
+            self.spins += 1;
+            return false;
+        }
+        if self.since.get_or_insert_with(Instant::now).elapsed() < PATIENCE {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(PATIENCE / 100);
+        }
         true
     }
 }
@@ -206,6 +229,7 @@ mod tests {
             epoch_end: p.next + p.node_lookahead,
             checked_in: p.next.is_multiple_of(2_000),
             stop: false,
+            save: p.next.is_multiple_of(3_000),
         }
     }
 
