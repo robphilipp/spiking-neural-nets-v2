@@ -1,6 +1,7 @@
 # Phase 6: runs that survive a failure
 
-Status: 2026-12-31. The plan is agreed. **Step 1 is built** (in `main`), and so is **step 2** (branch `claude/save-while-running`). The rest isn't. Part of
+Status: 2026-12-31. The plan is agreed. **Steps 1 and 2 are built** (in `main`), and so is **step 3** (branch
+`claude/go-on-after-failure`). Step 4 isn't. Part of
 [the plan for a billion neurons](README.md). Numbers are measured on a 4-core machine with 15 GB unless marked as
 calculated.
 
@@ -115,7 +116,7 @@ First what helps today's networks. No step changes results.
 | --- | --- | --- |
 | **1. Pieces** (built) | Each machine writes and reads its own, a few MB at a time. Compressed. The engine's machine puts them together in one file. Older saves still open | Same spikes after saving and opening, on 1, 2 and 8 machines in all combinations. The engine's machine needs less than 100 MB more to save and open the 400,000 neurons above, instead of 1.6 and 2.3 GB. One of 8 shares of 100 million neurons can be saved here |
 | **2. Saving during a run** (built) | Also on a cluster, running or paused. A checkbox **Save every … minutes** that keeps the last two saves | A run that saves itself has the same spikes, weights and recording as one that doesn't. It costs less than 1% for the cortex sheet, once a minute |
-| **3. Going on after a failure** | A silent machine is noticed. **Go on from …** in the app. The recording goes on, and so does the chart of the whole run | **The phase's test:** end one of three machines in the middle of a run, go on with the other two. Spikes, weights and the recording are the same as without the failure. The same with one that falls silent |
+| **3. Going on after a failure** (built) | A silent machine is noticed. **Go on from …** in the app. The recording goes on, and so does the chart of the whole run | **The phase's test:** end one of three machines in the middle of a run, go on with the other two. Spikes, weights and the recording are the same as without the failure. The same with one that falls silent |
 | **4. Large networks** | What can be built again isn't saved. Parts stay on their machines, with a copy on another | 200,000 neurons with 20 million fixed connections take under 100 MB instead of 916. A machine and its disk are lost: the run goes on from the copy. 10 million neurons on 8 machines, one of them lost |
 
 After step 3 is a good place to stop. Step 4 is needed from about a million neurons with 1,000 connections each.
@@ -164,10 +165,34 @@ The same networks as above, before and now:
 - **A run that ends in the meantime** is saved as it was at its end.
 - **All machines need the same version** of the engine again, as for step 1.
 
+### Step 3: going on after a failure
+
+- **The phase's test passes.** A run on three machines loses one, goes on with two, loses another, and goes on alone. Every
+  neuron's state, every weight change, every spike, the recording and the chart of the whole run are the same as without a failure.
+  That's so for a machine that is killed and for one that falls silent, on the time grid and event by event.
+- **The cortex sheet,** on three machines with a thread each (processes on one computer):
+
+| | The failure is noticed after | The run goes on, once you say so, after |
+| --- | --- | --- |
+| A machine is killed | 0.05 s | 0.2 s |
+| A machine freezes | 30.6 s | 2.2 s, most of it waiting for an answer from that machine |
+
+  Its recording is the same afterwards. With the learning sheet that was 55 million weight changes.
+- **Each save has a copy of the other machines' part of the recording** up to there, or what's new since the save before.
+  Otherwise a lost machine would take its part along. That goes over the network while the run goes on.
+- **If a machine is lost during a save,** its part of the recording may not be there yet. The run then goes on from the
+  save before.
+- **If recording began after the last save,** the run goes on with a new recording, and the app says so.
+- **The engine's own machine is never counted as lost for being silent,** as it may be a laptop that went to sleep. If its
+  connection breaks, the run ends.
+- **Saving costs the same as before:** 0.1% for the cortex sheet, once a minute.
+- **Input you gave by hand isn't repeated either:** pulses fired and parameters changed after the save.
+- **All machines need the same version** of the engine again.
+
 ## What would be different for you
 
 - **A checkbox on the Run page:** Save every 10 min. Off unless you switch it on. (Built.)
-- **After a failure,** a button to go on from the last save, instead of a run that is lost.
+- **After a failure,** a button to go on from the last save, instead of a run that is lost. (Built.)
 - **A cluster can be saved while it's paused, or running.** (Built.)
 - **Saves are smaller,** and your old ones still open. An older version of the app can't open new ones.
 - **The helper has to be updated** together with the Mac again.
