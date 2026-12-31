@@ -7,7 +7,7 @@
 // transmitters, owmeta.
 //
 // How it maps onto this language:
-// - 3,648 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
+// - 3,645 chemical connections between neurons, weighing 0.2 mV per synapse counted in the electron micrographs (each
 //   line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME, RIS, AVL, DVB, RIB) are inhibitory
 //   and all others excitatory: real signs also depend on the receptors (glutamate can inhibit, through chloride
 //   channels), which the connectome doesn't give. Where there is other evidence that glutamate inhibits, the connection
@@ -25,7 +25,8 @@
 // - Four more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
 //   chloride channel LGC-55 in AVB; Pirri et al. 2009, Neuron 62:526-538), and AVB onto AVA (4, type
 //   `acetylcholine_inhibitory`: the usual view, but there is evidence against it: silencing AVB didn't change AVA in
-//   Meng et al. 2024, Science Advances 10:eadk0002. Without it, touch at the tail goes backward here).
+//   Meng et al. 2024, Science Advances 10:eadk0002. So it is at half of what the synapses say, marked `tuned x0.5`;
+//   without it, crawling breaks down here).
 //   The third is AIY onto AIZ (2, also `acetylcholine_inhibitory`), with good evidence: AIZ's response needs the
 //   acetylcholine-gated chloride channel ACC-2 (Li et al. 2014, "Encoding of both analog- and digital-like behavioral
 //   outputs by one C. elegans interneuron", Cell). AIY still excites RIB, as reported there. The fourth is PVP onto AVA
@@ -70,11 +71,19 @@
 //   the connections.
 // - ASSUMPTION: RIM is a brake on reversals. It is active at rest (types `rim` and `backward_command`) and inhibits AVA
 //   and AVE, which get a steady push themselves. AIB quiets RIM, and the worm goes backward: so falling salt (ASER) gets
-//   through. That AIB inhibits RIM, and that RIM holds reversals back, is measured (Piggott et al. 2011, above); that
-//   RIM does it by inhibiting AVA and AVE is a guess, and in the paper it works without them too. Kramer et al. 2026
-//   found that RIM promotes reversals. The 8 connections from RIM onto AVA and AVE (type `assumed_inhibitory`, 8 mV each,
-//   at the end of the connections) replace the 4 chemical ones and 7 gap junction pairs that the connectome has between
-//   them. AIB onto RIM (4) is at 12 mV, marked `tuned`. See docs/senses.md.
+//   through. That AIB inhibits RIM, and that RIM holds reversals back, is measured (Piggott et al. 2011, above, where it
+//   works without AVA and AVE too). That RIM inhibits AVA and AVE has support: its glutamate is reported to act on the
+//   chloride channel AVR-14 in them (Li et al. 2020, bioRxiv 2020.11.02.354472, seen in search extracts only). What
+//   doesn't fit: RIM is active during reversals, and quiet while the worm crawls forward (Sordillo & Bargmann 2021, eLife
+//   10:e67723), the other way round from here, and it makes reversals longer. The 8 connections from RIM onto AVA and
+//   AVE (type `assumed_inhibitory`, 8 mV each, at the end of the connections) replace the 4 chemical ones and 7 gap
+//   junction pairs that the connectome has between them. AIB onto RIM (4) is at 12 mV, marked `tuned`. See
+//   docs/senses.md.
+// - Left out: the 3 chemical connections from RIM onto AIB (38 synapses). RIM is always active here, and would keep AIB
+//   half awake. Their sign isn't known: AIB has receptors for glutamate that excite (Sordillo & Bargmann 2021), but is
+//   more active without RIM's tyramine (Kramer et al. 2026).
+// - TUNING: ASER onto AIB (2) is 1.5 times as strong as the synapses say, marked `tuned x1.5`, so that a small fall of
+//   salt gets through.
 // - TUNING: PLM onto AVA and AVD (7) is 8 times as strong as the synapses say, up to 12 mV, marked `tuned x8`. AVA is
 //   easily started now, and touch at the tail would go backward otherwise.
 // - TUNING: PVC onto AVA, AVD and AVE (12) is twice as strong as the synapses say, also marked `tuned`. Otherwise a
@@ -1147,8 +1156,8 @@ connections=[
     (from=ASER, to=AFDR, type=chemical, weight=0.6),  // 3
     (from=ASER, to=AIAL, type=chemical, weight=1.6),  // 8
     (from=ASER, to=AIAR, type=chemical, weight=0.8),  // 4
-    (from=ASER, to=AIBL, type=chemical, weight=0.8),  // 4
-    (from=ASER, to=AIBR, type=chemical, weight=6.4),  // 32
+    (from=ASER, to=AIBL, type=chemical, weight=1.2),  // 4; tuned x1.5
+    (from=ASER, to=AIBR, type=chemical, weight=9.6),  // 32; tuned x1.5
     (from=ASER, to=AIYL, type=glutamate_inhibitory, weight=1.8),  // 9
     (from=ASER, to=AIYR, type=glutamate_inhibitory, weight=7.6),  // 38
     (from=ASER, to=AIZL, type=chemical, weight=0.2),  // 1
@@ -1376,8 +1385,8 @@ connections=[
     (from=AVBL, to=AS10, type=chemical, weight=0.4),  // 2
     (from=AVBL, to=AS4, type=chemical, weight=0.2),  // 1
     (from=AVBL, to=AS5, type=chemical, weight=0.4),  // 2
-    (from=AVBL, to=AVAL, type=acetylcholine_inhibitory, weight=1.8),  // 9
-    (from=AVBL, to=AVAR, type=acetylcholine_inhibitory, weight=2.8),  // 14
+    (from=AVBL, to=AVAL, type=acetylcholine_inhibitory, weight=0.9),  // 9; tuned x0.5
+    (from=AVBL, to=AVAR, type=acetylcholine_inhibitory, weight=1.4),  // 14; tuned x0.5
     (from=AVBL, to=AVBR, type=chemical, weight=1.2),  // 6
     (from=AVBL, to=AVDR, type=chemical, weight=0.6),  // 3
     (from=AVBL, to=AVER, type=chemical, weight=0.2),  // 1
@@ -1399,8 +1408,8 @@ connections=[
     (from=AVBR, to=AS10, type=chemical, weight=0.2),  // 1
     (from=AVBR, to=AS3, type=chemical, weight=0.6),  // 3
     (from=AVBR, to=AS4, type=chemical, weight=0.2),  // 1
-    (from=AVBR, to=AVAL, type=acetylcholine_inhibitory, weight=2),  // 10
-    (from=AVBR, to=AVAR, type=acetylcholine_inhibitory, weight=2.8),  // 14
+    (from=AVBR, to=AVAL, type=acetylcholine_inhibitory, weight=1),  // 10; tuned x0.5
+    (from=AVBR, to=AVAR, type=acetylcholine_inhibitory, weight=1.4),  // 14; tuned x0.5
     (from=AVBR, to=AVBL, type=chemical, weight=0.4),  // 2
     (from=AVBR, to=AVDL, type=chemical, weight=0.8),  // 4
     (from=AVBR, to=AVER, type=chemical, weight=0.4),  // 2
@@ -3199,8 +3208,6 @@ connections=[
     (from=RIH, to=RMEV, type=chemical, weight=2),  // 10
     (from=RIH, to=URAVR, type=chemical, weight=0.2),  // 1
     (from=RIH, to=URYVR, type=chemical, weight=0.8),  // 4
-    (from=RIML, to=AIBL, type=chemical, weight=0.2),  // 1
-    (from=RIML, to=AIBR, type=chemical, weight=4.4),  // 22
     (from=RIML, to=AVBL, type=tyramine_inhibitory, weight=1.8),  // 9
     (from=RIML, to=AVBR, type=tyramine_inhibitory, weight=2.2),  // 11
     (from=RIML, to=AVKR, type=chemical, weight=0.2),  // 1
@@ -3222,7 +3229,6 @@ connections=[
     (from=RIML, to=SMDVL, type=chemical, weight=2.2),  // 11
     (from=RIML, to=VB1, type=chemical, weight=1.6),  // 8
     (from=RIMR, to=ADAR, type=chemical, weight=1.8),  // 9
-    (from=RIMR, to=AIBL, type=chemical, weight=3),  // 15
     (from=RIMR, to=AVBL, type=tyramine_inhibitory, weight=1.8),  // 9
     (from=RIMR, to=AVBR, type=tyramine_inhibitory, weight=2.4),  // 12
     (from=RIMR, to=AVJL, type=chemical, weight=0.8),  // 4
