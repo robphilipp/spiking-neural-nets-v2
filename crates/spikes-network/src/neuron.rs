@@ -26,8 +26,8 @@ pub struct NetworkParams {
     pub receptors: Vec<Vec<Receptor>>,
     /// Each population's modulator release on spiking: (modulator, amount).
     pub releases: Vec<Option<(u16, f64)>>,
-    /// Which populations are muscles of a body that neurons feel: where their spikes go besides their targets, and how long
-    /// that takes.
+    /// Which populations are muscles of a body that neurons feel: where their spikes go besides their targets, and how
+    /// long that takes.
     pub pulls: Vec<Option<(GroupId, SimDuration)>>,
     /// The network's modulators.
     pub modulators: Arc<Vec<ModulatorKind>>,

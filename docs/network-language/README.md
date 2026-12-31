@@ -255,9 +255,9 @@ bend, and then the bend acts back on the network:
 (name=motor_neuron, stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]),
 ```
 
-A bend toward the back, between the neuron's own place and 200 µm toward the head, excites it; one toward the belly inhibits
-it. `strength` is how fast its potential is pushed when the body bends the most it can. With `fade_time=3 s`, a bend that
-stays is felt less and less ([stretch](reference-neuron-settings.md#record-stretch)).
+A bend toward the back, between the neuron's own place and 200 µm toward the head, excites it; one toward the belly
+inhibits it. `strength` is how fast its potential is pushed when the body bends the most it can. With `fade_time=3 s`, a
+bend that stays is felt less and less ([stretch](reference-neuron-settings.md#record-stretch)).
 
 ## Connections
 

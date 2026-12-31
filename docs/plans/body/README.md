@@ -1,7 +1,7 @@
 # Plan: a body in the network
 
-Status: **steps 1, 5 and 6 done** (2026-12-30), the others proposed. The engine parts of steps 2 and 3 follow the
-answers of the "Spikes engine performance" session, which read the code and measured the cost. Nothing of them is built.
+Status: **steps 1, 2, 3, 5 and 6 done** (2026-12-31); step 4, the worm, is next. The engine parts of steps 2 and 3
+follow the answers of the "Spikes engine performance" session, which read the code and measured the cost.
 
 ## Goal
 
@@ -14,13 +14,13 @@ is the worm (`snn-worm`), where feeling the bend is what carries a crawling wave
 | Part | Today |
 |---|---|
 | Muscles | Ordinary neurons in the worm's network file, 95 of them |
-| The bend | Calculated in the app only (`apps/spikes-ui/src/body.ts`), for the `body` chart and the 3D view |
+| The bend | Worked out in the app to draw it (`apps/spikes-ui/src/body.ts`), and by the same rule in the engine (`crates/spikes-network/src/body.rs`) if a neuron feels it |
 | Which neurons are muscles | Said in the network file (`body`, `muscle`), or in the layout (`back`, `belly`) |
-| Feeling the bend | Not possible. Tried in a separate program, outside the app |
+| Feeling the bend | Said in the network file (`stretch`). The worm's file doesn't use it yet |
 
-What that program showed (`docs/notes.md`, "Sensing the bend", in `snn-worm`): with the sense, the swing near the tail is
-0.37 instead of 0.02 when the front is given a rhythm; and with a stronger sense that fades, and steady drive, the worm
-makes a rhythm of its own.
+What a separate program showed before that (`docs/notes.md`, "Sensing the bend", in `snn-worm`): with the sense, the
+swing near the tail is 0.37 instead of 0.02 when the front is given a rhythm; and with a stronger sense that fades, and
+steady drive, the worm makes a rhythm of its own.
 
 ## What the network file would say
 
@@ -65,9 +65,12 @@ chart and the 3D view then need no `back` and `belly` in the layout; a layout th
 conversion, description), the generated schema and reference pages, `spikes-api` and its generated types,
 `spikes-session`, the cluster's `PROTOCOL` number, and the app.
 
-### 2. The engine works out the bend
+### 2. The engine works out the bend (done)
 
-The engine keeps the bend and sends it with its frames, and the app draws that. Nothing feels it yet.
+**As built**, it differs from the text below in one thing: the engine doesn't send the bend to the app. The app works it
+out from the spikes that it gets anyway, as before, and a test compares the two (`test/fixtures/body-parity.json`). So
+no frame grows. And without a neuron that feels the bend, the engine has no body at all. The multicast on a cluster
+works, and has its test (`crates/tempo-cluster/tests/replicated.rs`).
 
 - **Where:** in one actor, `Body`, that gets the muscles' spikes and ticks. It's made like the inputs
   (`Runtime::spawn_replicated`, see `SignalInput` in `crates/spikes-network/src/inputs.rs`): on a cluster every machine has
@@ -88,7 +91,7 @@ The engine keeps the bend and sends it with its frames, and the app draws that. 
 `body.ts` stays, for replays (it can work the bend out from recorded spikes) and for networks whose file has no body. A
 test keeps the two in agreement.
 
-### 3. Neurons feel it
+### 3. Neurons feel it (done)
 
 This adds `stretch` to the language, and the drive to the engine.
 
@@ -215,6 +218,23 @@ The sense for crawling backward; ground and drag, so that the worm moves somewhe
    mustn't shift the others'.
 8. **The worm still does what it did:** its touch and smell responses, as in its notes, with the sense on.
 
+**Checked for steps 2 and 3** (2026-12-31), in a copy of the worm's file, 5 runs each of 14 s, with a rhythm given to
+the front 15% of the body. The test program and the engine use the same settings (0.8 mV/ms, 200 µm ahead):
+
+| Case | Swing near the tail |
+|---|---|
+| No sense | 0.02 |
+| The test program's sense | 0.36 |
+| The engine's sense | 0.37 |
+| 20% weaker, 20% stronger | 0.30, 0.40 |
+| Behind instead of ahead | 0.02 |
+| Sides swapped | 0.06 |
+| DB three times as strong, and fading: the program, the engine | 0.64, 0.67 |
+
+A strength of 0 gave exactly the spikes of the file without it. Points 1, 2, 5, 6 and 7 are tests now
+(`crates/spikes-network/tests/body.rs`), 6 in a small made-up body rather than the worm. Of 4, only the strength was tried.
+Point 8 belongs to step 4.
+
 The loop amplifies small differences, so these compare averages over several seeds, never single spikes, also between runs
 with and without a `time_step`. Only 1 and 7 are exact.
 
@@ -228,10 +248,9 @@ come later.
 - **The rhythm's pace comes from guessed numbers:** how fast the body follows was chosen for looks. So a realistic pace
   wouldn't be evidence for the wiring.
 - **The worm's other responses may change** once the B neurons feel the bend.
-- **The engine is being changed at the same time.** The branch `claude/grid-precision` (not merged) makes a neuron stay at
-  its reset potential during its refractory period, also without a `time_step`. That changes results a little: one of the
-  cortex networks answered 12% more weakly after learning. Steps 2 and 3 should start from `main` once it's in, after
-  measuring the 0.37 and 0.02 above, and the worm's tables, again.
+- **The engine changed at the same time** (`claude/grid-precision`, merged): a neuron now stays at its reset potential
+  during its refractory period. The 0.37 and 0.02 above came out the same with it. The worm's tables are still to be
+  measured again.
 
 ## Decisions to make
 

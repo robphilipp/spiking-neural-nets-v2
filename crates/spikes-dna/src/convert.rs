@@ -900,7 +900,8 @@ impl StretchList {
     }
 }
 
-/// How far along the body a neuron feels, in µm: `ahead` of its own place and `behind` it. `what` it is, with an example.
+/// How far along the body a neuron feels, in µm: `ahead` of its own place and `behind` it. `what` it is, with an
+/// example.
 fn reach(rec: &Rec<'_>, what: &str, example: &str, errors: &mut Errors) -> (f64, f64) {
     let mut of = |key| {
         let v = rec.quantity(key, Quantity::Length, Some(0.0), errors);

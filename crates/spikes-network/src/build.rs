@@ -282,7 +282,8 @@ impl<T: std::fmt::Debug> Table<T> {
 /// differ a little.)
 const MOST_NEURONS_IN_STEPS: usize = 900_000;
 
-/// A population: dynamics, receptors, modulator release on spiking, and whether its spikes pull a body that neurons feel.
+/// A population: dynamics, receptors, modulator release on spiking, and whether its spikes pull a body that neurons
+/// feel.
 type Population = (NeuronParams, Vec<Receptor>, Option<(u16, f64)>, bool);
 
 /// Each neuron's expected work, for placement: 1, plus its expected incoming connections (a connection with

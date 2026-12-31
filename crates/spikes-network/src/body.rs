@@ -13,8 +13,8 @@ use crate::messages::{Event, InputMsg, NeuronMsg, NeuronRef, SimMsg, Tell};
 /// The body is worked out in this many sections.
 pub const SECTIONS: usize = 60;
 
-/// The time from a muscle's spike to its pull. The same however the network is spread over threads and machines, so that
-/// results are too (on several machines with a longer shortest delay between them, it's that).
+/// The time from a muscle's spike to its pull. The same however the network is spread over threads and machines, so
+/// that results are too (on several machines with a longer shortest delay between them, it's that).
 pub const PULL_DELAY: SimDuration = SimDuration::from_millis(5);
 
 /// How often the bend is worked out and felt.
@@ -280,8 +280,8 @@ impl Actor<SimMsg, Event> for Body {
     }
 }
 
-/// The line along which a body has its places: the network's shape, or without one, the longest side of the space that the
-/// muscles take up.
+/// The line along which a body has its places: the network's shape, or without one, the longest side of the space that
+/// the muscles take up.
 struct Line {
     points: Vec<[f64; 3]>,
     axis: usize,

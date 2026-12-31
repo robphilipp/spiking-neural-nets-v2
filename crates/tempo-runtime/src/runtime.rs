@@ -464,8 +464,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// The copies have the same ID, random stream and sequence numbers, so they do the same thing, and each actor gets
     /// exactly the messages (with the same keys) that a single source would send it. That holds only if what the actor
     /// does depends on nothing but its own state, its random stream, the messages it sends itself, and those sent to a
-    /// group it's in ([`Self::join_group`]): any other message to it from another actor, or injected, reaches only the copy
-    /// on the sender's node. It can't own routes, and only the first node's copy emits events.
+    /// group it's in ([`Self::join_group`]): any other message to it from another actor, or injected, reaches only the
+    /// copy on the sender's node. It can't own routes, and only the first node's copy emits events.
     pub fn spawn_replicated<A: Actor<M, E>>(&mut self, actor: A) -> ActorId {
         let partition = Partition(self.next_partition);
         self.next_partition = (self.next_partition + 1) % self.config.partitions;
@@ -566,7 +566,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
 
     /// Adds an actor to a group: for one that is made after those that send to the group. An unknown ID is ignored.
     ///
-    /// Every node's copy of a replicated actor ([`Self::spawn_replicated`]) gets what is sent to its groups, from any node.
+    /// Every node's copy of a replicated actor ([`Self::spawn_replicated`]) gets what is sent to its groups, from any
+    /// node.
     pub fn join_group(&mut self, group: GroupId, member: ActorId) {
         if let Some(slot) = self.world.locate(member) {
             self.shards[usize::from(slot.shard)].group_mut(group).push(member);

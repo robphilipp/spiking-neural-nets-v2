@@ -169,7 +169,8 @@ impl Actor<Msg, u64> for Caller {
     }
 }
 
-/// Has a copy on every node: keeps a number that depends on everything it got, in order, and tells the callers every ms.
+/// Has a copy on every node: keeps a number that depends on everything it got, in order, and tells the callers every
+/// ms.
 struct Listener {
     heard: u64,
     callers: Vec<ActorId>,

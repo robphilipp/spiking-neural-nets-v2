@@ -96,7 +96,8 @@ fn count(spikes: &[(SimTime, String)], name: &str, from: f64, to: f64) -> usize 
 fn a_neuron_feels_the_bend_toward_its_side() {
     let neurons = "(name=up, type=still, stretch=[(side=back, strength=1 mV/ms, ahead=100 µm)], @),
         (name=down, type=still, stretch=[(side=belly, strength=1 mV/ms, ahead=100 µm)], @),
-        (name=both, type=still, stretch=[(side=back, strength=1 mV/ms, ahead=100 µm), (side=belly, strength=1 mV/ms, ahead=100 µm)], @),
+        (name=both, type=still, @,
+            stretch=[(side=back, strength=1 mV/ms, ahead=100 µm), (side=belly, strength=1 mV/ms, ahead=100 µm)]),
         (name=weak, type=still, stretch=[(side=back, strength=0.1 mV/ms, ahead=100 µm)], @)";
     for step_us in [0, 100] {
         let (mut rt, net) = network(&text(neurons), How { step_us, ..EXACT });
@@ -108,7 +109,8 @@ fn a_neuron_feels_the_bend_toward_its_side() {
         let (up, down) = (of("up"), of("down"));
         assert!(up.0 > 20 && up.1 == 0, "{up:?}");
         assert!(down.0 == 0 && down.1 > 20, "{down:?}");
-        // What two opposite stretches do cancels out; and 0.1 mV/ms can't lift a potential that decays in 50 ms by 10 mV.
+        // What two opposite stretches do cancels out; and 0.1 mV/ms can't lift a potential that decays in 50 ms by 10
+        // mV.
         assert_eq!((of("both"), of("weak")), ((0, 0), (0, 0)));
         // A spike pulls 5 ms later, the bend takes time to follow, and the way back is 1 ms.
         let first = s.iter().find(|(_, n)| n == "up").unwrap().0;
@@ -187,7 +189,10 @@ fn worm() -> String {
         );
         connections += &format!("(from={side}_motor, to={side}, pattern=one_to_one, weight=12),");
     }
-    format!("(body=(), neuron_types=[(name=still, membrane_noise=0 mV, decay_time=50 ms)], populations=[{populations}], connections=[{connections}])")
+    format!(
+        "(body=(), neuron_types=[(name=still, membrane_noise=0 mV, decay_time=50 ms)],
+        populations=[{populations}], connections=[{connections}])"
+    )
 }
 
 /// The worm with a rhythm at its head, and noise everywhere.
@@ -271,7 +276,7 @@ fn the_tick_makes_no_difference_to_speak_of() {
     };
     let usual = spikes_with(1.0, 0);
     assert!(usual > 300.0, "{usual}");
-    for (tick_ms, step_us) in [(0.5, 0), (2.0, 0), (1.0, 100)] {
+    for (tick_ms, step_us) in [(0.5, 0), (5.0, 0), (1.0, 100)] {
         let other = spikes_with(tick_ms, step_us);
         assert!(
             (other / usual - 1.0).abs() < 0.1,
@@ -375,7 +380,10 @@ fn the_app_bends_the_body_the_same_way() {
             .collect()
     };
     let value = json!({
-        "shape": { "points": tube.line().iter().map(|p| p.0).collect::<Vec<_>>(), "radii": tube.line().iter().map(|p| p.1).collect::<Vec<_>>() },
+        "shape": {
+            "points": tube.line().iter().map(|p| p.0).collect::<Vec<_>>(),
+            "radii": tube.line().iter().map(|p| p.1).collect::<Vec<_>>(),
+        },
         "motion": { "pullMs": 120, "followMs": 60, "fullDifferenceHz": 20, "mostBend": 9 },
         "back": muscles(spikes_dna::BodySide::Back),
         "belly": muscles(spikes_dna::BodySide::Belly),

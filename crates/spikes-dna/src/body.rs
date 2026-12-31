@@ -1,6 +1,6 @@
-//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`), what feels it bend (`stretch`), and what
-//! feels a touch on it (`touch`). The simulation uses it only if neurons feel it bend; otherwise it's for drawing the body, and
-//! for touching it in the app.
+//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`), what feels it bend (`stretch`), and
+//! what feels a touch on it (`touch`). The simulation uses it only if neurons feel it bend; otherwise it's for drawing
+//! the body, and for touching it in the app.
 
 use crate::NeuronRuns;
 
@@ -20,8 +20,8 @@ pub struct Body {
     pub muscles: Vec<Muscles>,
     /// The neurons that feel a touch on it, those with the same settings together, in order of their first neurons.
     pub touch: Vec<Touch>,
-    /// The neurons that feel it bend, those with the same settings together, in order of their first neurons. A neuron that
-    /// feels several stretches is in several.
+    /// The neurons that feel it bend, those with the same settings together, in order of their first neurons. A neuron
+    /// that feels several stretches is in several.
     pub stretch: Vec<Stretch>,
 }
 
@@ -69,8 +69,8 @@ pub struct Stretch {
     pub ahead_um: f64,
     /// The same toward its end (`behind`).
     pub behind_um: f64,
-    /// The time constant with which a bend that stays stops being felt, in ms (`fade_time`). None: it's felt as long as it
-    /// lasts.
+    /// The time constant with which a bend that stays stops being felt, in ms (`fade_time`). None: it's felt as long as
+    /// it lasts.
     pub fade_ms: Option<f64>,
     /// Which neurons they are, in ascending order.
     pub neurons: NeuronRuns,
