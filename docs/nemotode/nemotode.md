@@ -14,9 +14,9 @@ without success.
 |---|---|
 | Neurons | 302 (all of the hermaphrodite's, including its sensory neurons) |
 | Muscles | 95, of the body wall: 48 along the back, 47 along the belly |
-| Synapses | 6,822: 3,641 chemical connections and 1,090 gap junction pairs (both directions) between neurons, 924 onto muscles, and 76 assumed (below) |
+| Synapses | 6,982: 3,641 chemical connections and 1,090 gap junction pairs (both directions) between neurons, 892 from neurons onto muscles, 96 gap junction pairs between muscles, and 76 assumed (below) |
 | Sets | 19, by sense and role (below) |
-| File | 7,440 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
+| File | 7,624 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
 
 ## Sources
 
@@ -41,14 +41,17 @@ All public, through the OpenWorm project:
 - **Names**: the edge list zero-pads motor neuron numbers (`AS01`, `VB03`); the neuron table doesn't (`AS1`,
   `VB3`). Names were normalized to the neuron table's.
 - **Muscles**: the 95 of the body wall are cells of the types `dorsal_muscle` (MDL, MDR) and `ventral_muscle` (MVL,
-  MVR), numbered from the head. The neurons' 924 connections onto them weigh 1 mV per synapse counted, up to 12 mV: a
-  choice, as at the neurons' 0.2 mV the muscles behind the head hardly fire. Their positions are estimates. Gap
-  junctions of muscles, and connections onto the muscles of the pharynx, the vulva and the gut and other end organs,
-  are left out.
-- **The body**: a tube around it all (`shape`), which bends as the muscles pull (`body`). The motor neurons for
-  crawling forward, DB and VB, feel the bend just ahead of them (`stretch`), so a bend passes on toward the tail. How
-  strongly is a choice.
-- **AVA quiets DB and VB**, through 36 connections that the connectome doesn't have (`type=assumed_connection`, 8 mV).
+  MVR), numbered from the head. The neurons' connections onto them weigh 1 mV per synapse counted, up to 12 mV: a
+  choice, as at the neurons' 0.2 mV the muscles behind the head hardly fire. The connectome has 924 of them; 32 are left
+  out, from the head neurons SMD onto muscles behind the head, as they made the whole body swing along with the head.
+  Neighboring muscles are joined by its 96 pairs of gap junctions, weighed like the neurons'. The muscles' positions are
+  estimates. The 5 gap junctions between muscles and neurons, and connections onto the muscles of the pharynx, the vulva
+  and the gut and other end organs, are left out.
+- **The body**: a tube around it all (`shape`), which bends as the muscles pull (`body`), slowly, for a smooth
+  crawl at a real worm's pace. The head neurons SMD feel the bend of the head (`stretch`), which makes the rhythm. The
+  motor neurons for crawling forward, DB and VB, feel the bend just ahead of them, so it passes on toward the tail. The
+  strengths and the body's speed are tuned.
+- **AVA quiets DB and VB**, through 36 connections that the connectome doesn't have (`type=assumed_connection`, 12 mV).
   In the worm these neurons fall silent when it goes backward, even with the body held bent (Wen et al. 2012, *Neuron*
   76:750–761), but how isn't known. Without it, the bend would send the worm forward when it shouldn't.
 - **Chemical synapses** (3,641 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
@@ -70,9 +73,9 @@ All public, through the OpenWorm project:
   the body** (head at negative x, about −310 µm, to the tail at about +410 µm), **y = ventral to dorsal**, and
   **z = left to right**. (A rotation of the data: distances, and so conduction delays, are unchanged.)
 - **Activity without input**: the worm crawls. The command neurons AVB get a random input of their own all the time
-  (`background`: 2 mV, 1,000 times a second), and fire at about 70 Hz. AVA and AVE get 0.25 mV, 640 times a second: a
-  push of 8 mV on average, below their threshold of 10. With what the crawling adds, the worm goes backward by itself
-  for about a second, some 2 times a minute, as real worms do (that number is tuned).
+  (`background`: 2 mV, 1,000 times a second), and fire at about 70 Hz. AVA and AVE get 0.25 mV, 480 times a second: a
+  push of 6 mV on average, below their threshold of 10. With what the crawling adds, the worm goes backward by itself
+  for about a second, 3 to 4 times a minute (real worms: about 2). SMD gets a push of 6 mV, too.
 
 ## Sets
 
@@ -167,6 +170,8 @@ Some chemical connections are stronger than their synapses say, marked `tuned` t
 - **PLM onto AVA and AVD: 8 times**, up to 12 mV (7 connections), or touch at the tail goes backward.
 - **ASER onto AIB: 1.5 times** (2 connections), so that a small fall of salt gets through.
 - **AUA and RMG onto AVA, AVD and AVE: 3 and 6 times** (10 connections), for the same reason.
+- **RIA onto SMD and RMD: half** (20 connections), or a strong attractive smell bends the head so much that the worm goes
+  backward.
 - **AWA onto AIY: 12 mV** (3 and 8 synapses). AIY quiets AIZ, which would pass an attractive smell on to AIB, and the
   worm would go backward.
 
@@ -177,7 +182,7 @@ can't do:
 
 | Connections | Synapse type | What they are for |
 |---|---|---|
-| AVA onto DB and VB (36) | `assumed_connection` | Quiets the forward motor neurons when the worm goes backward. 8 mV, so that a crawling worm can turn around |
+| AVA onto DB and VB (36) | `assumed_connection` | Quiets the forward motor neurons when the worm goes backward. 12 mV, so that a crawling worm can turn around |
 | AVA onto SMDV, SMDD, RIV (12) | `assumed_connection` | Holds back the neurons that bend the head during a reversal |
 | AVA onto SMDV, RIV (8) | `assumed_slow` | Excites them 0.8 s later, so that a reversal ends in a turn to the belly |
 | PVC onto SMDV, RIV (8) | `assumed_slow_inhibitory` | Keeps touch and chemicals at the tail from ending in a turn |
@@ -189,8 +194,8 @@ can't do:
 - **Temperature and the smells of AWC** (AFD, AWC) reach the interneuron AIY, but hardly anything gets to the motor
   neurons. On the way AIY inhibits AIZ, and inhibition carries no signal onto a neuron that is silent at
   rest, as most are here.
-- **Without RIM** the worm goes backward by itself 8 times as often, much as measured in the worm, but also for longer. In
-  the worm it is for less long.
+- **Without RIM** the worm goes backward by itself 5 times as often, much as measured in the worm, but also for a little
+  longer. In the worm it is for less long.
 - **Rising salt and attractive smells work by a detour** (ASEL, AWA): they bend the head, which DB and VB feel, so they
   drive the worm forward.
 - **AVA, with a chemical at the tail.** In the worm, the tail's chemical sensor PHB quiets AVA, also when there is a
@@ -205,27 +210,27 @@ otherwise, 12 mV. Mean firing rate per group over the last 1.8 s, averaged over 
 
 | Input | All neurons (without the muscles) | Command interneurons | Backward motor | Forward motor | Muscles |
 |---|---|---|---|---|---|
-| none | 3.3 Hz | 22.1 Hz | 5.9 Hz | 9.4 Hz | 5.9 Hz |
-| `nociceptive` (ASH, ADL, FLP, PVD) | 9.4 Hz | 44.4 Hz | 23.5 Hz | 2.9 Hz | 15.9 Hz |
-| `olfactory` (AWA, AWB, AWC) | 7.6 Hz | 30.8 Hz | 12.8 Hz | 6.1 Hz | 18.9 Hz |
-| an attractive smell (AWA) | 5.8 Hz | 25.2 Hz | 8.4 Hz | 11.9 Hz | 15.0 Hz |
-| a repellent smell (AWB) | 4.7 Hz | 27.2 Hz | 9.9 Hz | 5.5 Hz | 10.1 Hz |
-| `thermosensory` (AFD) | 4.2 Hz | 23.2 Hz | 6.7 Hz | 10.5 Hz | 9.0 Hz |
-| salt rises (ASEL) at 50 Hz | 5.0 Hz | 24.1 Hz | 7.6 Hz | 11.0 Hz | 12.1 Hz |
-| salt falls (ASER) at 50 Hz | 4.3 Hz | 29.1 Hz | 11.7 Hz | 4.4 Hz | 8.5 Hz |
-| a chemical at the head (ASH) at 50 Hz | 6.2 Hz | 33.6 Hz | 14.8 Hz | 4.2 Hz | 12.0 Hz |
-| a chemical at the tail (PHA, PHB) | 4.6 Hz | 26.0 Hz | 6.8 Hz | 11.2 Hz | 5.9 Hz |
-| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 9.6 Hz | 40.9 Hz | 17.2 Hz | 6.9 Hz | 14.4 Hz |
-| `touch_anterior` at 50 Hz | 4.6 Hz | 25.7 Hz | 9.0 Hz | 6.8 Hz | 7.2 Hz |
-| `touch_anterior` at 100 Hz | 5.4 Hz | 28.5 Hz | 11.2 Hz | 6.0 Hz | 8.4 Hz |
-| `touch_posterior` at 50 Hz | 4.6 Hz | 25.0 Hz | 6.5 Hz | 11.1 Hz | 5.9 Hz |
-| `touch_posterior` at 100 Hz | 5.7 Hz | 27.6 Hz | 7.8 Hz | 12.2 Hz | 6.7 Hz |
+| none | 5.2 Hz | 24.2 Hz | 7.8 Hz | 12.2 Hz | 18.1 Hz |
+| `nociceptive` (ASH, ADL, FLP, PVD) | 9.9 Hz | 44.4 Hz | 23.5 Hz | 2.5 Hz | 23.6 Hz |
+| `olfactory` (AWA, AWB, AWC) | 7.9 Hz | 30.6 Hz | 12.7 Hz | 7.1 Hz | 23.3 Hz |
+| an attractive smell (AWA) | 6.0 Hz | 24.4 Hz | 7.9 Hz | 11.9 Hz | 20.6 Hz |
+| a repellent smell (AWB) | 6.4 Hz | 28.3 Hz | 10.9 Hz | 9.3 Hz | 20.1 Hz |
+| `thermosensory` (AFD) | 5.6 Hz | 24.5 Hz | 8.0 Hz | 11.8 Hz | 18.9 Hz |
+| salt rises (ASEL) at 50 Hz | 5.7 Hz | 24.0 Hz | 7.6 Hz | 12.1 Hz | 19.7 Hz |
+| salt falls (ASER) at 50 Hz | 6.3 Hz | 31.4 Hz | 13.7 Hz | 6.8 Hz | 19.6 Hz |
+| a chemical at the head (ASH) at 50 Hz | 7.7 Hz | 35.6 Hz | 16.5 Hz | 4.9 Hz | 21.4 Hz |
+| a chemical at the tail (PHA, PHB) | 6.5 Hz | 27.9 Hz | 8.4 Hz | 13.3 Hz | 18.2 Hz |
+| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 10.6 Hz | 41.2 Hz | 17.4 Hz | 7.2 Hz | 23.0 Hz |
+| `touch_anterior` at 50 Hz | 6.6 Hz | 27.6 Hz | 10.5 Hz | 10.3 Hz | 19.0 Hz |
+| `touch_anterior` at 100 Hz | 7.2 Hz | 29.6 Hz | 12.2 Hz | 8.8 Hz | 19.6 Hz |
+| `touch_posterior` at 50 Hz | 6.5 Hz | 26.8 Hz | 7.8 Hz | 13.7 Hz | 18.3 Hz |
+| `touch_posterior` at 100 Hz | 7.2 Hz | 28.5 Hz | 8.8 Hz | 13.7 Hz | 18.4 Hz |
 
 So the side that fires more is the way the worm goes. Without input it crawls forward. Noxious input, touch and a chemical
-at the head, falling salt and a repellent smell turn it around, in all 20 runs (touch at 50 Hz: 17). Touch and a chemical
-at the tail, rising salt (18 runs) and an attractive smell (19) keep it going forward. Temperature changes little. The
-three smells together go backward. When an input that gives a reversal ends, the head bends to the belly for about a second
-in most runs, though the crawling itself swings it nearly as much.
+at the head, falling salt and a repellent smell turn it around, in 18 to 20 of 20 runs. Touch at 50 Hz does so in only 11.
+Touch and a chemical at the tail, rising salt and an attractive smell keep it going forward, in all 20. Temperature
+changes little. The three smells together go backward. When an input that gives a reversal ends, the head leans to the
+belly for about 2 s, though the crawling itself swings it far more.
 
 ## Driving it in the app
 
@@ -271,15 +276,15 @@ the back half of the body and the tail, ALM and AVM the front.
 **How it was tested.** Not in the app, but with the `spikes run` command and an input file for each set: it built the
 network, gave steady Poisson input to every neuron of the set (12 mV per event, at 20, 50 and 100 Hz per
 neuron), ran it as above with each of 20 seeds, and recorded the spikes of each group. Without input
-they are 22.1, 5.9 and 9.4 Hz, as the worm crawls:
+they are 24.2, 7.8 and 12.2 Hz, as the worm crawls:
 
 | Input to the touch neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|
-| tail (`touch_posterior`), 20 Hz | 23.4 Hz | 6.2 Hz | 11.1 Hz |
-| tail, 50 Hz | 25.0 Hz | 6.5 Hz | 11.1 Hz |
-| tail, 100 Hz | 27.6 Hz | 7.8 Hz | 12.2 Hz |
-| head (`touch_anterior`), 50 Hz | 25.7 Hz | 9.0 Hz | 6.8 Hz |
-| head, 100 Hz | 28.5 Hz | 11.2 Hz | 6.0 Hz |
+| tail (`touch_posterior`), 20 Hz | 25.3 Hz | 7.7 Hz | 13.0 Hz |
+| tail, 50 Hz | 26.8 Hz | 7.8 Hz | 13.7 Hz |
+| tail, 100 Hz | 28.5 Hz | 8.8 Hz | 13.7 Hz |
+| head (`touch_anterior`), 50 Hz | 27.6 Hz | 10.5 Hz | 10.3 Hz |
+| head, 100 Hz | 29.6 Hz | 12.2 Hz | 8.8 Hz |
 
 **Repeating it in the app.** Background input, set before **Build**:
 
@@ -299,8 +304,8 @@ the next neuron: their gap junctions onto PVC carry 1.2 mV (PLML, 4 junctions) a
 strongest connection, onto PVR, 4.5 mV, against a 10 mV threshold. It takes sustained input for those to add up.
 
 **The direction is right, on average.** A real worm crawls forward when its tail is touched, and backward when its head
-is. So it does here, in all 20 runs at 100 Hz: touching the head turns the crawling worm around, and touching the tail
-keeps it going, a little faster. Both groups of motor neurons fire either way.
+is. So it does here at 100 Hz, in 19 of 20 runs for the head and in all 20 for the tail: touching the head turns the
+crawling worm around, and touching the tail keeps it going, a little faster. Both groups of motor neurons fire either way.
 
 ### Watching the response
 
@@ -539,9 +544,11 @@ give the same, more accurately and at a fraction of the traffic, for about the s
 - **Gap junctions** are approximated as fast excitatory synapses both ways: no electrical coupling, no
   rectification.
 - **No neuromodulation** (dopamine, serotonin, neuropeptides).
-- **What makes it crawl is simply given**: a steady drive for AVB. The rhythm is the network's own: DB and VB feel the
-  body bend, that feeling fades, and the other side takes over. In the worm AVA has a part in the drive. Nothing feels the
-  bend for crawling backward, so no wave forms then.
+- **What makes it crawl is simply given**: a steady drive for AVB. The rhythm is the network's own: SMD feels
+  the bend of the head, that feeling fades, and the other side takes over. In the worm AVA has a part in the drive.
+  Nothing feels the bend for crawling backward, so no wave forms then.
+- **The wave is too long**: half of one fits into the body, in the worm one and a half.
+- **It crawls in place**: there is no ground, so the body doesn't travel.
 - **Weights** are one number per synapse count, tuned for the behavior above; nothing in the connectome gives
   real synaptic strengths.
 

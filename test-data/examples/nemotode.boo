@@ -58,7 +58,7 @@
 //   inhibit, type `assumed_inhibitory`, as ALM and AVM presumably do to the forward side. It's been proposed for AVA
 //   and AVD, but not measured, and it matters: if they excite, touching the tail makes the worm go backward.
 // - ASSUMPTION: AVA inhibits all of DB and VB, through 36 connections that the connectome doesn't have (type
-//   `assumed_connection`, 8 mV each). In the worm DB and VB fall silent when it goes backward, even with the body held
+//   `assumed_connection`, 12 mV each). In the worm DB and VB fall silent when it goes backward, even with the body held
 //   bent (Wen et al. 2012, figure 7), but how isn't known. The connectome has only 3 small chemical connections and a
 //   gap junction from AVA onto them, which excite here. Without the assumption, the bend that DB and VB feel drives
 //   them whatever the worm is doing. To undo it, delete the first two lines of `assumed_connection` at the end.
@@ -84,7 +84,7 @@
 // - ASSUMPTION: the worm crawls by itself, as AVB gets a steady push (type `forward_command`). In the worm AVA helps to
 //   keep AVB going (Meng et al. 2024), but AVA's connections onto AVB, even much stronger and slower ones, add little
 //   here. AVA and AVE get a push too (type `backward_command`), below their threshold. Together with what the crawling
-//   adds, the worm then reverses by itself about twice a minute, as in Li et al. 2023. That number is tuned. That it
+//   adds, the worm then reverses by itself 3 to 4 times a minute (about 2 in Li et al. 2023). That's tuned. That it
 //   reverses much more often without RIM, or without RIM's glutamate, isn't, and it is as they found.
 // - SAA onto RIM (8) inhibits, type `acetylcholine_inhibitory`: RIM has chloride channels that acetylcholine opens,
 //   made of LGC-47 and ACC-1, which suppress reversals, and SAA is the likely sender (Kumar et al. 2024, iScience
@@ -117,11 +117,18 @@
 //   behind the head hardly fire. The positions are estimates: along the body from the muscles that the DD and VD
 //   neurons reach, and across it about halfway to the wall both ways. No synapse goes from the muscles back to the
 //   neurons.
-// - The crawling wave: AVB's steady push drives DB and VB, which feel the body bend, and the bend travels toward the
-//   tail. The sense of the bend fades, and the other side takes over. KNOWN LIMITATION: nothing feels the bend for
-//   crawling backward. See docs/body.md.
-// - Left out: 192 gap junctions between body muscles (96 pairs), 5 between them and neurons, and everything onto the
-//   muscles of the pharynx, the vulva and the gut, and other end organs.
+// - The crawling wave starts at the head: SMD bends it and feels its bend, which makes a rhythm of about one swing
+//   every 3 s. AVB's steady push drives DB and VB, which feel the bend ahead of them, so it travels toward the tail.
+//   KNOWN LIMITATIONS: only about half a wave fits into the body, where a real worm has one and a half, and nothing
+//   feels the bend for crawling backward. See docs/body.md.
+// - The 96 pairs of gap junctions between neighboring body muscles follow the rule for the neurons' (0.3 mV per
+//   junction, up to 6 mV). They spread each pull along the body.
+// - TUNING: RIA onto SMD and RMD (20, marked `tuned x0.5`) is half as strong as the synapses say. Otherwise a strong
+//   attractive smell bends the head so much that the worm goes backward.
+// - Left out, AGAINST THE CONNECTOME: SMD's 32 connections onto the muscles behind the head (from the 9th on). With
+//   them the whole body swings along with the head, and the wave gets longer still.
+// - Left out: 5 gap junctions between body muscles and neurons, and everything onto the muscles of the pharynx, the
+//   vulva and the gut, and other end organs.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
 //   real wiring, not a model of its physiology.
 // - The mV per synapse and per junction were tuned so that activity spreads from the senses without taking
@@ -141,18 +148,19 @@
 (
 // The body: a tube that all neurons and muscles are in, and that connections stay inside of.
 shape=(tube=(points=[[-300, 45, -2], [-240, 20, -2], [-170, -26, -2], [-100, -39, -1], [-40, -52, -1], [20, -24, -1], [80, -12, -1], [160, 10, -1], [230, -1, 11], [300, -24, -1], [350, -11, -2], [395, -3, -1]], radius=[26, 43, 42, 38, 36, 41, 36, 35, 30, 24, 22, 20])),
-// It bends as its muscles pull, with the usual settings. The neurons DB and VB feel it.
-body=(),
+// It bends as its muscles pull, and follows them slowly, as if the ground held it back: TUNED for a slow, smooth crawl.
+// `most_bend` keeps the worm from curling up into a ring. The neurons DB and VB feel the bend, and SMD in the head.
+body=(pull_time=150 ms, follow_time=250 ms, most_bend=6 rad),
 neuron_types=[
     // Inhibition can push a neuron up to 10 mV below its resting level, 0 mV, which it returns to by itself.
     (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s,
         resting_potential=-10 mV, leak_reversal=0 mV, reset_potential=0 mV),
     (name=gabaergic, extends=neuron, inhibitory=true),
     // ASSUMED to get a steady push all the time, through random input of their own (rate x input x 50 ms on average).
-    // AVB fires at about 70 Hz from it, which makes the worm crawl. AVA and AVE get 8 mV, less than their threshold:
+    // AVB fires at about 70 Hz from it, which makes the worm crawl. AVA and AVE get 6 mV, less than their threshold:
     // with what the crawling adds, the worm reverses by itself now and then.
     (name=forward_command, extends=neuron, background=[(rate=1000 Hz, input=2 mV)]),
-    (name=backward_command, extends=neuron, background=[(rate=640 Hz, input=0.25 mV)]),
+    (name=backward_command, extends=neuron, background=[(rate=480 Hz, input=0.25 mV)]),
     // The gentle-touch neurons: each feels a stretch of the body, along its fiber, all the way around. Press the mouse
     // on the body in the app's 3D view (Touch) to touch it. The lengths are estimates from where the fibers end in
     // WormAtlas: ALM's near the nose, AVM's near the front bulb of the pharynx, PLM's next to ALM's cell body.
@@ -161,18 +169,32 @@ neuron_types=[
     (name=plm, extends=neuron, touch=(ahead=470 µm)),
     // PVM is a touch neuron too, but left out: in the worm it can't cause a response by itself, and here it muddles
     // PLM's.
-    // The motor neurons for crawling forward feel the body bend: each from its own place to 200 µm toward the head, DB
-    // toward the back, which it drives, and VB toward the belly. So a bend passes from each part to the next one behind
-    // it. In the worm these neurons do respond to the bend ahead of them, which reaches about 200 µm (Wen et al. 2012,
-    // Neuron 76:750-761; read in full). ASSUMPTIONS: how strongly, and that a bend that stays fades from the sense. The
-    // fading goes against that paper: a neuron stayed active for about 30 s while the body was held bent. Without it,
-    // at this strength, the worm goes forward more often when it shouldn't. See docs/body.md.
-    (name=db, extends=neuron, stretch=[(side=back, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
-    (name=vb, extends=neuron, stretch=[(side=belly, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
+    // The motor neurons for crawling forward feel the bend of the body ahead of them, toward the head: DB toward the
+    // back, which it drives, and VB toward the belly. So a bend passes from each part to the next one behind it. In the
+    // worm they do respond to the bend ahead of them, which reaches about 200 µm, and a neuron stayed active for about
+    // 30 s while the body was held bent (Wen et al. 2012, Neuron 76:750-761; read in full). Hence the fading in 30 s.
+    // ASSUMPTIONS: how strongly, and that they feel only what is 40 to 90 µm ahead, which gives a shorter wave than 200
+    // µm. It takes two stretches: the second takes the nearest 40 µm out of the first. See docs/body.md.
+    (name=db, extends=neuron, stretch=[
+        (side=back, strength=1.44 mV/ms, ahead=90 µm, fade_time=30 s),
+        (side=belly, strength=0.64 mV/ms, ahead=40 µm, fade_time=30 s),
+    ]),
+    (name=vb, extends=neuron, stretch=[
+        (side=belly, strength=1.44 mV/ms, ahead=90 µm, fade_time=30 s),
+        (side=back, strength=0.64 mV/ms, ahead=40 µm, fade_time=30 s),
+    ]),
+    // SMD bends the head and feels its bend, a sense that fades quickly. That makes the rhythm of the crawl, about one
+    // swing every 3 s. SMD answers to the bend of the head in the worm (Yeon et al. 2018, PLOS Biology 16:e2004929;
+    // seen in search extracts only). ASSUMPTIONS: how strongly, how fast it fades, and a steady push of 6 mV on
+    // average.
+    (name=smdd, extends=neuron, stretch=[(side=back, strength=5 mV/ms, ahead=30 µm, behind=80 µm, fade_time=250 ms)],
+        background=[(rate=480 Hz, input=0.25 mV)]),
+    (name=smdv, extends=neuron, stretch=[(side=belly, strength=5 mV/ms, ahead=30 µm, behind=80 µm, fade_time=250 ms)],
+        background=[(rate=480 Hz, input=0.25 mV)]),
     // A body muscle: it fires all-or-none spikes, as in the worm. The settings are the neurons', not measured ones.
     (name=muscle, extends=neuron),
-    // The side says which way the muscle bends the body, for the neurons that feel it (`db` and `vb`), the body chart
-    // and the 3D view.
+    // The side says which way the muscle bends the body, for the neurons that feel it (`db`, `vb`, `smdd`, `smdv`), the
+    // body chart and the 3D view.
     (name=dorsal_muscle, extends=muscle, muscle=(side=back)),
     (name=ventral_muscle, extends=muscle, muscle=(side=belly)),
 ],
@@ -441,10 +463,10 @@ neurons=[
     (name=SMBDR, type=neuron, position=[-264.3, 33.1, -7]),  // motor; Acetylcholine
     (name=SMBVL, type=neuron, position=[-263.45, 33.05, 0.425]),  // motor; Acetylcholine
     (name=SMBVR, type=neuron, position=[-263.45, 33.05, -4.6]),  // motor; Acetylcholine
-    (name=SMDDL, type=neuron, position=[-266.25, 34.1, 3.25]),  // motor; Acetylcholine
-    (name=SMDDR, type=neuron, position=[-266.25, 34.1, -7.45]),  // motor; Acetylcholine
-    (name=SMDVL, type=neuron, position=[-270.95, 46.65, 4.7]),  // motor; Acetylcholine
-    (name=SMDVR, type=neuron, position=[-270.95, 46.65, -8.9]),  // motor; Acetylcholine
+    (name=SMDDL, type=smdd, position=[-266.25, 34.1, 3.25]),  // motor; Acetylcholine
+    (name=SMDDR, type=smdd, position=[-266.25, 34.1, -7.45]),  // motor; Acetylcholine
+    (name=SMDVL, type=smdv, position=[-270.95, 46.65, 4.7]),  // motor; Acetylcholine
+    (name=SMDVR, type=smdv, position=[-270.95, 46.65, -8.9]),  // motor; Acetylcholine
     (name=URADL, type=neuron, position=[-284.65, 52.2, 5]),  // motor/sensory; Acetylcholine
     (name=URADR, type=neuron, position=[-284.65, 52.2, -9.3]),  // motor/sensory; Acetylcholine
     (name=URAVL, type=neuron, position=[-279.6, 41.4, 0.325]),  // motor/sensory; Acetylcholine
@@ -2996,20 +3018,20 @@ connections=[
     (from=RIAL, to=RIR, type=chemical, weight=0.6),  // 3
     (from=RIAL, to=RIVL, type=chemical, weight=1.6),  // 8
     (from=RIAL, to=RIVR, type=chemical, weight=2.4),  // 12
-    (from=RIAL, to=RMDDL, type=chemical, weight=9.6),  // 48
-    (from=RIAL, to=RMDDR, type=chemical, weight=7),  // 35
-    (from=RIAL, to=RMDL, type=chemical, weight=5.2),  // 26
-    (from=RIAL, to=RMDR, type=chemical, weight=3.4),  // 17
-    (from=RIAL, to=RMDVL, type=chemical, weight=9.6),  // 48
-    (from=RIAL, to=RMDVR, type=chemical, weight=9.6),  // 48
+    (from=RIAL, to=RMDDL, type=chemical, weight=4.8),  // 48; tuned x0.5
+    (from=RIAL, to=RMDDR, type=chemical, weight=3.5),  // 35; tuned x0.5
+    (from=RIAL, to=RMDL, type=chemical, weight=2.6),  // 26; tuned x0.5
+    (from=RIAL, to=RMDR, type=chemical, weight=1.7),  // 17; tuned x0.5
+    (from=RIAL, to=RMDVL, type=chemical, weight=4.8),  // 48; tuned x0.5
+    (from=RIAL, to=RMDVR, type=chemical, weight=4.8),  // 48; tuned x0.5
     (from=RIAL, to=SAADL, type=chemical, weight=0.2),  // 1
     (from=RIAL, to=SIADL, type=chemical, weight=0.6),  // 3
     (from=RIAL, to=SIAVR, type=chemical, weight=0.4),  // 2
     (from=RIAL, to=SMBDR, type=chemical, weight=1.4),  // 7
-    (from=RIAL, to=SMDDL, type=chemical, weight=4.4),  // 22
-    (from=RIAL, to=SMDDR, type=chemical, weight=6.6),  // 33
-    (from=RIAL, to=SMDVL, type=chemical, weight=2.8),  // 14
-    (from=RIAL, to=SMDVR, type=chemical, weight=6.4),  // 32
+    (from=RIAL, to=SMDDL, type=chemical, weight=2.2),  // 22; tuned x0.5
+    (from=RIAL, to=SMDDR, type=chemical, weight=3.3),  // 33; tuned x0.5
+    (from=RIAL, to=SMDVL, type=chemical, weight=1.4),  // 14; tuned x0.5
+    (from=RIAL, to=SMDVR, type=chemical, weight=3.2),  // 32; tuned x0.5
     (from=RIAL, to=URXL, type=chemical, weight=0.4),  // 2
     (from=RIAR, to=ADFR, type=chemical, weight=0.4),  // 2
     (from=RIAR, to=AUAR, type=chemical, weight=0.4),  // 2
@@ -3022,21 +3044,21 @@ connections=[
     (from=RIAR, to=RIBR, type=chemical, weight=0.2),  // 1
     (from=RIAR, to=RIVL, type=chemical, weight=0.6),  // 3
     (from=RIAR, to=RIVR, type=chemical, weight=0.6),  // 3
-    (from=RIAR, to=RMDDL, type=chemical, weight=9.6),  // 48
-    (from=RIAR, to=RMDDR, type=chemical, weight=10.6),  // 53
-    (from=RIAR, to=RMDL, type=chemical, weight=1.8),  // 9
-    (from=RIAR, to=RMDR, type=chemical, weight=7),  // 35
-    (from=RIAR, to=RMDVL, type=chemical, weight=11.4),  // 57
-    (from=RIAR, to=RMDVR, type=chemical, weight=9.4),  // 47
+    (from=RIAR, to=RMDDL, type=chemical, weight=4.8),  // 48; tuned x0.5
+    (from=RIAR, to=RMDDR, type=chemical, weight=5.3),  // 53; tuned x0.5
+    (from=RIAR, to=RMDL, type=chemical, weight=0.9),  // 9; tuned x0.5
+    (from=RIAR, to=RMDR, type=chemical, weight=3.5),  // 35; tuned x0.5
+    (from=RIAR, to=RMDVL, type=chemical, weight=5.7),  // 57; tuned x0.5
+    (from=RIAR, to=RMDVR, type=chemical, weight=4.7),  // 47; tuned x0.5
     (from=RIAR, to=SAADR, type=chemical, weight=0.2),  // 1
     (from=RIAR, to=SIADR, type=chemical, weight=0.8),  // 4
     (from=RIAR, to=SIAVL, type=chemical, weight=1.4),  // 7
     (from=RIAR, to=SMBDR, type=chemical, weight=0.4),  // 2
     (from=RIAR, to=SMBVR, type=chemical, weight=0.4),  // 2
-    (from=RIAR, to=SMDDL, type=chemical, weight=6.4),  // 32
-    (from=RIAR, to=SMDDR, type=chemical, weight=5.2),  // 26
-    (from=RIAR, to=SMDVL, type=chemical, weight=8.6),  // 43
-    (from=RIAR, to=SMDVR, type=chemical, weight=5.2),  // 26
+    (from=RIAR, to=SMDDL, type=chemical, weight=3.2),  // 32; tuned x0.5
+    (from=RIAR, to=SMDDR, type=chemical, weight=2.6),  // 26; tuned x0.5
+    (from=RIAR, to=SMDVL, type=chemical, weight=4.3),  // 43; tuned x0.5
+    (from=RIAR, to=SMDVR, type=chemical, weight=2.6),  // 26; tuned x0.5
     (from=RIBL, to=AIBR, type=chemical, weight=1.6),  // 8
     (from=RIBL, to=AUAL, type=chemical, weight=1.8),  // 9
     (from=RIBL, to=AVAL, type=chemical, weight=1),  // 5
@@ -7075,14 +7097,6 @@ connections=[
     (from=SMDDL, to=MDR6, type=neuromuscular, weight=2),  // 2
     (from=SMDDL, to=MDR7, type=neuromuscular, weight=6),  // 6
     (from=SMDDL, to=MDR8, type=neuromuscular, weight=8),  // 8
-    (from=SMDDL, to=MDR9, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR10, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR11, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR12, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR13, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR14, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR15, type=neuromuscular, weight=6),  // 6
-    (from=SMDDL, to=MDR16, type=neuromuscular, weight=2),  // 2
     (from=SMDDL, to=MVL2, type=neuromuscular, weight=7),  // 7
     (from=SMDDL, to=MVL3, type=neuromuscular, weight=7),  // 7
     (from=SMDDR, to=MDL2, type=neuromuscular, weight=3),  // 3
@@ -7090,14 +7104,6 @@ connections=[
     (from=SMDDR, to=MDL6, type=neuromuscular, weight=4),  // 4
     (from=SMDDR, to=MDL7, type=neuromuscular, weight=6),  // 6
     (from=SMDDR, to=MDL8, type=neuromuscular, weight=8),  // 8
-    (from=SMDDR, to=MDL9, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL10, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL11, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL12, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL13, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL14, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL15, type=neuromuscular, weight=6),  // 6
-    (from=SMDDR, to=MDL16, type=neuromuscular, weight=2),  // 2
     (from=SMDDR, to=MVL2, type=neuromuscular, weight=3),  // 3
     (from=SMDDR, to=MVR2, type=neuromuscular, weight=6),  // 6
     (from=SMDDR, to=MVR6, type=neuromuscular, weight=2),  // 2
@@ -7109,14 +7115,6 @@ connections=[
     (from=SMDVL, to=MVR6, type=neuromuscular, weight=12),  // 16
     (from=SMDVL, to=MVR7, type=neuromuscular, weight=12),  // 15
     (from=SMDVL, to=MVR8, type=neuromuscular, weight=12),  // 20
-    (from=SMDVL, to=MVR9, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR10, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR11, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR12, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR13, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR14, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR15, type=neuromuscular, weight=12),  // 15
-    (from=SMDVL, to=MVR16, type=neuromuscular, weight=7),  // 7
     (from=SMDVR, to=MVL2, type=neuromuscular, weight=9),  // 9
     (from=SMDVR, to=MVL3, type=neuromuscular, weight=9),  // 9
     (from=SMDVR, to=MVL4, type=neuromuscular, weight=5),  // 5
@@ -7124,14 +7122,6 @@ connections=[
     (from=SMDVR, to=MVL6, type=neuromuscular, weight=12),  // 14
     (from=SMDVR, to=MVL7, type=neuromuscular, weight=12),  // 15
     (from=SMDVR, to=MVL8, type=neuromuscular, weight=12),  // 19
-    (from=SMDVR, to=MVL9, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL10, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL11, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL12, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL13, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL14, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL15, type=neuromuscular, weight=12),  // 15
-    (from=SMDVR, to=MVL16, type=neuromuscular, weight=7),  // 7
     (from=URADL, to=MDL1, type=neuromuscular, weight=2),  // 2
     (from=URADL, to=MDL2, type=neuromuscular, weight=7),  // 7
     (from=URADL, to=MDL6, type=neuromuscular, weight=11),  // 11
@@ -7386,10 +7376,204 @@ connections=[
     (from=VD13, to=MVR22, type=neuromuscular, weight=4),  // 4
     (from=VD13, to=MVR23, type=neuromuscular, weight=4),  // 4
     (from=VD13, to=MVR24, type=neuromuscular, weight=4),  // 4
+    // Gap junctions between neighboring body muscles.
+    (from=MDL1, to=MDL2, type=gap, weight=4.5),  // 15
+    (from=MDL1, to=MDL3, type=gap, weight=4.5),  // 15
+    (from=MDL2, to=MDL1, type=gap, weight=4.5),  // 15
+    (from=MDL2, to=MDL3, type=gap, weight=4.5),  // 15
+    (from=MDL3, to=MDL1, type=gap, weight=4.5),  // 15
+    (from=MDL3, to=MDL2, type=gap, weight=4.5),  // 15
+    (from=MDL3, to=MDL4, type=gap, weight=4.5),  // 15
+    (from=MDL4, to=MDL3, type=gap, weight=4.5),  // 15
+    (from=MDL4, to=MDL5, type=gap, weight=4.5),  // 15
+    (from=MDL5, to=MDL4, type=gap, weight=4.5),  // 15
+    (from=MDL5, to=MDL6, type=gap, weight=4.5),  // 15
+    (from=MDL6, to=MDL5, type=gap, weight=4.5),  // 15
+    (from=MDL6, to=MDL7, type=gap, weight=4.5),  // 15
+    (from=MDL7, to=MDL6, type=gap, weight=4.5),  // 15
+    (from=MDL7, to=MDL8, type=gap, weight=4.5),  // 15
+    (from=MDL8, to=MDL7, type=gap, weight=4.5),  // 15
+    (from=MDL8, to=MDL9, type=gap, weight=4.5),  // 15
+    (from=MDL9, to=MDL10, type=gap, weight=4.5),  // 15
+    (from=MDL9, to=MDL8, type=gap, weight=4.5),  // 15
+    (from=MDL10, to=MDL11, type=gap, weight=4.5),  // 15
+    (from=MDL10, to=MDL9, type=gap, weight=4.5),  // 15
+    (from=MDL11, to=MDL10, type=gap, weight=4.5),  // 15
+    (from=MDL11, to=MDL12, type=gap, weight=4.5),  // 15
+    (from=MDL12, to=MDL11, type=gap, weight=4.5),  // 15
+    (from=MDL12, to=MDL13, type=gap, weight=4.5),  // 15
+    (from=MDL13, to=MDL12, type=gap, weight=4.5),  // 15
+    (from=MDL13, to=MDL14, type=gap, weight=4.5),  // 15
+    (from=MDL14, to=MDL13, type=gap, weight=4.5),  // 15
+    (from=MDL14, to=MDL15, type=gap, weight=4.5),  // 15
+    (from=MDL15, to=MDL14, type=gap, weight=4.5),  // 15
+    (from=MDL15, to=MDL16, type=gap, weight=4.5),  // 15
+    (from=MDL16, to=MDL15, type=gap, weight=4.5),  // 15
+    (from=MDL16, to=MDL17, type=gap, weight=4.5),  // 15
+    (from=MDL17, to=MDL16, type=gap, weight=4.5),  // 15
+    (from=MDL17, to=MDL18, type=gap, weight=4.5),  // 15
+    (from=MDL18, to=MDL17, type=gap, weight=4.5),  // 15
+    (from=MDL18, to=MDL19, type=gap, weight=4.5),  // 15
+    (from=MDL19, to=MDL18, type=gap, weight=4.5),  // 15
+    (from=MDL19, to=MDL20, type=gap, weight=4.5),  // 15
+    (from=MDL20, to=MDL19, type=gap, weight=4.5),  // 15
+    (from=MDL20, to=MDL21, type=gap, weight=4.5),  // 15
+    (from=MDL21, to=MDL20, type=gap, weight=4.5),  // 15
+    (from=MDL21, to=MDL22, type=gap, weight=4.5),  // 15
+    (from=MDL22, to=MDL21, type=gap, weight=4.5),  // 15
+    (from=MDL22, to=MDL23, type=gap, weight=4.5),  // 15
+    (from=MDL23, to=MDL22, type=gap, weight=4.5),  // 15
+    (from=MDL23, to=MDL24, type=gap, weight=4.5),  // 15
+    (from=MDL24, to=MDL23, type=gap, weight=4.5),  // 15
+    (from=MDR1, to=MDR2, type=gap, weight=4.5),  // 15
+    (from=MDR1, to=MDR3, type=gap, weight=4.5),  // 15
+    (from=MDR2, to=MDR1, type=gap, weight=4.5),  // 15
+    (from=MDR2, to=MDR3, type=gap, weight=4.5),  // 15
+    (from=MDR3, to=MDR1, type=gap, weight=4.5),  // 15
+    (from=MDR3, to=MDR2, type=gap, weight=4.5),  // 15
+    (from=MDR3, to=MDR4, type=gap, weight=4.5),  // 15
+    (from=MDR4, to=MDR3, type=gap, weight=4.5),  // 15
+    (from=MDR4, to=MDR5, type=gap, weight=4.5),  // 15
+    (from=MDR5, to=MDR4, type=gap, weight=4.5),  // 15
+    (from=MDR5, to=MDR6, type=gap, weight=4.5),  // 15
+    (from=MDR6, to=MDR5, type=gap, weight=4.5),  // 15
+    (from=MDR6, to=MDR7, type=gap, weight=4.5),  // 15
+    (from=MDR7, to=MDR6, type=gap, weight=4.5),  // 15
+    (from=MDR7, to=MDR8, type=gap, weight=4.5),  // 15
+    (from=MDR8, to=MDR7, type=gap, weight=4.5),  // 15
+    (from=MDR8, to=MDR9, type=gap, weight=4.5),  // 15
+    (from=MDR9, to=MDR10, type=gap, weight=4.5),  // 15
+    (from=MDR9, to=MDR8, type=gap, weight=4.5),  // 15
+    (from=MDR10, to=MDR11, type=gap, weight=4.5),  // 15
+    (from=MDR10, to=MDR9, type=gap, weight=4.5),  // 15
+    (from=MDR11, to=MDR10, type=gap, weight=4.5),  // 15
+    (from=MDR11, to=MDR12, type=gap, weight=4.5),  // 15
+    (from=MDR12, to=MDR11, type=gap, weight=4.5),  // 15
+    (from=MDR12, to=MDR13, type=gap, weight=4.5),  // 15
+    (from=MDR13, to=MDR12, type=gap, weight=4.5),  // 15
+    (from=MDR13, to=MDR14, type=gap, weight=4.5),  // 15
+    (from=MDR14, to=MDR13, type=gap, weight=4.5),  // 15
+    (from=MDR14, to=MDR15, type=gap, weight=4.5),  // 15
+    (from=MDR15, to=MDR14, type=gap, weight=4.5),  // 15
+    (from=MDR15, to=MDR16, type=gap, weight=4.5),  // 15
+    (from=MDR16, to=MDR15, type=gap, weight=4.5),  // 15
+    (from=MDR16, to=MDR17, type=gap, weight=4.5),  // 15
+    (from=MDR17, to=MDR16, type=gap, weight=4.5),  // 15
+    (from=MDR17, to=MDR18, type=gap, weight=4.5),  // 15
+    (from=MDR18, to=MDR17, type=gap, weight=4.5),  // 15
+    (from=MDR18, to=MDR19, type=gap, weight=4.5),  // 15
+    (from=MDR19, to=MDR18, type=gap, weight=4.5),  // 15
+    (from=MDR19, to=MDR20, type=gap, weight=4.5),  // 15
+    (from=MDR20, to=MDR19, type=gap, weight=4.5),  // 15
+    (from=MDR20, to=MDR21, type=gap, weight=4.5),  // 15
+    (from=MDR21, to=MDR20, type=gap, weight=4.5),  // 15
+    (from=MDR21, to=MDR22, type=gap, weight=4.5),  // 15
+    (from=MDR22, to=MDR21, type=gap, weight=4.5),  // 15
+    (from=MDR22, to=MDR23, type=gap, weight=4.5),  // 15
+    (from=MDR23, to=MDR22, type=gap, weight=4.5),  // 15
+    (from=MDR23, to=MDR24, type=gap, weight=4.5),  // 15
+    (from=MDR24, to=MDR23, type=gap, weight=4.5),  // 15
+    (from=MVL1, to=MVL2, type=gap, weight=4.5),  // 15
+    (from=MVL1, to=MVL3, type=gap, weight=4.5),  // 15
+    (from=MVL2, to=MVL1, type=gap, weight=4.5),  // 15
+    (from=MVL2, to=MVL3, type=gap, weight=4.5),  // 15
+    (from=MVL3, to=MVL1, type=gap, weight=4.5),  // 15
+    (from=MVL3, to=MVL2, type=gap, weight=4.5),  // 15
+    (from=MVL3, to=MVL4, type=gap, weight=4.5),  // 15
+    (from=MVL4, to=MVL3, type=gap, weight=4.5),  // 15
+    (from=MVL4, to=MVL5, type=gap, weight=4.5),  // 15
+    (from=MVL5, to=MVL4, type=gap, weight=4.5),  // 15
+    (from=MVL5, to=MVL6, type=gap, weight=4.5),  // 15
+    (from=MVL6, to=MVL5, type=gap, weight=4.5),  // 15
+    (from=MVL6, to=MVL7, type=gap, weight=4.5),  // 15
+    (from=MVL7, to=MVL6, type=gap, weight=4.5),  // 15
+    (from=MVL7, to=MVL8, type=gap, weight=4.5),  // 15
+    (from=MVL8, to=MVL7, type=gap, weight=4.5),  // 15
+    (from=MVL8, to=MVL9, type=gap, weight=4.5),  // 15
+    (from=MVL9, to=MVL10, type=gap, weight=4.5),  // 15
+    (from=MVL9, to=MVL8, type=gap, weight=4.5),  // 15
+    (from=MVL9, to=MVR8, type=gap, weight=0.6),  // 2
+    (from=MVL10, to=MVL11, type=gap, weight=4.5),  // 15
+    (from=MVL10, to=MVL9, type=gap, weight=4.5),  // 15
+    (from=MVL11, to=MVL10, type=gap, weight=4.5),  // 15
+    (from=MVL11, to=MVL12, type=gap, weight=4.5),  // 15
+    (from=MVL12, to=MVL11, type=gap, weight=4.5),  // 15
+    (from=MVL12, to=MVL13, type=gap, weight=4.5),  // 15
+    (from=MVL13, to=MVL12, type=gap, weight=4.5),  // 15
+    (from=MVL13, to=MVL14, type=gap, weight=4.5),  // 15
+    (from=MVL14, to=MVL13, type=gap, weight=4.5),  // 15
+    (from=MVL14, to=MVL15, type=gap, weight=4.5),  // 15
+    (from=MVL15, to=MVL14, type=gap, weight=4.5),  // 15
+    (from=MVL15, to=MVL16, type=gap, weight=4.5),  // 15
+    (from=MVL16, to=MVL15, type=gap, weight=4.5),  // 15
+    (from=MVL16, to=MVL17, type=gap, weight=4.5),  // 15
+    (from=MVL17, to=MVL16, type=gap, weight=4.5),  // 15
+    (from=MVL17, to=MVL18, type=gap, weight=4.5),  // 15
+    (from=MVL18, to=MVL17, type=gap, weight=4.5),  // 15
+    (from=MVL18, to=MVL19, type=gap, weight=4.5),  // 15
+    (from=MVL19, to=MVL18, type=gap, weight=4.5),  // 15
+    (from=MVL19, to=MVL20, type=gap, weight=4.5),  // 15
+    (from=MVL20, to=MVL19, type=gap, weight=4.5),  // 15
+    (from=MVL20, to=MVL21, type=gap, weight=4.5),  // 15
+    (from=MVL21, to=MVL20, type=gap, weight=4.5),  // 15
+    (from=MVL21, to=MVL22, type=gap, weight=4.5),  // 15
+    (from=MVL22, to=MVL21, type=gap, weight=4.5),  // 15
+    (from=MVL22, to=MVL23, type=gap, weight=4.5),  // 15
+    (from=MVL23, to=MVL22, type=gap, weight=4.5),  // 15
+    (from=MVR1, to=MVR2, type=gap, weight=4.5),  // 15
+    (from=MVR1, to=MVR3, type=gap, weight=4.5),  // 15
+    (from=MVR2, to=MVR1, type=gap, weight=4.5),  // 15
+    (from=MVR2, to=MVR3, type=gap, weight=4.5),  // 15
+    (from=MVR3, to=MVR1, type=gap, weight=4.5),  // 15
+    (from=MVR3, to=MVR2, type=gap, weight=4.5),  // 15
+    (from=MVR3, to=MVR4, type=gap, weight=4.5),  // 15
+    (from=MVR4, to=MVR3, type=gap, weight=4.5),  // 15
+    (from=MVR4, to=MVR5, type=gap, weight=4.5),  // 15
+    (from=MVR5, to=MVR4, type=gap, weight=4.5),  // 15
+    (from=MVR5, to=MVR6, type=gap, weight=4.5),  // 15
+    (from=MVR6, to=MVR5, type=gap, weight=4.5),  // 15
+    (from=MVR6, to=MVR7, type=gap, weight=4.5),  // 15
+    (from=MVR7, to=MVR6, type=gap, weight=4.5),  // 15
+    (from=MVR7, to=MVR8, type=gap, weight=4.5),  // 15
+    (from=MVR8, to=MVL9, type=gap, weight=0.6),  // 2
+    (from=MVR8, to=MVR7, type=gap, weight=4.5),  // 15
+    (from=MVR8, to=MVR9, type=gap, weight=4.5),  // 15
+    (from=MVR9, to=MVR10, type=gap, weight=4.5),  // 15
+    (from=MVR9, to=MVR8, type=gap, weight=4.5),  // 15
+    (from=MVR10, to=MVR11, type=gap, weight=4.5),  // 15
+    (from=MVR10, to=MVR9, type=gap, weight=4.5),  // 15
+    (from=MVR11, to=MVR10, type=gap, weight=4.5),  // 15
+    (from=MVR11, to=MVR12, type=gap, weight=4.5),  // 15
+    (from=MVR12, to=MVR11, type=gap, weight=4.5),  // 15
+    (from=MVR12, to=MVR13, type=gap, weight=4.5),  // 15
+    (from=MVR13, to=MVR12, type=gap, weight=4.5),  // 15
+    (from=MVR13, to=MVR14, type=gap, weight=4.5),  // 15
+    (from=MVR14, to=MVR13, type=gap, weight=4.5),  // 15
+    (from=MVR14, to=MVR15, type=gap, weight=4.5),  // 15
+    (from=MVR15, to=MVR14, type=gap, weight=4.5),  // 15
+    (from=MVR15, to=MVR16, type=gap, weight=4.5),  // 15
+    (from=MVR16, to=MVR15, type=gap, weight=4.5),  // 15
+    (from=MVR16, to=MVR17, type=gap, weight=4.5),  // 15
+    (from=MVR17, to=MVR16, type=gap, weight=4.5),  // 15
+    (from=MVR17, to=MVR18, type=gap, weight=4.5),  // 15
+    (from=MVR18, to=MVR17, type=gap, weight=4.5),  // 15
+    (from=MVR18, to=MVR19, type=gap, weight=4.5),  // 15
+    (from=MVR19, to=MVR18, type=gap, weight=4.5),  // 15
+    (from=MVR19, to=MVR20, type=gap, weight=4.5),  // 15
+    (from=MVR20, to=MVR19, type=gap, weight=4.5),  // 15
+    (from=MVR20, to=MVR21, type=gap, weight=4.5),  // 15
+    (from=MVR21, to=MVR20, type=gap, weight=4.5),  // 15
+    (from=MVR21, to=MVR22, type=gap, weight=4.5),  // 15
+    (from=MVR22, to=MVR21, type=gap, weight=4.5),  // 15
+    (from=MVR22, to=MVR23, type=gap, weight=4.5),  // 15
+    (from=MVR23, to=MVR22, type=gap, weight=4.5),  // 15
+    (from=MVR23, to=MVR24, type=gap, weight=4.5),  // 15
+    (from=MVR24, to=MVR23, type=gap, weight=4.5),  // 15
     // ASSUMED, not in the connectome: AVA quiets the motor neurons for crawling forward, DB and VB. The weight is a
-    // choice: at 2 mV, a chemical at the head doesn't stop a crawling worm; at 8 mV it goes backward.
-    (from=AVAL, to=forward_motor, type=assumed_connection, weight=8),
-    (from=AVAR, to=forward_motor, type=assumed_connection, weight=8),
+    // choice: at 2 mV, a chemical at the head doesn't stop a crawling worm; at 8 mV it goes backward, and at
+    // 12 mV with the slower body.
+    (from=AVAL, to=forward_motor, type=assumed_connection, weight=12),
+    (from=AVAR, to=forward_motor, type=assumed_connection, weight=12),
     // ASSUMED, not in the connectome: a turn after a reversal. AVA holds back the neurons that bend the head, at once,
     // and excites those for the belly 0.8 s later. When AVA stops, only the later part is left, and the head bends.
     (from=AVAL, to=SMDVL, type=assumed_connection, weight=8),
