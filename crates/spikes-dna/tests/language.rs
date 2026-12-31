@@ -187,9 +187,12 @@ fn placed_by_area_only_random_neurons_in_a_box_move() {
     assert_eq!(last, [299_990.0, 299_990.0, 0.0]);
     let i = large.neurons.names().index("slab-2999999999").unwrap();
     assert_eq!(large.neurons.get(i as usize).unwrap().id(), "slab-2999999999");
-    let near = large
-        .neurons
-        .around(&large.connections[0].from, ([500.0, 500.0, 0.0], [600.0, 600.0, 100.0]));
+    let areas = [
+        ([500.0, 500.0, 0.0], [600.0, 600.0, 100.0]),
+        ([550.0, 500.0, 0.0], [610.0, 600.0, 100.0]),
+    ];
+    let near = large.neurons.around(&large.connections[0].from, &areas);
+    assert_eq!(near, near.ascending());
     assert!((30..2_000).contains(&near.len()), "{}", near.len());
     assert_eq!(large.connection_keys().len(), 1);
     assert_eq!(large.neurons.corners().unwrap().1, [1e6, 1e6, 100.0]);

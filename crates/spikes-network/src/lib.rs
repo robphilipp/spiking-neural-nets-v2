@@ -20,11 +20,13 @@
 //! rt.run_until(SimTime::from_start(SimDuration::from_secs(1)));
 //! ```
 
+mod areas;
 pub mod body;
 pub mod build;
 mod connect;
 pub mod ids;
 pub mod inputs;
+mod locations;
 pub mod messages;
 pub mod modulators;
 mod near;
@@ -33,6 +35,7 @@ pub mod senders;
 pub mod snapshot;
 mod steps;
 
+pub use areas::{LEAST_PARTITIONS, partitions};
 pub use build::{BuildOptions, Network, NewConnection, build, pinned_work};
 pub use ids::NeuronIds;
 pub use inputs::{

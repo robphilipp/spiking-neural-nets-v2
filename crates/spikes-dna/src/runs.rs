@@ -226,20 +226,18 @@ mod tests {
 
     #[test]
     fn what_two_lists_have_in_common() {
-        let lists: Vec<NeuronRuns> = [
-            &[][..],
-            &[0..20],
-            &[3..5, 8..12, 19..30],
-            &[1..4, 5..9, 11..12, 25..26],
-            &[4..5],
-        ]
-        .iter()
-        .map(|ranges| {
+        let lists: [&[(u32, u32)]; 5] = [
+            &[],
+            &[(0, 20)],
+            &[(3, 5), (8, 12), (19, 30)],
+            &[(1, 4), (5, 9), (11, 12), (25, 26)],
+            &[(4, 5)],
+        ];
+        let lists = lists.map(|ranges| {
             let mut list = NeuronRuns::new();
-            ranges.iter().for_each(|r| list.push_range(r.clone()));
+            ranges.iter().for_each(|&(first, end)| list.push_range(first..end));
             list
-        })
-        .collect();
+        });
         for a in &lists {
             for b in &lists {
                 let expected: NeuronRuns = a.iter().filter(|&n| b.position(n).is_some()).collect();

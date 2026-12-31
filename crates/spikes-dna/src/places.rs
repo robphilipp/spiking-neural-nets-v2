@@ -80,7 +80,8 @@ impl Places {
     /// Divides the numbers, in order, into patches: at most `most` consecutive numbers each, whose places are close to each
     /// other. Calls `each` with every patch's numbers, and the middle of where they are.
     ///
-    /// Listed places may be anywhere, so each is a patch of its own.
+    /// A grid's patches are pieces of its rows, no longer than twice the side of a square of so many. Listed places may be
+    /// anywhere, so each is a patch of its own.
     pub fn patches(&self, most: u32, mut each: impl FnMut(Range<u32>, [f64; 3])) {
         let most = most.max(1);
         let len = self.len() as u32;
@@ -98,7 +99,7 @@ impl Places {
             Self::Line { .. } => runs(0..len, most),
             Self::Grid { shape, .. } => {
                 for row in 0..shape[1] * shape[2] {
-                    runs(row * shape[0]..(row + 1) * shape[0], most);
+                    runs(row * shape[0]..(row + 1) * shape[0], most.min(2 * most.isqrt()));
                 }
             }
             Self::Scattered(s) => s.patches(most, each),

@@ -8,15 +8,14 @@ use std::ops::Range;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{
-    ConnectionDescription, NetworkDescription, NeuronRuns, Pattern, StableHash, WeightSpec, Whereabouts, WiringSeed,
-};
+use spikes_dna::{ConnectionDescription, NetworkDescription, NeuronRuns, Pattern, StableHash, WeightSpec, WiringSeed};
 use spikes_model::{Sign, Synapse, Synapses};
 use tempo_runtime::{EdgeIdx, EdgesOnto, MAX_ROUTE_DELAY, NumberedEdge, SimDuration, parallel};
 
-use crate::build::{Kind, SynapseRuns};
+use crate::build::{Kind, Kinds, SynapseRuns};
 use crate::ids::NeuronIds;
-use crate::near::Near;
+use crate::locations::Locations;
+use crate::near::{Near, Reach};
 use crate::neuron::NetworkParams;
 use crate::senders::Senders;
 
@@ -24,13 +23,11 @@ use crate::senders::Senders;
 pub(crate) struct Connecting<'a> {
     pub(crate) description: &'a NetworkDescription,
     pub(crate) params: &'a NetworkParams,
-    /// Each neuron's ID, place, and kind (in `kinds`).
+    /// Each neuron's ID and kind.
     pub(crate) ids: &'a NeuronIds,
-    pub(crate) locations: &'a [[f64; 3]],
-    /// Where each is along the network's shape, if it has one.
-    pub(crate) whereabouts: &'a [Whereabouts],
-    pub(crate) neuron_kinds: &'a [u32],
-    pub(crate) kinds: &'a [Kind],
+    pub(crate) kinds: &'a Kinds,
+    /// Where each is. `None`: only those that will be needed are to be at hand.
+    pub(crate) locations: Option<Locations<'a>>,
     /// For each connection of the description, its synapses' parameter set, and its key.
     pub(crate) synapse_params: &'a [u16],
     pub(crate) keys: &'a [u64],
@@ -86,12 +83,19 @@ struct Part<'a> {
     onto: Vec<Onto>,
 }
 
-impl Connecting<'_> {
+/// The description's connections, ready to be made, and what is needed for that.
+struct Prepared<'a> {
+    connections: Vec<Ready<'a>>,
+    nears: Vec<Near>,
+    locations: Locations<'a>,
+}
+
+impl<'a> Connecting<'a> {
     /// The connections onto the neurons `own` (ascending; each with about how many it gets), on up to `threads` threads.
-    pub(crate) fn make(&self, own: &[(u32, u64)], threads: usize) -> Vec<Made> {
+    pub(crate) fn make(mut self, own: &[(u32, u64)], threads: usize) -> Vec<Made> {
         let total: u64 = own.iter().map(|&(_, work)| work).sum();
         let threads = if total < FEW { 1 } else { threads };
-        let (ready, nears) = self.prepare(own, threads);
+        let ready = self.prepare(own, threads);
 
         let at_a_time = AT_A_TIME.max(total / 1024);
         let mut parts: Vec<Part> = Vec::new();
@@ -121,15 +125,15 @@ impl Connecting<'_> {
             }
         }
         parallel::map(threads, parts, |making: &mut Making, part| {
-            self.receive(making, &ready, &nears, part)
+            self.receive(making, &ready, part)
         })
     }
 
     /// Every connection made ready, and the searches for near senders.
-    fn prepare(&self, own: &[(u32, u64)], threads: usize) -> (Vec<Ready<'_>>, Vec<Near>) {
+    fn prepare(&mut self, own: &[(u32, u64)], threads: usize) -> Prepared<'a> {
         // Many connections have the same senders within the same distance.
         let mut searches: HashMap<(u64, NeuronRuns), usize> = HashMap::new();
-        let ready = (self.description.connections.iter().zip(self.synapse_params))
+        let connections = (self.description.connections.iter().zip(self.synapse_params))
             .map(|(of, &params)| {
                 let (pick, pool) = match of.pattern {
                     Pattern::FanIn(count) => (Pick::Count(count), of.from.ascending()),
@@ -160,21 +164,38 @@ impl Connecting<'_> {
         let mut searches: Vec<_> = searches.into_iter().collect();
         searches.sort_unstable_by_key(|&(_, i)| i);
         // (On a node of a cluster, the senders far from all of its own neurons aren't needed.)
-        let mut area = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        if !searches.is_empty() {
-            for p in own.iter().map(|&(i, _)| self.locations[i as usize]) {
-                area.0 = std::array::from_fn(|d| area.0[d].min(p[d]));
-                area.1 = std::array::from_fn(|d| area.1[d].max(p[d]));
+        let neurons = &self.description.neurons;
+        let known = self.locations.take();
+        let mut reaches: HashMap<u64, Option<Reach>> = HashMap::new();
+        if own.len() < neurons.len() && !searches.is_empty() {
+            let place = |i: u32| known.as_ref().map_or_else(|| neurons.place(i), |known| known.of(i));
+            let places: Vec<[f64; 3]> = own.iter().map(|&(i, _)| place(i)).collect();
+            for ((radius, _), _) in &searches {
+                (reaches.entry(*radius)).or_insert_with(|| Reach::new(places.iter().copied(), f64::from_bits(*radius)));
             }
         }
-        let nears = parallel::map(threads, searches, |(), ((radius, pool), _)| {
-            Near::new(&pool, self.locations, f64::from_bits(radius), area)
+        let reach = |radius: u64| reaches.get(&radius).and_then(Option::as_ref);
+        let searches = parallel::map(threads, searches, |(), ((radius, pool), _)| match reach(radius) {
+            Some(reach) => (radius, neurons.around(&pool, &reach.boxes())),
+            None => (radius, pool),
         });
-        (ready, nears)
+        let locations = known.unwrap_or_else(|| {
+            let mut needed: NeuronRuns = own.iter().map(|&(i, _)| i).collect();
+            searches.iter().for_each(|(_, pool)| needed.append(pool));
+            Locations::some(neurons, self.description.shape.as_ref(), &needed.ascending(), threads)
+        });
+        let nears = parallel::map(threads, searches, |(), (radius, pool)| {
+            Near::new(&pool, |i| locations.of(i), f64::from_bits(radius), reach(radius))
+        });
+        Prepared {
+            connections,
+            nears,
+            locations,
+        }
     }
 
     /// Makes the connections onto these neurons.
-    fn receive(&self, own: &mut Making, ready: &[Ready<'_>], nears: &[Near], part: Part<'_>) -> Made {
+    fn receive(&self, own: &mut Making, prepared: &Prepared<'_>, part: Part<'_>) -> Made {
         own.list(&part);
         let mut made = Made {
             receivers: Vec::with_capacity(part.neurons.len()),
@@ -184,7 +205,7 @@ impl Connecting<'_> {
         for (i, &(post, _)) in part.neurons.iter().enumerate() {
             let received = from..own.ends[i];
             from = received.end;
-            let gated = self.params.is_gated(self.kind(post).population);
+            let gated = self.params.is_gated(self.kinds.of(post).population);
             let name = match self.description.wiring {
                 WiringSeed::ByPosition => 0,
                 WiringSeed::ByName => {
@@ -205,17 +226,17 @@ impl Connecting<'_> {
             };
             for r in received {
                 let (c, place) = own.received[r];
-                let ready = &ready[c as usize];
+                let ready = &prepared.connections[c as usize];
                 let mut rng = Xoshiro256PlusPlus::seed_from_u64(match self.description.wiring {
                     WiringSeed::ByPosition => mix(self.seed, u64::from(c), u64::from(post)),
                     WiringSeed::ByName => mix(self.seed, self.keys[c as usize], name),
                 });
-                self.senders(&mut own.choice, ready, nears, post, place, &mut rng);
+                senders(&mut own.choice, prepared, ready, post, place, &mut rng);
                 if !own.choice.chosen.is_empty() {
                     receiver.runs.push((c, own.choice.chosen.len() as u32));
                 }
                 for &from in &own.choice.chosen {
-                    let (synapse, delay_ns) = self.synapse(ready, from, post, &mut rng);
+                    let (synapse, delay_ns) = self.synapse(ready, &prepared.locations, from, post, &mut rng);
                     let edge = u32::try_from(receiver.synapses.len()).expect("fewer than 2³² synapses per neuron");
                     receiver.synapses.push(&self.params.synapses, gated, &synapse);
                     receiver.senders.push(self.ids.at(from));
@@ -236,87 +257,75 @@ impl Connecting<'_> {
         made
     }
 
-    /// Chooses the senders of a connection for `post`, its `place`-th receiver.
-    fn senders(
-        &self,
-        choice: &mut Choice,
-        ready: &Ready<'_>,
-        nears: &[Near],
-        post: u32,
-        place: u32,
-        rng: &mut Xoshiro256PlusPlus,
-    ) {
-        let (of, near) = (ready.of, ready.near.map(|i| &nears[i]));
-        let except = (!of.autapses).then_some(post);
-        let meant = |&from: &u32| {
-            Some(from) != except
-                && of
-                    .within_um
-                    .is_none_or(|r| self.length(from as usize, post as usize) <= r)
-        };
-        match (of.pattern, near) {
-            (Pattern::FanIn(_) | Pattern::Random(_), None) => choice.among(&ready.pool, except, ready.pick, rng),
-            (Pattern::FanIn(_) | Pattern::Random(_), Some(near)) => {
-                near.within(self.locations[post as usize], except, &mut choice.near);
-                // (Inside a shape, some that are near enough have a longer way.)
-                if self.description.shape.is_some() {
-                    choice.near.retain(meant);
-                }
-                choice.among_near(ready.pick, rng);
-            }
-            (Pattern::AllToAll, Some(near)) => {
-                near.within(self.locations[post as usize], except, &mut choice.near);
-                choice.near.retain(meant);
-                choice.among_near(ready.pick, rng);
-            }
-            (Pattern::AllToAll, None) => {
-                choice.chosen.clear();
-                choice.chosen.extend(of.from.iter().filter(meant));
-            }
-            (Pattern::OneToOne, _) => {
-                let from = of.from.get(place as usize).expect("as many senders as receivers");
-                choice.chosen.clear();
-                choice.chosen.extend(Some(from).filter(meant));
-            }
-        }
-    }
-
     /// A synapse from `from` onto `post`, and its delay in ns.
     #[inline]
-    fn synapse(&self, ready: &Ready<'_>, from: u32, post: u32, rng: &mut Xoshiro256PlusPlus) -> (Synapse, u32) {
+    fn synapse(
+        &self,
+        ready: &Ready<'_>,
+        locations: &Locations<'_>,
+        from: u32,
+        post: u32,
+        rng: &mut Xoshiro256PlusPlus,
+    ) -> (Synapse, u32) {
         let spec = &ready.of.synapse;
         let weight = draw(spec.weight, rng);
         let equilibrium = match spec.equilibrium {
             None => weight,
             Some(e) => draw(e, rng),
         };
-        let kind = self.kind(from);
+        let kind: &Kind = self.kinds.of(from);
         let sign = spec.sign.unwrap_or(if kind.inhibitory {
             Sign::Inhibitory
         } else {
             Sign::Excitatory
         });
         // Synaptic delay plus conduction along the axon. (µm/µs)
-        let length = self.length(from as usize, post as usize);
+        let length = locations.between(from, post);
         let conduction = SimDuration::from_micros_f64(length / kind.conduction_m_per_s);
         let delay = (ready.synaptic + conduction).max(self.min_delay);
         let delay_ns = u32::try_from(delay.as_nanos())
             .unwrap_or_else(|_| panic!("a delay of {delay} is longer than the longest possible ({MAX_ROUTE_DELAY})"));
         (Synapse::new(weight, equilibrium, sign, ready.params), delay_ns)
     }
+}
 
-    fn kind(&self, neuron: u32) -> &Kind {
-        &self.kinds[self.neuron_kinds[neuron as usize] as usize]
-    }
-
-    /// How long a connection between two neurons is, µm: straight, or the shortest way inside the network's shape.
-    fn length(&self, a: usize, b: usize) -> f64 {
-        if let Some(shape) = &self.description.shape {
-            let end = |i: usize| (self.locations[i], self.whereabouts[i]);
-            return shape.length_um(end(a), end(b));
+/// Chooses the senders of a connection for `post`, its `place`-th receiver.
+fn senders(
+    choice: &mut Choice,
+    prepared: &Prepared<'_>,
+    ready: &Ready<'_>,
+    post: u32,
+    place: u32,
+    rng: &mut Xoshiro256PlusPlus,
+) {
+    let locations = &prepared.locations;
+    let (of, near) = (ready.of, ready.near.map(|i| &prepared.nears[i]));
+    let except = (!of.autapses).then_some(post);
+    let meant = |&from: &u32| Some(from) != except && of.within_um.is_none_or(|r| locations.between(from, post) <= r);
+    match (of.pattern, near) {
+        (Pattern::FanIn(_) | Pattern::Random(_), None) => choice.among(&ready.pool, except, ready.pick, rng),
+        (Pattern::FanIn(_) | Pattern::Random(_), Some(near)) => {
+            near.within(locations.of(post), except, &mut choice.near);
+            // (Inside a shape, some that are near enough have a longer way.)
+            if locations.is_bent() {
+                choice.near.retain(meant);
+            }
+            choice.among_near(ready.pick, rng);
         }
-        let (a, b) = (self.locations[a], self.locations[b]);
-        (a.iter().zip(&b)).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+        (Pattern::AllToAll, Some(near)) => {
+            near.within(locations.of(post), except, &mut choice.near);
+            choice.near.retain(meant);
+            choice.among_near(ready.pick, rng);
+        }
+        (Pattern::AllToAll, None) => {
+            choice.chosen.clear();
+            choice.chosen.extend(of.from.iter().filter(meant));
+        }
+        (Pattern::OneToOne, _) => {
+            let from = of.from.get(place as usize).expect("as many senders as receivers");
+            choice.chosen.clear();
+            choice.chosen.extend(Some(from).filter(meant));
+        }
     }
 }
 

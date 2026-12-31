@@ -4,16 +4,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use spikes_dna::{NetworkDescription, Pattern, SynapseSpec};
+use spikes_dna::{NetworkDescription, Placement, SynapseSpec};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
 use tempo_runtime::parallel::cores;
-use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_weighted};
-use tempo_runtime::{ActorId, Jitter, SimDuration, parallel};
+use tempo_runtime::placement::{Partition, spatial_partitions_pinned, spatial_partitions_weighted};
+use tempo_runtime::{ActorId, Jitter, SimDuration};
 
 use crate::Runtime;
+use crate::areas::{Divided, Work};
 use crate::body::Body;
 use crate::connect::Connecting;
 use crate::ids::NeuronIds;
+use crate::locations::Locations;
 use crate::messages::{ModulatorRef, NeuronRef};
 use crate::modulators::{ModulatorField, ModulatorKind, ModulatorRelease};
 use crate::neuron::{NetworkParams, NeuronActor};
@@ -84,6 +86,31 @@ pub(crate) struct Kind {
     /// What it gives the connections it makes.
     pub(crate) conduction_m_per_s: f64,
     pub(crate) inhibitory: bool,
+}
+
+/// Which kind each neuron is.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Kinds {
+    /// Of the neurons listed one by one.
+    listed: Vec<Kind>,
+    /// Of each population with any neurons: the first one's number, and what they all are.
+    populations: Vec<(u32, Kind)>,
+}
+
+impl Kinds {
+    #[inline]
+    pub(crate) fn of(&self, neuron: u32) -> &Kind {
+        match self.listed.get(neuron as usize) {
+            Some(own) => own,
+            None => &self.populations[self.populations.partition_point(|p| p.0 <= neuron) - 1].1,
+        }
+    }
+
+    /// Each kind and the first neuron that is it, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &Kind)> {
+        let populations = self.populations.iter().map(|(first, kind)| (*first, kind));
+        (0..).zip(&self.listed).chain(populations)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -300,31 +327,17 @@ const MOST_NEURONS_IN_STEPS: usize = 900_000;
 /// feel.
 type Population = (NeuronParams, Vec<Receptor>, Option<(u16, f64)>, bool);
 
-/// Each neuron's expected work, for placement: 1, plus its expected incoming connections (a connection with
-/// `within` is counted as if the radius took in every sender).
-fn expected_work(description: &NetworkDescription) -> Vec<u64> {
-    let mut work = vec![1u64; description.neurons.len()];
-    for c in &description.connections {
-        let senders = c.from.len() as u64;
-        let each = match c.pattern {
-            Pattern::AllToAll => senders,
-            Pattern::OneToOne => 1,
-            Pattern::FanIn(k) => u64::from(k).min(senders),
-            Pattern::Random(p) => (p * senders as f64).round() as u64,
-        };
-        for post in c.to.iter() {
-            work[post as usize] += each;
-        }
-    }
-    work
-}
-
 /// How much of a description's expected work each of `nodes` nodes has pinned to it (0 to 1). `names`: which node each
 /// node name of the description is, as in [`BuildOptions::nodes`].
 pub fn pinned_work(description: &NetworkDescription, names: &HashMap<String, u32>, nodes: usize) -> Vec<f64> {
-    let work = expected_work(description);
-    let total = work.iter().sum::<u64>().max(1) as f64;
     let mut pinned = vec![0.0; nodes];
+    if !description.pins_any() {
+        return pinned;
+    }
+    let work: Vec<u64> = Work::of(description)
+        .each(0..description.neurons.len() as u32)
+        .collect();
+    let total = work.iter().sum::<u64>().max(1) as f64;
     for (node, work) in description.pinned_nodes().iter().zip(work) {
         if let Some(slot) = node
             .as_deref()
@@ -393,32 +406,31 @@ fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool, pulls: bool) -> P
 /// If the description refers to undefined neurons, learning functions or stickiness functions (a description
 /// from [`spikes_dna::parse`] never does).
 pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &BuildOptions) -> Network {
-    let n = description.neurons.len();
+    let n = description.neurons.len() as u32;
     let names = Arc::new(description.neurons.names());
 
     // Parameter tables, shared by all neurons. A population is a distinct combination of dynamics, receptors and
-    // modulator release. Each neuron of a description population shares its template: tables are filled once per
-    // template (by address), not once per neuron.
+    // modulator release. The neurons of a description's population are all alike, so its first one stands for them.
     let mut population_table: Table<Population> = Table::new();
     let mut synapse_table: Table<SynapseParams> = Table::new();
-    let mut kinds: Vec<Kind> = Vec::new();
-    let mut seen: HashMap<*const spikes_dna::NeuronDescription, u32> = HashMap::new();
-    // Each neuron's kind.
     let felt = description.body.as_ref().filter(|b| b.is_felt());
     let is_muscle = |i: u32| felt.is_some_and(|b| b.muscles.iter().any(|m| m.neurons.position(i).is_some()));
-    let neuron_kinds: Vec<u32> = (0u32..)
-        .zip(description.neurons.iter())
-        .map(|(i, d)| {
-            *seen.entry(std::ptr::from_ref(d.template())).or_insert_with(|| {
-                kinds.push(Kind {
-                    population: population_table.insert(neuron_params(&d, options.freeze_plasticity, is_muscle(i))),
-                    conduction_m_per_s: d.conduction_m_per_s(),
-                    inhibitory: d.inhibitory(),
-                });
-                kinds.len() as u32 - 1
-            })
-        })
-        .collect();
+    let mut kind_of = |i: u32| {
+        let d = description.neurons.get(i as usize).expect("a neuron of the network");
+        Kind {
+            population: population_table.insert(neuron_params(&d, options.freeze_plasticity, is_muscle(i))),
+            conduction_m_per_s: d.conduction_m_per_s(),
+            inhibitory: d.inhibitory(),
+        }
+    };
+    let kinds = Kinds {
+        listed: (0..description.neurons.listed().len() as u32)
+            .map(&mut kind_of)
+            .collect(),
+        populations: (description.neurons.populations().filter(|p| p.count > 0))
+            .map(|p| (p.first, kind_of(p.first)))
+            .collect(),
+    };
     let mut table = |params: SynapseParams| {
         u16::try_from(synapse_table.insert(params)).expect("fewer than 65,536 distinct synapse parameter sets")
     };
@@ -488,40 +500,26 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     });
 
     // Neurons, placed so that nearby neurons share a partition, and partitions get equal work: a neuron's work is
-    // mostly its incoming connections.
-    let locations = description.neurons.locations();
-    // Neurons pinned to a node get that node's partitions (on a cluster, when its nodes are named).
-    let placement = rt.placement().clone();
-    let pins: Vec<Option<(u32, u32)>> = if placement.nodes() > 1 && !options.nodes.is_empty() {
-        description
-            .pinned_nodes()
-            .into_iter()
-            .map(|node| {
-                let k = *options.nodes.get(node.as_deref()?)?;
-                (k < placement.nodes()).then(|| placement.partitions_of(k, rt.partitions()))
-            })
-            .collect()
-    } else {
-        Vec::new()
+    // mostly its incoming connections. `own`: this node's, ascending, each with its work.
+    let threads = if options.threads == 0 { cores() } else { options.threads };
+    let work = Work::of(description);
+    let make = |i: u32, place: [f64; 3]| NeuronActor::new(Arc::clone(&params), kinds.of(i).population, place);
+    let (ids, own, locations) = match description.placement {
+        Placement::ByNeuron => {
+            let locations = Locations::all(&description.neurons, description.shape.as_ref(), threads);
+            let work: Vec<u64> = work.each(0..n).collect();
+            let ids = one_by_one(rt, description, &options.nodes, locations.places(), &work, make);
+            let own: Vec<(u32, u64)> = ((0u32..).zip(ids.iter()).zip(work))
+                .filter(|&((_, id), _)| rt.is_local(id))
+                .map(|((i, _), work)| (i, work))
+                .collect();
+            (ids, own, Some(locations))
+        }
+        Placement::ByArea => {
+            let (ids, own) = by_area(rt, description, &work, make);
+            (ids, own, None)
+        }
     };
-    let work = expected_work(description);
-    let partitions = if pins.iter().any(Option::is_some) {
-        spatial_partitions_pinned(&locations, &work, &pins, rt.partitions())
-    } else {
-        spatial_partitions_weighted(&locations, &work, rt.partitions())
-    };
-    let ids: Vec<ActorId> = (0..n)
-        .map(|i| {
-            let population = kinds[neuron_kinds[i] as usize].population;
-            let id = rt.spawn_in_with(partitions[i], || {
-                NeuronActor::new(Arc::clone(&params), population, locations[i])
-            });
-            rt.set_position(id, locations[i]);
-            id
-        })
-        .collect();
-    drop(partitions);
-    let ids = NeuronIds::new(ids.into_iter());
     if let Some(group) = body
         && let Some(body) = Body::of(description, |i| ids.at(i), options.body_tick)
     {
@@ -537,28 +535,13 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     // Connections: synapses on the receiver, route edges with them (the runtime keeps a route's edges with their
     // targets). On a node of a cluster only the connections onto this node's neurons are made. The senders' nodes learn
     // where their routes reach afterwards (`Runtime::reached_from_elsewhere`).
-    let own: Vec<(u32, u64)> = ((0u32..).zip(ids.iter()).zip(work))
-        .filter(|&((_, id), _)| rt.is_local(id))
-        .map(|((i, _), work)| (i, work))
-        .collect();
     let connection_keys: Arc<[u64]> = description.connection_keys().into();
-    let threads = if options.threads == 0 { cores() } else { options.threads };
-    let whereabouts: Vec<spikes_dna::Whereabouts> = match &description.shape {
-        Some(shape) => {
-            let some: Vec<&[[f64; 3]]> = locations.chunks(10_000).collect();
-            let each = |(): &mut (), some: &[[f64; 3]]| some.iter().map(|&p| shape.whereabouts(p)).collect::<Vec<_>>();
-            parallel::map(threads, some, each).concat()
-        }
-        None => Vec::new(),
-    };
     let made = Connecting {
         description,
         params: &params,
         ids: &ids,
-        locations: &locations,
-        whereabouts: &whereabouts,
-        neuron_kinds: &neuron_kinds,
         kinds: &kinds,
+        locations,
         synapse_params: &connection_params,
         keys: &connection_keys,
         seed: options.seed,
@@ -581,13 +564,13 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
             synapse_runs.push(receiver.index, &receiver.runs);
         }
     }
-    for sender in rt.add_edges(n as u32, |i| ids.at(i), edges, threads) {
+    for sender in rt.add_edges(n, |i| ids.at(i), edges, threads) {
         if let Some(actor) = rt.actor_mut::<NeuronActor>(ids.at(sender)) {
             actor.sends = true;
         }
     }
     let not_in_steps = options.time_step.and_then(|step| {
-        let populations = neuron_kinds.iter().map(|&k| kinds[k as usize].population);
+        let populations = kinds.iter().map(|(first, kind)| (first, kind.population));
         let shortest = SimDuration::from_nanos(u64::from(shortest));
         if !matches!(options.jitter, Jitter::None) {
             Some("delays have random timing noise".to_string())
@@ -621,4 +604,94 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         network.agree_on_steps(rt, None);
     }
     network
+}
+
+/// Adds the neurons in the description's order, each in the partition for its place. Returns their IDs.
+fn one_by_one(
+    rt: &mut Runtime,
+    description: &NetworkDescription,
+    nodes: &HashMap<String, u32>,
+    places: &[[f64; 3]],
+    work: &[u64],
+    make: impl Fn(u32, [f64; 3]) -> NeuronActor,
+) -> NeuronIds {
+    // Neurons pinned to a node get that node's partitions (on a cluster, when its nodes are named).
+    let placement = rt.placement().clone();
+    let pins: Vec<Option<(u32, u32)>> = if placement.nodes() > 1 && !nodes.is_empty() && description.pins_any() {
+        description
+            .pinned_nodes()
+            .into_iter()
+            .map(|node| {
+                let k = *nodes.get(node.as_deref()?)?;
+                (k < placement.nodes()).then(|| placement.partitions_of(k, rt.partitions()))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let partitions = if pins.iter().any(Option::is_some) {
+        spatial_partitions_pinned(places, work, &pins, rt.partitions())
+    } else {
+        spatial_partitions_weighted(places, work, rt.partitions())
+    };
+    let ids: Vec<ActorId> = ((0..).zip(places).zip(partitions))
+        .map(|((i, &place), partition)| {
+            let id = rt.spawn_in_with(partition, || make(i, place));
+            rt.set_position(id, place);
+            id
+        })
+        .collect();
+    NeuronIds::new(ids.into_iter())
+}
+
+/// Adds the neurons partition by partition, dividing the network by area ([`Divided`]). Returns their IDs, and which are on
+/// this node, ascending, each with its expected work.
+fn by_area(
+    rt: &mut Runtime,
+    description: &NetworkDescription,
+    work: &Work,
+    make: impl Fn(u32, [f64; 3]) -> NeuronActor,
+) -> (NeuronIds, Vec<(u32, u64)>) {
+    let neurons = &description.neurons;
+    let divided = Divided::new(neurons, work, rt.partitions());
+    let mut runs: Vec<(u32, ActorId)> = Vec::new();
+    for p in 0..rt.partitions() {
+        let here = divided.within(p);
+        let count = here.iter().map(|run| run.len() as u32).sum();
+        // (They are asked for in order.)
+        let mut next = here.iter().cloned().flatten();
+        let blocks = rt.spawn_many_in(Partition(p), count, |_| {
+            let i = next.next().expect("as many as counted");
+            make(i, neurons.place(i))
+        });
+        // Each run's first neuron gets the next place in the partition's blocks. (A run may go on in the next block.)
+        let mut blocks = blocks.into_iter();
+        let mut open: Option<(ActorId, u32)> = None;
+        for run in here {
+            let mut first = run.start;
+            while first < run.end {
+                let (id, room) = open
+                    .take()
+                    .or_else(|| blocks.next())
+                    .expect("as many places as neurons");
+                let count = room.min(run.end - first);
+                runs.push((first, id));
+                first += count;
+                if count < room {
+                    let next = u32::from(id.index_in_block()) + count;
+                    open = Some((ActorId::from_parts(id.block(), next as u16), room - count));
+                }
+            }
+        }
+    }
+    let placement = rt.placement();
+    let (first, end) = placement.partitions_of(placement.node, rt.partitions());
+    let own = divided.among(first..end);
+    drop(divided);
+    let ids = NeuronIds::in_runs(neurons.len() as u32, runs);
+    let own: Vec<(u32, u64)> = own.ranges().flat_map(|run| run.clone().zip(work.each(run))).collect();
+    for &(i, _) in &own {
+        rt.set_position(ids.at(i), neurons.place(i));
+    }
+    (ids, own)
 }

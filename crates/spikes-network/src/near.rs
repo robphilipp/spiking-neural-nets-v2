@@ -1,6 +1,6 @@
 //! Finding the neurons near a place: what takes the most time when a network is built with `within`.
 
-use spikes_dna::NeuronRuns;
+use spikes_dna::{Corners, NeuronRuns};
 
 /// Some neurons, sorted by where they are, to find those within a radius.
 ///
@@ -26,6 +26,112 @@ pub(crate) struct Near {
     slack: f64,
 }
 
+/// Where anything within a radius of some places can be: in some of the cells that space is divided into.
+///
+/// On a node of a large cluster, only neurons near its own can be their senders. (A box around its own neurons could be most of
+/// the network, if they are in several areas.)
+#[derive(Debug)]
+pub(crate) struct Reach {
+    low: [f64; 3],
+    /// The sides of a cell, and how many there are along each side.
+    cell: f64,
+    cells: [usize; 3],
+    /// Which cells count, those along the first side next to each other.
+    marked: Vec<u64>,
+    /// What rounding may add to a coordinate, at most.
+    slack: f64,
+}
+
+impl Reach {
+    /// Of these places; `None` if that can be anywhere.
+    pub(crate) fn new(places: impl Iterator<Item = [f64; 3]> + Clone, radius: f64) -> Option<Self> {
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in places.clone() {
+            low = std::array::from_fn(|d| low[d].min(p[d]));
+            high = std::array::from_fn(|d| high[d].max(p[d]));
+        }
+        if low[0] > high[0] {
+            (low, high) = ([0.0; 3], [0.0; 3]);
+        }
+        let radius = radius.abs();
+        if !(radius.is_finite() && low.iter().chain(&high).all(|v| v.is_finite())) {
+            return None;
+        }
+        let far = low.iter().chain(&high).fold(radius, |far, v| far.max(v.abs()));
+        let slack = far * 1e-9 + f64::MIN_POSITIVE;
+        // Cells no smaller than the radius: what is within it is in the same cell, or one next to it. And not too many.
+        let longest = (0..3).fold(0.0, |most: f64, d| most.max(high[d] - low[d]));
+        let mut cell = (radius * (1.0 + 1e-9) + 2.0 * slack).max(longest / 256.0);
+        // (One more on each side.)
+        let count = |cell: f64| -> [usize; 3] { std::array::from_fn(|d| ((high[d] - low[d]) / cell) as usize + 3) };
+        while count(cell)[1] * count(cell)[2] > 5_000 {
+            cell *= 1.5;
+        }
+        let cells = count(cell);
+        let mut reach = Self {
+            low: low.map(|v| v - cell),
+            cell,
+            cells,
+            marked: vec![0; (cells.iter().product::<usize>()).div_ceil(64)],
+            slack,
+        };
+        let mut last = [usize::MAX; 3];
+        for p in places {
+            let at: [usize; 3] = std::array::from_fn(|d| (reach.along(d, p) as usize).clamp(1, cells[d] - 2));
+            if at == last {
+                continue;
+            }
+            last = at;
+            for near in 0..27 {
+                let i = reach.number([at[0] + near % 3 - 1, at[1] + near / 3 % 3 - 1, at[2] + near / 9 - 1]);
+                reach.marked[i / 64] |= 1 << (i % 64);
+            }
+        }
+        Some(reach)
+    }
+
+    /// Which cell along side `d` something at `p` is in, if there are so many.
+    fn along(&self, d: usize, p: [f64; 3]) -> f64 {
+        ((p[d] - self.low[d]) / self.cell).floor()
+    }
+
+    fn number(&self, at: [usize; 3]) -> usize {
+        at[0] + self.cells[0] * (at[1] + self.cells[1] * at[2])
+    }
+
+    fn is_marked(&self, i: usize) -> bool {
+        self.marked[i / 64] >> (i % 64) & 1 == 1
+    }
+
+    /// Whether something at `p` can be within the radius of one of the places.
+    fn has(&self, p: [f64; 3]) -> bool {
+        let at: [f64; 3] = std::array::from_fn(|d| self.along(d, p));
+        (0..3).all(|d| at[d] >= 0.0 && at[d] < self.cells[d] as f64)
+            && self.is_marked(self.number(at.map(|v| v as usize)))
+    }
+
+    /// The marked cells, as boxes.
+    pub(crate) fn boxes(&self) -> Vec<Corners> {
+        let mut boxes = Vec::new();
+        for (z, y) in (0..self.cells[2]).flat_map(|z| (0..self.cells[1]).map(move |y| (z, y))) {
+            let row = self.number([0, y, z]);
+            let mut x = 0;
+            while x < self.cells[0] {
+                let count = (x..self.cells[0]).take_while(|x| self.is_marked(row + x)).count();
+                if count > 0 {
+                    let corner = |at: [usize; 3], slack: f64| {
+                        std::array::from_fn(|d| self.low[d] + at[d] as f64 * self.cell + slack)
+                    };
+                    let (low, high) = ([x, y, z], [x + count, y + 1, z + 1]);
+                    boxes.push((corner(low, -self.slack), corner(high, self.slack)));
+                }
+                x += count + 1;
+            }
+        }
+        boxes
+    }
+}
+
 /// Columns are this part of the radius wide, unless they'd be nearly empty.
 const NARROW: f64 = 0.25;
 /// A column has this many neurons on average, if it is narrower than the radius.
@@ -36,23 +142,20 @@ fn key(at: [u32; 2]) -> u64 {
 }
 
 impl Near {
-    /// These neurons (each once), of a network with these places: those that can be within the radius of anything in `area`
-    /// (between those two corners).
-    pub(crate) fn new(neurons: &NeuronRuns, locations: &[[f64; 3]], radius: f64, area: ([f64; 3], [f64; 3])) -> Self {
-        let place = |i: u32| locations[i as usize];
-        let further = radius.abs() * (1.0 + 1e-9);
-        let needed = |i: &u32| {
-            let p = place(*i);
-            // (Rounding is no more than a billionth of the numbers involved.)
-            (0..3).all(|d| {
-                let slack = (p[d].abs() + area.0[d].abs().max(area.1[d].abs())) * 1e-9 + further;
-                p[d] >= area.0[d] - slack && p[d] <= area.1[d] + slack
-            })
+    /// These neurons (each once), which are at these places: those in `reach`, if it is given.
+    pub(crate) fn new(
+        neurons: &NeuronRuns,
+        place: impl Fn(u32) -> [f64; 3],
+        radius: f64,
+        reach: Option<&Reach>,
+    ) -> Self {
+        let neurons: Vec<u32> = match reach {
+            Some(reach) => neurons.iter().filter(|&i| reach.has(place(i))).collect(),
+            None => neurons.iter().collect(),
         };
-        let neurons: Vec<u32> = neurons.iter().filter(needed).collect();
         let neurons = neurons.iter().copied();
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for p in neurons.clone().map(place) {
+        for p in neurons.clone().map(&place) {
             for d in 0..3 {
                 low[d] = low[d].min(p[d]);
                 high[d] = high[d].max(p[d]);
@@ -171,11 +274,9 @@ mod tests {
     use rand::{RngExt, SeedableRng};
     use rand_xoshiro::Xoshiro256PlusPlus;
 
-    const EVERYWHERE: ([f64; 3], [f64; 3]) = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
-
     /// Compares with looking at every neuron, for some places in and around.
     fn check(what: &str, places: &[[f64; 3]], neurons: &NeuronRuns, radius: f64) {
-        let near = Near::new(neurons, places, radius, EVERYWHERE);
+        let near = Near::new(neurons, |i| places[i as usize], radius, None);
         let mut rng = Xoshiro256PlusPlus::seed_from_u64(3);
         let mut found = Vec::new();
         let mut total = 0;
@@ -194,7 +295,9 @@ mod tests {
                 })
                 .collect();
             // Of those far from here only the ones needed may be left out.
-            let here = Near::new(neurons, places, radius, (p, p));
+            let reach = Reach::new([p].into_iter(), radius);
+            assert_eq!(reach.is_none(), radius.is_infinite());
+            let here = Near::new(neurons, |i| places[i as usize], radius, reach.as_ref());
             assert!(here.neurons.len() >= all.len() && here.neurons.len() <= near.neurons.len());
             for near in [&near, &here] {
                 near.within(p, except, &mut found);
@@ -242,9 +345,44 @@ mod tests {
             let some: NeuronRuns = (0..n).filter(|i| i % 3 != 1).collect();
             check(what, places, &some, 100.0);
         }
-        let near = Near::new(&NeuronRuns::new(), &[], 10.0, EVERYWHERE);
+        let near = Near::new(&NeuronRuns::new(), |_| [0.0; 3], 10.0, None);
         let mut found = vec![1];
         near.within([0.0; 3], None, &mut found);
         assert_eq!(found, []);
+    }
+
+    /// Whatever is within the radius of some of the places is in reach, and in one of its boxes; and not much more is.
+    #[test]
+    fn what_can_be_near_is_in_reach() {
+        let mut rng = Xoshiro256PlusPlus::seed_from_u64(2);
+        for size in [[1000.0, 1000.0, 10.0], [300.0; 3], [5000.0, 0.0, 0.0], [0.0; 3]] {
+            let mut anywhere =
+                || -> [f64; 3] { std::array::from_fn(|d| rng.random_range(-0.5..=1.5) * size[d] - 100.0) };
+            let all: Vec<[f64; 3]> = (0..3_000).map(|_| anywhere()).collect();
+            // Two areas, far from each other.
+            let own: Vec<[f64; 3]> = (all.iter().copied())
+                .filter(|p| p[0] < 0.1 * size[0] - 100.0 || p[0] > 1.3 * size[0] - 100.0)
+                .chain([[-100.0; 3]])
+                .collect();
+            for radius in [0.0, 1.0, 40.0, 1e4] {
+                let reach = Reach::new(own.iter().copied(), radius).expect("not everywhere");
+                let boxes = reach.boxes();
+                let mut found = 0;
+                for &p in &all {
+                    let far = |q: &[f64; 3]| (0..3).map(|d| (p[d] - q[d]).powi(2)).sum::<f64>().sqrt();
+                    let near = own.iter().any(|q| far(q) <= radius);
+                    let inside = |(low, high): &Corners| (0..3).all(|d| p[d] >= low[d] && p[d] <= high[d]);
+                    let there = boxes.iter().any(inside);
+                    assert!(there || !near, "{p:?} is within {radius}");
+                    assert!(reach.has(p) || !near, "{p:?} is within {radius}");
+                    found += usize::from(there);
+                }
+                if size[0] > 0.0 && radius < 100.0 {
+                    assert!(found < own.len() + all.len() / 2, "{found} of {size:?} within {radius}");
+                }
+            }
+        }
+        let nothing = Reach::new(std::iter::empty(), 10.0).expect("a reach");
+        assert!(!nothing.has([0.0; 3]) && nothing.boxes().is_empty());
     }
 }

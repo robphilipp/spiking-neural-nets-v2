@@ -328,6 +328,13 @@ impl NetworkDescription {
         self.sets.iter().find(|s| s.name == name).map(|s| s.members.clone())
     }
 
+    /// Whether any neuron is pinned to a node.
+    pub fn pins_any(&self) -> bool {
+        self.neurons.listed().iter().any(|n| n.node.is_some())
+            || self.neurons.populations().any(|p| p.template.node.is_some())
+            || self.sets.iter().any(|s| s.node.is_some())
+    }
+
     /// The node each neuron is pinned to (`None`: placed automatically): its own `node` (or its population's), or
     /// else the first set's that pins it.
     pub fn pinned_nodes(&self) -> Vec<Option<String>> {

@@ -247,23 +247,33 @@ impl Neurons {
         }
     }
 
-    /// Those of `some` (ascending) that may be in the box: all that are, and others close to it, or anywhere if their places
-    /// are listed.
-    pub fn around(&self, some: &NeuronRuns, area: Corners) -> NeuronRuns {
-        let mut found = NeuronRuns::new();
+    /// Those of `some` (ascending) that may be in any of these boxes: all that are, and others close to them, or anywhere if
+    /// their places are listed.
+    pub fn around(&self, some: &NeuronRuns, areas: &[Corners]) -> NeuronRuns {
         let listed = NeuronRuns::from(0..self.listed.len() as u32);
-        found.append(&some.and(&listed));
+        let mut found = some.and(&listed);
         for p in self.populations.iter() {
-            let own = some.and(&p.numbers().into());
+            let mut own = some.and(&p.numbers().into());
             if own.is_empty() {
                 continue;
             }
-            let mut there = NeuronRuns::new();
-            let first = p.first as u32;
-            p.places.within(area, &mut |numbers| {
-                there.push_range(first + numbers.start..first + numbers.end)
-            });
-            found.append(&own.and(&there));
+            if !matches!(p.places, Places::Listed(_)) {
+                let mut there: Vec<Range<u32>> = Vec::new();
+                for &area in areas {
+                    p.places.within(area, &mut |numbers| match there.last_mut() {
+                        Some(last) if last.end == numbers.start => last.end = numbers.end,
+                        _ => there.push(numbers),
+                    });
+                }
+                there.sort_unstable_by_key(|r| (r.start, r.end));
+                let (first, mut next, mut all) = (p.first as u32, 0, NeuronRuns::new());
+                for r in there {
+                    all.push_range(first + r.start.max(next)..first + r.end.max(next));
+                    next = next.max(r.end);
+                }
+                own = own.and(&all);
+            }
+            found.append(&own);
         }
         found
     }
