@@ -293,17 +293,17 @@ Each phase is useful by itself, and stops if its test fails.
 | --- | --- | --- |
 | **0. Prune and measure** (measuring is [built](#several-signals-at-once)) | [pruning.md](pruning.md). Time per event, bytes per neuron and per connection | The numbers above come out of one command |
 | **1. Observation path** ([built](#nodes-keep-their-events), without a store on disk) | Each node summarizes and stores its own spikes. The dashboard reads summaries, and asks nodes for detail. Triggers | The coordinator's traffic stays the same when the network grows 10 times. Stopping the dashboard's machine doesn't slow the run |
-| **2. Nothing on a node grows with the whole network** ([planned](phase-2.md)) | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
+| **2. Nothing on a node grows with the whole network** ([built](phase-2.md)) | Neurons given by rules (population, number) instead of lists. Positions computed when needed. Thousands of partitions instead of 64 | 10⁸ neurons without connections on 8 nodes: each uses memory for its share only |
 | **3. Small connections** ([built](#connections-are-small), without rounding) | State that a network doesn't use isn't stored: 20 bytes for a fixed one, 32-40 for a learning one. Which ones learn is set for each type of connection, as now. Rounded numbers could make it 8 and 12-16 | Same spikes and weights as before for all example networks |
 | **4. Cheap events** ([built](#cheap-events-are-built)) | Each neuron's events of one time window handled together, at their exact times. Spikes stored by sender, so one spike runs through memory once | Every spike and weight the same as today ([shown](#what-the-prototype-showed)). The next speed goal |
 | **5. Communication** | Check-ins through a tree. Connections only between nodes that exchange spikes | 128 simulated nodes: check-ins take less than 5% of the time |
-| **6. Checkpoints** | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
+| **6. Checkpoints** ([planned](phase-6.md)) | Each node saves its own part, all at the same simulated time. Restart on another number of nodes | Kill a node, restart, get the same spikes |
 | **7. Faster still** | GPUs for the cells and connections. Perhaps fixed connections computed again at each spike instead of stored | A prototype of one node's share: at least 5 times faster than the same node without it |
 
 **Order.** 0 and 1 first: they also help today's networks, and change results only where a network asks for the new
 outside input. The prototype of 4 came early because speed is what matters most. 3 and 4 are built together, as the way
-connections are stored decides how fast events are. Both are done, and so is 1. 2 is needed from about 10⁷ neurons, but
-its first steps already help from about 10⁵. 5 is needed from about 16 nodes, 6 before the first long run on many machines.
+connections are stored decides how fast events are. Both are done, and so are 1 and 2. 5 is needed from about 16
+nodes, 6 before the first long run on many machines.
 
 **Phase 2 has a catch.** To find a cell's neighbors without a list of all positions, positions must be drawn area by
 area. That puts neurons in other places than today. So existing networks keep the present way, and large ones ask for

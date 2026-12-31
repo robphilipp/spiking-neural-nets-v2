@@ -1,7 +1,7 @@
 # Phase 2: a machine holds only its own share
 
-Status: **steps 1 to 4 are built** and in `main`, 2026-12-30. Step 5 is built on the branch `claude/areas`, 2026-12-31. Part of [the plan for a billion neurons](README.md). The numbers are measured
-on a 4-core machine unless marked otherwise.
+Status: **built** and in `main`, 2026-12-31. Part of [the plan for a billion neurons](README.md). The numbers are
+measured on a 4-core machine unless marked otherwise.
 
 ## In short
 
@@ -172,7 +172,7 @@ And a helper with 1/64 of a network, with two inputs to its neurons, recorded:
   its own neurons only.
 - **Connections are listed piece by piece** for a recording, and for a run that continues. The recording of a network with more
   than a billion doesn't list them (they would take 40 GB or more).
-- **A saved run comes back in parts:** each machine gets only its own. It is still collected on the engine's machine: phase 6.
+- **A saved run comes back in parts:** each machine gets only its own. It is still collected on the engine's machine: [phase 6](phase-6.md).
 - **Random input that is sent to the neurons has other random numbers with `placement=by_area`:** each partition has a source
   of its own. All other networks give the same results as before.
 - **What a run takes while it goes** was most of it, since the engine kept the space of its largest burst. That changed in
@@ -213,7 +213,7 @@ instead of 4.9 and 9.5):
   266 s on 8 machines.
 
 What is left: a saved run is still collected on the engine's machine, with about 3.5 kB for each neuron of the network on the
-way (with 10 connections each). So 100 million neurons can run, but not be saved, until phase 6.
+way (with 10 connections each). So 100 million neurons can run, but not be saved, until [phase 6](phase-6.md).
 
 **What it gives,** for a billion neurons with 1,000 connections each, on 128 machines with 64 cores (calculated):
 
@@ -242,7 +242,7 @@ goes as in the test, instead of 4 minutes or more. (Calculated, too. The connect
 ## Not in this phase
 
 - Check-ins through a tree, and connections only between machines that exchange spikes: phase 5.
-- Saved states that each machine writes by itself: phase 6.
+- Saved states that each machine writes by itself: [phase 6](phase-6.md).
 - **Wiring from anywhere stays expensive.** With 1,000 connections from the whole network, a machine hears of nearly every
   neuron, whatever the tables look like. A billion neurons need mostly local wiring, as the cortex has.
 
