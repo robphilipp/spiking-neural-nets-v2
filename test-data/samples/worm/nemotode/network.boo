@@ -60,9 +60,11 @@
 //   potentials drive body wall muscle contractions in C. elegans", PNAS 108:2557).
 //   The strength is a choice: 1 mV per synapse counted, up to 12 mV, as at the neurons' 0.2 mV the muscles behind the
 //   head hardly fire. The positions are estimates: along the body from the muscles that the DD and VD neurons reach,
-//   and across it about halfway to the wall both ways. Nothing goes from the muscles back to the neurons.
-// - KNOWN LIMITATION: the muscles don't make the worm crawl. Back and belly contract together, not in turn: there
-//   is no rhythm here, and no sense of the body's bending. See docs/notes.md.
+//   and across it about halfway to the wall both ways. No synapse goes from the muscles back to the neurons.
+// - KNOWN LIMITATION: the worm doesn't crawl by itself. DB and VB feel the body bend and pass a wave on toward the tail,
+//   but nothing here starts one: that takes a rhythm from outside at the front (crawl-forward-by-feel.inputs.toml), and a
+//   steady drive. Without it back and belly contract together, not in turn. Nothing feels the bend for crawling backward.
+//   See docs/notes.md.
 // - Left out: 192 gap junctions between body muscles (96 pairs), 5 between them and neurons, and everything onto the
 //   muscles of the pharynx, the vulva and the gut, and other end organs.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
@@ -84,7 +86,7 @@
 (
 // The body: a tube that all neurons and muscles are in, and that connections stay inside of.
 shape=(tube=(points=[[-300, 45, -2], [-240, 20, -2], [-170, -26, -2], [-100, -39, -1], [-40, -52, -1], [20, -24, -1], [80, -12, -1], [160, 10, -1], [230, -1, 11], [300, -24, -1], [350, -11, -2], [395, -3, -1]], radius=[26, 43, 42, 38, 36, 41, 36, 35, 30, 24, 22, 20])),
-// It bends as its muscles pull, with the usual settings. For drawing only: the simulation is the same without it.
+// It bends as its muscles pull, with the usual settings. The neurons DB and VB feel it.
 body=(),
 neuron_types=[
     // Inhibition can push a neuron up to 10 mV below its resting level, 0 mV, which it returns to by itself.
@@ -98,9 +100,18 @@ neuron_types=[
     (name=avm, extends=neuron, touch=(ahead=200 µm)),
     (name=plm, extends=neuron, touch=(ahead=470 µm)),
     // PVM is a touch neuron too, but left out: in the worm it can't cause a response by itself, and here it muddles PLM's.
+    // The motor neurons for crawling forward feel the body bend: each from its own place to 200 µm toward the head, DB
+    // toward the back, which it drives, and VB toward the belly. So a bend passes from each part to the next one
+    // behind it. These neurons are reported to respond to the bend ahead of them (Wen et al. 2012, Neuron 76:750-761;
+    // only seen in search extracts). ASSUMPTIONS: how strongly, how far, and that a bend that stays fades from the
+    // sense. The strength was chosen so that the small bends of the other responses hardly drive these neurons: at 2
+    // to 6 times as much, the worm goes forward whatever touches it. See docs/notes.md.
+    (name=db, extends=neuron, stretch=[(side=back, strength=0.6 mV/ms, ahead=200 µm, fade_time=3 s)]),
+    (name=vb, extends=neuron, stretch=[(side=belly, strength=0.6 mV/ms, ahead=200 µm, fade_time=3 s)]),
     // A body muscle: it fires all-or-none spikes, as in the worm. The settings are the neurons', not measured ones.
     (name=muscle, extends=neuron),
-    // The side says which way the muscle bends the body, for the body chart and the 3D view. The neurons don't feel it.
+    // The side says which way the muscle bends the body, for the neurons that feel it (`db` and `vb`), the body chart
+    // and the 3D view.
     (name=dorsal_muscle, extends=muscle, muscle=(side=back)),
     (name=ventral_muscle, extends=muscle, muscle=(side=belly)),
 ],
@@ -215,13 +226,13 @@ neurons=[
     (name=DA7, type=neuron, position=[281.6, -24.95, -1.65]),  // motor; Acetylcholine
     (name=DA8, type=neuron, position=[376.8, -10.925, 1.275]),  // motor; Acetylcholine
     (name=DA9, type=neuron, position=[376.8, -10.925, -4.6]),  // motor; Acetylcholine
-    (name=DB1, type=neuron, position=[-230.35, 6.85, -1.9]),  // motor; Acetylcholine
-    (name=DB2, type=neuron, position=[-244.5, 15.787, -0.2]),  // motor; Acetylcholine
-    (name=DB3, type=neuron, position=[-195.275, -18.525, -1.85]),  // motor; Acetylcholine
-    (name=DB4, type=neuron, position=[-96.275, -64.65, -1.875]),  // motor; Acetylcholine
-    (name=DB5, type=neuron, position=[35.25, -30.45, -4.05]),  // motor; Acetylcholine
-    (name=DB6, type=neuron, position=[178.1, -0.2, -1.825]),  // motor; Acetylcholine
-    (name=DB7, type=neuron, position=[267.75, -22.625, -1.85]),  // motor; Acetylcholine
+    (name=DB1, type=db, position=[-230.35, 6.85, -1.9]),  // motor; Acetylcholine
+    (name=DB2, type=db, position=[-244.5, 15.787, -0.2]),  // motor; Acetylcholine
+    (name=DB3, type=db, position=[-195.275, -18.525, -1.85]),  // motor; Acetylcholine
+    (name=DB4, type=db, position=[-96.275, -64.65, -1.875]),  // motor; Acetylcholine
+    (name=DB5, type=db, position=[35.25, -30.45, -4.05]),  // motor; Acetylcholine
+    (name=DB6, type=db, position=[178.1, -0.2, -1.825]),  // motor; Acetylcholine
+    (name=DB7, type=db, position=[267.75, -22.625, -1.85]),  // motor; Acetylcholine
     (name=DD1, type=gabaergic, position=[-231.95, 6.85, -0.9]),  // motor; GABA
     (name=DD2, type=gabaergic, position=[-156.475, -42.85, -1.85]),  // motor; GABA
     (name=DD3, type=gabaergic, position=[-28.6, -60.525, -1.9]),  // motor; GABA
@@ -390,17 +401,17 @@ neurons=[
     (name=VA7, type=neuron, position=[98.05, 1.175, -1.85]),  // motor; Acetylcholine
     (name=VA8, type=neuron, position=[150.3, 3.4, -1.8]),  // motor; Acetylcholine
     (name=VA9, type=neuron, position=[208.825, -9.05, -1.8]),  // motor; Acetylcholine
-    (name=VB1, type=neuron, position=[-246.45, 16.4, -1.55]),  // motor/sensory; Acetylcholine
-    (name=VB10, type=neuron, position=[218.075, -11.4, -1.85]),  // motor/sensory; Acetylcholine
-    (name=VB11, type=neuron, position=[262.325, -21.95, -1.825]),  // motor/sensory; Acetylcholine
-    (name=VB2, type=neuron, position=[-253.3, 19.85, -2]),  // motor/sensory; Acetylcholine
-    (name=VB3, type=neuron, position=[-210.225, -8.725, -1.85]),  // motor/sensory; Acetylcholine
-    (name=VB4, type=neuron, position=[-173.25, -33.5, -2]),  // motor/sensory; Acetylcholine
-    (name=VB5, type=neuron, position=[-109.55, -62.15, -1.85]),  // motor/sensory; Acetylcholine
-    (name=VB6, type=neuron, position=[-36.575, -62.7, -1.85]),  // motor/sensory; Acetylcholine
-    (name=VB7, type=neuron, position=[41.45, -24.362, -9.675]),  // motor/sensory; Acetylcholine
-    (name=VB8, type=neuron, position=[108.8, 2.875, -1.825]),  // motor/sensory; Acetylcholine
-    (name=VB9, type=neuron, position=[159.55, 3.2, -1.85]),  // motor/sensory; Acetylcholine
+    (name=VB1, type=vb, position=[-246.45, 16.4, -1.55]),  // motor/sensory; Acetylcholine
+    (name=VB10, type=vb, position=[218.075, -11.4, -1.85]),  // motor/sensory; Acetylcholine
+    (name=VB11, type=vb, position=[262.325, -21.95, -1.825]),  // motor/sensory; Acetylcholine
+    (name=VB2, type=vb, position=[-253.3, 19.85, -2]),  // motor/sensory; Acetylcholine
+    (name=VB3, type=vb, position=[-210.225, -8.725, -1.85]),  // motor/sensory; Acetylcholine
+    (name=VB4, type=vb, position=[-173.25, -33.5, -2]),  // motor/sensory; Acetylcholine
+    (name=VB5, type=vb, position=[-109.55, -62.15, -1.85]),  // motor/sensory; Acetylcholine
+    (name=VB6, type=vb, position=[-36.575, -62.7, -1.85]),  // motor/sensory; Acetylcholine
+    (name=VB7, type=vb, position=[41.45, -24.362, -9.675]),  // motor/sensory; Acetylcholine
+    (name=VB8, type=vb, position=[108.8, 2.875, -1.825]),  // motor/sensory; Acetylcholine
+    (name=VB9, type=vb, position=[159.55, 3.2, -1.85]),  // motor/sensory; Acetylcholine
     (name=VC1, type=neuron, position=[-170.025, -35.75, -0.725]),  // motor; Acetylcholine
     (name=VC2, type=neuron, position=[-105.325, -63.4, -0.625]),  // motor; Acetylcholine
     (name=VC3, type=neuron, position=[-6.45, -54, -1.45]),  // motor; Acetylcholine
