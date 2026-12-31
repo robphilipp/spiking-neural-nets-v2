@@ -770,6 +770,7 @@ impl Session {
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let reports = Reports::new(weights, inner.cluster.as_ref());
         self.shared.hub.connect(&rt, Arc::clone(&network), Some(reports));
+        rt.shrink_to_fit();
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
         let _ = self.observe(&self.shared.hub.membrane_neurons(), true);
@@ -1112,6 +1113,7 @@ impl Session {
         setup.reaches.note(&setup.link, &mut rt, &mut net)?;
         let synapses = net.synapse_count;
         inner.member = Some(forwarder);
+        rt.shrink_to_fit();
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         Ok(synapses)
     }

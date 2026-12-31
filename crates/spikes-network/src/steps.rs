@@ -56,8 +56,9 @@ fn whose(description: &NetworkDescription, neuron: u32) -> String {
 pub(crate) struct NeuronsInSteps {
     step: SimDuration,
     seed: u64,
-    /// The parameters that the grid was made for.
+    /// The neurons' parameters, once it has begun.
     params: Option<Arc<NetworkParams>>,
+    /// While it has the neurons' states.
     grid: Option<Grid>,
     /// The neurons whose potentials are wanted.
     observed: Vec<u32>,
@@ -77,23 +78,6 @@ impl NeuronsInSteps {
     fn grid(&mut self) -> &mut Grid {
         self.grid.as_mut().expect("it has taken over")
     }
-
-    /// The grid, made for the neurons' parameters if it isn't yet.
-    fn grid_for(&mut self, params: &Arc<NetworkParams>) -> &mut Grid {
-        if !self.params.as_ref().is_some_and(|own| Arc::ptr_eq(own, params)) {
-            self.params = Some(Arc::clone(params));
-            self.grid = None;
-        }
-        self.grid.get_or_insert_with(|| {
-            Grid::new(
-                self.step,
-                self.seed,
-                params.neurons.clone(),
-                params.synapses.clone(),
-                params.plasticity_schedule.clone(),
-            )
-        })
-    }
 }
 
 impl Stepper<SimMsg, Event> for NeuronsInSteps {
@@ -106,7 +90,13 @@ impl Stepper<SimMsg, Event> for NeuronsInSteps {
         });
         // (Of a shard without neurons, there are no parameters: any will do.)
         let params = params.unwrap_or_else(|| Arc::new(NetworkParams::default()));
-        let grid = self.grid_for(&params);
+        let grid = self.grid.insert(Grid::new(
+            self.step,
+            self.seed,
+            params.neurons.clone(),
+            params.synapses.clone(),
+            params.plasticity_schedule.clone(),
+        ));
         grid.clear(next);
         members.each(|_, m| grid.announce(m.actor.population, &m.actor.synapses));
         grid.lay_out();
@@ -118,6 +108,7 @@ impl Stepper<SimMsg, Event> for NeuronsInSteps {
             }
         });
         self.observed = observed;
+        self.params = Some(params);
     }
 
     #[inline(always)]
@@ -190,7 +181,8 @@ impl Stepper<SimMsg, Event> for NeuronsInSteps {
     }
 
     fn end(&mut self, members: &mut Members<'_, NeuronActor, SimMsg, Event>) {
-        let grid = self.grid();
+        // (It takes as much memory as the neurons do.)
+        let grid = self.grid.take().expect("it has taken over");
         members.each(|number, m| grid.give_back(number, &mut m.actor.state, &mut m.actor.synapses));
     }
 

@@ -982,7 +982,8 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         })
     }
 
-    /// Releases unused capacity in actor storage. Runs automatically before the first run after spawning.
+    /// Releases unused capacity in actor storage, and returns to the system all memory that isn't used any more. Runs
+    /// automatically before the first run after spawning.
     pub fn shrink_to_fit(&mut self) {
         for shard in &mut self.shards {
             for store in &mut shard.stores {
@@ -990,6 +991,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             }
         }
         Arc::make_mut(&mut self.world.dir).blocks.shrink_to_fit();
+        tempo_core::return_unused_memory();
         self.needs_shrink = false;
     }
 

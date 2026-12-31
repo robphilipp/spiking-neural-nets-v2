@@ -1,4 +1,4 @@
-//! Fetching memory before it is needed.
+//! Fetching memory before it is needed, and returning it when it no longer is.
 
 /// Has the processor fetch `item` from memory while it goes on: for data that is needed soon, in no order the processor
 /// could foresee.
@@ -37,4 +37,28 @@ fn fetch_line(start: *const i8) {
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = start;
+}
+
+/// Returns memory to the system that was freed. An allocator keeps it for what comes next: after something large was put
+/// together from many small pieces, that can be a third of all it has. For then, as it takes some milliseconds.
+///
+/// On Linux (with glibc) and macOS. Elsewhere it does nothing.
+#[allow(unsafe_code)]
+pub fn return_unused_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: it can be called at any time, by any thread, and changes nothing that is in use.
+        unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: as above. No zone means all, and a goal of 0 as much as possible.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
 }

@@ -23,5 +23,5 @@ mod time;
 
 pub use envelope::{Envelope, OrderKey, SeqCounter};
 pub use id::{ActorId, BlockId, Location, NodeId, ShardId};
-pub use memory::fetch_ahead;
+pub use memory::{fetch_ahead, return_unused_memory};
 pub use time::{FromFloatError, SimDuration, SimTime};

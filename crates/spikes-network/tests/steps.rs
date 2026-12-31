@@ -2,12 +2,15 @@
 //! many spikes as event by event, and a word about what can't be computed so.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use spikes_model::Synapse;
 use spikes_network::{
-    BackgroundInput, BuildOptions, Event, Network, NeuronActor, NeuronMsg, PoissonInput, Runtime, build, direct_delay,
+    BackgroundInput, BuildOptions, Event, Network, NeuronActor, NeuronMsg, PoissonInput, Runtime, SimMsg, build,
+    direct_delay,
 };
-use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime};
+use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime, Visit};
 
 /// A cortical sheet with all that the big ones have: slow currents with a gate, unreliable transmission, three ways to
 /// learn, adaptation, moving thresholds, and cells without input from outside.
@@ -300,6 +303,44 @@ fn changes_between_runs_count() {
         outcome(&mut rt, &net)
     };
     same(&run(1), &run(3), "changed on the way");
+}
+
+/// Neurons can be looked at during a run, which changes nothing. After it, nothing is kept twice.
+#[test]
+fn looks_during_a_run_change_nothing() {
+    let undisturbed = {
+        let (mut rt, net) = network(SHEET, 100, 2, 3);
+        rt.run_until(ms(100.0));
+        outcome(&mut rt, &net)
+    };
+    let (mut rt, net) = network(SHEET, 100, 2, 3);
+    rt.run_until(ms(1.0));
+    let (memory, control) = (rt.memory_bytes(), rt.control());
+    let running = AtomicBool::new(true);
+    let looks = std::thread::scope(|scope| {
+        let looker = scope.spawn(|| {
+            let mut looks: Vec<f32> = Vec::new();
+            while running.load(Ordering::Relaxed) {
+                let shards = control.visit(|visit: &mut Visit<'_, NeuronActor, SimMsg, Event>| {
+                    let mut sum = 0.0;
+                    visit.each(|neuron, _| sum += neuron.synapses.weights().sum::<f32>());
+                    sum
+                });
+                let sums = shards
+                    .into_iter()
+                    .map(|s| s.wait_timeout(Duration::from_millis(100))?.ok());
+                looks.extend(sums.sum::<Option<f32>>());
+            }
+            looks
+        });
+        rt.clock().set_time_factor(1.0);
+        rt.run_until(ms(100.0));
+        running.store(false, Ordering::Relaxed);
+        looker.join().expect("it looks")
+    });
+    assert!(looks.windows(2).any(|w| w[0] != w[1]), "it learns: {looks:?}");
+    same(&undisturbed, &outcome(&mut rt, &net), "looked at");
+    assert_eq!(rt.memory_bytes(), memory);
 }
 
 /// Learning can be switched off for a while; and weights that nobody wants to hear of aren't told.
