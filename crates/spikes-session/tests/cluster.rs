@@ -828,6 +828,12 @@ fn a_run_in_steps_saved_on_a_cluster_continues_anywhere() {
     continues_anywhere("a_run_in_steps_saved_on_a_cluster_continues_anywhere", text);
 }
 
+#[test]
+fn a_run_by_area_saved_on_a_cluster_continues_anywhere() {
+    let text = SAVED_NET.replacen("(\n", "(\nplacement=by_area,\n", 1);
+    continues_anywhere("a_run_by_area_saved_on_a_cluster_continues_anywhere", text);
+}
+
 fn continues_anywhere(test: &'static str, text: String) {
     tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
         let engine = Engine::new();
@@ -2100,6 +2106,153 @@ fn a_body_that_neurons_feel_bends_the_same_on_a_cluster() {
                 let longer = crawler(&engine, agents(2), 2, SimDuration::from_millis(6), step);
                 assert!(longer != alone && fired(&longer) > 20);
             }
+        },
+    )
+}
+
+/// A network divided by area. The ball's neurons have places of their own, which nodes keep only of their own neurons.
+const BY_AREA: &str = "(placement=by_area,
+    neuron_types=[(name=cell, threshold=8 mV, membrane_noise=0 mV, refractory_period=3 ms, conduction_speed=0.3 m/s)],
+    neurons=[(name=one, type=cell, position=[100, 200, 3])],
+    populations=[
+        (name=exc, type=cell, count=2000, random=(box=(corner=[0, 0, 0], size=[1000, 900, 20]))),
+        (name=ball, type=cell, count=300, random=(ball=(center=[500, 500, 0], radius=200))),
+        (name=grid, type=cell, inhibitory=true, grid=(origin=[5, 5, 30], spacing=[50, 45, 10], shape=[20, 20, 1]))],
+    learning_rules=[(name=hebb, rule=stdp_hard, depression=0.01, depression_time=10 ms, potentiation=0.02, potentiation_time=10 ms)],
+    synapse_types=[(name=learns, learning=hebb)],
+    modulators=[(name=dopamine, clearance_time=100 ms, latency=1 ms)],
+    connections=[
+        (from=[exc, one], to=[exc, ball, grid], pattern=fan_in, count=30, within=200, type=learns, weight=uniform(0, 1)),
+        (from=ball, to=exc, pattern=random, probability=0.05, weight=0.5),
+        (from=grid, to=[exc, ball], pattern=fan_in, count=5, within=150, weight=1)])";
+
+/// Runs it on `nodes` (if any), divided as `split` says: every neuron's state after a while with new connections, and the
+/// spikes by the overview's rows.
+fn by_area(engine: &Engine, nodes: Vec<String>, split: NodeSplit, time_step: Option<SimDuration>) -> Vec<String> {
+    let text = match time_step {
+        // (Modulators can't be computed in steps.)
+        Some(_) => BY_AREA.lines().filter(|line| !line.contains("dopamine")).collect(),
+        None => BY_AREA.to_string(),
+    };
+    let session = engine.create("areas", text).unwrap();
+    session.set_nodes(nodes).unwrap();
+    session.set_split(split).unwrap();
+    let network = session
+        .build(BuildSettings {
+            shards: 2,
+            time_step,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    assert_eq!((network.time_step, &network.not_in_steps), (time_step, &None));
+    session
+        .add_input(InputSpec::Poisson {
+            targets: (0..network.neurons.len() as u32).step_by(2).collect(),
+            rate_hz: 60_000.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    run(&session, 60, None);
+    // From and onto the ball, wherever its neurons are.
+    for (pre, post) in [(2_001, 2_250), (5, 2_100), (2_222, 1_500), (2_300, 0)] {
+        session.connect(pre, post, 2.0, None, Some("hebb")).unwrap();
+    }
+    run(&session, 60, None);
+    let query = OverviewQuery {
+        from: SimTime::ZERO,
+        to: None,
+        bin: SimDuration::from_millis(10),
+        rows: 40,
+    };
+    let overview = session.overview(query).unwrap();
+    let mut seen: Vec<String> = neuron_states(&session)
+        .iter()
+        .map(|state| format!("{state:?}"))
+        .collect();
+    seen.push(format!("{:?} {:?}", overview.rows, overview.counts));
+    engine.close(session.id()).unwrap();
+    seen
+}
+
+#[test]
+fn a_network_by_area_runs_the_same_on_a_cluster() {
+    network_by_area("a_network_by_area_runs_the_same_on_a_cluster", None);
+}
+
+#[test]
+fn a_network_by_area_in_steps_runs_the_same_on_a_cluster() {
+    let step = Some(SimDuration::from_micros(100));
+    network_by_area("a_network_by_area_in_steps_runs_the_same_on_a_cluster", step);
+}
+
+fn network_by_area(test: &'static str, time_step: Option<SimDuration>) {
+    tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
+        let engine = Engine::new();
+        let alone = by_area(&engine, Vec::new(), NodeSplit::default(), time_step);
+        let active = alone.iter().filter(|state| !state.contains("spikes: 0,")).count();
+        assert!(active > 1_500, "{active}: {:?}", alone.last());
+        let uneven = NodeSplit {
+            shards: vec![1, 3],
+            shares: vec![20.0, 1.5, 78.5],
+        };
+        for split in [NodeSplit::default(), uneven] {
+            let cluster = by_area(&engine, agents(2), split, time_step);
+            assert!(cluster == alone, "the same states and spikes");
+        }
+    })
+}
+
+/// A network of more than a million neurons has several partitions in each of the 64 shares that machines get.
+#[test]
+fn a_large_network_is_divided_into_the_same_shares() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_large_network_is_divided_into_the_same_shares",
+        || {
+            let engine = Engine::new();
+            let text = "(placement=by_area,
+                neuron_types=[(name=cell, threshold=8 mV, membrane_noise=0 mV)],
+                populations=[
+                    (name=many, type=cell, count=1050000, random=(box=(corner=[0, 0, 0], size=[4000, 4000, 100]))),
+                    (name=few, type=cell, count=500, random=(box=(corner=[0, 0, 0], size=[4000, 4000, 100])), seed=3)],
+                connections=[(from=many, to=few, pattern=fan_in, count=50, within=100, weight=1)])";
+            let run_on = |nodes: Vec<String>| {
+                let on = nodes.len();
+                let session = engine.create("large", text).unwrap();
+                session.set_nodes(nodes).unwrap();
+                if on > 0 {
+                    session
+                        .set_split(NodeSplit {
+                            shards: vec![1],
+                            shares: vec![75.0, 25.0],
+                        })
+                        .unwrap();
+                }
+                let network = session
+                    .build(BuildSettings {
+                        shards: 2,
+                        ..BuildSettings::default()
+                    })
+                    .unwrap();
+                assert_eq!(network.synapse_count, 25_000);
+                let few: Vec<u32> = (1_050_000..1_050_500).collect();
+                session.stimulate(&few[..300], 20.0).unwrap();
+                run(&session, 20, None);
+                if on > 0 {
+                    assert_eq!(division(&session), (vec![48, 16], vec![2, 1]));
+                    let events: Vec<usize> = (session.cluster_status().unwrap().activity.iter())
+                        .map(|node| node.events.len())
+                        .collect();
+                    assert_eq!(events, [48, 16]);
+                }
+                let states: Vec<_> = few.iter().map(|&i| session.query_neuron(i).unwrap()).collect();
+                engine.close(session.id()).unwrap();
+                states
+            };
+            let alone = run_on(Vec::new());
+            assert_eq!(alone.iter().filter(|state| state.spikes == 1).count(), 300);
+            assert!(run_on(agents(1)) == alone);
         },
     )
 }

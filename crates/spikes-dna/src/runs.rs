@@ -109,6 +109,26 @@ impl NeuronRuns {
         out
     }
 
+    /// Those that are in both lists, which must be ascending ([`Self::ascending`]).
+    pub fn and(&self, other: &Self) -> Self {
+        let mut out = Self::new();
+        // (A list may have many more runs than the other: so its next run is searched for, not gone to.)
+        let (few, many) = if self.runs.len() <= other.runs.len() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        for range in few.ranges() {
+            let mut at = many.runs.partition_point(|r| r.first <= range.start).saturating_sub(1);
+            while let Some(run) = many.runs.get(at).filter(|run| run.first < range.end) {
+                let end = run.first + (run.end - many.start(at));
+                out.push_range(run.first.max(range.start)..end.min(range.end));
+                at += 1;
+            }
+        }
+        out
+    }
+
     /// How many neurons come before run `i`.
     fn start(&self, i: usize) -> u32 {
         i.checked_sub(1).map_or(0, |before| self.runs[before].end)
@@ -202,6 +222,28 @@ mod tests {
         twice.append(&runs);
         assert_eq!(twice.len(), 2 * runs.len());
         assert_eq!(twice.ascending().ranges().collect::<Vec<_>>(), [0..3, 10..33]);
+    }
+
+    #[test]
+    fn what_two_lists_have_in_common() {
+        let lists: [&[(u32, u32)]; 5] = [
+            &[],
+            &[(0, 20)],
+            &[(3, 5), (8, 12), (19, 30)],
+            &[(1, 4), (5, 9), (11, 12), (25, 26)],
+            &[(4, 5)],
+        ];
+        let lists = lists.map(|ranges| {
+            let mut list = NeuronRuns::new();
+            ranges.iter().for_each(|&(first, end)| list.push_range(first..end));
+            list
+        });
+        for a in &lists {
+            for b in &lists {
+                let expected: NeuronRuns = a.iter().filter(|&n| b.position(n).is_some()).collect();
+                assert_eq!(a.and(b), expected, "{a:?} and {b:?}");
+            }
+        }
     }
 
     #[test]

@@ -21,7 +21,8 @@ Every machine must run the same version of Spikes.
 - Every node builds the same network from the same description and keeps only its own neurons: the network is
   split into 64 spatial partitions, spread over the nodes (in equal numbers, or [as you
   say](#machines-that-arent-equally-fast)), then over each node's shards. A neuron's ID doesn't depend
-  on where it runs, so results don't either.
+  on where it runs, so results don't either. For [very large networks](#very-large-networks), each node makes only its own
+  part from the start.
 - Spikes between nodes go directly from node to node over TCP, in batches. Dopamine (and any modulator) reaches every
   node.
 - Synthetic inputs (background input, pulses, signals) don't cross between nodes: every node runs its own copy of each
@@ -41,6 +42,24 @@ Every machine must run the same version of Spikes.
   whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
   mostly waiting for the network or the clock.
 - Requests about one neuron (inspecting it, observing it, connecting or pruning) go to the node that has it.
+
+## Very large networks
+
+Normally, every machine gets the places of all neurons, and goes through them to find its own. That is no trouble with a
+million neurons. With 30 million, it takes 5 seconds and 1.6 GB on each machine, whatever its share. With `placement=by_area` at
+the top of the network file, a machine owns areas of space instead, and finds out by itself which neurons are in them and close to
+them (0.2 seconds and 0.3 GB, for 1/64 of those neurons):
+
+- A machine makes its own neurons and nothing more. The others' places are worked out when needed; if the file lists them, or they
+  are in a `ball` or a `ring`, each machine reads the list once and keeps only its own neurons'.
+- **Neurons placed with `random=(box=…)` are in other places than without it.** It is as good a sample of the same network, but
+  another one. They are spread a little more evenly, and neurons with neighboring numbers are close to each other.
+  All other neurons are where they were.
+- There are more partitions: one for about 16,000 neurons. Machines still get their shares in 64ths of the network, which the
+  table in the settings calls partitions.
+- Neurons can't be pinned to a node (`node=`). Give the machines different shares instead.
+
+Results don't depend on the number of machines and shards, as ever.
 
 ## Machines that aren't equally fast
 

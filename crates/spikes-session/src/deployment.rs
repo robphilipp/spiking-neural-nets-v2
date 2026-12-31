@@ -1,7 +1,7 @@
 //! Where a built network runs: its nodes and their shards, each neuron's node and shard, and how its populations
 //! and sets are spread over the nodes, with the pins (`node=`) that asked for it.
 
-use spikes_dna::NetworkDescription;
+use spikes_dna::{NetworkDescription, Placement};
 
 /// Where a built network runs.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +152,7 @@ impl Deployment {
                     ));
                 }
             }
+            warnings.extend(better_by_area(description));
         }
         Self {
             nodes,
@@ -162,5 +163,38 @@ impl Deployment {
             declared_nodes: description.nodes.clone(),
             warnings,
         }
+    }
+}
+
+/// From so many neurons on, a machine that knows only its own part of the network saves much.
+const MANY: usize = 1_000_000;
+
+/// What to do about a large network on several machines, each of which goes through all of its neurons.
+fn better_by_area(description: &NetworkDescription) -> Option<String> {
+    let much = description.neurons.len() > MANY;
+    (much && description.placement == Placement::ByNeuron && !description.pins_any()).then(|| {
+        "Every machine has to go through all of the network's neurons to find its own. With placement=by_area at the top \
+         of the network file, each makes only its own part. Random neurons are then in other places."
+            .into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::better_by_area;
+
+    #[test]
+    fn a_large_network_is_better_divided_by_area() {
+        let suggested = |more: &str, count: u32, own: &str| {
+            let text = format!(
+                "({more} nodes=[(name=edge)], populations=[(name=a, count={count}, line=(from=[0, 0, 0], to=[9, 9, 9]){own})])"
+            );
+            better_by_area(&spikes_dna::parse(&text).unwrap()).is_some()
+        };
+        assert!(suggested("", 1_000_001, ""));
+        assert!(!suggested("", 1_000_000, ""));
+        assert!(!suggested("placement=by_area,", 1_000_001, ""));
+        // (That doesn't go together with it.)
+        assert!(!suggested("", 1_000_001, ", node=edge"));
     }
 }

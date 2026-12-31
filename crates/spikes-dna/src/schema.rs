@@ -164,6 +164,8 @@ pub const PATTERNS: &[&str] = &["all_to_all", "one_to_one", "fan_in", "random"];
 
 /// What seeds the connections' random draws.
 pub const WIRINGS: &[&str] = &["by_position", "by_name"];
+/// How neurons are divided among shards and machines.
+pub const PLACEMENTS: &[&str] = &["by_neuron", "by_area"];
 /// The sides of a body.
 pub const BODY_SIDES: &[&str] = &["back", "belly"];
 pub const DEFAULTS: &[&str] = &["v1", "cortical"];
@@ -240,6 +242,13 @@ pub static RECORDS: &[RecordSchema] = &[
                 Value::Choice { values: WIRINGS },
             )
             .default("by_position"),
+            key(
+                "placement",
+                "How the neurons are divided among threads and machines: one by one, or, for a very large network, by area, so \
+                 that each machine needs to know only its own part.",
+                Value::Choice { values: PLACEMENTS },
+            )
+            .default("by_neuron"),
             key(
                 "time_step",
                 "Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network \

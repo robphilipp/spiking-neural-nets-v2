@@ -323,6 +323,16 @@ It's a list, so a neuron can feel several stretches, each with its own strength.
     ),
     (
         "network",
+        "placement",
+        r"How the network's neurons are divided among the threads and machines that run it, and how `random` places them.
+
+- `by_neuron` (default): each neuron counts for itself, so the parts are as compact as possible. Every machine knows the place of every neuron. That is best up to about a million neurons.
+- `by_area`: the network is divided into patches of neurons that are close together, and each machine gets an area. It works out the neurons in that area and near it from the description, and knows nothing of the others: for networks of 10 million neurons and more, on several machines. A population can then have up to 4 billion neurons.
+
+**Note:** with `by_area`, neurons placed at random in a box (`random=(box=(…))`) are in other places than with `by_neuron`: each one's place follows from its number, and neurons with close numbers are close together. It is a different network, but as good a sample of the same description. Neurons placed in any other way stay where they are. Neurons can't be pinned to a machine (`node`): give the machines different shares instead.",
+    ),
+    (
+        "network",
         "time_step",
         r"**Time grid:** instead of taking each neuron through one signal at a time, whenever it comes, the engine takes all neurons through a short step of time together, then through the next.
 

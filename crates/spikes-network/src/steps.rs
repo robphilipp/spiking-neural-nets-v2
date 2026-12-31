@@ -11,17 +11,18 @@ use crate::messages::{Event, InputMsg, NeuronMsg, SimMsg};
 use crate::neuron::{NetworkParams, NeuronActor};
 
 /// Why a network's neurons and connections can't be computed in steps of this length, if they can't.
-/// `populations`: each neuron's parameter set; `connections`: each connection's.
+/// `populations`: some neurons and their parameter sets, for each set the first neuron that has it; `connections`: each
+/// connection's.
 pub(crate) fn why_not(
     description: &NetworkDescription,
     params: &NetworkParams,
     step: SimDuration,
-    populations: impl Iterator<Item = u32>,
+    populations: impl Iterator<Item = (u32, u32)>,
     connections: &[u16],
 ) -> Option<String> {
     // Of each parameter set, the first neuron that has it is named.
     let mut firsts: Vec<Option<u32>> = vec![None; params.neurons.len()];
-    for (i, population) in (0..).zip(populations) {
+    for (i, population) in populations {
         firsts[population as usize].get_or_insert(i);
     }
     for (p, first) in firsts.into_iter().enumerate() {
@@ -48,7 +49,7 @@ fn whose(description: &NetworkDescription, neuron: u32) -> String {
     let own = (description.populations.iter()).find(|p| (p.first..p.first + p.count).contains(&neuron));
     match own {
         Some(population) => population.name.clone(),
-        None => (description.neurons.iter().nth(neuron as usize)).map_or(String::new(), |n| n.id().into_owned()),
+        None => (description.neurons.get(neuron as usize)).map_or(String::new(), |n| n.id().into_owned()),
     }
 }
 

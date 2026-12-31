@@ -29,18 +29,16 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     ) -> Vec<u32> {
         // Neighboring numbers form groups, and one thread does all routes of a group. So first each part is put in order by
         // group.
-        let shift = numbers.div_ceil(256).next_power_of_two().trailing_zeros().max(8);
-        let groups = (numbers as usize).div_ceil(1 << shift);
+        let groups = Groups::new(numbers, &parts, threads);
         let world = &self.world;
-        let parts = parallel::map(threads, parts, |(), part| ByGroup::new(&world.dir, part, shift, groups));
+        let parts = parallel::map(threads, parts, |(), part| ByGroup::new(&world.dir, part, &groups));
         let shards = self.shards.len();
-        let made = parallel::map(threads, (0..groups).collect(), |own: &mut MakingRoutes, g| {
-            let first = (g as u32) << shift;
-            let numbers = first..numbers.min(first.saturating_add(1 << shift));
+        let each = (0..).zip(groups.numbers.iter().cloned()).collect();
+        let made = parallel::map(threads, each, |own: &mut MakingRoutes, (g, numbers)| {
             own.make(world, &parts, g, numbers, &owner, shards)
         });
         drop(parts);
-        let mut slices: Vec<Vec<NewSlices>> = (0..shards).map(|_| Vec::with_capacity(groups)).collect();
+        let mut slices: Vec<Vec<NewSlices>> = (0..shards).map(|_| Vec::with_capacity(groups.numbers.len())).collect();
         let mut with_edges = Vec::new();
         for made in made {
             with_edges.extend(made.numbers);
@@ -56,6 +54,71 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
             shard.routes.slices.add_all(slices)
         });
         with_edges
+    }
+}
+
+/// The numbers in groups, each with about as many edges as the others. (On a node of a large cluster, only a few of all numbers
+/// have edges, and those are close together.)
+struct Groups {
+    /// The numbers are first divided evenly, into ranges of 2 to this power.
+    shift: u32,
+    /// By range: the group it's in. (Any, if it has no edges.)
+    of: Vec<u32>,
+    /// By group: from its first number to its last.
+    numbers: Vec<Range<u32>>,
+}
+
+impl Groups {
+    fn new(numbers: u32, parts: &[EdgesOnto], threads: usize) -> Self {
+        /// Even ranges, at most.
+        const RANGES: u32 = 1 << 16;
+        /// Groups, about.
+        const GROUPS: u64 = 256;
+        let shift = numbers.div_ceil(RANGES).next_power_of_two().trailing_zeros().max(8);
+        let ranges = (numbers as usize).div_ceil(1 << shift);
+        // How many edges each range has.
+        let some: Vec<&[EdgesOnto]> = parts.chunks(parts.len().div_ceil(threads.max(1)).max(1)).collect();
+        let counted = parallel::map(threads, some, |(), parts| {
+            let mut counts = vec![0u64; ranges];
+            for e in parts.iter().flat_map(|part| &part.edges) {
+                counts[(e.from >> shift) as usize] += 1;
+            }
+            counts
+        });
+        let count = |range: usize| counted.iter().map(|counts| counts[range]).sum::<u64>();
+        let all: u64 = counted.iter().flatten().sum();
+        let (enough, longest) = (all.div_ceil(GROUPS), ranges.div_ceil(GROUPS as usize) as u32);
+        let mut groups = Self {
+            shift,
+            of: Vec::with_capacity(ranges),
+            numbers: Vec::new(),
+        };
+        // (The first range of the group that is being put together, and its edges so far.)
+        let mut open: Option<(u32, u64)> = None;
+        for range in 0..ranges {
+            let (edges, range) = (count(range), range as u32);
+            if let Some((first, sum)) = open
+                && (sum >= enough || range - first >= longest)
+            {
+                open = None;
+            }
+            if edges > 0 {
+                let last = range << shift;
+                let last = numbers.min(last.saturating_add(1 << shift));
+                match &mut open {
+                    Some((_, sum)) => {
+                        *sum += edges;
+                        groups.numbers.last_mut().expect("one is open").end = last;
+                    }
+                    None => {
+                        open = Some((range, edges));
+                        groups.numbers.push(range << shift..last);
+                    }
+                }
+            }
+            groups.of.push((groups.numbers.len() as u32).saturating_sub(1));
+        }
+        groups
     }
 }
 
@@ -79,14 +142,15 @@ struct ByGroup {
 }
 
 impl ByGroup {
-    fn new(dir: &Directory, part: EdgesOnto, shift: u32, groups: usize) -> Self {
+    fn new(dir: &Directory, part: EdgesOnto, by: &Groups) -> Self {
         let targets = (part.targets.iter())
             .map(|&id| {
                 let slot = dir.locate(id).expect("the receivers of edges are on this node");
                 (slot.shard, Place::new(slot.store, slot.index))
             })
             .collect();
-        let group = |e: &NumberedEdge| (e.from >> shift) as usize;
+        let groups = by.numbers.len();
+        let group = |e: &NumberedEdge| by.of[(e.from >> by.shift) as usize] as usize;
         let mut starts = vec![0u32; groups + 1];
         for e in &part.edges {
             starts[group(e) + 1] += 1;

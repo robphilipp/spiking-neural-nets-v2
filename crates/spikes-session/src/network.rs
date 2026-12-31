@@ -257,6 +257,11 @@ impl NetworkInfo {
         }
     }
 
+    /// Its neurons with fewer places: the same as `net` has now ([`Network::keep_own_places`]).
+    pub(crate) fn keep_places_of(&mut self, net: &Network) {
+        self.neurons = NeuronList(List::Described(Arc::clone(net.names())));
+    }
+
     /// The corners of the listed synapses that aren't straight, in the synapses' order (none for a straight one): inside the
     /// network's shape, each takes the shortest way (see [`spikes_dna::Shape::path`]). Nothing at all without a shape.
     pub fn corners_of_paths(&self) -> Vec<Vec<[f64; 3]>> {
@@ -408,6 +413,13 @@ const ALL_OF_A_SMALL_ONE: u64 = 200;
 pub const GRID: u32 = 16;
 
 fn corners(neurons: &NeuronList) -> [[f64; 3]; 2] {
+    if let List::Described(names) = &neurons.0
+        && !names.neurons().are_listed()
+    {
+        // (A box around them does: nobody goes through a billion.)
+        let (low, high) = names.neurons().corners().unwrap_or_default();
+        return [low, high];
+    }
     let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for position in neurons.positions() {
         for a in 0..3 {

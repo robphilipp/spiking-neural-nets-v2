@@ -14,6 +14,7 @@ pub mod description;
 mod migrate;
 mod neurons;
 mod path;
+mod places;
 pub mod record_details;
 mod runs;
 pub mod schema;
@@ -26,11 +27,12 @@ pub use body::{Body, BodySide, Muscles, Stretch, Touch};
 pub use convert::TIME_STEPS_MS;
 pub use description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,
+    Placement, PopulationDescription, SetDescription, StableHash, SynapseSpec, WeightSpec, WiringSeed,
 };
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};
 pub use path::Whereabouts;
+pub use places::{Corners, Places, Scattered};
 pub use runs::NeuronRuns;
 pub use shape::{Shape, Tube};
 pub use syntax::{ParseError, Span};

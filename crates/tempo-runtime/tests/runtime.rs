@@ -1,5 +1,7 @@
 //! Behavioral tests for the single-threaded runtime.
 
+use std::collections::HashMap;
+
 use rand::{RngExt, SeedableRng};
 use tempo_runtime::{
     Actor, ActorId, Ctx, DeliveryKind, EdgeIdx, EdgesOnto, NodePlacement, NumberedEdge, Partition, QueueKind,
@@ -174,8 +176,10 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
         .collect();
     let (early, late) = all.split_at(15_000);
 
-    // `parts`: how many receivers one part of the edges is for; 0: one route at a time.
-    let run = |shards: usize, parts: u32, threads: usize| {
+    // `parts`: how many receivers one part of the edges is for; 0: one route at a time. `apart`: the senders' numbers are so far
+    // apart (from the middle on much further).
+    let run = |shards: usize, parts: u32, threads: usize, apart: u32| {
+        let number = |i: u32| i * apart + if i < ACTORS / 2 { 0 } else { (apart - 1) * 3_000_000 };
         let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
             shards,
             trace: false,
@@ -212,7 +216,7 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
                             targets: ids[own.start as usize..own.end as usize].to_vec(),
                             edges: (some.iter().filter(|e| own.contains(&e.1) && e.1 % 2 == 1))
                                 .map(|&(from, to, delay_ns, edge)| NumberedEdge {
-                                    from,
+                                    from: number(from),
                                     target: to - own.start,
                                     edge: EdgeIdx(edge),
                                     delay_ns,
@@ -221,8 +225,12 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
                         }
                     })
                     .collect();
-                let with_edges = rt.add_edges(ACTORS, |i| ids[i as usize], parts, threads);
-                let expected: Vec<u32> = (0..ACTORS).filter(|&i| !edges(some, i).is_empty()).collect();
+                let owners: HashMap<u32, ActorId> = (0..ACTORS).map(|i| (number(i), ids[i as usize])).collect();
+                let with_edges = rt.add_edges(number(ACTORS - 1) + 1, |n| owners[&n], parts, threads);
+                let expected: Vec<u32> = (0..ACTORS)
+                    .filter(|&i| !edges(some, i).is_empty())
+                    .map(number)
+                    .collect();
                 assert_eq!(with_edges, expected);
             }
         }
@@ -237,12 +245,19 @@ fn adding_edges_to_many_routes_at_once_is_the_same_as_one_route_at_a_time() {
         (seen, rt.lookahead())
     };
     for shards in [1, 3] {
-        let expected = run(shards, 0, 0);
+        let expected = run(shards, 0, 0, 1);
         assert!(expected.0.iter().map(Vec::len).sum::<usize>() > 5_000);
-        for (parts, threads) in [(1, 4), (64, 1), (64, 3), (ACTORS, 4)] {
+        for (parts, threads, apart) in [
+            (1, 4, 1),
+            (64, 1, 1),
+            (64, 3, 1),
+            (ACTORS, 4, 1),
+            (64, 3, 100),
+            (64, 4, 1_000),
+        ] {
             assert!(
-                run(shards, parts, threads) == expected,
-                "{shards} shards, {parts} receivers in a part"
+                run(shards, parts, threads, apart) == expected,
+                "{shards} shards, {parts} receivers in a part, senders {apart} apart"
             );
         }
     }
@@ -445,4 +460,46 @@ fn actors_that_live_on_another_node_are_only_counted() {
         assert_eq!((one.is_local(id), other.is_local(id)), (i % 4 < 2, i % 4 >= 2));
     }
     assert_eq!(homes.of(ActorId::WORLD), None);
+}
+
+/// Many actors at once get the IDs, random numbers and homes that they get one by one, in more than one block, too.
+#[test]
+fn many_actors_are_added_at_once() {
+    let build = |node: u32, at_once: bool| {
+        let mut rt: Runtime<u64, ()> = Runtime::new(RuntimeConfig {
+            shards: [2, 1][node as usize],
+            partitions: 4,
+            cluster: Some(NodePlacement {
+                node,
+                shards_per_node: vec![2, 1],
+                partitions_per_node: vec![3, 1],
+            }),
+            ..RuntimeConfig::default()
+        });
+        let mut ids: Vec<ActorId> = Vec::new();
+        let mut made = Vec::new();
+        for (partition, count) in [(2, 10), (0, 70_000), (3, 140_000), (0, 5), (1, 0), (2, 3)] {
+            let mut make = |i: u32| {
+                made.push((partition, i));
+                Recorder::default()
+            };
+            if at_once {
+                for (first, count) in rt.spawn_many_in(Partition(partition), count, make) {
+                    let at =
+                        |i: u32| ActorId::from_parts(first.block(), (u32::from(first.index_in_block()) + i) as u16);
+                    ids.extend((0..count).map(at));
+                }
+            } else {
+                ids.extend((0..count).map(|i| rt.spawn_in_with(Partition(partition), || make(i))));
+            }
+        }
+        let homes: Vec<_> = ids.iter().map(|&id| rt.home_of(id)).collect();
+        (ids, made, homes)
+    };
+    for node in 0..2 {
+        let one_by_one = build(node, false);
+        assert_eq!(one_by_one.0.len(), 210_018);
+        assert_eq!(one_by_one.1.len(), if node == 0 { 70_018 } else { 140_000 });
+        assert!(build(node, true) == one_by_one);
+    }
 }

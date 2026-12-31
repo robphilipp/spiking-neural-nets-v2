@@ -655,6 +655,15 @@ pub(crate) struct Arena<A> {
     pub(crate) meta: Vec<ActorMeta>,
 }
 
+impl<A> Arena<A> {
+    pub(crate) fn new() -> Self {
+        Self {
+            actors: Vec::new(),
+            meta: Vec::new(),
+        }
+    }
+}
+
 /// Runs a handler; with panic isolation on, a panic disables the actor instead of unwinding.
 #[inline(always)]
 fn guarded<M, E>(
