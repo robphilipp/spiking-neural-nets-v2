@@ -80,7 +80,8 @@ period ended.
 
 A bistable integrator that reaches `tonic_on_threshold` fires steadily at `tonic_rate`, ignoring the refractory
 period and rise time. Its potential is capped at `tonic_on_threshold` and keeps leaking; input tops it up. At each
-steady spike, if it has leaked below `tonic_off_threshold`, the firing stops. Without input, it lasts about
+steady spike, if it has leaked below `tonic_off_threshold`, the firing stops. After its refractory period, enough input
+starts it again. Without input, it lasts about
 
 $$
 \tau_m \ln \frac{\theta_\text{on}}{\theta_\text{off}}
