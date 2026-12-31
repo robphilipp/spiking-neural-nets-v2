@@ -1,12 +1,13 @@
 # Phase 6: runs that survive a failure
 
-Status: **plan**, 2026-12-31. Nothing of it is built. Part of [the plan for a billion neurons](README.md). Numbers are
-measured on a 4-core machine with 15 GB unless marked as calculated.
+Status: 2026-12-31. The plan is agreed. **Step 1 is built** (branch `claude/saves-in-pieces`), the rest isn't. Part of
+[the plan for a billion neurons](README.md). Numbers are measured on a 4-core machine with 15 GB unless marked as
+calculated.
 
 ## In short
 
-- **Today one machine collects the whole network to save it,** and needs 3.5 times the saved file's size in memory for that.
-  So 100 million neurons run on 8 machines, but can't be saved.
+- **Before step 1, one machine collected the whole network to save it,** and needed 3.5 times the saved file's size in memory
+  for that. So 100 million neurons ran on 8 machines, but couldn't be saved.
 - **The idea:** each machine writes its own part, piece by piece, all at the same simulated instant. Nobody ever holds more
   than a few megabytes of it.
 - **A run can save itself from time to time.** It stops for a moment, writes, and goes on. Results don't change.
@@ -15,7 +16,7 @@ measured on a 4-core machine with 15 GB unless marked as calculated.
 - **It helps today's networks as well:** a long run no longer loses everything when a machine fails, and a cluster can be
   saved while it is paused.
 
-## What happens today
+## What happened before
 
 **Saving:**
 
@@ -112,12 +113,35 @@ First what helps today's networks. No step changes results.
 
 | Step | What changes | Test |
 | --- | --- | --- |
-| **1. Pieces** | Each machine writes and reads its own, a few MB at a time. Compressed. The engine's machine puts them together in one file. Older saves still open | Same spikes after saving and opening, on 1, 2 and 8 machines in all combinations. The engine's machine needs less than 100 MB more to save and open the 400,000 neurons above, instead of 1.6 and 2.3 GB. One of 8 shares of 100 million neurons can be saved here |
+| **1. Pieces** (built) | Each machine writes and reads its own, a few MB at a time. Compressed. The engine's machine puts them together in one file. Older saves still open | Same spikes after saving and opening, on 1, 2 and 8 machines in all combinations. The engine's machine needs less than 100 MB more to save and open the 400,000 neurons above, instead of 1.6 and 2.3 GB. One of 8 shares of 100 million neurons can be saved here |
 | **2. Saving during a run** | Also on a cluster, running or paused. A checkbox **Save every … minutes** that keeps the last two saves | A run that saves itself has the same spikes, weights and recording as one that doesn't. It costs less than 1% for the cortex sheet, once a minute |
 | **3. Going on after a failure** | A silent machine is noticed. **Go on from …** in the app. The recording goes on, and so does the chart of the whole run | **The phase's test:** end one of three machines in the middle of a run, go on with the other two. Spikes, weights and the recording are the same as without the failure. The same with one that falls silent |
 | **4. Large networks** | What can be built again isn't saved. Parts stay on their machines, with a copy on another | 200,000 neurons with 20 million fixed connections take under 100 MB instead of 916. A machine and its disk are lost: the run goes on from the copy. 10 million neurons on 8 machines, one of them lost |
 
 After step 3 is a good place to stop. Step 4 is needed from about a million neurons with 1,000 connections each.
+
+## What came out
+
+### Step 1: pieces
+
+The same networks as above, before and now:
+
+| | File | Time to save | Memory of the engine's machine, for saving | For opening |
+| --- | --- | --- | --- | --- |
+| 400,000 neurons, 8 million connections, on 8 machines | 459 → **106 MB** | 3.0 → **0.6 s** | 1,600 → **11 MB more** | 2,300 → **40 MB more** |
+| 40,000 neurons, 4 million connections, all firing at 200 Hz, on one | 272 → **84 MB** | 1.9 → **0.2 s** | 1,440 → **55 MB more** | |
+
+- **One of 8 shares of 100 million neurons:** 12.5 million of its own and 25 million connections. Saved in 4.5 s, in a file of
+  1.5 GB, without needing more memory than the run had. Restored in 4 s, with 1.9 GB more for a moment.
+- **The same spikes** after saving on 1, 2 and 8 machines and going on on 1, 2, 4 and 8, in every combination, with a
+  network that learns. Also in steps of time and by area, on fewer combinations.
+- **Signals on their way take little.** At 200 Hz, with delays of up to 5 ms, they double the file. So they needn't be saved by
+  sender, unless delays are much longer.
+- **All parts still end up in one file** on the engine's machine, and each machine needs space for its own part in the meantime.
+  That changes in step 4.
+- **Saves of all earlier versions still open.**
+- **Two old mistakes found on the way:** an input that was added after a run and before saving never started in the saved run.
+  And a time step chosen in the settings wasn't saved.
 
 ## What would be different for you
 
@@ -141,15 +165,17 @@ After step 3 is a good place to stop. Step 4 is needed from about a million neur
 ## Risks
 
 - **A seizure makes saves larger.** At 5 Hz about 25 signals are on their way to each neuron. At 200 Hz it's a thousand,
-  which can be more than all its other state. Then they are to be saved by sender, once for all its connections. To be
-  measured in step 1.
+  which can be more than all its other state. Then they are to be saved by sender, once for all its connections. Measured in
+  step 1: with delays of up to 5 ms, the file is twice as large, so that isn't needed for now.
 - **Slow disks.** A network drive in the cloud may do 0.25 GB per second instead of 3: 10 minutes instead of 1 for the
   largest network. It makes saves rarer, not wrong.
 - **Cutting off a recording has to be exact,** in each of its tables and on each machine. If a save doesn't match the
   recording, the run goes on with a new one, and says so.
 
-## Decisions for you
+## Decisions
 
-1. **Saving by itself:** off by default, every 10 minutes, and the last two saves are kept. Agreed?
-2. **Large networks leave out what can be built again,** small ones (under 1 GB) save everything. Agreed?
-3. **After a failure you press a button,** and the run doesn't go on by itself. Agreed?
+All three are agreed.
+
+1. **Saving by itself:** off by default, every 10 minutes, and the last two saves are kept.
+2. **Large networks leave out what can be built again,** small ones (under 1 GB) save everything.
+3. **After a failure you press a button,** and the run doesn't go on by itself.
