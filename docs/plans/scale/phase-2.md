@@ -1,6 +1,6 @@
 # Phase 2: a machine holds only its own share
 
-Status: **steps 1 to 4 are built** and in `main`, 2026-12-30. Part of [the plan for a billion neurons](README.md). The numbers are measured
+Status: **steps 1 to 4 are built** and in `main`, 2026-12-30. Step 5 is built on the branch `claude/areas`, 2026-12-31. Part of [the plan for a billion neurons](README.md). The numbers are measured
 on a 4-core machine unless marked otherwise.
 
 ## In short
@@ -53,14 +53,14 @@ depends on how the file places the population:
 
 | In the file | Which neurons are in an area, and where they are |
 | --- | --- |
-| `grid`, `line`, `ring` | A formula, both ways. The places are exactly today's |
-| `positions=[…]`, and neurons listed one by one | Each machine reads the list and keeps the ones in its areas and in reach of them. The places are exactly today's |
-| `random=` in a box or a ball | Drawn anew, tile by tile (below), as today's draws go through all neurons in order |
+| `grid`, `line` | A formula, both ways. The places are exactly today's |
+| `positions=[…]`, `ring`, `random=` in a ball, and neurons listed one by one | Each machine reads the list and keeps the ones in its areas and in reach of them. The places are exactly today's |
+| `random=` in a box | Drawn anew, tile by tile (below), as today's draws go through all neurons in order |
 
 - **The number of partitions follows from the network's size,** about one per 16,000 neurons and at least 64. So it doesn't
   depend on the machines, and neither do the results.
 - **Every machine must come to the same places.** So they are computed only with operations that give the same bits on Intel
-  and Apple processors: no logarithms or sines. (A ring needs an own sine.)
+  and Apple processors: no logarithms or sines.
 
 ### Random places, by number
 
@@ -117,11 +117,36 @@ The order puts first what also helps networks of 100,000 to a million neurons. *
 | **2. Build only the own share, on all cores** (built) | Other machines' neurons are only counted. A route is found by its neuron, not in a list. Machines tell each other directly where routes lead. No limit of 64 machines | Same results on 1 and 2 machines. A share takes the same memory whatever the network's size, except for places. 4 cores build at least 3 times as fast as one. A million neurons with 10 connections each take under 15 s here instead of 49. Measured: 6.8 s; a 16th of them takes 105 MB, 32 bytes for each neuron of the network and the rest for its own share |
 | **3. The app asks for what it shows** (built) | Above 50,000 neurons the app gets the populations, and single neurons when it needs them. The 3D view shows a sample | A million neurons without connections open in under 5 s instead of 14, and the page doesn't stop. Measured: they build in 1.5 s and open in 0.5 s, the largest message is 10 MB instead of 204, and the page takes 65-125 MB instead of 580. It still stops for 0.75 s when the 3D view opens, on a machine that draws without a graphics card (as long as with 50,000 neurons) |
 | **4. Senders with few connections** (built) | A sorted list instead of a table | Under 30 bytes per connection from anywhere, instead of 78. Not slower. Measured, on one of 64 machines for a million neurons: 27 bytes with 20 connections per neuron, 23 with 100 and 20 with 300 (before: 100, 52 and 38). Runs take the same time, or 2-4% less where senders have few connections. Same results in 70 networks |
-| **5. A machine owns an area** | Areas for every kind of placement: formulas, lists, and the new random places | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB, on a grid and at random. A list of 10 million places: each machine keeps only its part. Neurons that aren't placed at random are where they were |
+| **5. A machine owns an area** (built) | Areas for every kind of placement: formulas, lists, and the new random places | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB, on a grid and at random. A list of 10 million places: each machine keeps only its part. Neurons that aren't placed at random are where they were. Measured: see [below](#what-came-out-of-step-5) |
 | **6. The rest goes by share, too** | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app |
 | **7. The whole phase's test** | | 100 million neurons on 8 machines: each uses memory only for its share |
 
 Step 5 is large, and is only needed from about 10 million neurons. After step 4 is a good place to stop and look.
+
+### What came out of step 5
+
+A network asks for it with `placement=by_area`. All on 4 cores:
+
+| | Time | Memory at most | Kept |
+| --- | --- | --- | --- |
+| One of 128 shares of a billion neurons, at random | 3.6 s | 5.0 GB | 3.7 GB |
+| The same on a grid | 5.6 s | 5.1 GB | 3.9 GB |
+| 48,000 neurons with 1,000 connections each, of a million | 5.1 s | 1.8 GB | 0.8 GB |
+| The same, of a billion | 5.5 s | 2.0 GB | 0.8 GB |
+| 1/64 of 30 million neurons at random | 0.2 s (as before: 5.1 s) | 0.3 GB (as before: 0.9, and 0.7 for the places) | 0.2 GB |
+| A helper with 1/64 of 10 million neurons whose places are listed | | 0.8 GB | 0.23 GB |
+
+- **A connection takes 0.43 to 0.46 µs per core,** not the 0.12 of the test program: the engine also draws its weight, sets its
+  delay and sorts it in for its sender. Whether the network has a million neurons or a billion hardly matters, as in the test.
+- **200,000 neurons with 50 connections each from within 300 µm, on one machine,** build in 3.6 s instead of 5.0, and run
+  about 7% faster.
+- **Without `placement=by_area` nothing changes:** 64 networks give the same spikes, weights and connections as before, and
+  build as fast.
+- **Rings and balls stay lists.** A ring needs sines, which processors round differently, and a ball can't be cut into equal
+  boxes. Each machine reads the list once and keeps its own neurons' places.
+- **Machines still get their shares in 64ths of the network,** each now several partitions. So at most 64 machines until phase 5.
+- **Still by neuron, for step 6:** the app's tables on each machine (4 bytes for the overview, for example), and
+  the coordinator, which sends the whole list to every machine if places are listed.
 
 **What it gives,** for a billion neurons with 1,000 connections each, on 128 machines with 64 cores (calculated):
 
