@@ -13,9 +13,11 @@
 //! hashed-wheel scheduler it has no ticking thread and no dependence on sleep precision.
 
 mod heap;
+mod room;
 mod wheel;
 
 pub use heap::HeapQueue;
+pub use room::{Room, trim};
 pub use wheel::WheelQueue;
 
 use core::cmp::Ordering;

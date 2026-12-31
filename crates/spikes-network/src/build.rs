@@ -621,6 +621,12 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     network
 }
 
+/// Whether the runtime has to find neurons by their places: only for modulators, which spread through space. (It takes more
+/// than 80 bytes for each neuron.)
+fn needs_positions(description: &NetworkDescription) -> bool {
+    !description.modulators.is_empty()
+}
+
 /// Adds the neurons in the description's order, each in the partition for its place. Returns their IDs.
 fn one_by_one(
     rt: &mut Runtime,
@@ -649,10 +655,13 @@ fn one_by_one(
     } else {
         spatial_partitions_weighted(places, work, rt.partitions())
     };
+    let spreads = needs_positions(description);
     let ids: Vec<ActorId> = ((0..).zip(places).zip(partitions))
         .map(|((i, &place), partition)| {
             let id = rt.spawn_in_with(partition, || make(i, place));
-            rt.set_position(id, place);
+            if spreads {
+                rt.set_position(id, place);
+            }
             id
         })
         .collect();
@@ -705,8 +714,10 @@ fn by_area(
     drop(divided);
     let ids = NeuronIds::in_runs(neurons.len() as u32, runs);
     let own: Vec<(u32, u64)> = own.ranges().flat_map(|run| run.clone().zip(work.each(run))).collect();
-    for &(i, _) in &own {
-        rt.set_position(ids.at(i), neurons.place(i));
+    if needs_positions(description) {
+        for &(i, _) in &own {
+            rt.set_position(ids.at(i), neurons.place(i));
+        }
     }
     (ids, own)
 }
