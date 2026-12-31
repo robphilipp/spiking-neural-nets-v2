@@ -28,6 +28,7 @@ import { FireButton, useCanFire } from "../components/FireButton";
 import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { MomentsRow } from "../components/MomentsRow";
+import { AutoSave } from "../components/AutoSave";
 import { BodyView } from "../components/BodyView";
 import { Network3D } from "../components/Network3D";
 import { BENDS_UP_TO } from "../body";
@@ -55,6 +56,7 @@ import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
 import { clusterSettings } from "../machines";
 import { DEFAULT_MOMENTS, type MomentSettings, savedText, triggerFrom } from "../moments";
+import { SAVE_EVERY_MIN } from "../project";
 import { useChartColors, useThemeMode } from "../theme";
 import {
   applyView,
@@ -182,6 +184,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   };
   const setAsFastAsPossible = (on: boolean) => runSettingsChanged({ speed: on ? null : speedOf(speedLog) });
   const setAutoSlowdown = (on: boolean) => runSettingsChanged({ autoSlowdown: on });
+  const [lastSaveEvery, setLastSaveEvery] = useState(SAVE_EVERY_MIN);
   const [durationText, setDurationText] = useState(run.durationS === null ? "" : String(run.durationS));
   useEffect(() => setDurationText(run.durationS === null ? "" : String(run.durationS)), [run.durationS]);
   /** Which neurons the raster shows (when no region is selected): names starting with some text, or matching a
@@ -219,6 +222,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   const [error, setError] = useState<string | null>(null);
   /** The last save (see the Recordings page's saved runs). */
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   /** The help drawer, at the Chart layouts page. */
   const [layoutHelp, setLayoutHelp] = useState(false);
   /** Save layout with no view file yet: the new layout's name, being typed (null: not asking). */
@@ -522,6 +526,14 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     runSettingsChanged({ moments: settings });
     clearTimeout(applying.current);
     if (running) applying.current = setTimeout(act(() => client!.setTrigger(id!, triggerFrom(settings))), settings.on === moments.on ? 700 : 0);
+  };
+  const applyingSaves = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const setSaveEvery = (minutes: number | null) => {
+    setLastSaveEvery(minutes ?? run.saveEveryMin ?? lastSaveEvery);
+    runSettingsChanged({ saveEveryMin: minutes });
+    clearTimeout(applyingSaves.current);
+    const typing = (minutes === null) === (run.saveEveryMin === null);
+    if (running) applyingSaves.current = setTimeout(act(() => client!.setAutoSave(id!, minutes)), typing ? 700 : 0);
   };
   // No spikes for a (simulated) second: a toast, once per silent stretch, gone when spikes return, the run stops or
   // the page is left. Measured in simulated time, so a slow run waits proportionally longer in wall time.
@@ -1306,6 +1318,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 const set = replay ? null : client!.setTrigger(id, trigger);
                 // (If the bursts can't be saved, the run doesn't start.)
                 if (trigger) await set;
+                const save = replay ? null : client!.setAutoSave(id, run.saveEveryMin);
                 const start = client!.start(id, {
                   speed,
                   durationMs: run.durationS === null ? null : run.durationS * 1000,
@@ -1313,7 +1326,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                   record: record && !replay,
                   ...(builtNodes.length > 0 ? { lockstep } : {}),
                 });
-                await Promise.all([set, start]);
+                await Promise.all([set, save, start]);
               })}
             >
               <Play data-icon="inline-start" />
@@ -1374,20 +1387,21 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           {!replay && (
             <Button
               variant="outline"
-              disabled={!network || building || !(state === "ready" || (state === "paused" && builtNodes.length === 0))}
-              title={
-                builtNodes.length > 0
-                  ? "Save the run so far, to continue it later (from the Recordings page). On a cluster, stop the run first."
-                  : "Save the run so far, to continue it later (from the Recordings page). Pause or stop the run first."
-              }
+              disabled={!network || building || saving || collecting !== null || !(state === "ready" || running)}
+              title="Save the run so far, to continue it later (from the Recordings page). A run that goes on waits while it's saved"
               data-testid="save-run"
               onClick={act(async () => {
-                const saved = await client!.saveRun(id, session.name);
-                setSavedNote(`Saved at ${(saved.atMs / 1000).toFixed(2)} s. Continue it from the Recordings page.`);
+                setSaving(true);
+                try {
+                  const saved = await client!.saveRun(id, session.name);
+                  setSavedNote(`Saved at ${(saved.atMs / 1000).toFixed(2)} s. Continue it from the Recordings page.`);
+                } finally {
+                  setSaving(false);
+                }
               })}
             >
               <Save data-icon="inline-start" />
-              Save
+              {saving ? "Saving…" : "Save"}
             </Button>
           )}
           <div className="flex-1" />
@@ -1475,7 +1489,11 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             />
           )}
         </Row>
-        {!replay && <MomentsRow settings={moments} saved={session.moments} network={network} onChange={setMoments} />}
+        {!replay && (
+          <MomentsRow settings={moments} saved={session.moments} network={network} onChange={setMoments}>
+            <AutoSave everyMin={run.saveEveryMin} usual={lastSaveEvery} savedMs={session.savedItselfMs} onChange={setSaveEvery} />
+          </MomentsRow>
+        )}
         {replay && (
           <div className="flex items-center gap-4" data-testid="seek">
             <span className="text-sm whitespace-nowrap">Replay · seek</span>

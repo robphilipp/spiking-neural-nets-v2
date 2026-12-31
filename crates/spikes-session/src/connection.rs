@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use spikes_api::input::InputBatch;
 use spikes_api::protocol::{
@@ -25,6 +25,7 @@ use crate::inputs::InputSpec;
 use crate::moments::{SavedMoment, Trigger, TriggerOf};
 use crate::network::NEURON_LIST_LIMIT;
 use crate::overview::OverviewQuery;
+use crate::saves::{AutoSave, SaveFile, saved_runs};
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
 use crate::session::{BuildSettings, InputSource, RunSettings, Session, SessionNotice, Speed, State};
 use crate::viewer::{Selection, ViewSettings, Viewer};
@@ -789,11 +790,33 @@ impl Connection {
                 .map_err(api_error),
             Request::SaveRun { session, name } => {
                 let session = self.session(session)?;
-                let save = save_run(&session, &self.recordings.join(SAVES_DIR), plain_name(&name))?;
-                Ok(Response::Saved { save })
+                let save = session
+                    .save_in(&self.recordings.join(SAVES_DIR), &name)
+                    .map_err(api_error)?;
+                Ok(Response::Saved { save: save_dto(save) })
+            }
+            Request::SetAutoSave { session, every_minutes } => {
+                let every = |minutes: f64| {
+                    let every = Duration::try_from_secs_f64(minutes * 60.0)
+                        .ok()
+                        .filter(|d| !d.is_zero());
+                    every.ok_or_else(|| {
+                        error(
+                            ErrorCode::Invalid,
+                            format!("everyMinutes must be more than 0, not {minutes}"),
+                        )
+                    })
+                };
+                let auto = every_minutes.map(every).transpose()?.map(|every| AutoSave {
+                    every,
+                    into: self.recordings.join(SAVES_DIR),
+                });
+                self.session(session)?.set_auto_save(auto).map(done).map_err(api_error)
             }
             Request::ListSaves => Ok(Response::Saves {
-                saves: list_saves(&self.recordings.join(SAVES_DIR)),
+                saves: (saved_runs(&self.recordings.join(SAVES_DIR)).into_iter())
+                    .map(save_dto)
+                    .collect(),
             }),
             Request::OpenSave {
                 id,
@@ -804,7 +827,7 @@ impl Connection {
                 node_delay_ms,
             } => {
                 let node_delay = node_delay(node_delay_ms)?;
-                let save = list_saves(&self.recordings.join(SAVES_DIR))
+                let save = saved_runs(&self.recordings.join(SAVES_DIR))
                     .into_iter()
                     .find(|s| s.id == id)
                     .ok_or_else(|| error(ErrorCode::NotFound, format!("saved run '{id}'")))?;
@@ -962,6 +985,8 @@ fn notice_dto(notice: SessionNotice) -> Notice {
             at_ms: ms_of(at),
             message: why,
         },
+        SessionNotice::RunSaved(save) => Notice::RunSaved { save: save_dto(save) },
+        SessionNotice::SaveFailed(message) => Notice::SaveFailed { message },
         SessionNotice::Failed(message) => Notice::Failed { message },
         SessionNotice::NetworkChanged => Notice::NetworkChanged,
         SessionNotice::SensorsChanged => Notice::SensorsChanged,
@@ -1206,70 +1231,15 @@ fn view_settings(view: &api::View) -> Result<ViewSettings, ApiError> {
 
 /// Saved runs live in this folder of the recordings folder.
 const SAVES_DIR: &str = "saved-runs";
-const SAVE_EXTENSION: &str = "spksave";
 
-/// A name as a plain file-name part.
-fn plain_name(name: &str) -> String {
-    let plain: String = name
-        .chars()
-        .take(60)
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if plain.is_empty() { "run".into() } else { plain }
-}
-
-/// Saves a session's run in `dir`. While it's being written, the file has another name: only a complete one is listed.
-fn save_run(session: &Session, dir: &Path, name: String) -> Result<api::SavedRun, ApiError> {
-    let failed = |e: std::io::Error| error(ErrorCode::Io, e.to_string());
-    std::fs::create_dir_all(dir).map_err(failed)?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
-    let begun = dir.join(format!("{stamp}-{name}.{SAVE_EXTENSION}-begun"));
-    let saved = std::fs::File::create(&begun).map_err(failed).and_then(|file| {
-        let (file, at) = session.save_to(file).map_err(api_error)?;
-        let bytes = file.metadata().map_err(failed)?.len() as f64;
-        let at_ms = at.since_start().as_millis_f64().round();
-        let id = format!("{stamp}-{name}-{at_ms}ms.{SAVE_EXTENSION}");
-        std::fs::rename(&begun, dir.join(&id)).map_err(failed)?;
-        Ok(api::SavedRun { id, name, at_ms, bytes })
-    });
-    if saved.is_err() {
-        // (If it can't be deleted, it only takes space.)
-        let _ = std::fs::remove_file(&begun);
+fn save_dto(save: SaveFile) -> api::SavedRun {
+    api::SavedRun {
+        id: save.id,
+        name: save.name,
+        at_ms: save.at_ms,
+        bytes: save.bytes as f64,
+        automatic: save.automatic,
     }
-    saved
-}
-
-/// The saved runs in `dir`; their names and times are in their file names (`{stamp}-{name}-{ms}ms.spksave`).
-fn list_saves(dir: &Path) -> Vec<api::SavedRun> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut saves: Vec<api::SavedRun> = entries
-        .filter_map(Result::ok)
-        .filter_map(|e| {
-            let id = e.file_name().to_string_lossy().to_string();
-            let stem = id.strip_suffix(&format!(".{SAVE_EXTENSION}"))?;
-            let (_stamp, rest) = stem.split_once('-')?;
-            let (name, at) = rest.rsplit_once('-')?;
-            let at_ms = at.strip_suffix("ms")?.parse().ok()?;
-            Some(api::SavedRun {
-                name: name.to_string(),
-                at_ms,
-                bytes: e.metadata().ok()?.len() as f64,
-                id,
-            })
-        })
-        .collect();
-    saves.sort_by(|a, b| a.id.cmp(&b.id));
-    saves
 }
 
 fn list_recordings(root: &Path) -> Vec<api::Recording> {

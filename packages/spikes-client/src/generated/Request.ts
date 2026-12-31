@@ -426,7 +426,15 @@ session: number,
 /**
  * A name for it.
  */
-name: string, } | { "type": "listSaves" } | { "type": "openSave", 
+name: string, } | { "type": "setAutoSave", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * How long the run goes on from one save to the next, in real time.
+ */
+everyMinutes: number | null, } | { "type": "listSaves" } | { "type": "openSave", 
 /**
  * The saved run (its id from `listSaves`).
  */

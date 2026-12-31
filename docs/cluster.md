@@ -195,16 +195,26 @@ their part.
 signals on their way. It can continue later from the Recordings page, on as many machines and shards as you like then, exactly
 as it would have here.
 
+A run can be saved at any time: while it runs, while it's paused, or when it has stopped, on one machine or on a cluster. A
+run that goes on waits while its state is written, and its clock stands still meanwhile, so it isn't behind afterwards. Its
+spikes, weights and recording are the same as if it had never been saved.
+
+**Save every … minutes** has the run do that by itself. If the app or a machine fails, you lose at most what ran since the last
+save. It's off unless you switch it on, and the project remembers it. The minutes are real time during which the run goes on.
+Each session keeps the last two of these saves (marked *automatic* on the Recordings page), and an older one is only deleted once
+a newer one is complete. Runs you save yourself stay.
+
 - Every machine saves its own part, all at the same time, on its own disk. Then the engine's machine puts the parts together
   in one file, and the others delete theirs. Each needs space for its part in the meantime.
 - When a saved run is opened, the engine's machine sends each machine the part that it runs now.
 - Neither takes much memory: parts are written, sent and read a few megabytes at a time.
 - The file is compressed. For example, 400,000 neurons with 20 connections each take about 100 MB, a second to save, and two seconds
   to open after the network is built (all on one computer with 4 cores).
-- A run on a cluster can only be saved when it is stopped. On one machine, it can also be saved while it is paused.
+- Machines that each go by their own clock (without lockstep) come together for a save: those that are behind first catch up
+  with the one that is furthest. After that they go on as before.
 - Runs that earlier versions saved still open. Earlier versions can't open those of this one.
 - A file that is damaged or cut off is refused. If saving fails, for example because the disk is full, no file is left, and the
-  run can go on.
+  run goes on. A run that couldn't save itself says so, and tries again next time.
 
 ## Containers
 
@@ -221,7 +231,7 @@ networking. `docker-compose.cluster.yml` starts a coordinator and two agents on 
 
 ## Limits
 
-- A node that fails or disconnects ends the run with an error; there is no recovery or checkpointing yet.
+- A node that fails or disconnects ends the run with an error. You can continue from the last [saved run](#saved-runs).
 - Every node holds the network's description and wiring (not just its share), and the coordinator lists every
   synapse: fine for a few machines, not yet for networks of hundreds of millions of neurons.
 - Every machine must run the same version of spikes; a coordinator refuses a node of another version.

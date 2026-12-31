@@ -22,6 +22,7 @@
 //   time_step_ms = 0.1   # neurons computed together in steps; 0: each signal at its exact time (omit: as the network says)
 //   speed = 1.0          # simulated s per wall s; "max" for as fast as possible
 //   auto_slowdown = true    # slow down when the run can't keep up (omit for off)
+//   save_every_min = 10  # the run saves itself so often, in minutes of real time (omit for never)
 //   duration_s = 10      # omit to run until stopped
 //
 // A project from before input files, with a `[background]` table (rate_hz, mv, neurons, match), is read as one with
@@ -43,6 +44,8 @@ export interface RunSettings {
   speed: number | null;
   /** Slow down to what the machine can manage when the run can't keep up with its speed. */
   autoSlowdown: boolean;
+  /** The run saves itself so often, in minutes of real time; null: it doesn't. */
+  saveEveryMin: number | null;
   /** Seconds; null: until stopped. */
   durationS: number | null;
   /** Saving moments by themselves (absent: as `DEFAULT_MOMENTS`, off). */
@@ -92,7 +95,11 @@ export function viewFor(project: Pick<Project, "views">, network: string, inputs
 /** A network's name as shown: its file, without `.boo`. */
 export const networkLabel = (file: string): string => file.replace(/\.boo$/i, "");
 
-export const DEFAULT_RUN: RunSettings = { seed: 1, shards: null, timeStepMs: null, speed: 1, autoSlowdown: false, durationS: null };
+export const DEFAULT_RUN: RunSettings = { seed: 1, shards: null, timeStepMs: null, speed: 1, autoSlowdown: false, saveEveryMin: null, durationS: null };
+
+/** How often runs save themselves, in minutes, when that's switched on, and at the most. */
+export const SAVE_EVERY_MIN = 10;
+export const LEAST_SAVE_EVERY_MIN = 0.1;
 
 /** A new project's input file. */
 export const DEFAULT_INPUTS = "inputs.inputs.toml";
@@ -222,6 +229,7 @@ export function parseProject(text: string): ParsedProject {
         timeStepMs: run.time_step_ms === undefined ? null : number(run.time_step_ms, "run.time_step_ms", (n) => n === 0 || (n >= 0.02 && n <= 1)),
         speed,
         autoSlowdown: run.auto_slowdown === true,
+        saveEveryMin: run.save_every_min === undefined ? null : number(run.save_every_min, "run.save_every_min", (n) => n >= LEAST_SAVE_EVERY_MIN),
         durationS: run.duration_s === undefined ? null : number(run.duration_s, "run.duration_s", (n) => n > 0),
         ...(run.moments === undefined ? {} : { moments: momentsFrom(run.moments, number) }),
       },
@@ -238,6 +246,7 @@ export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, ...(p.run.shards === null ? {} : { shards: p.run.shards }), speed: p.run.speed ?? "max" };
   if (p.run.timeStepMs !== null) run.time_step_ms = p.run.timeStepMs;
   if (p.run.autoSlowdown) run.auto_slowdown = true;
+  if (p.run.saveEveryMin !== null) run.save_every_min = p.run.saveEveryMin;
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
   if (p.run.moments) run.moments = momentsToml(p.run.moments);
   const toml: Record<string, unknown> = { name: p.name };

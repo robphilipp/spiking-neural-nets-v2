@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { type Network, populationsOf } from "@spikes/client";
 import { Choice, NumberField, Row, Toggle } from "@/components/kit";
 import { ANY_POPULATION, LEAST_AFTER, LEAST_HZ, type MomentSettings, type MomentsSaved, momentsText } from "../moments";
@@ -5,8 +6,20 @@ import { ANY_POPULATION, LEAST_AFTER, LEAST_HZ, type MomentSettings, type Moment
 /** The choice of the whole network (not a name that a population can have, nor empty, which a select can't have). */
 const WHOLE = "**";
 
-/** Has runs save moments by themselves: when, and how much of them; and what the run has saved. */
-export function MomentsRow({ settings, saved, network, onChange }: { settings: MomentSettings; saved: MomentsSaved; network: Network | null; onChange: (settings: MomentSettings) => void }) {
+/** Has runs save moments by themselves: when, and how much of them; and what the run has saved. (`children` go before that.) */
+export function MomentsRow({
+  settings,
+  saved,
+  network,
+  onChange,
+  children,
+}: {
+  settings: MomentSettings;
+  saved: MomentsSaved;
+  network: Network | null;
+  onChange: (settings: MomentSettings) => void;
+  children?: ReactNode;
+}) {
   const populations = network ? populationsOf(network.neurons).map((p) => p.name) : [];
   // (The one that is set may be of another network of the project.)
   const chosen = settings.population;
@@ -15,6 +28,7 @@ export function MomentsRow({ settings, saved, network, onChange }: { settings: M
   const text = momentsText(saved);
   return (
     <Row data-testid="moments">
+      {children}
       <Toggle
         label="Save bursts"
         checked={settings.on}

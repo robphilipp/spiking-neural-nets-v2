@@ -82,6 +82,11 @@ export function RecordingsPage({ onOpen }: { onOpen: () => void }) {
             <Panel key={s.id} data-testid="saved-run" className="flex-row items-center gap-3">
               <Heading className="flex-1">
                 {s.name} <span className="font-normal text-muted-foreground">at {(s.atMs / 1000).toFixed(2)} s · {size(s.bytes)} · {made(s.id)}</span>
+                {s.automatic && (
+                  <Badge variant="outline" className="ml-2" title="The run saved itself (Save every … min on the Run page). The last two of these are kept" data-testid="saved-automatically">
+                    automatic
+                  </Badge>
+                )}
               </Heading>
               <Button
                 data-testid="continue-run"

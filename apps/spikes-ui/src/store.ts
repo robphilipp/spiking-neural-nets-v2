@@ -425,6 +425,8 @@ export interface CurrentSession {
   network: Network | null;
   /** The moments that the network's runs have saved by themselves. */
   moments: MomentsSaved;
+  /** When the run last saved itself, simulated ms; null: it hasn't. */
+  savedItselfMs: number | null;
   /** A replay: when the recording ends; null for a live session. */
   replayEndMs: number | null;
   /** And when it begins (0, unless it's of a later part of a run). */
@@ -453,6 +455,7 @@ const initialSession: CurrentSession = {
   simMs: 0,
   network: null,
   moments: NONE_SAVED,
+  savedItselfMs: null,
   replayEndMs: null,
   replayStartMs: 0,
   builtInputs: null,
@@ -525,6 +528,11 @@ export function momentsChanged(change: (moments: MomentsSaved) => MomentsSaved) 
   useSession.setState((s) => ({ moments: change(s.moments) }));
 }
 
+/** The run has saved itself as it was at this time. */
+export function savedItself(atMs: number) {
+  useSession.setState({ savedItselfMs: atMs });
+}
+
 /** A network was built (or reset to as built): its run starts at time 0. `how`: the input file it was given, the nodes it
  *  was built on and the time step asked for (a reset keeps what the build had). */
 export function built(network: Network, how?: { inputs: string; nodes: string[]; timeStepMs: number | null }) {
@@ -533,6 +541,7 @@ export function built(network: Network, how?: { inputs: string; nodes: string[];
     state: "ready",
     simMs: s.replayStartMs,
     moments: NONE_SAVED,
+    savedItselfMs: null,
     build: ++builds,
     ...(how && { builtInputs: how.inputs, builtNodes: how.nodes, builtTimeStepMs: how.timeStepMs }),
   }));

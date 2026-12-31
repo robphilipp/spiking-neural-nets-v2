@@ -412,10 +412,16 @@ export abstract class ProtocolClient {
     await this.request({ type: "exportParquet", id });
   }
 
-  /** Saves a session's run so far (when ready: built, or stopped), to continue later with `openSave`. */
+  /** Saves a session's run so far, to continue later with `openSave`: once it's built, also while it runs or is paused. */
   async saveRun(session: number, name: string): Promise<SavedRun> {
     return (await this.expect({ type: "saveRun", session, name }, "saved"))
       .save;
+  }
+
+  /** Has runs save themselves every so many minutes of real time, from now on (`null`: no more). The last two of these
+   *  saves are kept. The notices `runSaved` and `saveFailed` tell of each. */
+  async setAutoSave(session: number, everyMinutes: number | null): Promise<void> {
+    await this.expect({ type: "setAutoSave", session, everyMinutes }, "done");
   }
 
   /** Saved runs, oldest first. */

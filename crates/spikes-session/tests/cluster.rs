@@ -2113,8 +2113,13 @@ fn collecting_a_recording_can_be_stopped() {
 
             let notices = session.notices();
             record("left");
+            // (The run is over: a save waits until the rest is, too.)
+            let saving = session.clone();
+            let saved = std::thread::spawn(move || saving.save_to(Vec::new()));
+            std::thread::sleep(Duration::from_millis(50));
             session.stop_or_leave().unwrap();
             assert_eq!(session.state(), State::Ready);
+            assert_eq!(saved.join().unwrap().unwrap().1, session.sim_time());
             let said = failed(notices).expect("says what is missing");
             assert!(said.contains(&far) && said.contains("stopped"), "{said}");
             assert!(dir.join("left/incomplete.txt").exists());
