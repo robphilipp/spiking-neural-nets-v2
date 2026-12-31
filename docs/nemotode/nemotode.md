@@ -13,9 +13,9 @@ which the comments at the top of the network refer to, also has what was tried w
 |---|---|
 | Neurons | 302 (all of the hermaphrodite's, including its sensory neurons) |
 | Muscles | 95, of the body wall: 48 along the back, 47 along the belly |
-| Synapses | 6,757: 3,652 chemical connections and 1,090 gap junction pairs (both directions) between neurons, and 924 onto muscles |
+| Synapses | 6,793: 3,652 chemical connections and 1,090 gap junction pairs (both directions) between neurons, 924 onto muscles, and 36 assumed (below) |
 | Sets | 19, by sense and role (below) |
-| File | 7,333 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
+| File | 7,347 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
 
 ## Sources
 
@@ -46,7 +46,10 @@ All public, through the OpenWorm project:
   are left out.
 - **The body**: a tube around it all (`shape`), which bends as the muscles pull (`body`). The motor neurons for
   crawling forward, DB and VB, feel the bend just ahead of them (`stretch`), so a bend passes on toward the tail. How
-  strongly is a choice: weak enough that the worm still goes backward when its head is touched.
+  strongly is a choice.
+- **AVA quiets DB and VB**, through 36 connections that the connectome doesn't have (`type=assumed_connection`). In the
+  worm these neurons fall silent when it goes backward, even with the body held bent (Wen et al. 2012, *Neuron*
+  76:750–761), but how isn't known. Without it, the bend would send the worm forward when it shouldn't.
 - **Chemical synapses** (3,652 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
   delay), weight **0.2 mV per synapse** counted in the electron micrographs, up to 12 mV. Counts average 5.7 and
   reach 71.
@@ -56,7 +59,7 @@ All public, through the OpenWorm project:
   directed connections, 1,090 pairs.
 - **Signs**: the GABAergic neurons (DD1–6, VD1–13, RMED/L/R/V, RIS, AVL, DVB, RIBL/R) use the `gabaergic` neuron type
   (`inhibitory=true`), so their chemical synapses inhibit. All others excite, except for 53 connections whose synapse
-  type inhibits (see Signs that depend on the receiver). (Gap junctions excite whatever the sender.)
+  type inhibits, and the 36 assumed ones (see Signs that depend on the receiver). (Gap junctions excite whatever the sender.)
 - **Autapses**: 47 neurons connect to themselves in the data; those connections have `self=true`.
 - **Unconnected**: CANL and CANR have no connections in this dataset; they're included all the same.
 - **Positions**: the morphologies' long axis is y. To lay the worm across the 3D view, the file uses **x = along
@@ -150,9 +153,10 @@ the connectome:
 
 **What this doesn't fix:**
 
-- **Smell, temperature and salt** (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not the motor neurons.
-  On that way AIY inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a neuron that is silent at
-  rest, as all are here. Of the smell neurons, only AWA and AWB get a little through.
+- **Smell, temperature and salt** (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not the motor neurons
+  directly: smell and salt bend the head, which DB and VB feel, so they drive the worm forward a little. On that way AIY
+  inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a neuron that is silent at rest, as all are
+  here. Of the smell neurons, only AWA and AWB get a little through.
 - **AVA, with a chemical at the tail.** In the worm, the tail's chemical sensor PHB quiets AVA, also when there is a
   chemical at the head. Here it inhibits AVA, but PHB and PHA also excite it through other paths, and it gets more
   active. The behavior comes out right all the same: the tail weakens the escape that ASH drives without cancelling it
@@ -167,22 +171,22 @@ averaged over 20 seeds), with the signs and tuning above:
 |---|---|---|---|---|---|
 | none | 0.0 Hz | — | — | — | — |
 | one 30 mV pulse into every neuron | dies away: one spike each, all within 2 ms (before the muscles were added) | | | | |
-| `nociceptive` (ASH, ADL, FLP, PVD) | 6.3 Hz | 27.3 Hz | 16.4 Hz | 6.7 Hz | 10.1 Hz |
-| `olfactory` (AWA, AWB, AWC) | 1.0 Hz | 1.2 Hz | 0.3 Hz | 0.0 Hz | 3.5 Hz |
-| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.0 Hz | 1.0 Hz |
-| a chemical at the head (ASH) at 50 Hz | 1.4 Hz | 8.8 Hz | 3.9 Hz | 0.5 Hz | 1.7 Hz |
-| a chemical at the tail (PHA, PHB) | 0.9 Hz | 6.7 Hz | 0.6 Hz | 1.3 Hz | 0.3 Hz |
-| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.3 Hz | 24.9 Hz | 9.6 Hz | 7.8 Hz | 7.3 Hz |
-| `touch_anterior` at 50 Hz | 0.7 Hz | 3.2 Hz | 1.1 Hz | 0.0 Hz | 0.3 Hz |
-| `touch_anterior` at 100 Hz | 1.8 Hz | 8.0 Hz | 4.5 Hz | 0.5 Hz | 1.7 Hz |
-| `touch_posterior` at 50 Hz | 0.9 Hz | 5.2 Hz | 0.4 Hz | 1.3 Hz | 0.2 Hz |
-| `touch_posterior` at 100 Hz | 2.3 Hz | 11.1 Hz | 2.3 Hz | 4.0 Hz | 1.4 Hz |
+| `nociceptive` (ASH, ADL, FLP, PVD) | 6.1 Hz | 27.6 Hz | 16.3 Hz | 4.3 Hz | 9.5 Hz |
+| `olfactory` (AWA, AWB, AWC) | 1.3 Hz | 1.9 Hz | 0.6 Hz | 1.6 Hz | 4.0 Hz |
+| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.1 Hz | 1.0 Hz |
+| a chemical at the head (ASH) at 50 Hz | 1.3 Hz | 8.7 Hz | 3.8 Hz | 0.1 Hz | 1.6 Hz |
+| a chemical at the tail (PHA, PHB) | 0.9 Hz | 6.6 Hz | 0.5 Hz | 1.2 Hz | 0.3 Hz |
+| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.3 Hz | 25.3 Hz | 9.7 Hz | 7.0 Hz | 7.4 Hz |
+| `touch_anterior` at 50 Hz | 0.7 Hz | 3.3 Hz | 1.0 Hz | 0.0 Hz | 0.3 Hz |
+| `touch_anterior` at 100 Hz | 1.7 Hz | 7.9 Hz | 4.4 Hz | 0.1 Hz | 1.6 Hz |
+| `touch_posterior` at 50 Hz | 0.9 Hz | 5.2 Hz | 0.4 Hz | 1.2 Hz | 0.2 Hz |
+| `touch_posterior` at 100 Hz | 2.3 Hz | 11.2 Hz | 2.3 Hz | 3.9 Hz | 1.4 Hz |
 
 So: silent without input; noxious input drives the command interneurons and mostly the backward motor neurons, the
 worm's escape reversal; touching the head drives the backward motor neurons, and touching the tail, or a chemical
 there, favors the forward ones (in all 20 runs); a chemical at both ends still drives the backward ones most, but with a
-smaller lead (1.8 Hz) than one at the head alone (3.4 Hz); odours hardly reach the motor neurons, and temperature
-doesn't. Touch needs 50–100 Hz, and ASH by itself about 50 Hz: at 20 Hz it hardly reaches the motor neurons (0.5 Hz
+smaller lead (2.7 Hz) than one at the head alone (3.7 Hz); odours drive the forward ones a little, and temperature
+hardly does. Touch needs 50–100 Hz, and ASH by itself about 50 Hz: at 20 Hz it hardly reaches the motor neurons (0.5 Hz
 backward).
 
 ## Driving it in the app
@@ -233,10 +237,10 @@ neuron), ran 5 s of simulated time as fast as possible with each of 20 seeds, an
 | Input to the touch neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|
 | tail (`touch_posterior`), 20 Hz | 1.4 Hz | 0.0 Hz | 0.2 Hz |
-| tail, 50 Hz | 5.2 Hz | 0.4 Hz | 1.3 Hz |
-| tail, 100 Hz | 11.1 Hz | 2.3 Hz | 4.0 Hz |
-| head (`touch_anterior`), 50 Hz | 3.2 Hz | 1.1 Hz | 0.0 Hz |
-| head, 100 Hz | 8.0 Hz | 4.5 Hz | 0.5 Hz |
+| tail, 50 Hz | 5.2 Hz | 0.4 Hz | 1.2 Hz |
+| tail, 100 Hz | 11.2 Hz | 2.3 Hz | 3.9 Hz |
+| head (`touch_anterior`), 50 Hz | 3.3 Hz | 1.0 Hz | 0.0 Hz |
+| head, 100 Hz | 7.9 Hz | 4.4 Hz | 0.1 Hz |
 
 **Repeating it in the app.** Background input, set before **Build**:
 
@@ -486,8 +490,8 @@ give the same, more accurately and at a fraction of the traffic, for about the s
 
 - **Spikes, not graded potentials.** Most C. elegans neurons signal with graded potentials; few spike (see Spikes
   and graded potentials). This is a spiking abstraction of the real wiring, not a model of the worm's physiology.
-- **Signs.** Apart from the GABAergic neurons, only 53 connections inhibit, 24 of them by assumption (see Signs that
-  depend on the receiver). In the worm, many more glutamatergic (and some cholinergic) synapses do. Noxious input drives
+- **Signs.** Apart from the GABAergic neurons, only 53 of the connectome's connections inhibit, 24 of them by assumption
+  (see Signs that depend on the receiver). In the worm, many more glutamatergic (and some cholinergic) synapses do. Noxious input drives
   forward motor neurons too, if less.
 - **Senses that don't get through.** Smell, temperature and salt mostly stop at the interneurons, and a chemical at the
   tail doesn't quiet AVA (see Signs that depend on the receiver).
