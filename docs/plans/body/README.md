@@ -18,7 +18,7 @@ is the worm (`snn-worm`), where feeling the bend is what carries a crawling wave
 | Which neurons are muscles | Said in the network file (`body`, `muscle`), or in the layout (`back`, `belly`) |
 | Feeling the bend | Said in the network file (`stretch`). The worm's file doesn't use it yet |
 
-What a separate program showed before that (`docs/notes.md`, "Sensing the bend", in `snn-worm`): with the sense, the
+What a separate program showed before that (`nemotode/docs/body.md` in `snn-worm`): with the sense, the
 swing near the tail is 0.37 instead of 0.02 when the front is given a rhythm; and with a stronger sense that fades, and
 steady drive, the worm makes a rhythm of its own.
 
@@ -187,7 +187,7 @@ command line). "Right" is how many runs went the way that the worm goes: backwar
 
 **Since then** (2026-12-30) the worm's file has the chemical connections of PLM, which its source lacked. A touch on the back
 now works with PLM alone: 11 spikes backward, 18 forward and 28 of the muscles for 0.3 s, forward in 28 of 30 runs. PLMR by
-itself is enough, PLML hardly. PVM no longer takes part. See "The tail's touch neurons" in `docs/notes.md` in `snn-worm`.
+itself is enough, PLML hardly. PVM no longer takes part. See `nemotode/docs/touch.md` in `snn-worm`.
 
 **In the worm's file.** The stretches follow the neurons' fibers ([WormAtlas](https://www.wormatlas.org/mechanosensoryneurons.html)):
 
