@@ -21,6 +21,7 @@ export type * from "./NetworkPreview";
 export type * from "./Neuron";
 export type * from "./NeuronSet";
 export type * from "./NeuronState";
+export type * from "./Neurons";
 export type * from "./NodeCheck";
 export type * from "./Notice";
 export type * from "./Outcome";

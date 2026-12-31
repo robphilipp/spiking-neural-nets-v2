@@ -69,7 +69,7 @@ fn a_saved_run_continues_exactly_in_another_session_on_other_shards() {
     original.connect(3, 140, 2.0, None, Some("stdp_hard")).unwrap();
     original
         .add_input(InputSpec::Periodic {
-            targets: vec![5, 6, 7],
+            targets: vec![5, 6, 7].into(),
             period: ms(7),
             mv: 15.0,
             duration: Some(ms(400)),
@@ -374,5 +374,31 @@ fn a_run_saved_by_an_earlier_version_continues() {
         let after = neurons(&session);
         assert_eq!(after.iter().map(|n| n.spikes).sum::<u64>(), 125);
         assert_eq!(after[0].last_spike, Some(SimTime::from_nanos(461_926_049)));
+    }
+}
+
+#[test]
+fn a_run_saved_when_inputs_had_lists_of_neurons_continues() {
+    // 30 neurons with three inputs (one of them to neurons that aren't in order), saved at 201 ms. What follows is what the
+    // version that saved it did.
+    let saved = include_bytes!("golden/lists-SPKSAVE2.save");
+    for shards in [1, 3] {
+        let session = Engine::new()
+            .create("restored", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
+            .unwrap();
+        session.load_saved(saved, shards).unwrap();
+        assert_eq!(neurons(&session).iter().map(|n| n.spikes).sum::<u64>(), 120);
+        run_for(&session, ms(300));
+        let after = neurons(&session);
+        let spikes: Vec<u64> = after.iter().map(|n| n.spikes).collect();
+        assert_eq!(spikes[..12], [16, 16, 12, 14, 8, 20, 20, 18, 7, 15, 6, 8]);
+        assert_eq!(spikes.iter().sum::<u64>(), 315);
+        assert_eq!(after[0].last_spike, Some(SimTime::from_nanos(499_033_436)));
+        // Saved again, in the form of this version.
+        let again = Engine::new()
+            .create("again", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
+            .unwrap();
+        again.load_saved(&session.save().unwrap(), 2).unwrap();
+        assert_eq!(neurons(&again), after);
     }
 }

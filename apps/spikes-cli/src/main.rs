@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
+use spikes_dna::NeuronRuns;
 use spikes_session::{
     BuildSettings, Engine, InputSpec, RunSettings, Selection, Session, SessionError, SessionNotice, Speed, ViewSettings,
 };
@@ -231,18 +232,17 @@ fn parse_speed(s: &str) -> std::result::Result<Speed, String> {
 }
 
 /// Neurons whose names start with `prefix` (`*` for all).
-fn matching(session: &Session, prefix: &str) -> Result<Vec<u32>> {
-    let found: Vec<u32> = session
-        .network()
-        .neurons
-        .iter()
-        .filter(|n| prefix == "*" || n.name.starts_with(prefix))
-        .map(|n| n.index)
-        .collect();
+fn matching(session: &Session, prefix: &str) -> Result<NeuronRuns> {
+    let start = if prefix == "*" { "" } else { prefix };
+    let found = session.network().neurons.starting_with(start);
     if found.is_empty() {
         return Err(format!("no neuron names start with '{prefix}'").into());
     }
     Ok(found)
+}
+
+fn list_matching(session: &Session, prefix: &str) -> Result<Vec<u32>> {
+    Ok(matching(session, prefix)?.iter().collect())
 }
 
 /// Splits `PREFIX:A:B` from the right, so a prefix may itself contain ':'.
@@ -371,10 +371,10 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
     }
     for spec in &args.stimulate {
         let [prefix, mv] = fields::<2>(spec, "--stimulate")?;
-        session.stimulate(&matching(&session, &prefix)?, number(&mv, spec)?)?;
+        session.stimulate(&list_matching(&session, &prefix)?, number(&mv, spec)?)?;
     }
     for prefix in &args.observe {
-        session.observe(&matching(&session, prefix)?, true)?;
+        session.observe(&list_matching(&session, prefix)?, true)?;
     }
     if let Some(schedule) = &args.plasticity {
         session.set_plasticity_schedule(

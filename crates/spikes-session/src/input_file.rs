@@ -15,6 +15,7 @@ use std::path::Path;
 
 use regex::Regex;
 use spikes_api::protocol::{self as api, Encoding, Input};
+use spikes_dna::NeuronRuns;
 use spikes_signal::{DataFile, DataSet, Formula, noise};
 
 use crate::NetworkInfo;
@@ -1011,20 +1012,15 @@ fn describe_targets(t: &Targets) -> String {
 }
 
 /// Which neurons `targets` picks in `network` (in network order).
-fn target_neurons(targets: &Targets, network: &NetworkInfo) -> Result<Vec<u32>> {
+fn target_neurons(targets: &Targets, network: &NetworkInfo) -> Result<NeuronRuns> {
     match targets {
         Targets::Set(name) => {
             let Some((_, members)) = network.sets.iter().find(|(n, _)| n == name) else {
                 return fail(format!("the network has no set '{name}'"));
             };
-            Ok(members.ascending().iter().collect())
+            Ok(members.ascending())
         }
-        Targets::Prefix(p) => Ok(network
-            .neurons
-            .iter()
-            .filter(|n| n.name.starts_with(p.as_str()))
-            .map(|n| n.index)
-            .collect()),
+        Targets::Prefix(p) => Ok(network.neurons.starting_with(p)),
         Targets::Regex(pattern) => {
             let re = Regex::new(pattern).map_err(|e| InputFileError(format!("not a regular expression: {e}")))?;
             Ok(network
@@ -1035,6 +1031,12 @@ fn target_neurons(targets: &Targets, network: &NetworkInfo) -> Result<Vec<u32>> 
                 .collect())
         }
     }
+}
+
+fn api_neurons(neurons: &NeuronRuns) -> api::Neurons {
+    let mut some = api::Neurons::default();
+    neurons.ranges().for_each(|range| some.push(range));
+    some
 }
 
 /// Compares names in natural order: digit runs as numbers, the rest as case-sensitive text.
@@ -1303,21 +1305,26 @@ impl InputFile {
                 }
             }
             let duration_ms = s.duration;
+            let channels_of = |kind, channels, layout, data_channels| -> Result<Vec<api::Neurons>> {
+                let targets: Vec<u32> = targets.iter().collect();
+                let each = channel_targets(kind, channels, layout, network, &targets, data_channels);
+                Ok(each.map_err(|e| bad(e.0))?.into_iter().map(Into::into).collect())
+            };
             let input = match &s.kind {
                 Kind::Pulse { at, mv } => Input::Pulses {
-                    targets,
+                    targets: api_neurons(&targets),
                     at_ms: at.clone(),
                     mv: *mv as f32,
                 },
                 Kind::Poisson { hz, mv, in_neurons } => Input::Poisson {
                     rate_hz: hz * targets.len() as f64,
-                    targets,
+                    targets: api_neurons(&targets),
                     mv: *mv as f32,
                     duration_ms,
                     in_neurons: *in_neurons,
                 },
                 Kind::Periodic { period, mv } => Input::Periodic {
-                    targets,
+                    targets: api_neurons(&targets),
                     period_ms: *period,
                     mv: *mv as f32,
                     duration_ms,
@@ -1329,8 +1336,7 @@ impl InputFile {
                     channels,
                     layout,
                 } => Input::Signal {
-                    channels: channel_targets("signal", *channels, layout.as_ref(), network, &targets, None)
-                        .map_err(|e| bad(e.0))?,
+                    channels: channels_of("signal", *channels, layout.as_ref(), None)?,
                     formula: formula.clone(),
                     sample_ms: *sample,
                     encoding: *encoding,
@@ -1346,15 +1352,7 @@ impl InputFile {
                 } => {
                     let set = &data.iter().find(|(f, _)| &f.name == name).expect("checked above").1;
                     Input::Signal {
-                        channels: channel_targets(
-                            "file",
-                            *channels,
-                            layout.as_ref(),
-                            network,
-                            &targets,
-                            Some(set.channel_count()),
-                        )
-                        .map_err(|e| bad(e.0))?,
+                        channels: channels_of("file", *channels, layout.as_ref(), Some(set.channel_count()))?,
                         formula: file_formula(name, *gain),
                         sample_ms: *sample,
                         encoding: *encoding,

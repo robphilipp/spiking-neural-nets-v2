@@ -1,20 +1,12 @@
-//! Where a built network runs: its nodes and their shards, each neuron's node and shard, and how its populations
-//! and sets are spread over the nodes, with the pins (`node=`) that asked for it.
+//! Where a built network runs: its nodes and their shards, and how its populations and sets are spread over the nodes, with the pins (`node=`) that asked for it.
 
-use spikes_dna::{NetworkDescription, Placement};
+use spikes_dna::{NetworkDescription, NeuronRuns, Placement};
 
 /// Where a built network runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deployment {
     /// Every node, this engine (`main`) first, then the node agents in the order given.
     pub nodes: Vec<DeployedNode>,
-    /// Each neuron's node (an index into `nodes`).
-    pub neuron_nodes: Vec<u32>,
-    /// Each neuron's shard on its node.
-    pub neuron_shards: Vec<u16>,
-    /// The node each neuron is pinned to (`node=`; its own, its population's or a set's), if any, whether or not
-    /// the pin could be honored.
-    pub neuron_pins: Vec<Option<String>>,
     /// The populations and sets, and neurons listed alone that are pinned, in description order.
     pub groups: Vec<DeployedGroup>,
     /// The nodes the description names (`nodes=[(name=…)]`).
@@ -34,6 +26,18 @@ pub struct DeployedNode {
     pub shard_neurons: Vec<u64>,
     /// Synapses it made (onto its own neurons), when built.
     pub synapses: u64,
+}
+
+/// Where a neuron of a built network runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeuronHome {
+    /// Its node (an index into [`Deployment::nodes`]).
+    pub node: u32,
+    /// Its shard on that node.
+    pub shard: u16,
+    /// The node it's pinned to (`node=`; its own, its population's or a set's), if any, whether or not the pin could be
+    /// honored.
+    pub pin: Option<String>,
 }
 
 /// What a group is.
@@ -58,14 +62,14 @@ pub struct DeployedGroup {
 
 impl Deployment {
     /// `agents`: the node agents built on (`host:port` or `name=host:port`; empty for this engine alone).
-    /// `agent_shards`: their shards (empty: `shards`, as here). `homes`: each neuron's node and shard. `synapses`: each
-    /// node's synapses.
+    /// `agent_shards`: their shards (empty: `shards`, as here). `homes`: neurons one after another on the same shard, in
+    /// order: until which one, and their node and shard. `synapses`: each node's synapses.
     pub(crate) fn new(
         description: &NetworkDescription,
         agents: &[String],
         shards: usize,
         agent_shards: &[usize],
-        homes: &[(u32, u16)],
+        homes: &[(u32, (u32, u16))],
         synapses: &[u64],
         replay: bool,
     ) -> Self {
@@ -85,32 +89,41 @@ impl Deployment {
         for (node, &count) in nodes.iter_mut().zip(synapses) {
             node.synapses = count;
         }
-        for &(node, shard) in homes {
+        let mut next = 0;
+        for &(end, (node, shard)) in homes {
+            let count = u64::from(end - std::mem::replace(&mut next, end));
             if let Some(n) = nodes.get_mut(node as usize) {
                 if n.shard_neurons.len() <= shard as usize {
                     n.shard_neurons.resize(shard as usize + 1, 0);
                 }
-                n.shard_neurons[shard as usize] += 1;
+                n.shard_neurons[shard as usize] += count;
             }
         }
 
-        let spread = |members: &mut dyn Iterator<Item = u32>| {
+        let spread = |members: &NeuronRuns| {
             let mut per_node = vec![0u64; nodes.len()];
-            for i in members {
-                if let Some(&(node, _)) = homes.get(i as usize) {
-                    per_node[(node as usize).min(nodes.len() - 1)] += 1;
+            for range in members.ranges() {
+                let from = homes.partition_point(|&(end, _)| end <= range.start);
+                let mut start = range.start;
+                for &(end, (node, _)) in &homes[from..] {
+                    let end = end.min(range.end);
+                    per_node[(node as usize).min(nodes.len() - 1)] += u64::from(end - start);
+                    start = end;
+                    if start == range.end {
+                        break;
+                    }
                 }
             }
             per_node
         };
         let mut groups: Vec<DeployedGroup> = Vec::new();
-        for (i, neuron) in description.neurons.iter().enumerate() {
-            if neuron.population().is_none() && neuron.node().is_some() {
+        for (neuron, i) in description.neurons.listed().iter().zip(0..) {
+            if neuron.node.is_some() {
                 groups.push(DeployedGroup {
-                    name: neuron.id().into_owned(),
+                    name: neuron.id.clone(),
                     kind: GroupKind::Neuron,
-                    pinned: neuron.node().map(str::to_string),
-                    per_node: spread(&mut std::iter::once(i as u32)),
+                    pinned: neuron.node.clone(),
+                    per_node: spread(&NeuronRuns::from(i..i + 1)),
                 });
             }
         }
@@ -119,7 +132,7 @@ impl Deployment {
                 name: p.name.clone(),
                 kind: GroupKind::Population,
                 pinned: p.node.clone(),
-                per_node: spread(&mut (p.first..p.first + p.count)),
+                per_node: spread(&NeuronRuns::from(p.first..p.first + p.count)),
             });
         }
         for s in &description.sets {
@@ -127,7 +140,7 @@ impl Deployment {
                 name: s.name.clone(),
                 kind: GroupKind::Set,
                 pinned: s.node.clone(),
-                per_node: spread(&mut s.members.iter()),
+                per_node: spread(&s.members),
             });
         }
 
@@ -156,9 +169,6 @@ impl Deployment {
         }
         Self {
             nodes,
-            neuron_nodes: homes.iter().map(|h| h.0).collect(),
-            neuron_shards: homes.iter().map(|h| h.1).collect(),
-            neuron_pins: description.pinned_nodes(),
             groups,
             declared_nodes: description.nodes.clone(),
             warnings,

@@ -556,6 +556,42 @@ pub struct BuildSettings {
     pub node_delay_ms: Option<f64>,
 }
 
+/// Neurons by index, in order: one by one, or consecutive ones by the first and the last.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, type = "Array<number | [number, number]>")]
+pub struct Neurons(pub Vec<Neighbors>);
+
+/// Some of [`Neurons`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Neighbors {
+    /// One.
+    One(u32),
+    /// From the first to the last.
+    All(u32, u32),
+}
+
+impl Neurons {
+    /// Adds these at the end: as a range if there are more than two.
+    pub fn push(&mut self, range: std::ops::Range<u32>) {
+        if range.len() > 2 {
+            self.0.push(Neighbors::All(range.start, range.end - 1));
+        } else {
+            self.0.extend(range.map(Neighbors::One));
+        }
+    }
+}
+
+impl From<Vec<u32>> for Neurons {
+    fn from(neurons: Vec<u32>) -> Self {
+        let mut some = Self::default();
+        for run in neurons.chunk_by(|&a, &b| a.checked_add(1) == Some(b)) {
+            some.push(run[0]..run[0] + run.len() as u32);
+        }
+        some
+    }
+}
+
 /// A synthetic input running inside the simulation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -564,7 +600,7 @@ pub enum Input {
     /// Events at Poisson times, each to one random target.
     Poisson {
         /// Neuron indices.
-        targets: Vec<u32>,
+        targets: Neurons,
         /// Mean rate over all targets.
         rate_hz: f64,
         /// Input per event.
@@ -582,7 +618,7 @@ pub enum Input {
     /// Every target, every period.
     Periodic {
         /// Neuron indices.
-        targets: Vec<u32>,
+        targets: Neurons,
         /// Interval.
         period_ms: f64,
         /// Input per pulse.
@@ -594,7 +630,7 @@ pub enum Input {
     /// Every target at each time.
     Pulses {
         /// Neuron indices.
-        targets: Vec<u32>,
+        targets: Neurons,
         /// When, ms from the input's start.
         at_ms: Vec<f64>,
         /// Input per pulse.
@@ -603,7 +639,7 @@ pub enum Input {
     /// A formula sampled in simulated time (`t`: ms from the input's start), encoded into each channel's neurons.
     Signal {
         /// Each channel's neuron indices.
-        channels: Vec<Vec<u32>>,
+        channels: Vec<Neurons>,
         /// The formula (the signal language: `t`, `c`, `n`, functions, `rand()`, `gauss()`).
         formula: String,
         /// Time between samples, ms.

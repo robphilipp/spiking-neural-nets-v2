@@ -91,7 +91,7 @@
 //                                    # one channel per target neuron
 
 import { docComment, extractDoc } from "./docComment";
-import type { Encoding, InputSource, Network } from "@spikes/client";
+import type { Encoding, InputSource, Network, Neurons } from "@spikes/client";
 import { parse } from "smol-toml";
 import { type Axis, AXES, type ChannelSource, channelTargets, type Layout, layoutProblem, PLANES, type Plane } from "./channelLayout";
 import { type DataSets } from "./dataFile";
@@ -714,6 +714,19 @@ export const fromMatch = (m: NeuronMatch): Targets => (m.mode === "regex" ? { re
 /** How targets read in messages. */
 export const describeTargets = (t: Targets): string => ("set" in t ? `the set '${t.set}'` : describeMatch(toMatch(t)));
 
+/** Neurons (by index) as the engine takes them: more than two consecutive ones as the first and the last. */
+export function neuronRanges(neurons: number[]): Neurons {
+  const some: Neurons = [];
+  for (let i = 0; i < neurons.length; ) {
+    let next = i + 1;
+    while (next < neurons.length && neurons[next] === neurons[next - 1]! + 1) next += 1;
+    if (next - i > 2) some.push([neurons[i]!, neurons[next - 1]!]);
+    else some.push(...neurons.slice(i, next));
+    i = next;
+  }
+  return some;
+}
+
 /** The `data(…)` call that plays a file source: its data at the source's time, for the channel, times its gain. */
 export const fileFormula = (s: { data: string; gain: number }) => `data("${s.data}", t, c)${s.gain === 1 ? "" : ` * ${s.gain}`}`;
 
@@ -738,20 +751,21 @@ export function engineSources(file: InputFile, network: Network, data: DataSets 
         if (!data.has(name)) throw fail(`the data file '${name}' isn't loaded`);
       }
       /** The channels of a signal or file source, by its layout. */
-      const channelsOf = (c: ChannelSource, dataChannels?: number): number[][] => {
+      const channelsOf = (c: ChannelSource, dataChannels?: number): Neurons[] => {
         const r = channelTargets(c, network, targets, dataChannels);
         if (!r.ok) throw fail(r.error);
-        return r.channels;
+        return r.channels.map(neuronRanges);
       };
+      const all = neuronRanges(targets);
       const durationMs = s.duration;
       const input = ((): InputSource["input"] => {
         switch (s.kind) {
           case "pulse":
-            return { type: "pulses", targets, atMs: s.at, mv: s.mv };
+            return { type: "pulses", targets: all, atMs: s.at, mv: s.mv };
           case "poisson":
-            return { type: "poisson", targets, rateHz: s.hz * targets.length, mv: s.mv, durationMs, ...(s.inNeurons ? { inNeurons: true } : {}) };
+            return { type: "poisson", targets: all, rateHz: s.hz * targets.length, mv: s.mv, durationMs, ...(s.inNeurons ? { inNeurons: true } : {}) };
           case "periodic":
-            return { type: "periodic", targets, periodMs: s.period, mv: s.mv, durationMs };
+            return { type: "periodic", targets: all, periodMs: s.period, mv: s.mv, durationMs };
           case "signal":
             return { type: "signal", channels: channelsOf(s), formula: s.formula, sampleMs: s.sample, encoding: s.encoding, durationMs };
           case "file":

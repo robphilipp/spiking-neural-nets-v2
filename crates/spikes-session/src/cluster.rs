@@ -14,6 +14,7 @@
 use std::cell::Cell;
 use std::io::{self, Read, Seek, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -29,9 +30,10 @@ use tempo_runtime::{
     ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
 };
 
+use crate::inputs::InputSpec;
 use crate::overview::{Counted, OverviewQuery};
 use crate::recent::SpikeList;
-use crate::session::{BuildSettings, InputSpec, NeuronSnapshot};
+use crate::session::{BuildSettings, NeuronSnapshot};
 use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
@@ -88,7 +90,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 26;
+const PROTOCOL: u32 = 27;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -203,8 +205,10 @@ enum Request {
     SetOut {
         pre: u32,
     },
-    /// The node's neurons' synapses, as they are now.
-    Synapses,
+    /// The synapses of those of these neurons that the node has, as they are now.
+    Synapses(Range<u32>),
+    /// How many synapses the node's neurons have now.
+    SynapseCount,
     /// After a recorded run: the size of each table of the node's part of the recording ([`Response::Recorded`]; just
     /// [`Response::Ok`] while the node is still writing them).
     Recorded,
@@ -252,6 +256,7 @@ enum Response {
     Spikes(SpikeList),
     Index(Option<u32>),
     Synapses(Vec<spikes_record::SynapseRow>),
+    SynapseCount(u64),
     /// The recorded run started: where the node writes its part.
     Recording(String),
     /// The recorded tables, and their sizes in bytes.
@@ -804,11 +809,12 @@ impl ClusterPlan {
             }
         }
         // Every node the description pins neurons to must be one of them.
+        let mut pinned = Vec::new();
+        if description.pins_any() {
+            pinned = description.pinned_nodes();
+        }
         for name in &description.nodes {
-            let pinned = description
-                .pinned_nodes()
-                .iter()
-                .any(|n| n.as_deref() == Some(name.as_str()));
+            let pinned = pinned.iter().any(|n| n.as_ref() == Some(name));
             if pinned && !node_names.contains_key(name) {
                 return Err(SessionError::Invalid(format!(
                     "the network pins neurons to node '{name}': give one of the node agents that name in \
@@ -1347,9 +1353,21 @@ impl Coordinator {
             .collect()
     }
 
-    /// Restores a run's snapshot on every node.
+    /// Restores a run's snapshot on every other node, all at the same time: each gets its own part of it.
     pub(crate) fn restore_state(&self, snapshot: &tempo_runtime::Snapshot) -> Result<(), SessionError> {
-        self.each(&Request::RestoreState(Box::new(snapshot.clone())))
+        let homes = lock(&self.owners).as_ref().map(|(_, homes)| homes.clone());
+        let homes = homes.expect("known since the build");
+        std::thread::scope(|scope| {
+            let restore = |(client, node): (&'_ NodeClient, u32)| {
+                let part = snapshot.part_of(node, |id| homes.node_of(id));
+                client.ok(&Request::RestoreState(Box::new(part)))
+            };
+            let restoring: Vec<_> = (self.clients.iter().zip(1..))
+                .map(|there| scope.spawn(move || restore(there)))
+                .collect();
+            let restored = restoring.into_iter().map(|r| r.join().expect("no panic"));
+            restored.collect::<Vec<_>>().into_iter().collect()
+        })
     }
 
     pub(crate) fn observe(&self, node: usize, neurons: Vec<u32>, on: bool) -> Result<(), SessionError> {
@@ -1426,16 +1444,31 @@ impl Coordinator {
         self.clients[node].ok(&Request::SetOut { pre })
     }
 
-    /// Every other node's synapses, as they are now.
-    pub(crate) fn synapses(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
-        let mut all = Vec::new();
+    /// Gives `each` every other node's synapses, as they are now, piece by piece. (The network has so many `neurons` and
+    /// `synapses`.)
+    pub(crate) fn each_synapse(
+        &self,
+        (neurons, synapses): (u32, u64),
+        mut each: impl FnMut(Vec<spikes_record::SynapseRow>) -> Result<(), SessionError>,
+    ) -> Result<(), SessionError> {
         for client in &self.clients {
-            match client.call(&Request::Synapses)? {
-                Response::Synapses(rows) => all.extend(rows),
-                other => return Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
+            for some in spikes_record::in_pieces(neurons, synapses) {
+                match client.call(&Request::Synapses(some))? {
+                    Response::Synapses(rows) => each(rows)?,
+                    other => return Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
+                }
             }
         }
-        Ok(all)
+        Ok(())
+    }
+
+    /// How many synapses the other nodes' neurons have now, together.
+    pub(crate) fn synapse_count(&self) -> Result<u64, SessionError> {
+        let counts = self.ask_all(&Request::SynapseCount, |answer| match answer {
+            Response::SynapseCount(count) => Some(count),
+            _ => None,
+        })?;
+        Ok(counts.iter().sum())
     }
 
     /// How many partitions each node runs.
@@ -1970,7 +2003,8 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             built(session)?.set_out_here(pre)?;
             Response::Ok
         }
-        Request::Synapses => Response::Synapses(built(session)?.synapses_here()?),
+        Request::Synapses(neurons) => Response::Synapses(built(session)?.synapses_here(neurons)?),
+        Request::SynapseCount => Response::SynapseCount(built(session)?.synapse_count_here()?),
         Request::SaveState => Response::State(Box::new(built(session)?.snapshot_here()?)),
         Request::RestoreState(snapshot) => {
             built(session)?.restore_here(&snapshot)?;
@@ -2041,6 +2075,147 @@ mod tests {
         reaches
             .note(&link, &mut rt, &mut net)
             .expect("the first's is still there, and now the second's");
+    }
+
+    /// The other nodes of a cluster that is only thought up: nothing comes from them, and nothing gets there.
+    struct Nowhere;
+
+    impl tempo_cluster::Transport for Nowhere {
+        fn send(&self, _to: u32, _frame: Vec<u8>) {}
+    }
+
+    /// This process's memory now, and the most it had, in MB (on Linux).
+    fn memory() -> String {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let of = |key: &str| {
+            let line = status.lines().find_map(|line| line.strip_prefix(key))?;
+            Some(line.trim().strip_suffix(" kB")?.parse::<f64>().ok()? / 1024.0)
+        };
+        let (now, most) = (of("VmRSS:"), of("VmHWM:"));
+        format!("{:.0} MB (at most {:.0})", now.unwrap_or(0.0), most.unwrap_or(0.0))
+    }
+
+    /// One machine's share of a large network, with inputs, viewers and a recording, but without the other machines: how long
+    /// it takes, and how much memory.
+    ///
+    /// ```text
+    /// SHARE="<neurons> <machines> <connections of each>" \
+    ///     cargo test --release -p spikes-session --lib -- --ignored --nocapture one_share
+    /// ```
+    #[test]
+    #[ignore = "a measurement: it takes a minute and several GB"]
+    fn one_share_of_a_large_network() {
+        let asked = std::env::var("SHARE").unwrap_or_else(|_| "1e8 64 10".into());
+        let asked: Vec<f64> = asked.split_whitespace().map(|x| x.parse().expect("numbers")).collect();
+        let [neurons, machines, connections] = asked[..] else {
+            panic!("three numbers")
+        };
+        let (n, nodes) = (neurons as u32, machines as u32);
+        let side = (neurons / 100_000.0).sqrt() * 1_000.0;
+        let text = format!(
+            "(placement=by_area, neuron_types=[(name=cell, membrane_noise=0 mV)],
+              populations=[(name=cells, type=cell, count={n}, random=(box=(corner=[0, 0, 0], size=[{side}, {side}, 100])))],
+              connections=[(from=cells, to=cells, pattern=fan_in, count={connections}, within=100, weight=1)])"
+        );
+        let started = Instant::now();
+        let at = |what: &str| println!("{:7.1} s: {what}: {}", started.elapsed().as_secs_f64(), memory());
+        let session = crate::Engine::new().create("share", text).unwrap();
+        at("read");
+        let node = nodes / 3;
+        let shards = (SHARES.max(spikes_network::partitions(&session.description())) / nodes).clamp(1, 4) as usize;
+        let link = StrictLink::new(node, nodes, shards, Vec::new());
+        let reaches = Arc::new(Reaches::default());
+        for other in (0..nodes).filter(|&k| k != node) {
+            reaches.add(other, Made::default());
+        }
+        let setup = NodeSetup {
+            placement: tempo_runtime::NodePlacement {
+                node,
+                shards_per_node: vec![shards; nodes as usize],
+                partitions_per_node: Vec::new(),
+            },
+            node_names: std::collections::HashMap::new(),
+            node_delay: SimDuration::ZERO,
+            link,
+            reaches,
+            connect: Box::new(|link, _, _| {
+                link.attach(Arc::new(Nowhere));
+                Ok(Vec::new())
+            }),
+        };
+        let settings = BuildSettings {
+            shards,
+            ..BuildSettings::default()
+        };
+        let synapses = session.build_member(settings, setup).unwrap();
+        at(&format!("built {synapses} connections"));
+        let each = |spikes_a_second: f64| spikes_a_second * neurons;
+        let ms = SimDuration::from_millis;
+        let inputs = [
+            InputSpec::Poisson {
+                targets: (0..n).into(),
+                rate_hz: each(10.0),
+                mv: 20.0,
+                duration: None,
+            },
+            InputSpec::Background {
+                targets: (0..n).into(),
+                rate_hz: each(500.0),
+                mv: 0.5,
+                duration: None,
+            },
+        ];
+        for input in inputs {
+            session.add_input(input).unwrap();
+        }
+        at("with inputs");
+        let some = crate::Selection::Neurons((0..n).step_by(n as usize / 100_000).collect());
+        let views = [(crate::Selection::All, crate::Selection::Nothing), (some.clone(), some)];
+        let views = views.into_iter().zip(1..).map(|((spikes, weights), viewer)| {
+            let settings = crate::ViewSettings {
+                spikes,
+                weights,
+                ..crate::ViewSettings::default()
+            };
+            (viewer, settings)
+        });
+        let wanted = Wanted {
+            seq: 1,
+            recording: true,
+            views: views.collect(),
+        };
+        let order = ClockOrder {
+            moves: 1,
+            schedule: ClockSchedule::Unpaced,
+            auto_slowdown: false,
+        };
+        let dir = std::env::temp_dir().join(format!("spikes-share-{}", std::process::id()));
+        let end = SimTime::from_start(ms(100));
+        session.run_member(end, false, &order, wanted, Some(&dir)).unwrap();
+        assert!(session.wait_for_run(Duration::from_secs(3_600)));
+        assert_eq!(session.failure(), None);
+        session.recorded_part().unwrap();
+        at("run and recorded for 100 ms");
+        let recorded = std::fs::metadata(dir.join(EventTable::Spikes.file())).unwrap().len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let query = OverviewQuery {
+            from: SimTime::ZERO,
+            to: None,
+            bin: ms(10),
+            rows: 200,
+        };
+        let (_, counted) = session.counted_here(&query).unwrap();
+        let spikes: u64 = counted.counts.iter().map(|&c| u64::from(c)).sum();
+        at(&format!(
+            "{spikes} spikes in the overview, {recorded} bytes of them recorded"
+        ));
+        let mut listed = 0;
+        for some in spikes_record::in_pieces(n, u64::from(n) * connections as u64) {
+            listed += session.synapses_here(some).unwrap().len() as u64;
+        }
+        assert_eq!(listed, synapses);
+        at("every connection listed");
+        assert!(spikes > 0);
     }
 
     /// A node takes only a division it can build, whatever it's sent.

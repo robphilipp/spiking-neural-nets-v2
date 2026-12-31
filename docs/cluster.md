@@ -58,6 +58,12 @@ them (0.2 seconds and 0.3 GB, for 1/64 of those neurons):
 - There are more partitions: one for about 16,000 neurons. Machines still get their shares in 64ths of the network, which the
   table in the settings calls partitions.
 - Neurons can't be pinned to a node (`node=`). Give the machines different shares instead.
+- **Random input that is sent to the neurons has other random numbers.** Each partition has a source of its own for its neurons,
+  instead of one source for all that every machine has to follow. Together they send as much, just as randomly.
+- Of a signal's channels, every machine computes all, but sends only to its own neurons. With a channel for each neuron, that
+  takes as long on each machine as on one alone.
+- The engine's machine still collects recordings and saved runs. For now, the network's state has to fit there to be saved. When a
+  saved run continues, each machine gets only its own part.
 
 Results don't depend on the number of machines and shards, as ever.
 

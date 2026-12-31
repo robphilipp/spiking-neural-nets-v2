@@ -10,8 +10,8 @@ use spikes_api::frame::decode;
 use spikes_record::EventTable;
 use spikes_session::cluster::NodeSplit;
 use spikes_session::{
-    BuildSettings, Engine, InputSpec, OverviewQuery, RunSettings, Selection, Session, SessionNotice, Speed, State,
-    ViewSettings, Viewer,
+    BuildSettings, Engine, InputSource, InputSpec, OverviewQuery, RunSettings, Selection, Session, SessionNotice,
+    Speed, State, ViewSettings, Viewer,
 };
 use tempo_runtime::{SimDuration, SimTime};
 
@@ -164,7 +164,7 @@ fn line_sensor(
     };
     session
         .add_input(InputSpec::Poisson {
-            targets: inputs.clone(),
+            targets: inputs.clone().into(),
             rate_hz: 2_000.0,
             mv: 6.0,
             duration: None,
@@ -446,7 +446,7 @@ fn reward(engine: &Engine, nodes: Vec<String>, node_delay: SimDuration) -> Vec<S
     let network = session.build(BuildSettings::default()).unwrap();
     session
         .add_input(InputSpec::Poisson {
-            targets: vec![0, 1],
+            targets: vec![0, 1].into(),
             rate_hz: 60.0,
             mv: 6.0,
             duration: None,
@@ -575,7 +575,7 @@ fn best_effort(test: &'static str, time_step: Option<SimDuration>) {
             .collect();
         session
             .add_input(InputSpec::Poisson {
-                targets: inputs,
+                targets: inputs.into(),
                 rate_hz: 2_000.0,
                 mv: 6.0,
                 duration: None,
@@ -686,7 +686,7 @@ fn with_auto_slowdown_best_effort_nodes_stay_together_at_a_speed_they_cant_keep(
                 .collect();
             session
                 .add_input(InputSpec::Poisson {
-                    targets: inputs,
+                    targets: inputs.into(),
                     rate_hz: 2_000.0,
                     mv: 6.0,
                     duration: None,
@@ -1016,10 +1016,12 @@ fn a_population_pinned_to_a_named_node_runs_there() {
             let names: Vec<&str> = d.nodes.iter().map(|n| n.name.as_str()).collect();
             assert_eq!(names, ["main", "", "edge"]);
             assert_eq!(d.nodes[2].address, two[1]);
-            assert_eq!(d.neuron_nodes, nodes);
-            let sensor = network.by_name("sensors-0").unwrap() as usize;
-            assert_eq!(d.neuron_pins[sensor].as_deref(), Some("edge"));
-            assert_eq!(d.neuron_pins[network.by_name("cortex-0").unwrap() as usize], None);
+            let every: Vec<u32> = (0..220).collect();
+            let homes = session.neuron_homes(&every).unwrap();
+            assert!(homes.iter().map(|h| h.node).eq(nodes));
+            let pin = |name| homes[network.by_name(name).unwrap() as usize].pin.as_deref();
+            assert_eq!(pin("sensors-0"), Some("edge"));
+            assert_eq!(pin("cortex-0"), None);
             let neurons: u64 = d.nodes.iter().flat_map(|n| &n.shard_neurons).sum();
             assert_eq!(neurons, 220);
             let synapses: u64 = d.nodes.iter().map(|n| n.synapses).sum();
@@ -1139,7 +1141,7 @@ fn nemotode_with_inputs(engine: &Engine, nodes: Vec<String>) -> Vec<String> {
                     name: "noxious".into(),
                     start: SimDuration::from_millis(20),
                     input: InputSpec::Signal {
-                        channels: set("nociceptive").into_iter().map(|i| vec![i]).collect(),
+                        channels: set("nociceptive").into_iter().map(|i| (i..i + 1).into()).collect(),
                         formula: "clamp(0.4 + 0.3 * gauss(), 0, 1)".into(),
                         sample: SimDuration::from_millis(1),
                         encoding: spikes_signal::SampleEncoding::Rate { max_hz: 60.0, mv: 12.0 },
@@ -1152,7 +1154,7 @@ fn nemotode_with_inputs(engine: &Engine, nodes: Vec<String>) -> Vec<String> {
                     name: "touch".into(),
                     start: SimDuration::ZERO,
                     input: InputSpec::Pulses {
-                        targets: set("touch_posterior"),
+                        targets: set("touch_posterior").into(),
                         times: (0..20).map(|k| SimDuration::from_millis(10 + 20 * k)).collect(),
                         mv: 12.0,
                     },
@@ -1199,7 +1201,7 @@ fn bent_tube(engine: &Engine, nodes: Vec<String>, shards: usize) -> Vec<String> 
     let end = network.neurons.index("end-3").unwrap();
     session
         .add_input(InputSpec::Poisson {
-            targets: start.clone(),
+            targets: start.clone().into(),
             rate_hz: 200.0,
             mv: 6.0,
             duration: None,
@@ -2201,6 +2203,137 @@ fn network_by_area(test: &'static str, time_step: Option<SimDuration>) {
             assert!(cluster == alone, "the same states and spikes");
         }
     })
+}
+
+/// Every kind of input to a network divided by area, whose nodes have only their own neurons' part of each.
+fn every_input() -> Vec<InputSource> {
+    let ms = SimDuration::from_millis;
+    let source = |name: &str, start: u64, input: InputSpec| InputSource {
+        name: name.into(),
+        start: ms(start),
+        input,
+    };
+    let encoding = spikes_signal::SampleEncoding::Rate { max_hz: 200.0, mv: 9.0 };
+    vec![
+        source(
+            "sent to one at a time",
+            0,
+            InputSpec::Poisson {
+                targets: (0..2_000).step_by(3).collect(),
+                rate_hz: 30_000.0,
+                mv: 6.0,
+                duration: None,
+            },
+        ),
+        source(
+            "drawn by the neurons",
+            5,
+            InputSpec::Background {
+                targets: (900..2_100).into(),
+                rate_hz: 1_200.0 * 400.0,
+                mv: 1.0,
+                duration: Some(ms(90)),
+            },
+        ),
+        source(
+            "too slow for that",
+            0,
+            InputSpec::Background {
+                targets: (1_990..2_050).into(),
+                rate_hz: 60.0 * 50.0,
+                mv: 9.0,
+                duration: None,
+            },
+        ),
+        source(
+            "now and then",
+            3,
+            InputSpec::Periodic {
+                targets: (2_301..2_701).into(),
+                period: ms(17),
+                mv: 9.0,
+                duration: Some(ms(80)),
+            },
+        ),
+        source(
+            "at these times",
+            0,
+            InputSpec::Pulses {
+                targets: (0..300).chain(2_200..2_300).collect(),
+                times: [10, 42, 43, 95].map(ms).to_vec(),
+                mv: 9.0,
+            },
+        ),
+        source(
+            "a wave",
+            2,
+            InputSpec::Signal {
+                channels: (0..20).map(|c| (c * 100..c * 100 + 40).into()).collect(),
+                formula: "0.5 + 0.5 * sin(t / 10 + c)".into(),
+                sample: ms(1),
+                encoding,
+                key: 0,
+                duration: None,
+                data: Vec::new(),
+            },
+        ),
+    ]
+}
+
+#[test]
+fn every_input_to_a_network_by_area_is_the_same_on_a_cluster() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "every_input_to_a_network_by_area_is_the_same_on_a_cluster",
+        || {
+            let engine = Engine::new();
+            let tmp = &Path::new(env!("CARGO_TARGET_TMPDIR")).join("every-input");
+            // Recorded for 60 ms, saved, and recorded for 60 ms more: the saved run, and every neuron's state in the end.
+            let run_on = |nodes: usize| {
+                let session = engine.create("inputs", BY_AREA).unwrap();
+                session.set_nodes(agents(nodes)).unwrap();
+                if nodes == 2 {
+                    let shares = vec![20.0, 1.5, 78.5];
+                    let shards = vec![1, 3];
+                    session.set_split(NodeSplit { shards, shares }).unwrap();
+                }
+                session.build(BuildSettings::default()).unwrap();
+                session.set_inputs(every_input(), Vec::new()).unwrap();
+                run(&session, 60, Some(tmp.join(format!("{nodes}-before"))));
+                let saved = session.save().unwrap();
+                run(&session, 60, Some(tmp.join(format!("{nodes}-after"))));
+                let states = neuron_states(&session);
+                engine.close(session.id()).unwrap();
+                (saved, states)
+            };
+            let (alone_saved, alone) = run_on(0);
+            let recorded = |dir: &str| {
+                let rows = |file: &str| table_rows(&tmp.join(dir).join(file));
+                ["neurons.arrow", "synapses.arrow", "spikes.arrows"].map(rows)
+            };
+            let (before, after) = (recorded("0-before"), recorded("0-after"));
+            assert_eq!(before[0].len(), 2_701);
+            assert!(before[1].len() > 60_000 && before[1] != after[1], "learned");
+            assert!(before[2].len() > 5_000 && after[2].len() > 5_000, "{}", before[2].len());
+            for nodes in [1, 2] {
+                let (saved, states) = run_on(nodes);
+                assert!(states == alone, "the same on {nodes} more");
+                assert!(recorded(&format!("{nodes}-before")) == before);
+                assert!(recorded(&format!("{nodes}-after")) == after);
+                // Saved here, it continues there.
+                for (saved, on) in [(&saved, 0), (&saved, 2), (&alone_saved, nodes)] {
+                    let session = engine.create("continued", BY_AREA).unwrap();
+                    session.set_nodes(agents(on)).unwrap();
+                    session.load_saved(saved, 2).unwrap();
+                    let there = format!("{nodes}-continued-on-{on}");
+                    run(&session, 60, Some(tmp.join(&there)));
+                    assert!(neuron_states(&session) == alone, "{there}");
+                    assert!(recorded(&there) == after, "{there}");
+                    engine.close(session.id()).unwrap();
+                }
+            }
+        },
+    )
 }
 
 /// A network of more than a million neurons has several partitions in each of the 64 shares that machines get.

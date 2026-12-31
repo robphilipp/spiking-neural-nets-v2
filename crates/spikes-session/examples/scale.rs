@@ -156,7 +156,7 @@ fn main() {
     for chunk in all.chunks(n.div_ceil(16)) {
         session
             .add_input(InputSpec::Poisson {
-                targets: chunk.to_vec(),
+                targets: chunk.to_vec().into(),
                 rate_hz: 5.0 * chunk.len() as f64,
                 mv: 12.0,
                 duration: None,

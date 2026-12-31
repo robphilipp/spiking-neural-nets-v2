@@ -17,14 +17,16 @@ use spikes_api::input::InputBatch;
 use spikes_api::protocol::{
     self as api, ApiError, ClientMessage, ErrorCode, Notice, Outcome, Request, Response, ServerMessage, SourceError,
 };
+use spikes_dna::NeuronRuns;
 use tempo_runtime::{SimDuration, SimTime};
 
 use crate::cluster::NodeSplit;
+use crate::inputs::InputSpec;
 use crate::moments::{SavedMoment, Trigger, TriggerOf};
 use crate::network::NEURON_LIST_LIMIT;
 use crate::overview::OverviewQuery;
 use crate::sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorSpec, SpikeBatch};
-use crate::session::{BuildSettings, InputSource, InputSpec, RunSettings, Session, SessionNotice, Speed, State};
+use crate::session::{BuildSettings, InputSource, RunSettings, Session, SessionNotice, Speed, State};
 use crate::viewer::{Selection, ViewSettings, Viewer};
 use crate::{Engine, SessionError, SessionId};
 
@@ -307,7 +309,7 @@ impl Connection {
                 let d = session
                     .deployment()
                     .ok_or_else(|| error(ErrorCode::Invalid, "the network isn't built"))?;
-                let shown = session.network().shown();
+                let homes = session.neuron_homes(&session.network().shown()).unwrap_or_default();
                 Ok(Response::Deployment {
                     deployment: api::Deployment {
                         nodes: d
@@ -320,9 +322,9 @@ impl Connection {
                                 synapses: n.synapses,
                             })
                             .collect(),
-                        neuron_nodes: shown.iter().map(|&i| d.neuron_nodes[i as usize]).collect(),
-                        neuron_shards: shown.iter().map(|&i| d.neuron_shards[i as usize]).collect(),
-                        neuron_pins: shown.iter().map(|&i| d.neuron_pins[i as usize].clone()).collect(),
+                        neuron_nodes: homes.iter().map(|h| h.node).collect(),
+                        neuron_shards: homes.iter().map(|h| h.shard).collect(),
+                        neuron_pins: homes.into_iter().map(|h| h.pin).collect(),
                         groups: d
                             .groups
                             .into_iter()
@@ -590,15 +592,13 @@ impl Connection {
                 let list = session
                     .spikes(from, to, u64::from(most.min(MOST_SPIKES)))
                     .map_err(api_error)?;
-                let places = session.overview_places();
-                let place = |neuron: u32| places.get(neuron as usize).copied().unwrap_or(neuron);
                 Ok(Response::Spikes {
                     spikes: api::Spikes {
                         from_ms: ms_of(list.from),
                         until_ms: ms_of(list.until),
                         count: list.count,
                         neurons: list.spikes.iter().map(|s| s.0).collect(),
-                        places: list.spikes.iter().map(|s| place(s.0)).collect(),
+                        places: session.overview_places(list.spikes.iter().map(|s| s.0)),
                         times_ms: list.spikes.iter().map(|s| ms_of(s.1)).collect(),
                     },
                 })
@@ -1011,6 +1011,24 @@ fn ms_of(t: SimTime) -> f64 {
     t.since_start().as_millis_f64()
 }
 
+/// An API list of neurons as ranges.
+fn neurons(list: api::Neurons) -> Result<NeuronRuns, ApiError> {
+    let invalid = |why: String| error(ErrorCode::Invalid, why);
+    let (mut runs, mut count) = (NeuronRuns::new(), 0u32);
+    for some in list.0 {
+        let (first, last) = match some {
+            api::Neighbors::One(neuron) => (neuron, neuron),
+            api::Neighbors::All(first, last) => (first, last),
+        };
+        if first > last || last == u32::MAX {
+            return Err(invalid(format!("neurons {first} to {last}: not a range of neurons")));
+        }
+        count = (count.checked_add(last - first + 1)).ok_or_else(|| invalid("too many neurons in a list".into()))?;
+        runs.push_range(first..last + 1);
+    }
+    Ok(runs)
+}
+
 /// An API input as the engine runs it.
 fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<InputSpec, ApiError> {
     Ok(match input {
@@ -1024,14 +1042,14 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
             let duration = duration_ms.map(duration).transpose()?;
             if in_neurons {
                 InputSpec::Background {
-                    targets,
+                    targets: neurons(targets)?,
                     rate_hz,
                     mv,
                     duration,
                 }
             } else {
                 InputSpec::Poisson {
-                    targets,
+                    targets: neurons(targets)?,
                     rate_hz,
                     mv,
                     duration,
@@ -1044,13 +1062,13 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
             mv,
             duration_ms,
         } => InputSpec::Periodic {
-            targets,
+            targets: neurons(targets)?,
             period: duration(period_ms)?,
             mv,
             duration: duration_ms.map(duration).transpose()?,
         },
         api::Input::Pulses { targets, at_ms, mv } => InputSpec::Pulses {
-            targets,
+            targets: neurons(targets)?,
             times: at_ms.into_iter().map(duration).collect::<Result<_, _>>()?,
             mv,
         },
@@ -1062,7 +1080,7 @@ fn input_spec(input: api::Input, files: &[spikes_signal::DataFile]) -> Result<In
             duration_ms,
         } => InputSpec::Signal {
             data: used_data(&formula, files),
-            channels,
+            channels: channels.into_iter().map(neurons).collect::<Result<_, _>>()?,
             formula,
             sample: duration(sample_ms)?,
             encoding: match encoding {

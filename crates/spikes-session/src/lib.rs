@@ -13,6 +13,7 @@ pub mod cluster;
 mod connection;
 mod deployment;
 pub mod input_file;
+mod inputs;
 mod moments;
 mod network;
 mod overview;
@@ -31,7 +32,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use connection::{Connection, Outgoing, api_error};
-pub use deployment::{DeployedGroup, DeployedNode, Deployment, GroupKind};
+pub use deployment::{DeployedGroup, DeployedNode, Deployment, GroupKind, NeuronHome};
+pub use inputs::{InputOf, InputSpec};
 pub use moments::{SavedMoment, Trigger, TriggerOf};
 pub use network::{GRID, NEURON_LIST_LIMIT, NetworkInfo, NeuronInfo, PopulationInfo, SYNAPSE_LIST_LIMIT, SynapseInfo};
 pub use overview::{Overview, OverviewQuery, OverviewRow};
@@ -39,8 +41,8 @@ pub use preview::{Preview, preview};
 pub use recent::SpikeList;
 pub use sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorInfo, SensorSpec, SensorStats, SpikeBatch};
 pub use session::{
-    BuildSettings, DEFAULT_MIN_DELAY, InputSource, InputSpec, NeuronSnapshot, RunSettings, Session, SessionNotice,
-    Speed, State, Trial, WeightsLoaded,
+    BuildSettings, DEFAULT_MIN_DELAY, InputSource, NeuronSnapshot, RunSettings, Session, SessionNotice, Speed, State,
+    Trial, WeightsLoaded,
 };
 pub use test_run::{TestGroupOutcome, TestOutcome, TestPlan, test_run};
 pub use viewer::{FrameStats, Selection, ViewSettings, Viewer};

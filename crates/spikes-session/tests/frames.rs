@@ -210,7 +210,7 @@ fn a_viewer_hears_where_the_weights_came_to() {
         .collect();
     session
         .add_input(spikes_session::InputSpec::Poisson {
-            targets: inputs,
+            targets: inputs.into(),
             rate_hz: 2_000.0,
             mv: 6.0,
             duration: None,
@@ -452,7 +452,10 @@ fn rebuilding_an_open_session_does_not_wait_for_the_frame_thread() {
         // Long enough for the thread to be waiting for events of the new run.
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(slowest < Duration::from_secs(1), "the slowest of 40 builds took {slowest:?}");
+    assert!(
+        slowest < Duration::from_secs(1),
+        "the slowest of 40 builds took {slowest:?}"
+    );
 }
 
 /// A viewer that doesn't read for a while misses frames. If the run's last frame was among them, no other followed, and

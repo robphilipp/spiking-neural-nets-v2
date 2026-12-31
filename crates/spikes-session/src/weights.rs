@@ -14,14 +14,11 @@ use spikes_network::{Event, NetworkParams, NeuronActor, Runtime, SimMsg};
 use tempo_runtime::{ActorId, Control, Reply, SimTime, Visit};
 
 use crate::network::NetworkInfo;
-use crate::viewer::{Selection, ViewSettings};
+use crate::viewer::{Mask, Selection, ViewSettings};
 use crate::watching::WEIGHT_BYTES;
 
 /// Looking at the weights takes the shards at most one in so many parts of their time.
 const SHARE_OF_TIME: u32 = 20;
-
-/// Which neurons, by index.
-type Mask = Arc<Vec<bool>>;
 
 /// Tells viewers how the weights change, without having the neurons tell of every change.
 pub(crate) struct WeightWatch {
@@ -45,7 +42,7 @@ struct Told {
 struct Kept {
     id: ActorId,
     /// Its index in the network.
-    index: usize,
+    index: Option<u32>,
     /// Its synapses' weights, if a viewer watches it.
     weights: Option<Vec<f32>>,
 }
@@ -53,7 +50,7 @@ struct Kept {
 struct State {
     viewers: Vec<Watcher>,
     /// The neurons that any viewer watches, if any does.
-    watched: Option<Mask>,
+    watched: Option<Arc<Mask>>,
     /// The shards that are still to answer about the current look, and for which viewers it is.
     asked: Vec<Reply<Look>>,
     asked_for: Vec<u64>,
@@ -67,7 +64,7 @@ struct State {
 struct Watcher {
     id: u64,
     selection: Selection,
-    mask: Mask,
+    mask: Arc<Mask>,
     frame: Duration,
     /// When it was last looked for it, and is to be next.
     asked: Instant,
@@ -140,17 +137,18 @@ impl WeightWatch {
                 });
             }
         }
-        let all = viewers.iter().map(|w| &w.mask).fold(None, |all: Option<Mask>, mask| {
-            Some(match all {
-                None => Arc::clone(mask),
-                Some(mut all) => {
-                    for (a, &m) in Arc::make_mut(&mut all).iter_mut().zip(&**mask) {
-                        *a |= m;
+        let all = viewers
+            .iter()
+            .map(|w| &w.mask)
+            .fold(None, |all: Option<Arc<Mask>>, mask| {
+                Some(match all {
+                    None => Arc::clone(mask),
+                    Some(mut all) => {
+                        Arc::make_mut(&mut all).add(mask);
+                        all
                     }
-                    all
-                }
-            })
-        });
+                })
+            });
         if all == *watched {
             return;
         }
@@ -189,7 +187,7 @@ impl WeightWatch {
         if due.is_empty() {
             return;
         }
-        let masks: Vec<Mask>;
+        let masks: Vec<Arc<Mask>>;
         (state.asked_for, masks) = due.into_iter().unzip();
         let (told, recording) = (Arc::clone(&self.told), Arc::clone(&self.every_change));
         state.asked = self.control.visit(move |visit| {
@@ -258,7 +256,7 @@ impl Told {
         &mut self,
         visit: &mut Visit<'_, NeuronActor, SimMsg, Event>,
         network: &NetworkInfo,
-        watched: Option<&Vec<bool>>,
+        watched: Option<&Mask>,
     ) {
         let Some(watched) = watched else {
             self.neurons = Vec::new();
@@ -269,14 +267,14 @@ impl Told {
             if place == self.neurons.len() {
                 self.neurons.push(Kept {
                     id: visited.id(),
-                    index: network.index(visited.id()).map_or(usize::MAX, |i| i as usize),
+                    index: network.index(visited.id()),
                     weights: None,
                 });
             }
             let kept = &mut self.neurons[place];
             place += 1;
             debug_assert_eq!(kept.id, visited.id(), "neurons stay where they are");
-            if !watched.get(kept.index).is_some_and(|&w| w) {
+            if !kept.index.is_some_and(|i| watched.has(i)) {
                 kept.weights = None;
             } else if kept.weights.is_none() {
                 let mut weights = Vec::with_capacity(neuron.synapses.len());
@@ -287,7 +285,7 @@ impl Told {
     }
 
     /// Tells of the weights that aren't what was last told, of the neurons in any of `masks`.
-    fn look(&mut self, visit: &mut Visit<'_, NeuronActor, SimMsg, Event>, masks: &[Mask]) -> Look {
+    fn look(&mut self, visit: &mut Visit<'_, NeuronActor, SimMsg, Event>, masks: &[Arc<Mask>]) -> Look {
         let start = Instant::now();
         let mut changes = 0;
         let mut neurons = self.neurons.iter_mut();
@@ -296,7 +294,7 @@ impl Told {
                 return;
             };
             let Some(weights) = weights else { return };
-            if !masks.iter().any(|m| m[*index]) {
+            if !index.is_some_and(|i| masks.iter().any(|m| m.has(i))) {
                 return;
             }
             let mut tell = |synapse: usize, before: f32, after: f32| {

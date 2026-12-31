@@ -51,7 +51,7 @@ fn main() {
         .collect();
     session
         .add_input(InputSpec::Poisson {
-            targets: exc.clone(),
+            targets: exc.clone().into(),
             rate_hz: hz * exc.len() as f64,
             mv: mv as f32,
             duration: None,

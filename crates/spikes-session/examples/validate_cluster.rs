@@ -215,7 +215,7 @@ fn run(
     let all: Vec<u32> = (0..network.neurons.len() as u32).collect();
     session
         .add_input(InputSpec::Poisson {
-            targets: all.clone(),
+            targets: all.clone().into(),
             rate_hz: drive.hz * all.len() as f64,
             mv: drive.mv,
             duration: None,

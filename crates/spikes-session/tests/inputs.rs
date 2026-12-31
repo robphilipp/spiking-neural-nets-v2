@@ -52,7 +52,7 @@ fn signal(name: &str, formula: &str, encoding: SampleEncoding) -> InputSource {
         name: name.into(),
         start: SimDuration::ZERO,
         input: InputSpec::Signal {
-            channels: (0..8).map(|i| vec![i]).collect(),
+            channels: (0..8).map(|i| (i..i + 1).into()).collect(),
             formula: formula.into(),
             sample: ms(1),
             encoding,
@@ -118,7 +118,7 @@ fn pulses_arrive_at_their_times_and_sources_start_when_scheduled() {
                 name: "taps".into(),
                 start: ms(100),
                 input: InputSpec::Pulses {
-                    targets: vec![0, 1],
+                    targets: vec![0, 1].into(),
                     times: vec![ms(0), ms(50), ms(400)],
                     mv: 15.0,
                 },
@@ -127,7 +127,7 @@ fn pulses_arrive_at_their_times_and_sources_start_when_scheduled() {
                 name: "late".into(),
                 start: ms(1000),
                 input: InputSpec::Periodic {
-                    targets: vec![2],
+                    targets: vec![2].into(),
                     period: ms(100),
                     mv: 15.0,
                     duration: Some(ms(450)),
@@ -201,7 +201,7 @@ fn a_pulse_source_fires_by_hand() {
                 name: "tap".into(),
                 start: SimDuration::ZERO,
                 input: InputSpec::Pulses {
-                    targets: vec![4],
+                    targets: vec![4].into(),
                     times: Vec::new(),
                     mv: 15.0,
                 },
@@ -285,4 +285,35 @@ fn trials_are_kept_with_the_inputs_recorded_and_replayed() {
     let replay = Engine::new().open_recording(&dir).unwrap();
     assert_eq!(replay.trials(), trials, "a replay has the recorded trials");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a network divided by area, each partition's neurons have a source of their own: together they're the same process.
+#[test]
+fn random_input_to_a_network_by_area_reaches_every_target_as_often() {
+    let text = "(placement=by_area, populations=[(name=a, count=3000, membrane_noise=0 mV, refractory_period=1 ms,
+        random=(box=(corner=[0, 0, 0], size=[500, 400, 10])))])";
+    let s = Engine::new().create("areas", text).unwrap();
+    s.build(BuildSettings {
+        shards: 3,
+        ..BuildSettings::default()
+    })
+    .unwrap();
+    // Two of three neurons, 20 times a second each, for 5 s: every event is a spike.
+    let targets: Vec<u32> = (0..3_000).filter(|i| i % 3 > 0).collect();
+    s.add_input(InputSpec::Poisson {
+        targets: targets.clone().into(),
+        rate_hz: 20.0 * targets.len() as f64,
+        mv: 50.0,
+        duration: Some(ms(5_000)),
+    })
+    .unwrap();
+    run_for(&s, ms(5_100));
+    let spikes: Vec<f64> = (0..3_000).map(|i| s.query_neuron(i).unwrap().spikes as f64).collect();
+    assert!(spikes.iter().step_by(3).all(|&n| n == 0.0), "not a target");
+    let of: Vec<f64> = targets.iter().map(|&i| spikes[i as usize]).collect();
+    let mean = of.iter().sum::<f64>() / of.len() as f64;
+    // (One in 50 comes too soon after another.)
+    assert!((97.0..100.5).contains(&mean), "{mean} spikes each");
+    let variance = of.iter().map(|n| (n - mean).powi(2)).sum::<f64>() / of.len() as f64;
+    assert!((0.8..1.15).contains(&(variance / mean)), "{variance} around {mean}");
 }
