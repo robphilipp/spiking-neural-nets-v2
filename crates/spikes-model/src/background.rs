@@ -202,7 +202,7 @@ impl Threshold {
     }
 
     /// It won't be lower than this, without a spike.
-    #[inline]
+    #[inline(always)]
     fn lowest(&self) -> f64 {
         self.fixed_mv + self.adapted_mv.min(0.0)
     }
@@ -304,7 +304,7 @@ impl Own {
 
     /// Goes on through all points before `limit`, or until the neuron reaches its threshold (then it is there). Keeps
     /// how near the threshold came in `spare`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn walk<const NOTE_SPARE: bool>(
         &mut self,
         p: &NeuronParams,
@@ -313,14 +313,33 @@ impl Own {
         limit: SimTime,
         spare: &mut f64,
     ) -> Stop {
+        // (Most often there is nothing to do.)
+        if !NOTE_SPARE && self.is_quiet(threshold, limit) {
+            return Stop::Limit;
+        }
+        self.go_on::<NOTE_SPARE>(p, currents, threshold, limit, spare)
+    }
+
+    /// Whether nothing happens before `limit`: there is no point, and the potential doesn't get to the threshold. Without a
+    /// current that raises it, it only does so with a signal, unless the threshold falls to where the potential is.
+    #[inline(always)]
+    fn is_quiet(&self, threshold: &Threshold, limit: SimTime) -> bool {
+        self.way.to >= limit && !self.way.rises && self.way.highest() < threshold.lowest()
+    }
+
+    fn go_on<const NOTE_SPARE: bool>(
+        &mut self,
+        p: &NeuronParams,
+        currents: &mut [Current],
+        threshold: &Threshold,
+        limit: SimTime,
+        spare: &mut f64,
+    ) -> Stop {
         loop {
-            let to = self.way.to;
-            if to >= limit && !NOTE_SPARE && !self.way.rises && self.way.potential().max(p.leak()) < threshold.lowest()
-            {
-                // (Without a current that raises the potential, it comes to the threshold only with a signal, unless that
-                // falls to where the potential is.)
+            if !NOTE_SPARE && self.is_quiet(threshold, limit) {
                 return Stop::Limit;
             }
+            let to = self.way.to;
             if self.way.refractory_until.is_none() {
                 let needed = threshold.at(to);
                 let u = self.way.u_to();
@@ -459,6 +478,12 @@ impl Way {
         self.to <= limit || self.rises && self.refractory_until.is_none() && self.u_to.is_none()
     }
 
+    /// The potential won't be higher than this without a signal, unless it [rises](Self::rises).
+    #[inline(always)]
+    fn highest(&self) -> f64 {
+        self.held[0] + self.free.max(0.0)
+    }
+
     /// The potential where it is.
     #[inline]
     pub(crate) fn potential(&self) -> f64 {
@@ -554,7 +579,8 @@ impl Way {
         // (0 or less: no leak.)
         let per_tau = if p.decay_ms > 0.0 { 1.0 / p.decay_ms } else { 0.0 };
         self.rate = per_tau;
-        self.rises = currents.iter().any(|c| c.level > 0.0);
+        // (See `highest`: that doesn't go for gated ones, by the way they are followed here.)
+        self.rises = currents.iter().any(|c| c.level > 0.0 || c.gate.is_some());
         if currents.is_empty() {
             self.end = self.at.saturating_add(duration_ms(SLOW_MS));
             return;
