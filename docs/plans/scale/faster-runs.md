@@ -190,7 +190,7 @@ Found on the way, and left as it is:
 
 ### What came out of C
 
-Built on the branch `claude/grid-everywhere`.
+Built on the branch `claude/grid-everywhere`, which is merged into `main`.
 
 - **Clusters** use the grid if every machine can. Results are the same to the last bit as in one process, however the
   neurons are spread. A run that was saved on a cluster goes on in one process, and the other way round.
