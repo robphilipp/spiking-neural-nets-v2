@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { WebSocketClient } from "@spikes/client";
 import { addBackground, addPulse } from "./helpers";
 
 /** An example network (the tests run from apps/spikes-ui). */
@@ -208,4 +209,26 @@ test("the no-spikes toast waits for a simulated second of silence: 8 wall second
   await expect(toast).toBeVisible({ timeout: 8000 });
   await page.getByTestId("stop").click();
   await expect(toast).toBeHidden();
+});
+
+test("a session on the engine can be picked while on the Run page", async ({ page, baseURL }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const client = await WebSocketClient.connect(baseURL!);
+  const { id } = await client.createSession("elsewhere", "(neurons=[(name=one, position=[0, 0, 0]), (name=two, position=[50, 0, 0])])");
+  try {
+    await client.build(id, {});
+    await page.goto("/");
+    await expect(page.getByTestId("connection")).toHaveText("connected");
+    await page.getByTestId("nav-run").click();
+    await expect(page.getByText("Open or write a network on the Network page")).toBeVisible();
+    await page.getByTestId("session-picker").click();
+    await page.getByRole("option", { name: /elsewhere/ }).click();
+    await expect(page.getByTestId("state")).toHaveText("ready");
+    await expect(page.getByText("2 neurons").first()).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await client.closeSession(id);
+    client.close();
+  }
 });
