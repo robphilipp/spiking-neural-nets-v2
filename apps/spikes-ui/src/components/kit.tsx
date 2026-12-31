@@ -140,6 +140,7 @@ export function Choice<T extends string | number>({
   onChange,
   width,
   disabled,
+  title,
   testId,
 }: {
   label: string;
@@ -148,11 +149,12 @@ export function Choice<T extends string | number>({
   onChange: (value: T) => void;
   width?: number;
   disabled?: boolean;
+  title?: string;
   testId?: string;
 }) {
   const id = useId();
   return (
-    <div className="grid gap-1" style={width ? { width } : undefined}>
+    <div className="grid gap-1" style={width ? { width } : undefined} title={title}>
       <Label htmlFor={id} className="text-xs font-normal text-muted-foreground">
         {label}
       </Label>

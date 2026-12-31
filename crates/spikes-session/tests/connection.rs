@@ -98,7 +98,7 @@ fn the_app_gets_the_networks_shape() {
         network
     };
     let tube = "(shape=(tube=(points=[[0, 0, 0], [50, 20, 0], [100, 0, 0]], radius=[5, 10, 20])), neurons=[(name=a, position=[0, 0, 0])])";
-    let Some(spikes_api::protocol::Shape::Tube { points, radii }) = network(tube).shape else {
+    let Some(spikes_api::protocol::Shape::Tube { points, radii }) = network(tube).shape.map(|shape| *shape) else {
         panic!()
     };
     assert_eq!(points.len(), radii.len());
@@ -310,6 +310,41 @@ fn a_session_through_the_protocol() {
         }) => {}
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_time_step_through_the_protocol() {
+    let mut client = Client::new(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let cell = |noise: &str| {
+        format!(
+            "(time_step=0.2 ms, neurons=[(name=a, membrane_noise={noise} mV, refractory_period=3 ms, position=[0, 0, 0])])"
+        )
+    };
+    let mut built = |text: &str, settings: Value| {
+        let created = client.ok(json!({"type": "createSession", "name": "steps", "description": text}));
+        let Response::Session { session } = created else {
+            panic!("{created:?}")
+        };
+        match client.call(json!({"type": "build", "session": session.id, "settings": settings})) {
+            Outcome::Ok(_) => {}
+            Outcome::Error(e) => return Err(e.message),
+        }
+        let got = client.ok(json!({"type": "getNetwork", "session": session.id}));
+        let Response::Network { network } = got else {
+            panic!("{got:?}")
+        };
+        Ok((network.time_step_ms, network.not_in_steps))
+    };
+    // As the network says, or as the build does.
+    assert_eq!(built(&cell("0"), json!({})), Ok((Some(0.2), None)));
+    assert_eq!(built(&cell("0"), json!({"timeStepMs": 0.1})), Ok((Some(0.1), None)));
+    assert_eq!(built(&cell("0"), json!({"timeStepMs": 0})), Ok((None, None)));
+    let why = "'a' has membrane noise".to_string();
+    assert_eq!(built(&cell("0.1"), json!({"timeStepMs": 0.1})), Ok((None, Some(why))));
+    let error = built(&cell("0"), json!({"timeStepMs": 5})).unwrap_err();
+    assert!(error.contains("a time step must be from 0.02 ms to 1 ms"), "{error}");
+    let error = built(&cell("0"), json!({"timeStepMs": -1})).unwrap_err();
+    assert!(error.contains("timeStepMs must be ≥ 0"), "{error}");
 }
 
 #[test]

@@ -19,6 +19,7 @@
 //   [run]
 //   seed = 1
 //   shards = 2                  (left out: one per fast core)
+//   time_step_ms = 0.1   # neurons computed together in steps; 0: each signal at its exact time (omit: as the network says)
 //   speed = 1.0          # simulated s per wall s; "max" for as fast as possible
 //   auto_slowdown = true    # slow down when the run can't keep up (omit for off)
 //   duration_s = 10      # omit to run until stopped
@@ -35,6 +36,9 @@ export interface RunSettings {
   seed: number;
   /** Worker threads; null: one per fast core of the engine's machine (see `mainShards`). */
   shards: number | null;
+  /** Neurons are computed together in steps of this length, ms; 0: each signal at its exact time; null: as the network file
+   *  says (`time_step`). */
+  timeStepMs: number | null;
   /** Simulated seconds per wall second; null: as fast as possible. */
   speed: number | null;
   /** Slow down to what the machine can manage when the run can't keep up with its speed. */
@@ -88,7 +92,7 @@ export function viewFor(project: Pick<Project, "views">, network: string, inputs
 /** A network's name as shown: its file, without `.boo`. */
 export const networkLabel = (file: string): string => file.replace(/\.boo$/i, "");
 
-export const DEFAULT_RUN: RunSettings = { seed: 1, shards: null, speed: 1, autoSlowdown: false, durationS: null };
+export const DEFAULT_RUN: RunSettings = { seed: 1, shards: null, timeStepMs: null, speed: 1, autoSlowdown: false, durationS: null };
 
 /** A new project's input file. */
 export const DEFAULT_INPUTS = "inputs.inputs.toml";
@@ -215,6 +219,7 @@ export function parseProject(text: string): ParsedProject {
       run: {
         seed: run.seed === undefined ? DEFAULT_RUN.seed : number(run.seed, "run.seed", Number.isInteger),
         shards: run.shards === undefined ? DEFAULT_RUN.shards : number(run.shards, "run.shards", (n) => Number.isInteger(n) && n >= 1),
+        timeStepMs: run.time_step_ms === undefined ? null : number(run.time_step_ms, "run.time_step_ms", (n) => n === 0 || (n >= 0.02 && n <= 1)),
         speed,
         autoSlowdown: run.auto_slowdown === true,
         durationS: run.duration_s === undefined ? null : number(run.duration_s, "run.duration_s", (n) => n > 0),
@@ -231,6 +236,7 @@ export function parseProject(text: string): ParsedProject {
 /** Writes `project.toml`. */
 export function serializeProject(p: Project): string {
   const run: Record<string, unknown> = { seed: p.run.seed, ...(p.run.shards === null ? {} : { shards: p.run.shards }), speed: p.run.speed ?? "max" };
+  if (p.run.timeStepMs !== null) run.time_step_ms = p.run.timeStepMs;
   if (p.run.autoSlowdown) run.auto_slowdown = true;
   if (p.run.durationS !== null) run.duration_s = p.run.durationS;
   if (p.run.moments) run.moments = momentsToml(p.run.moments);

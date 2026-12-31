@@ -15,6 +15,7 @@ import {
 } from "stream-charts";
 import { cn } from "@/lib/utils";
 import { countText, fixedText, framesText, lagText, simTimeText, spikesText } from "../statFormat";
+import { TimeStepChoice } from "@/components/TimeStepChoice";
 import { Choice, Field, Heading, Notice, NumberField, Panel, Row, Stat, StateBadge, Toggle } from "@/components/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -239,7 +240,10 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
   }, [session.simMs, seeking]);
   /** The input file the current network was built with (it's given to the run at Build). */
   const builtInputs = useSession((s) => s.builtInputs);
-  const needsRebuild = network !== null && inputsChanged(builtInputs, inputsName, inputs);
+  const newInputs = network !== null && inputsChanged(builtInputs, inputsName, inputs);
+  const builtTimeStepMs = useSession((s) => s.builtTimeStepMs);
+  const newTimeStep = network !== null && builtTimeStepMs !== undefined && builtTimeStepMs !== run.timeStepMs;
+  const needsRebuild = newInputs || newTimeStep;
   const canFire = useCanFire(inputsName, inputs);
   const [rasterRef, width] = useWidth();
   // Connected sensors (from this page, the Inputs page or any other client), refreshed every second.
@@ -594,7 +598,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     }
   })();
   const stripItems: StripItem[] = [
-    { label: "Input", value: runInputs === null ? "none" : runInputs.replace(/\.inputs\.toml$/, ""), warn: needsRebuild, testId: "strip-input" },
+    { label: "Input", value: runInputs === null ? "none" : runInputs.replace(/\.inputs\.toml$/, ""), warn: newInputs, testId: "strip-input" },
     // The figures as the timing panel has them: fixed widths (statFormat.ts), so the strip doesn't move.
     { label: "Simulated", value: simTimeText(simMs), testId: "strip-sim-time" },
     ...(trials.length > 0 ? [{ label: "Trial", value: trialAt(trials, simMs) }] : []),
@@ -1240,6 +1244,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         <Row className="items-end">
           <ShardsField label="Shards" width={90} value={run.shards} fallback={shards} onChange={(v) => runSettingsChanged({ shards: v })} />
           <NumberField label="Seed" width={90} integer min={0} value={seed} onChange={(v) => runSettingsChanged({ seed: v })} />
+          {!replay && <TimeStepChoice value={run.timeStepMs} onChange={(ms) => runSettingsChanged({ timeStepMs: ms })} />}
           <Button
             variant={needsRebuild && !running ? "default" : "outline"}
             className={needsRebuild && !running ? "bg-warning text-black hover:bg-warning/80" : undefined}
@@ -1251,6 +1256,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
                 await buildNetwork(client!, id, {
                   shards,
                   seed,
+                  timeStepMs: replay ? null : run.timeStepMs,
                   cluster: replay ? null : clusterSettings(useSettings.getState(), shards),
                   inputs: replay ? null : inputs,
                   inputsKey: inputsKey(inputsName, inputs),
@@ -1268,12 +1274,18 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           {network && (
             <span className="pb-1.5 text-sm text-muted-foreground">
               {network.neurons.length.toLocaleString()} neurons · {network.synapseCount.toLocaleString()} synapses
+              {network.timeStepMs != null && <span data-testid="in-steps"> · steps of {network.timeStepMs} ms</span>}
             </span>
           )}
           <div className="pb-1.5">
             <StateBadge state={state} data-testid="state" />
           </div>
         </Row>
+        {network?.notInSteps && (
+          <p className="text-xs text-warning" data-testid="not-in-steps">
+            This network can't use a time step, so it runs exactly: {network.notInSteps}.
+          </p>
+        )}
       </Panel>
 
       <Panel data-testid="run-panel">
@@ -1532,7 +1544,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
         )}
         {needsRebuild && !replay && (
           <p className="text-xs text-warning" data-testid="rebuild-hint">
-            Inputs are given to the run when the network is built: {running ? "stop and rebuild" : "press Rebuild"} to apply the change.
+            {newInputs ? "Inputs are given to the run" : "The time step is set"} when the network is built: {running ? "stop and rebuild" : "press Rebuild"} to apply the change.
           </p>
         )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">

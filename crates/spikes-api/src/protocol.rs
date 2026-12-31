@@ -526,6 +526,11 @@ pub struct BuildSettings {
     /// The shortest connection delay in ms (default 0.1).
     #[ts(optional)]
     pub min_delay_ms: Option<f64>,
+    /// Compute all neurons together in steps of this length, in ms (0.02 to 1), if the network allows it
+    /// (`Network.timeStepMs` says): much faster for a large network that is active everywhere. 0: each event at its own
+    /// time. Omitted: as the description says (`time_step`).
+    #[ts(optional)]
+    pub time_step_ms: Option<f64>,
     /// Report learning weight changes (default true).
     #[ts(optional)]
     pub record_weights: Option<bool>,
@@ -1209,8 +1214,12 @@ pub struct Network {
     pub learning_rules: Vec<String>,
     /// The description's sets, in description order.
     pub sets: Vec<NeuronSet>,
+    /// The length of the steps that all neurons are computed in together, in ms; none: each event at its own time.
+    pub time_step_ms: Option<f64>,
+    /// Why they aren't computed in steps, although it was asked for.
+    pub not_in_steps: Option<String>,
     /// What the network has to fit in, if the description says.
-    pub shape: Option<Shape>,
+    pub shape: Option<Box<Shape>>,
     /// The body that its muscles bend, if the description gives one.
     pub body: Option<Box<Body>>,
 }

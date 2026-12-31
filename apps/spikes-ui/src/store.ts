@@ -433,6 +433,8 @@ export interface CurrentSession {
   builtInputs: string | null;
   /** The node agents the network was built on (none: this engine alone). */
   builtNodes: string[];
+  /** The time step it was asked to be built with (`RunSettings.timeStepMs`); undefined for a session opened as it was. */
+  builtTimeStepMs?: number | null;
   /** Counts builds (and sessions opened): live views keep their data until this or the session changes (adding or
    *  pruning connections changes the network, but not this). */
   build: number;
@@ -523,17 +525,16 @@ export function momentsChanged(change: (moments: MomentsSaved) => MomentsSaved) 
   useSession.setState((s) => ({ moments: change(s.moments) }));
 }
 
-/** A network was built (or reset to as built): its run starts at time 0. `inputs`: the input file it was given (a
- *  reset keeps what the build had). */
-export function built(network: Network, inputs?: string | null, nodes?: string[]) {
+/** A network was built (or reset to as built): its run starts at time 0. `how`: the input file it was given, the nodes it
+ *  was built on and the time step asked for (a reset keeps what the build had). */
+export function built(network: Network, how?: { inputs: string; nodes: string[]; timeStepMs: number | null }) {
   useSession.setState((s) => ({
     network,
     state: "ready",
     simMs: s.replayStartMs,
     moments: NONE_SAVED,
     build: ++builds,
-    builtInputs: inputs === undefined ? s.builtInputs : inputs,
-    builtNodes: nodes === undefined ? s.builtNodes : nodes,
+    ...(how && { builtInputs: how.inputs, builtNodes: how.nodes, builtTimeStepMs: how.timeStepMs }),
   }));
 }
 

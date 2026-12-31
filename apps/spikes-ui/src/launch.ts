@@ -37,6 +37,7 @@ export async function applyAndBuild(client: ProtocolClient): Promise<void> {
   await buildNetwork(client, session, {
     shards,
     seed: project.run.seed,
+    timeStepMs: project.run.timeStepMs,
     cluster: clusterSettings(useSettings.getState(), shards),
     inputs,
     inputsKey: inputsKey(name0, inputs),
