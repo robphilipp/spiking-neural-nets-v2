@@ -42,7 +42,8 @@ pub struct BuildOptions {
     /// any number.
     pub threads: usize,
     /// Compute all neurons together in steps of this length ([`Runtime::run_in_steps`]) instead of each event at its own
-    /// time, if everything in the network can be: [`Network::time_step`], [`Network::not_in_steps`].
+    /// time, if everything in the network can be: [`Network::time_step`], [`Network::not_in_steps`]. On a cluster every
+    /// node must be asked for the same, and [told](Network::agree_on_steps) whether the others can.
     pub time_step: Option<SimDuration>,
     /// How often the bend of a body that neurons feel is worked out and felt ([`crate::body::TICK`]).
     pub body_tick: SimDuration,
@@ -148,6 +149,19 @@ pub struct Network {
 }
 
 impl Network {
+    /// On a cluster, once: has the neurons computed in steps ([`BuildOptions::time_step`]) if every node's can be.
+    /// `others_cant`: why another node's can't, if so.
+    pub fn agree_on_steps(&mut self, rt: &mut Runtime, others_cant: Option<String>) {
+        if self.time_step.is_some() && others_cant.is_some() {
+            self.time_step = None;
+            self.not_in_steps = others_cant;
+        }
+        if let Some(step) = self.time_step {
+            let seed = rt.seed();
+            rt.run_in_steps(step, |_| NeuronsInSteps::new(step, seed));
+        }
+    }
+
     /// The neuron with this name.
     pub fn neuron(&self, name: &str) -> Option<NeuronRef> {
         self.ids.get(self.names.index(name)?).map(NeuronRef::new)
@@ -575,11 +589,9 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     let not_in_steps = options.time_step.and_then(|step| {
         let populations = neuron_kinds.iter().map(|&k| kinds[k as usize].population);
         let shortest = SimDuration::from_nanos(u64::from(shortest));
-        if clustered {
-            Some("the network runs on several machines".to_string())
-        } else if !matches!(options.jitter, Jitter::None) {
+        if !matches!(options.jitter, Jitter::None) {
             Some("delays have random timing noise".to_string())
-        } else if n > MOST_NEURONS_IN_STEPS * rt.shards() {
+        } else if own.len() > MOST_NEURONS_IN_STEPS * rt.shards() {
             Some(format!(
                 "there are more than {MOST_NEURONS_IN_STEPS} neurons to a thread"
             ))
@@ -590,11 +602,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         }
     });
     let time_step = options.time_step.filter(|_| not_in_steps.is_none());
-    if let Some(step) = time_step {
-        let seed = rt.seed();
-        rt.run_in_steps(step, |_| NeuronsInSteps::new(step, seed));
-    }
-    Network {
+    let mut network = Network {
         ids,
         params,
         synapse_count,
@@ -608,5 +616,9 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         names,
         connection_keys,
         synapse_runs: Arc::new(synapse_runs),
+    };
+    if !clustered {
+        network.agree_on_steps(rt, None);
     }
+    network
 }

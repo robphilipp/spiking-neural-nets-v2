@@ -332,7 +332,7 @@ Without `time_step`, every signal counts at its exact time. That is best for sma
 
 **Values:** 0.02 ms to 1 ms. 0.1 ms is usual. It should be well below the shortest delay and the refractory period.
 
-**Note:** not everything can be computed on a grid yet. Networks with resonators, bistable neurons, `membrane_noise`, neuromodulators, weight decay, weight noise, normalization, `stdp_alpha`, `stdp_mu`, connections shorter than a step, or refractory periods shorter than the rise time and two steps run as if there were no `time_step`, and so do networks on several machines. The engine says so, and why.",
+**Note:** not everything can be computed on a grid yet. Networks with resonators, bistable neurons, `membrane_noise`, neuromodulators, weight decay, weight noise, normalization, `stdp_alpha`, `stdp_mu`, connections shorter than a step, or refractory periods shorter than the rise time and two steps run as if there were no `time_step`. The engine says so, and why.",
     ),
     // ----- nodes -----
     (

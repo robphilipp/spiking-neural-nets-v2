@@ -107,25 +107,43 @@ fn run(session: &Session, ms: u64, record: Option<PathBuf>) -> Option<spikes_rec
     })
 }
 
+/// The line-sensor network, or (for steps) one like it with nothing that can't be computed in steps.
+fn line_sensor_text(for_steps: bool) -> String {
+    let mut text = data("networks", "line-sensor-layers-wta.boo");
+    if for_steps {
+        for (with, without) in [
+            ("membrane_noise=0.1 mV", "membrane_noise=0 mV"),
+            ("membrane_noise=1 mV", "membrane_noise=0 mV"),
+            ("refractory_period=0.1 ms", "refractory_period=3 ms"),
+            ("decay=(time=2 h), ", ""),
+        ] {
+            text = text.replace(with, without);
+        }
+    }
+    text
+}
+
 /// Builds the line-sensor network (on `nodes`, if any, divided as `split` says), drives its inputs, observes some neurons, and runs it twice
 /// (the second time recorded); returns what a viewer saw, a neuron's final state, and the recording's row counts.
 fn line_sensor(
     engine: &Engine,
     nodes: Vec<String>,
     split: NodeSplit,
+    time_step: Option<SimDuration>,
     record: PathBuf,
 ) -> (Seen, String, String, String) {
-    let session = engine
-        .create("line", data("networks", "line-sensor-layers-wta.boo"))
-        .unwrap();
+    let text = line_sensor_text(time_step.is_some());
+    let session = engine.create("line", text).unwrap();
     session.set_nodes(nodes).unwrap();
     session.set_split(split).unwrap();
     let network = session
         .build(BuildSettings {
             shards: 2,
+            time_step,
             ..BuildSettings::default()
         })
         .unwrap();
+    assert_eq!((network.time_step, &network.not_in_steps), (time_step, &None));
     assert_eq!(network.neurons.len(), 69);
     assert_eq!(network.synapses.len(), 871, "every node's synapses are listed");
     let inputs: Vec<u32> = (0..network.neurons.len() as u32)
@@ -135,6 +153,8 @@ fn line_sensor(
     let viewer = session.attach(ViewSettings {
         membrane: vec![0, last],
         weights: Selection::All,
+        // (In steps, there are many potentials: with less, spikes would only be counted.)
+        budget_bytes_per_s: 1 << 30,
         ..ViewSettings::default()
     });
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -187,61 +207,69 @@ fn table_rows(file: &Path) -> Vec<String> {
 
 #[test]
 fn a_cluster_session_sees_exactly_what_one_process_sees() {
-    tempo_testkit::with_timeout(
-        std::time::Duration::from_secs(120),
-        "a_cluster_session_sees_exactly_what_one_process_sees",
-        || {
-            let engine = Engine::new();
-            let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-            let (alone, alone_state, alone_rows, alone_synapses) =
-                line_sensor(&engine, Vec::new(), NodeSplit::default(), tmp.join("cluster-alone"));
-            assert!(
-                alone.spikes.len() > 200 && !alone.membrane.is_empty() && alone.weights.len() > 100,
-                "{} spikes",
-                alone.spikes.len()
+    sees_what_one_process_sees("a_cluster_session_sees_exactly_what_one_process_sees", None);
+}
+
+#[test]
+fn a_cluster_session_in_steps_sees_exactly_what_one_process_sees() {
+    let step = Some(SimDuration::from_micros(100));
+    sees_what_one_process_sees("a_cluster_session_in_steps_sees_exactly_what_one_process_sees", step);
+}
+
+fn sees_what_one_process_sees(test: &'static str, time_step: Option<SimDuration>) {
+    tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
+        let engine = Engine::new();
+        let tmp = &Path::new(env!("CARGO_TARGET_TMPDIR")).join(if time_step.is_some() { "steps" } else { "exact" });
+        let alone_there = tmp.join("cluster-alone");
+        let (alone, alone_state, alone_rows, alone_synapses) =
+            line_sensor(&engine, Vec::new(), NodeSplit::default(), time_step, alone_there);
+        assert!(
+            alone.spikes.len() > 200 && !alone.membrane.is_empty() && alone.weights.len() > 100,
+            "{} spikes",
+            alone.spikes.len()
+        );
+        // Equal shares, and uneven ones with other numbers of shards, down to a node with almost everything.
+        let splits = [
+            NodeSplit::default(),
+            NodeSplit {
+                shards: vec![1, 3],
+                shares: vec![70.0, 10.0, 20.0],
+            },
+            NodeSplit {
+                shards: vec![5, 1],
+                shares: vec![1.0, 30.0, 0.5],
+            },
+        ];
+        for (k, split) in splits.into_iter().enumerate() {
+            let there = tmp.join(format!("cluster-3-{k}"));
+            let (cluster, cluster_state, cluster_rows, cluster_synapses) =
+                line_sensor(&engine, agents(2), split, time_step, there);
+            assert_eq!(cluster.spikes.len(), alone.spikes.len());
+            assert_eq!(cluster.spikes, alone.spikes, "the same spikes at the same times");
+            assert_eq!(cluster.membrane, alone.membrane, "the same membrane traces");
+            assert_eq!(cluster.weights, alone.weights, "the same weights");
+            assert_eq!(cluster_state, alone_state, "a neuron on another node answers queries");
+            // (How many system notices there are depends on which neurons share a shard: a new connection between
+            // two shards can shorten the delay between them, which is one.)
+            let recorded = |rows: &str| rows.split_once(", system: ").unwrap().0.to_string();
+            assert_eq!(
+                recorded(&cluster_rows),
+                recorded(&alone_rows),
+                "the recording has everything"
             );
-            // Equal shares, and uneven ones with other numbers of shards, down to a node with almost everything.
-            let splits = [
-                NodeSplit::default(),
-                NodeSplit {
-                    shards: vec![1, 3],
-                    shares: vec![70.0, 10.0, 20.0],
-                },
-                NodeSplit {
-                    shards: vec![5, 1],
-                    shares: vec![1.0, 30.0, 0.5],
-                },
-            ];
-            for (k, split) in splits.into_iter().enumerate() {
-                let (cluster, cluster_state, cluster_rows, cluster_synapses) =
-                    line_sensor(&engine, agents(2), split, tmp.join(format!("cluster-3-{k}")));
-                assert_eq!(cluster.spikes.len(), alone.spikes.len());
-                assert_eq!(cluster.spikes, alone.spikes, "the same spikes at the same times");
-                assert_eq!(cluster.membrane, alone.membrane, "the same membrane traces");
-                assert_eq!(cluster.weights, alone.weights, "the same weights");
-                assert_eq!(cluster_state, alone_state, "a neuron on another node answers queries");
-                // (How many system notices there are depends on which neurons share a shard: a new connection between
-                // two shards can shorten the delay between them, which is one.)
-                let recorded = |rows: &str| rows.split_once(", system: ").unwrap().0.to_string();
-                assert_eq!(
-                    recorded(&cluster_rows),
-                    recorded(&alone_rows),
-                    "the recording has everything"
-                );
-                if k == 0 {
-                    assert_eq!(cluster_rows, alone_rows);
-                }
-                for table in EventTable::ALL {
-                    let rows = |dir: &str| table_rows(&tmp.join(dir).join(table.file()));
-                    assert_eq!(rows(&format!("cluster-3-{k}")), rows("cluster-alone"), "{table:?}");
-                }
-                assert_eq!(
-                    cluster_synapses, alone_synapses,
-                    "the same synapses after connecting and pruning"
-                );
+            if k == 0 {
+                assert_eq!(cluster_rows, alone_rows);
             }
-        },
-    )
+            for table in EventTable::ALL {
+                let rows = |dir: &str| table_rows(&tmp.join(dir).join(table.file()));
+                assert_eq!(rows(&format!("cluster-3-{k}")), rows("cluster-alone"), "{table:?}");
+            }
+            assert_eq!(
+                cluster_synapses, alone_synapses,
+                "the same synapses after connecting and pruning"
+            );
+        }
+    })
 }
 
 /// How many partitions and shards each node of the session's cluster runs.
@@ -519,68 +547,80 @@ fn a_longer_delay_between_nodes_needs_fewer_check_ins_and_repeats_exactly() {
 
 #[test]
 fn best_effort_runs_follow_the_coordinators_clock_and_count_late_spikes() {
-    tempo_testkit::with_timeout(
-        std::time::Duration::from_secs(120),
+    best_effort(
         "best_effort_runs_follow_the_coordinators_clock_and_count_late_spikes",
-        || {
-            let engine = Engine::new();
-            let session = engine
-                .create("line", data("networks", "line-sensor-layers-wta.boo"))
-                .unwrap();
-            session.set_nodes(agents(2)).unwrap();
-            let network = session.build(BuildSettings::default()).unwrap();
-            let inputs: Vec<u32> = (0..network.neurons.len() as u32)
-                .filter(|&i| network.neurons.get(i).unwrap().name.starts_with("input-"))
-                .collect();
-            session
-                .add_input(InputSpec::Poisson {
-                    targets: inputs,
-                    rate_hz: 2_000.0,
-                    mv: 6.0,
-                    duration: None,
-                })
-                .unwrap();
-            session.set_lockstep(false);
-            session
-                .start(RunSettings {
-                    speed: Speed::Factor(1.0),
-                    duration: None,
-                    record: None,
-                })
-                .unwrap();
-            std::thread::sleep(Duration::from_millis(400));
-            // Pause, step and resume reach every node.
-            session.pause().unwrap();
-            std::thread::sleep(Duration::from_millis(50));
-            let paused = session.sim_time();
-            session.step(SimDuration::from_millis(20)).unwrap();
-            std::thread::sleep(Duration::from_millis(50));
-            session.resume().unwrap();
-            std::thread::sleep(Duration::from_millis(200));
-            session.stop().unwrap();
-            assert_eq!(session.failure(), None);
-            assert!(
-                session.sim_time() > paused + SimDuration::from_millis(100),
-                "it resumed"
-            );
-            let status = session.cluster_status().unwrap();
-            assert!(!status.lockstep);
-            let crossing: u64 = status.links.iter().map(|(_, _, a)| a.events).sum();
-            assert!(crossing > 100, "spikes crossed between nodes: {:?}", status.links);
-            assert!(
-                status
-                    .links
-                    .iter()
-                    .any(|(from, to, _)| *from != 0 && *to == 0 || *to != 0),
-                "every link reported"
-            );
+        None,
+    );
+}
 
-            // An exact run afterwards still works (as fast as possible is always in lockstep).
-            run(&session, 200, None);
-            assert!(session.cluster_status().unwrap().lockstep);
-            engine.close(session.id()).unwrap();
-        },
-    )
+#[test]
+fn best_effort_runs_in_steps_do_too() {
+    let step = Some(SimDuration::from_micros(100));
+    best_effort("best_effort_runs_in_steps_do_too", step);
+}
+
+fn best_effort(test: &'static str, time_step: Option<SimDuration>) {
+    tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
+        let engine = Engine::new();
+        let session = engine.create("line", line_sensor_text(time_step.is_some())).unwrap();
+        session.set_nodes(agents(2)).unwrap();
+        let settings = BuildSettings {
+            time_step,
+            ..BuildSettings::default()
+        };
+        let network = session.build(settings).unwrap();
+        assert_eq!(network.time_step, time_step);
+        let inputs: Vec<u32> = (0..network.neurons.len() as u32)
+            .filter(|&i| network.neurons.get(i).unwrap().name.starts_with("input-"))
+            .collect();
+        session
+            .add_input(InputSpec::Poisson {
+                targets: inputs,
+                rate_hz: 2_000.0,
+                mv: 6.0,
+                duration: None,
+            })
+            .unwrap();
+        session.set_lockstep(false);
+        session
+            .start(RunSettings {
+                speed: Speed::Factor(1.0),
+                duration: None,
+                record: None,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        // Pause, step and resume reach every node.
+        session.pause().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let paused = session.sim_time();
+        session.step(SimDuration::from_millis(20)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        session.resume().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        session.stop().unwrap();
+        assert_eq!(session.failure(), None);
+        assert!(
+            session.sim_time() > paused + SimDuration::from_millis(100),
+            "it resumed"
+        );
+        let status = session.cluster_status().unwrap();
+        assert!(!status.lockstep);
+        let crossing: u64 = status.links.iter().map(|(_, _, a)| a.events).sum();
+        assert!(crossing > 100, "spikes crossed between nodes: {:?}", status.links);
+        assert!(
+            status
+                .links
+                .iter()
+                .any(|(from, to, _)| *from != 0 && *to == 0 || *to != 0),
+            "every link reported"
+        );
+
+        // An exact run afterwards still works (as fast as possible is always in lockstep).
+        run(&session, 200, None);
+        assert!(session.cluster_status().unwrap().lockstep);
+        engine.close(session.id()).unwrap();
+    })
 }
 
 /// Runs the line-sensor network on two nodes in best effort at a speed far beyond any machine for half a second of wall
@@ -735,10 +775,10 @@ learning_rules=[
 ],
 )";
 
-/// Builds the saved-run test network on `nodes` (none: this process), runs it with input and a connection made
+/// Builds a saved-run test network on `nodes` (none: this process), runs it with input and a connection made
 /// while running, and returns (the saved run at 200 ms, every neuron's state at 500 ms).
-fn saved_run(engine: &Engine, nodes: Vec<String>) -> (Vec<u8>, Vec<spikes_session::NeuronSnapshot>) {
-    let session = engine.create("saved", SAVED_NET).unwrap();
+fn saved_run(engine: &Engine, text: &str, nodes: Vec<String>) -> (Vec<u8>, Vec<spikes_session::NeuronSnapshot>) {
+    let session = engine.create("saved", text).unwrap();
     session.set_nodes(nodes).unwrap();
     session
         .build(BuildSettings {
@@ -772,48 +812,63 @@ fn neuron_states(session: &Session) -> Vec<spikes_session::NeuronSnapshot> {
 
 #[test]
 fn a_run_saved_on_a_cluster_continues_anywhere() {
-    tempo_testkit::with_timeout(
-        std::time::Duration::from_secs(120),
-        "a_run_saved_on_a_cluster_continues_anywhere",
-        || {
-            let engine = Engine::new();
-            let (local_save, expected) = saved_run(&engine, Vec::new());
-            assert!(
-                expected.iter().map(|n| n.spikes).sum::<u64>() > 1_000,
-                "the network is active"
-            );
-            let (cluster_save, on_cluster) = saved_run(&engine, agents(2));
-            assert_eq!(on_cluster, expected, "a cluster runs it exactly like one process");
+    continues_anywhere("a_run_saved_on_a_cluster_continues_anywhere", SAVED_NET.into());
+}
 
-            // Saved on 2 nodes; saved in one process: continued in one process, on 2 agents, on 3 with
-            // uneven shares.
-            for (saved, what) in [
-                (&cluster_save, "saved on a cluster"),
-                (&local_save, "saved in one process"),
-            ] {
-                for nodes in [0, 2, 3] {
-                    let session = engine
-                        .create("continued", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
-                        .unwrap();
-                    session.set_nodes(agents(nodes)).unwrap();
-                    if nodes == 3 {
-                        let shares = vec![1.0, 5.0, 2.0, 2.0];
-                        let shards = vec![3, 1, 2];
-                        session.set_split(NodeSplit { shards, shares }).unwrap();
-                    }
-                    let network = session.load_saved(saved, 1).unwrap();
-                    assert_eq!(
-                        network.synapse_count,
-                        expected_synapses(&network),
-                        "{what}, {nodes} nodes"
-                    );
-                    run(&session, 300, None);
-                    assert_eq!(neuron_states(&session), expected, "{what}, continued on {nodes} nodes");
-                    session.leave_cluster();
+#[test]
+fn a_run_in_steps_saved_on_a_cluster_continues_anywhere() {
+    // (Nothing with noise or decay can be computed in steps.)
+    let text = SAVED_NET
+        .replacen("(\n", "(\ntime_step=0.1 ms,\n", 1)
+        .replace("decay=(time=1500 ms), ", "")
+        .replace(
+            "random=(box",
+            "membrane_noise=0 mV, refractory_period=3 ms, random=(box",
+        );
+    continues_anywhere("a_run_in_steps_saved_on_a_cluster_continues_anywhere", text);
+}
+
+fn continues_anywhere(test: &'static str, text: String) {
+    tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
+        let engine = Engine::new();
+        let time_step = text.contains("time_step").then_some(SimDuration::from_micros(100));
+        let (local_save, expected) = saved_run(&engine, &text, Vec::new());
+        assert!(
+            expected.iter().map(|n| n.spikes).sum::<u64>() > 1_000,
+            "the network is active"
+        );
+        let (cluster_save, on_cluster) = saved_run(&engine, &text, agents(2));
+        assert_eq!(on_cluster, expected, "a cluster runs it exactly like one process");
+
+        // Saved on 2 nodes; saved in one process: continued in one process, on 2 agents, on 3 with
+        // uneven shares.
+        for (saved, what) in [
+            (&cluster_save, "saved on a cluster"),
+            (&local_save, "saved in one process"),
+        ] {
+            for nodes in [0, 2, 3] {
+                let session = engine
+                    .create("continued", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
+                    .unwrap();
+                session.set_nodes(agents(nodes)).unwrap();
+                if nodes == 3 {
+                    let shares = vec![1.0, 5.0, 2.0, 2.0];
+                    let shards = vec![3, 1, 2];
+                    session.set_split(NodeSplit { shards, shares }).unwrap();
                 }
+                let network = session.load_saved(saved, 1).unwrap();
+                assert_eq!((network.time_step, &network.not_in_steps), (time_step, &None));
+                assert_eq!(
+                    network.synapse_count,
+                    expected_synapses(&network),
+                    "{what}, {nodes} nodes"
+                );
+                run(&session, 300, None);
+                assert_eq!(neuron_states(&session), expected, "{what}, continued on {nodes} nodes");
+                session.leave_cluster();
             }
-        },
-    )
+        }
+    })
 }
 
 /// Pinned neurons get other ids with another division, and a saved state goes by ids: it mustn't end up in other neurons.
@@ -1006,6 +1061,52 @@ fn a_population_pinned_to_a_named_node_runs_there() {
                 "{:?}",
                 d.warnings
             );
+        },
+    )
+}
+
+/// Every node computes its neurons in steps, or none does, and it is told why.
+#[test]
+fn nodes_compute_in_steps_only_if_all_can() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "nodes_compute_in_steps_only_if_all_can",
+        || {
+            let engine = Engine::new();
+            let there = agents(2);
+            // (The connections onto a node's neurons are known there only.)
+            for (apart, in_steps) in [("200 µm", true), ("50 µm", false)] {
+                let text = format!(
+                    "(
+nodes=[(name=edge)],
+time_step=0.1 ms,
+neuron_types=[(name=cell, threshold=5 mV, membrane_noise=0 mV, refractory_period=3 ms, conduction_speed=1 m/s)],
+neurons=[
+    (name=here, type=cell, position=[0, 0, 0]),
+    (name=there, type=cell, position=[{apart}, 0, 0], node=edge),
+],
+connections=[(from=here, to=there, weight=6, delay=0)],
+)"
+                );
+                let session = engine.create("two", text).unwrap();
+                session
+                    .set_nodes(vec![there[0].clone(), format!("edge={}", there[1])])
+                    .unwrap();
+                let settings = BuildSettings {
+                    min_delay: SimDuration::ZERO,
+                    ..BuildSettings::default()
+                };
+                let network = session.build(settings).unwrap();
+                let why = (!in_steps).then(|| "a connection takes only 50 µs".to_string());
+                assert_eq!(network.time_step.is_some(), in_steps);
+                assert_eq!(network.not_in_steps, why);
+                let neurons = [network.by_name("here").unwrap(), network.by_name("there").unwrap()];
+                assert_eq!(session.neuron_nodes().unwrap()[neurons[1] as usize], 2);
+                session.stimulate(&neurons[..1], 10.0).unwrap();
+                run(&session, 20, None);
+                assert_eq!(neurons.map(|n| session.query_neuron(n).unwrap().spikes), [1, 1]);
+                session.leave_cluster();
+            }
         },
     )
 }
@@ -1926,7 +2027,13 @@ fn collecting_a_recording_can_be_stopped() {
 }
 
 /// Muscles and the neurons that feel the body bend, spread over the nodes: every spike, by neuron.
-fn crawler(engine: &Engine, nodes: Vec<String>, shards: usize, node_delay: SimDuration) -> Vec<String> {
+fn crawler(
+    engine: &Engine,
+    nodes: Vec<String>,
+    shards: usize,
+    node_delay: SimDuration,
+    time_step: Option<SimDuration>,
+) -> Vec<String> {
     let mut populations = String::new();
     let mut connections = String::new();
     for (side, y) in [("back", 20), ("belly", -20)] {
@@ -1937,16 +2044,24 @@ fn crawler(engine: &Engine, nodes: Vec<String>, shards: usize, node_delay: SimDu
         );
         connections += &format!("(from={side}_motor, to={side}, pattern=one_to_one, weight=12, delay=6 ms),");
     }
-    let text = format!("(body=(), populations=[{populations}], connections=[{connections}])");
+    let mut kinds = "";
+    if time_step.is_some() {
+        // (Neurons as they are by default can't be computed in steps.)
+        kinds = "(name=steady, membrane_noise=0 mV, refractory_period=3 ms)";
+        populations = populations.replace("count=20", "type=steady, count=20");
+    }
+    let text = format!("(body=(), neuron_types=[{kinds}], populations=[{populations}], connections=[{connections}])");
     let session = engine.create("crawler", text).unwrap();
     session.set_nodes(nodes).unwrap();
     session.set_node_delay(node_delay).unwrap();
     let network = session
         .build(BuildSettings {
             shards,
+            time_step,
             ..BuildSettings::default()
         })
         .unwrap();
+    assert_eq!(network.not_in_steps, None);
     let front = (0..5)
         .map(|i| network.neurons.index(&format!("back_motor-{i}")).unwrap())
         .collect();
@@ -1974,14 +2089,17 @@ fn a_body_that_neurons_feel_bends_the_same_on_a_cluster() {
         "a_body_that_neurons_feel_bends_the_same_on_a_cluster",
         || {
             let engine = Engine::new();
-            let alone = crawler(&engine, Vec::new(), 1, SimDuration::ZERO);
-            let network = alone.iter().filter(|state| !state.contains("spikes: 0,")).count();
-            assert!(network > 20, "the bend spreads: {network} neurons fired");
-            assert_eq!(crawler(&engine, Vec::new(), 4, SimDuration::ZERO), alone);
-            assert_eq!(crawler(&engine, agents(2), 2, SimDuration::ZERO), alone);
-            // (A longer delay between nodes than the muscles' makes it another network, but one that works.)
-            let longer = crawler(&engine, agents(2), 2, SimDuration::from_millis(6));
-            assert!(longer != alone && longer.iter().filter(|s| !s.contains("spikes: 0,")).count() > 20);
+            let none = SimDuration::ZERO;
+            for step in [None, Some(SimDuration::from_micros(100))] {
+                let alone = crawler(&engine, Vec::new(), 1, none, step);
+                let fired = |all: &[String]| all.iter().filter(|state| !state.contains("spikes: 0,")).count();
+                assert!(fired(&alone) > 20, "the bend spreads: {} neurons fired", fired(&alone));
+                assert_eq!(crawler(&engine, Vec::new(), 4, none, step), alone);
+                assert_eq!(crawler(&engine, agents(2), 2, none, step), alone);
+                // (A longer delay between nodes than the muscles' makes it another network, but one that works.)
+                let longer = crawler(&engine, agents(2), 2, SimDuration::from_millis(6), step);
+                assert!(longer != alone && fired(&longer) > 20);
+            }
         },
     )
 }

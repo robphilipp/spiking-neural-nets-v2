@@ -37,10 +37,11 @@ that lie in memory in the order they are needed. That is about four times as fas
 are active, and slower for small, quiet ones, since every neuron is computed at every step.
 
 Results aren't those of an exact run spike by spike, but rates are the same to a percent or two at 0.1 ms, and they are
-the same to the last bit on any number of shards and wherever a run stops. What the grid can't compute (`why_not` in
-`grid.rs`, `crates/spikes-network/src/steps.rs` and `build.rs`) keeps the whole network from it: then it runs exactly, as
-without `time_step`, and `NetworkInfo::not_in_steps` says why. While a run goes, the states of neurons and connections are
-in memory twice.
+the same to the last bit on any number of shards and machines, and wherever a run stops. (On a cluster each node knows
+only the connections onto its own neurons, so once built, the nodes tell each other whether they can use the grid: all
+do, or none does.) What the grid can't compute (`why_not` in `grid.rs`, `crates/spikes-network/src/steps.rs` and
+`build.rs`) keeps the whole network from it: then it runs exactly, as without `time_step`, and
+`NetworkInfo::not_in_steps` says why. While a run goes, the states of neurons and connections are in memory twice.
 
 ## Starting and running
 

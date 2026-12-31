@@ -1780,7 +1780,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 // More to do before the nodes check in. (A stop waits until then, so every node stops at one time.)
                 let mut w = next_window(plan, shared.clock, last_end, next.max(last_end), span);
                 if w.end < epoch_end {
-                    w = w.aligned(plan);
+                    w = w.aligned(plan).in_steps(plan);
                 }
                 w.end = w.end.min(epoch_end);
                 return decision(w, node_lookahead, epoch_end, false, false);
@@ -1803,7 +1803,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 } else {
                     window_span(plan, shared.clock, cluster.lookahead)
                 };
-                let w = next_window(plan, shared.clock, done, cluster.next, span);
+                // (Every node computes in the same steps, if any does.)
+                let w = next_window(plan, shared.clock, done, cluster.next, span).in_steps(plan);
                 WindowDecision {
                     start: w.start,
                     end: w.end,
@@ -1815,14 +1816,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             // The epoch's first window starts with it: only then are the other nodes' messages in the queues, so only
             // the next one can skip to this node's own next event.
             let end = d.start.saturating_add(span.max(SimDuration::NANOSECOND));
-            let first = if end < d.end {
-                Window { start: d.start, end }.aligned(plan)
-            } else {
-                Window {
-                    start: d.start,
-                    end: d.end,
-                }
-            };
+            let mut first = Window { start: d.start, end };
+            if end < d.end {
+                first = first.aligned(plan).in_steps(plan);
+            }
+            first.end = first.end.min(d.end);
             decision(first, d.lookahead, d.end, true, d.stop)
         });
         self.core.outbound_min = SimTime::MAX;

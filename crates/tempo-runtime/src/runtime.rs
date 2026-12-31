@@ -1029,21 +1029,18 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     /// each its turn: by the [`Stepper`] that `make` gives for each shard. An event counts from the step it comes in, and
     /// runs end between two steps (up to one later than asked).
     ///
-    /// Rounds are whole steps then. What takes less than one arrives in the next round.
+    /// Rounds are whole steps then, and so are the windows between the nodes of a cluster: all of them must have steps of
+    /// this length. What takes less than one arrives in the next round.
     ///
     /// # Panics
     /// If a step is shorter than 20 µs or longer than 1 ms, or if this runtime doesn't run
-    /// [by actor](RuntimeConfig::by_actor), records a trace, or is a node of a cluster.
+    /// [by actor](RuntimeConfig::by_actor) or records a trace.
     pub fn run_in_steps<S: Stepper<M, E>>(&mut self, step: SimDuration, mut make: impl FnMut(usize) -> S) {
         assert!(
             self.config.by_actor,
             "only running by actor can actors be computed in steps"
         );
         assert!(!self.config.trace, "there is no trace of actors computed in steps");
-        assert!(
-            self.placement.nodes() == 1,
-            "a cluster can't compute actors in steps yet"
-        );
         let clock = StepClock::new(step);
         self.steps = Some(clock);
         for (i, shard) in self.shards.iter_mut().enumerate() {
