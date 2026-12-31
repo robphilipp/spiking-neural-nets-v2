@@ -1,6 +1,6 @@
 # Phase 6: runs that survive a failure
 
-Status: 2026-12-31. The plan is agreed. **Step 1 is built** (branch `claude/saves-in-pieces`), the rest isn't. Part of
+Status: 2026-12-31. The plan is agreed. **Step 1 is built** (in `main`), and so is **step 2** (branch `claude/save-while-running`). The rest isn't. Part of
 [the plan for a billion neurons](README.md). Numbers are measured on a 4-core machine with 15 GB unless marked as
 calculated.
 
@@ -28,8 +28,8 @@ calculated.
 
 That is about 280 bytes for each neuron and 43 for each connection, whether it learns or not.
 
-- A run on a cluster has to be stopped to be saved. Pausing isn't enough.
-- Nothing is saved unless somebody presses the button.
+- A run on a cluster had to be stopped to be saved. Pausing wasn't enough. (Until step 2.)
+- Nothing was saved unless somebody pressed the button. (Until step 2.)
 
 **Losing a machine,** tried with three machines on this computer:
 
@@ -63,9 +63,9 @@ A table of contents says where each piece is.
 In lockstep, Stop already ends a run at the same simulated time on all machines, with every signal delivered. A save in the
 middle of a run is just that: stop, write, go on, without the run being over for anyone who looks at it.
 
-At best effort each machine stops by its own clock, so today such a save mixes moments that are slightly apart. It opens and
-goes on (tried with two machines); what is late then counts as it comes, as always at best effort. For the new saves the
-machines are told a simulated time to stop at, a little ahead.
+At best effort each machine goes by its own clock, so a save after Stop mixes moments that are slightly apart. It opens and
+goes on (tried with two machines); what is late then counts as it comes, as always at best effort. For a save during a run the
+machines come together first: those that are behind run on to where the furthest one is, and then all write.
 
 The run waits while the parts are written. How long, at 3 GB per second (calculated):
 
@@ -114,7 +114,7 @@ First what helps today's networks. No step changes results.
 | Step | What changes | Test |
 | --- | --- | --- |
 | **1. Pieces** (built) | Each machine writes and reads its own, a few MB at a time. Compressed. The engine's machine puts them together in one file. Older saves still open | Same spikes after saving and opening, on 1, 2 and 8 machines in all combinations. The engine's machine needs less than 100 MB more to save and open the 400,000 neurons above, instead of 1.6 and 2.3 GB. One of 8 shares of 100 million neurons can be saved here |
-| **2. Saving during a run** | Also on a cluster, running or paused. A checkbox **Save every … minutes** that keeps the last two saves | A run that saves itself has the same spikes, weights and recording as one that doesn't. It costs less than 1% for the cortex sheet, once a minute |
+| **2. Saving during a run** (built) | Also on a cluster, running or paused. A checkbox **Save every … minutes** that keeps the last two saves | A run that saves itself has the same spikes, weights and recording as one that doesn't. It costs less than 1% for the cortex sheet, once a minute |
 | **3. Going on after a failure** | A silent machine is noticed. **Go on from …** in the app. The recording goes on, and so does the chart of the whole run | **The phase's test:** end one of three machines in the middle of a run, go on with the other two. Spikes, weights and the recording are the same as without the failure. The same with one that falls silent |
 | **4. Large networks** | What can be built again isn't saved. Parts stay on their machines, with a copy on another | 200,000 neurons with 20 million fixed connections take under 100 MB instead of 916. A machine and its disk are lost: the run goes on from the copy. 10 million neurons on 8 machines, one of them lost |
 
@@ -143,11 +143,32 @@ The same networks as above, before and now:
 - **Two old mistakes found on the way:** an input that was added after a run and before saving never started in the saved run.
   And a time step chosen in the settings wasn't saved.
 
+### Step 2: saving during a run
+
+- **The same run:** spikes, weights and the recording are the same as without saving. That was so in one process and with one
+  and three other machines, at a set speed and as fast as possible, also in steps of time (one process and three machines).
+  Every save went on to the same end, on one machine and on three.
+- **The cortex sheet,** saved while it ran as fast as possible:
+
+| | Without saving | Saving every second | One save costs | Once a minute |
+| --- | --- | --- | --- | --- |
+| 4 threads, 15 s of the network's time | 7.6 s | 8.0 s | 0.06 s | **0.1%** |
+| Three machines with a thread each, 5 s | 4.9 s | 5.2 s | 0.08 s | **0.1%** |
+
+  Its files are 32 MB. The goal was less than 1%.
+- **The run isn't behind afterwards:** its clock stands still while the state is written. On a cluster the parts are collected
+  after that, while the run goes on.
+- **At best effort** the machines come together for each save. Afterwards each goes on by the clock, as before.
+- **If a save fails,** because a disk is full here or on another machine, the run goes on. The app says why, and the run tries
+  again next time.
+- **A run that ends in the meantime** is saved as it was at its end.
+- **All machines need the same version** of the engine again, as for step 1.
+
 ## What would be different for you
 
-- **A checkbox on the Run page:** Save every 10 minutes. Off unless you switch it on.
+- **A checkbox on the Run page:** Save every 10 min. Off unless you switch it on. (Built.)
 - **After a failure,** a button to go on from the last save, instead of a run that is lost.
-- **A cluster can be saved while it's paused.**
+- **A cluster can be saved while it's paused, or running.** (Built.)
 - **Saves are smaller,** and your old ones still open. An older version of the app can't open new ones.
 - **The helper has to be updated** together with the Mac again.
 
