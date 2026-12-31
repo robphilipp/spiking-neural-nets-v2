@@ -20,12 +20,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use spikes_dna::NetworkDescription;
 use spikes_network::{Event, Network, NeuronIds, SimMsg};
 use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
-    Activity, ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
+    ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
 };
 
 use crate::overview::{Counted, OverviewQuery};
@@ -87,7 +88,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 25;
+const PROTOCOL: u32 = 26;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -148,10 +149,7 @@ enum Request {
         /// How many shards and partitions each node runs.
         shards_per_node: Vec<u32>,
         partitions_per_node: Vec<u32>,
-        /// The description's source text (for recordings) and the description itself (a generated network has
-        /// no text to parse).
-        text: String,
-        description: Box<spikes_dna::NetworkDescription>,
+        description: Box<NetworkDescription>,
         seed: u64,
         min_delay_ns: u64,
         /// The shortest delay between nodes ([`crate::Session::set_node_delay`]).
@@ -470,7 +468,7 @@ impl NodeSplit {
         if !self.shares.iter().sum::<f64>().is_finite() {
             return invalid("the nodes' shares are too large to add up".into());
         }
-        let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+        let partitions = SHARES;
         let mut shards_per_node = vec![shards];
         if self.shards.is_empty() {
             shards_per_node.resize(nodes, shards);
@@ -507,9 +505,48 @@ impl NodeSplit {
     }
 }
 
+/// A network is divided among machines in so many shares, of about the same work: of one [placed by
+/// area](spikes_dna::Placement::ByArea), each is several of its partitions.
+const SHARES: u32 = spikes_network::LEAST_PARTITIONS;
+
+/// `placement`, which divides [`SHARES`], as one of the network's partitions.
+pub(crate) fn in_partitions(
+    placement: &tempo_runtime::NodePlacement,
+    description: &NetworkDescription,
+) -> tempo_runtime::NodePlacement {
+    let each = spikes_network::partitions(description) / SHARES;
+    let counts = (0..placement.nodes()).map(|k| placement.partitions_of(k, SHARES));
+    tempo_runtime::NodePlacement {
+        partitions_per_node: counts.map(|(first, end)| each * (end - first)).collect(),
+        ..placement.clone()
+    }
+}
+
+/// How busy this machine's shards are, with the events of each of its [`SHARES`] together.
+pub(crate) struct Activity {
+    of: tempo_runtime::Activity,
+    /// How many partitions make a share.
+    each: usize,
+}
+
+impl Activity {
+    pub(crate) fn of(rt: &spikes_network::Runtime) -> Self {
+        Self {
+            of: rt.activity(),
+            each: (rt.partitions() / SHARES) as usize,
+        }
+    }
+
+    fn read(&self) -> ActivityReading {
+        let mut now = self.of.read();
+        now.events = now.events.chunks(self.each).map(|some| some.iter().sum()).collect();
+        now
+    }
+}
+
 /// Whether `placement`, from a build request, is one for a cluster of `nodes` nodes that this node can build.
 fn check_placement(placement: &tempo_runtime::NodePlacement, nodes: usize) -> Result<(), SessionError> {
-    let partitions = tempo_runtime::RuntimeConfig::default().partitions;
+    let partitions = SHARES;
     let counts = &placement.partitions_per_node;
     let total = counts.iter().try_fold(0u32, |sum, &count| sum.checked_add(count));
     let fits = placement.shards_per_node.len() == nodes
@@ -751,7 +788,7 @@ impl ClusterPlan {
     pub(crate) fn new(
         nodes: &[String],
         split: &NodeSplit,
-        description: &spikes_dna::NetworkDescription,
+        description: &NetworkDescription,
         shards: usize,
     ) -> Result<Self, SessionError> {
         let entries = node_entries(nodes);
@@ -793,8 +830,7 @@ impl Coordinator {
     pub(crate) fn start(
         plan: ClusterPlan,
         node_delay: SimDuration,
-        text: &str,
-        description: &spikes_dna::NetworkDescription,
+        description: &NetworkDescription,
         settings: &BuildSettings,
     ) -> Result<(Arc<Self>, NodeSetup), SessionError> {
         let ClusterPlan {
@@ -849,7 +885,7 @@ impl Coordinator {
             before: Mutex::default(),
             node_delay,
             partitions: (0..n)
-                .map(|k| placement.partitions_of(k, tempo_runtime::RuntimeConfig::default().partitions))
+                .map(|k| placement.partitions_of(k, SHARES))
                 .map(|(first, end)| end - first)
                 .collect(),
             pinned: spikes_network::pinned_work(description, &node_names, n as usize),
@@ -869,7 +905,6 @@ impl Coordinator {
                 mesh: mesh.clone(),
                 shards_per_node: placement.shards_per_node.iter().map(|&s| s as u32).collect(),
                 partitions_per_node: placement.partitions_per_node.clone(),
-                text: text.to_string(),
                 description: Box::new(description.clone()),
                 seed: settings.seed,
                 min_delay_ns: settings.min_delay.as_nanos(),
@@ -927,7 +962,7 @@ impl Coordinator {
     /// Takes in the other nodes' events and run ends. Call once the runtime exists.
     pub(crate) fn listen(self: &Arc<Self>, rt: &spikes_network::Runtime, hub: &Arc<Hub>) {
         let system = rt.system_publisher();
-        let _ = self.here.set(rt.activity());
+        let _ = self.here.set(Activity::of(rt));
         let (weak, hub) = (Arc::downgrade(self), Arc::downgrade(hub));
         self.link.on_app(Arc::new(move |from, bytes| {
             let Some(me) = weak.upgrade() else { return };
@@ -1796,7 +1831,6 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             mesh: addresses,
             shards_per_node,
             partitions_per_node,
-            text,
             description,
             seed,
             min_delay_ns,
@@ -1819,7 +1853,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             };
             check_placement(&placement, addresses.len())?;
             let shards = placement.shards_per_node[node as usize];
-            let s = crate::Session::described(*id, format!("node {node}"), text, *description);
+            let s = crate::Session::described(*id, format!("node {node}"), String::new(), *description);
             let link = StrictLink::new(
                 node,
                 addresses.len() as u32,

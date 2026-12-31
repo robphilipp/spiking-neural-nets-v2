@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use spikes_dna::{NetworkDescription, Placement, SynapseSpec};
+use spikes_dna::{NetworkDescription, Neurons, Placement, SynapseSpec};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
 use tempo_runtime::parallel::cores;
 use tempo_runtime::placement::{Partition, spatial_partitions_pinned, spatial_partitions_weighted};
@@ -265,16 +265,18 @@ impl Network {
         let delay = (SimDuration::from_millis_f64(SynapseSpec::DEFAULT_DELAY_MS)
             + SimDuration::from_micros_f64(length_um / from.conduction_m_per_s()))
         .max(w.min_delay);
-        let params = *w.params.get(learning.unwrap_or("flat"))?;
-        Some(NewConnection {
-            delay,
-            sign: if from.inhibitory() {
-                Sign::Inhibitory
-            } else {
-                Sign::Excitatory
-            },
-            params,
-        })
+        let (sign, params) = self.new_synapse(pre, learning)?;
+        Some(NewConnection { delay, sign, params })
+    }
+
+    /// What the synapse of a new connection from `pre` would be ([`NewConnection`]): its default sign and its parameter set.
+    pub fn new_synapse(&self, pre: usize, learning: Option<&str>) -> Option<(Sign, u16)> {
+        let sign = if self.names.neurons().get(pre)?.inhibitory() {
+            Sign::Inhibitory
+        } else {
+            Sign::Excitatory
+        };
+        Some((sign, *self.wiring.params.get(learning.unwrap_or("flat"))?))
     }
 
     /// The learning rules new connections can use.
@@ -282,6 +284,19 @@ impl Network {
         let mut names: Vec<String> = self.wiring.params.keys().cloned().collect();
         names.sort();
         names
+    }
+
+    /// Forgets the listed places of all neurons but those `rt` has: after that, how long a new connection from or onto one would be ([`Self::connection`]) isn't known here.
+    /// Returns the neurons as they are now, if there are such places.
+    pub fn keep_own_places(&mut self, rt: &Runtime) -> Option<Neurons> {
+        let neurons = self.names.neurons();
+        if !neurons.are_listed() {
+            return None;
+        }
+        let own = (0..).zip(self.ids.iter()).filter(|&(_, id)| rt.is_local(id));
+        let neurons = neurons.keeping(&own.map(|(i, _)| i).collect());
+        self.names = Arc::new(self.names.of(neurons.clone()));
+        Some(neurons)
     }
 
     /// The neurons whose names satisfy `matches`, in description order.

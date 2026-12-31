@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use crate::NeuronRuns;
+
 /// The places of a population's neurons, µm, by their number in it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Places {
@@ -23,6 +25,12 @@ pub enum Places {
     Line { from: [f64; 3], to: [f64; 3], count: u32 },
     /// At random in a box, by number.
     Scattered(Scattered),
+    /// Some of a list of `count` ([`Self::keeping`]), of these numbers (ascending). The others are nowhere: NaN.
+    Some {
+        count: u32,
+        numbers: NeuronRuns,
+        places: Vec<[f64; 3]>,
+    },
 }
 
 /// A box with these corners: the lowest coordinates, and the highest.
@@ -36,6 +44,27 @@ impl Places {
             Self::Grid { shape, .. } => shape.iter().map(|&n| n as usize).product(),
             Self::Line { count, .. } => *count as usize,
             Self::Scattered(s) => s.count as usize,
+            Self::Some { count, .. } => *count as usize,
+        }
+    }
+
+    /// Whether each one's is listed, so that nothing is known of where the others are.
+    pub(crate) fn are_listed(&self) -> bool {
+        matches!(self, Self::Listed(_) | Self::Some { .. })
+    }
+
+    /// Those of a list with these numbers (ascending), and no others: what a machine needs that has the neurons there. A formula
+    /// needs no room, and stays as it is.
+    pub fn keeping(&self, numbers: NeuronRuns) -> Self {
+        match self {
+            Self::Listed(all) => Self::Some {
+                count: all.len() as u32,
+                places: (numbers.ranges())
+                    .flat_map(|r| all[r.start as usize..r.end as usize].iter().copied())
+                    .collect(),
+                numbers,
+            },
+            other => other.clone(),
         }
     }
 
@@ -69,6 +98,7 @@ impl Places {
                 std::array::from_fn(|d| from[d] + (to[d] - from[d]) * at)
             }
             Self::Scattered(s) => s.place(k as u32),
+            Self::Some { numbers, places, .. } => (numbers.position(k as u32)).map_or([f64::NAN; 3], |at| places[at]),
         })
     }
 
@@ -95,7 +125,7 @@ impl Places {
             }
         };
         match self {
-            Self::Listed(_) => runs(0..len, 1),
+            Self::Listed(_) | Self::Some { .. } => runs(0..len, 1),
             Self::Line { .. } => runs(0..len, most),
             Self::Grid { shape, .. } => {
                 for row in 0..shape[1] * shape[2] {
@@ -110,7 +140,7 @@ impl Places {
     /// to it, or anywhere if the places are listed.)
     pub fn within(&self, area: Corners, each: &mut impl FnMut(Range<u32>)) {
         match self {
-            Self::Listed(places) => each(0..places.len() as u32),
+            Self::Listed(_) | Self::Some { .. } => each(0..self.len() as u32),
             Self::Grid { origin, spacing, shape } => {
                 let sides: [Range<u32>; 3] =
                     std::array::from_fn(|d| between(origin[d], spacing[d], shape[d], (area.0[d], area.1[d])));
@@ -153,7 +183,7 @@ impl Places {
             })
         };
         Some(match self {
-            Self::Listed(_) => around(&mut self.iter()),
+            Self::Listed(places) | Self::Some { places, .. } => around(&mut places.iter().copied()),
             Self::Grid { .. } | Self::Line { .. } => {
                 around(&mut [0, self.len() - 1].iter().filter_map(|&k| self.get(k)))
             }

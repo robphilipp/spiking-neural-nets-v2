@@ -713,7 +713,6 @@ impl Session {
             Some(plan) => Some(Coordinator::start(
                 plan,
                 inner.node_delay,
-                &inner.text,
                 &inner.description,
                 &settings,
             )?),
@@ -911,12 +910,13 @@ impl Session {
         let mut rt = Runtime::new(RuntimeConfig {
             seed: settings.seed,
             shards: settings.shards,
+            partitions: spikes_network::partitions(&inner.description),
             // Windows are as long as the shortest delay between shards: of connections (known when built), and of
             // direct messages (inputs, modulator releases), declared here.
             min_remote_delay: Some(spikes_network::direct_delay(&inner.description)),
             min_node_delay: Some(spikes_network::direct_delay_between_nodes(&inner.description)),
             node_delay: node.map_or(SimDuration::ZERO, |n| n.node_delay),
-            cluster: node.map(|n| n.placement.clone()),
+            cluster: node.map(|n| crate::cluster::in_partitions(&n.placement, &inner.description)),
             by_actor: true,
             ..RuntimeConfig::default()
         });
@@ -935,7 +935,7 @@ impl Session {
                 .filter(|&step| step > SimDuration::ZERO),
             ..BuildOptions::default()
         };
-        let net = spikes_network::build(&mut rt, &inner.description, &options);
+        let mut net = spikes_network::build(&mut rt, &inner.description, &options);
         // Sensors belong to a built network: numbering them afresh makes a rebuilt network with the same inputs
         // reproduce (a sensor's random numbers depend on the seed and its id).
         self.shared.next_sensor.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -944,12 +944,20 @@ impl Session {
         } else {
             Vec::new()
         };
-        let network = Arc::new(NetworkInfo::new(&net, &inner.description, &rows));
+        let mut network = NetworkInfo::new(&net, &inner.description, &rows);
         let (counts, recent) = SpikeCounts::of_run(&mut rt, &network);
         (inner.counts, inner.recent) = (Some(counts), Some(recent));
-        inner.wiring = Some(Arc::new(net.clone()));
         inner.release_site =
             (!network.modulators.is_empty()).then(|| net.add_release_site(&mut rt, network.centroid()));
+        // Only the coordinator is asked about neurons elsewhere.
+        if node.is_some_and(|n| n.placement.node != 0)
+            && let Some(neurons) = net.keep_own_places(&rt)
+        {
+            network.keep_places_of(&net);
+            inner.description.neurons = neurons;
+        }
+        inner.wiring = Some(Arc::new(net.clone()));
+        let network = Arc::new(network);
         if let Some(node) = node {
             rt.set_link(Arc::new(node.link.clone()));
         }
@@ -1106,7 +1114,7 @@ impl Session {
             setup.link.clone(),
             Arc::clone(&wishes),
             NodeViews::new(network, rt.homes(), setup.placement.node, wishes),
-            rt.activity(),
+            crate::cluster::Activity::of(&rt),
             clock,
         );
         (setup.connect)(&setup.link, &rt, &net)?;
@@ -2422,11 +2430,11 @@ impl Session {
     ) -> Result<u32, SessionError> {
         let (network, wiring) = self.wiring()?;
         let (pre_id, post_id) = (self.neuron_id(&network, pre)?, self.neuron_id(&network, post)?);
-        let new = wiring
-            .connection(pre as usize, post as usize, learning)
+        let (sign, params) = wiring
+            .new_synapse(pre as usize, learning)
             .ok_or_else(|| SessionError::NotFound(format!("learning rule '{}'", learning.unwrap_or("flat"))))?;
-        let sign = sign_of(inhibitory, new.sign);
-        let mut synapse = spikes_model::Synapse::new(f64::from(weight), f64::from(weight), sign, new.params);
+        let sign = sign_of(inhibitory, sign);
+        let mut synapse = spikes_model::Synapse::new(f64::from(weight), f64::from(weight), sign, params);
         synapse.last = last;
         self.on_neuron(post_id, move |actor| actor.add_synapse(pre_id, synapse))
     }

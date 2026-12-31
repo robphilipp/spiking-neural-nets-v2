@@ -233,6 +233,33 @@ impl Neurons {
         self.get(i as usize).expect("a neuron of the network").location_um()
     }
 
+    /// Whether any population's places are a list, all of them.
+    pub fn are_listed(&self) -> bool {
+        (self.populations.iter()).any(|p| matches!(p.places, Places::Listed(_)))
+    }
+
+    /// The same neurons, but of the listed places of populations only those of the neurons `own` (ascending): the others are NaN.
+    pub fn keeping(&self, own: &NeuronRuns) -> Self {
+        let populations = self.populations.iter().map(|p| {
+            let mut here = NeuronRuns::new();
+            for run in own.and(&p.numbers().into()).ranges() {
+                here.push_range(run.start - p.first as u32..run.end - p.first as u32);
+            }
+            PopulationNeurons {
+                name: p.name.clone(),
+                template: p.template.clone(),
+                first: p.first,
+                places: p.places.keeping(here),
+                names: p.names.clone(),
+            }
+        });
+        Self {
+            listed: Arc::clone(&self.listed),
+            populations: Arc::new(populations.collect()),
+            len: self.len,
+        }
+    }
+
     /// Divides the neurons, in order, into patches of consecutive ones that are close to each other
     /// ([`Places::patches`]). Calls `each` with every patch's neurons, and the middle of where they are.
     pub fn patches(&self, most: u32, mut each: impl FnMut(Range<u32>, [f64; 3])) {
@@ -257,7 +284,7 @@ impl Neurons {
             if own.is_empty() {
                 continue;
             }
-            if !matches!(p.places, Places::Listed(_)) {
+            if !p.places.are_listed() {
                 let mut there: Vec<Range<u32>> = Vec::new();
                 for &area in areas {
                     p.places.within(area, &mut |numbers| match there.last_mut() {
@@ -417,6 +444,15 @@ impl NeuronNames {
     /// How many neurons.
     pub fn len(&self) -> usize {
         self.neurons.len()
+    }
+
+    /// The same names, of the same neurons with fewer places ([`Neurons::keeping`]).
+    pub fn of(&self, neurons: Neurons) -> Self {
+        assert_eq!(neurons.len(), self.len(), "the same neurons");
+        Self {
+            listed: self.listed.clone(),
+            neurons,
+        }
     }
 
     /// The neurons they are the names of.

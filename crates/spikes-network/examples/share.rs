@@ -1,7 +1,7 @@
 //! Builds one machine's share of a large network that is divided by area, and tells how long it takes and how much memory:
 //!
 //! ```text
-//! cargo run --release -p spikes-network --example share -- <neurons> <machines> <connections> <random|grid|list>
+//! cargo run --release -p spikes-network --example share -- <neurons> <machines> <connections> <random|grid|list> <by_area|by_neuron>
 //! ```
 //!
 //! The neurons are in a sheet, 100,000 to a square millimeter, each with so many connections from within 500 µm.
@@ -26,6 +26,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize, default: f64| args.get(i).map_or(default, |s| s.parse().expect("a number"));
     let (neurons, machines, connections) = (number(0, 1e6), number(1, 16.0) as u32, number(2, 0.0) as u32);
+    let placement = args.get(4).map_or("by_area", String::as_str);
     let places = args.get(3).map_or("random", String::as_str);
     let side = (neurons / 100_000.0).sqrt() * 1000.0;
     let place = match places {
@@ -41,7 +42,7 @@ fn main() {
     } else {
         String::new()
     };
-    let text = format!("(placement=by_area, populations=[(name=cells, {place})], {connected})");
+    let text = format!("(placement={placement}, populations=[(name=cells, {place})], {connected})");
     let mut description = spikes_dna::parse(&text).expect("a network");
     if places == "list" {
         // (The same places, but every one is in the file.)
@@ -74,7 +75,7 @@ fn main() {
     rt.shrink_to_fit();
     let after = memory().0;
     println!(
-        "{} neurons ({places}), {partitions} partitions, machine {} of {machines}: {} connections in {took:.2} s; \
+        "{} neurons ({places}, {placement}), {partitions} partitions, machine {} of {machines}: {} connections in {took:.2} s; \
          {:.0} MB (at most {:.0}, before shrinking {:.0})",
         net.ids.len(),
         machines / 3,
