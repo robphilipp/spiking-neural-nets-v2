@@ -29,7 +29,7 @@ use crate::cluster::{
     node_entries,
 };
 use crate::deployment::NeuronHome;
-use crate::inputs::{InputOf, InputSpec, spawn_input};
+use crate::inputs::{InputOf, InputSpec, spawn_background, spawn_input};
 use crate::moments::{Moments, SavedMoment, Watcher};
 use crate::network::NetworkInfo;
 use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
@@ -820,6 +820,7 @@ impl Session {
             Vec::new()
         };
         let mut network = NetworkInfo::new(&net, &inner.description, &rows);
+        spawn_background(&mut rt, &net, &network, &inner.description)?;
         // Only the coordinator is asked about neurons elsewhere.
         let member = node.is_some_and(|n| n.placement.node != 0);
         let own = member.then(|| net.ids.those(|id| rt.is_local(id)));

@@ -348,7 +348,7 @@ impl Connection {
             Request::GetNetwork { session } => {
                 let network = self.session(session)?.network();
                 Ok(Response::Network {
-                    network: api_network(&network, &network.shown()),
+                    network: Box::new(api_network(&network, &network.shown())),
                 })
             }
             Request::GetNeurons { session, neurons } => {
@@ -1390,6 +1390,13 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                 radii: tube.line().iter().map(|&(_, r)| r).collect(),
             })
             .map(Box::new),
+        background: (network.background.iter())
+            .map(|b| api::Background {
+                rate_hz: b.rate_hz,
+                input_mv: b.input_mv,
+                members: b.neurons.ranges().map(|r| (r.start, r.end)).collect(),
+            })
+            .collect(),
         body: network.body.as_ref().map(|b| {
             Box::new(api::Body {
                 pull_ms: b.pull_ms,

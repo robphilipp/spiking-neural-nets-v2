@@ -251,6 +251,8 @@ pub struct NetworkInfo {
     pub shape: Option<spikes_dna::Shape>,
     /// The body that its muscles bend, if the description gives one.
     pub body: Option<spikes_dna::Body>,
+    /// The random input that the description gives neurons all the time, besides the run's inputs. (None in a replay.)
+    pub background: Vec<spikes_dna::Background>,
     ids: NeuronIds,
     /// The corners of the box around all neurons.
     corners: [[f64; 3]; 2],
@@ -290,6 +292,7 @@ impl NetworkInfo {
             not_in_steps: net.not_in_steps.clone(),
             shape: description.shape.clone(),
             body: description.body.clone(),
+            background: description.background.clone(),
             ids: net.ids.clone(),
         }
     }
@@ -338,6 +341,7 @@ impl NetworkInfo {
             not_in_steps: None,
             shape: None,
             body: None,
+            background: Vec::new(),
         }
     }
 

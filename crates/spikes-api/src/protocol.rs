@@ -855,7 +855,7 @@ pub enum Response {
     /// A built network.
     Network {
         /// The network.
-        network: Network,
+        network: Box<Network>,
     },
     /// Neurons of a built network, in the order asked for.
     Neurons {
@@ -1258,6 +1258,21 @@ pub struct Network {
     pub shape: Option<Box<Shape>>,
     /// The body that its muscles bend, if the description gives one.
     pub body: Option<Box<Body>>,
+    /// The random input that the description gives neurons all the time, besides the run's inputs. (None in a replay.)
+    pub background: Vec<Background>,
+}
+
+/// Random input that neurons get all the time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Background {
+    /// Mean rate for each neuron, Hz.
+    pub rate_hz: f64,
+    /// Each input, mV.
+    pub input_mv: f64,
+    /// Which neurons they are, as ranges of indices: from the first, up to but not including the second.
+    pub members: Vec<(u32, u32)>,
 }
 
 /// A body that bends toward the side whose muscles fire more.

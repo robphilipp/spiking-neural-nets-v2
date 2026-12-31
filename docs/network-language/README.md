@@ -6,8 +6,8 @@ engine computes. The reference pages list every key with its units and default.
 
 The editor helps as you type: it completes keys and values, and hovering over a key shows its full help.
 
-What a network file doesn't say: the input the network gets (stimuli and background noise are in an inputs file), how
-long it runs, what is recorded, and the random seed. Those are set on the Inputs and Run pages, or on the command line.
+What a network file doesn't say: the input the network gets (stimuli and background noise are in an inputs file, except
+[what neurons always get](#neurons-that-are-active-at-rest)), how long it runs, what is recorded, and the random seed. Those are set on the Inputs and Run pages, or on the command line.
 
 Pages:
 
@@ -258,6 +258,19 @@ bend, and then the bend acts back on the network:
 A bend toward the back, between the neuron's own place and 200 µm toward the head, excites it; one toward the belly
 inhibits it. `strength` is how fast its potential is pushed when the body bends the most it can. With `fade_time=3 s`, a
 bend that stays is felt less and less ([stretch](reference-neuron-settings.md#record-stretch)).
+
+## Neurons that are active at rest
+
+Random input can belong to a neuron instead of an inputs file:
+
+```
+(name=busy, background=[(rate=1000 Hz, input=0.3 mV)]),
+```
+
+Each neuron of this type gets 0.3 mV about 1,000 times a second, at random times of its own, in every run and whatever
+its inputs are. With enough of it the neuron fires at rest, and others can quiet it. It's a list, so a neuron can have
+several, also some that inhibit (`input=-0.3 mV`). The Inputs page shows it once the network is built
+([background](reference-neuron-settings.md#record-background)).
 
 ## Connections
 

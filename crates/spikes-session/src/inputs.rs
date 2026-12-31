@@ -355,6 +355,26 @@ pub(crate) fn spawn_input(
     Ok(())
 }
 
+/// Spawns the random input that the description gives neurons all the time (`background`), when the network is built.
+/// It isn't among the run's inputs: a network built again from the description has it again.
+pub(crate) fn spawn_background(
+    rt: &mut Runtime,
+    net: &Network,
+    network: &NetworkInfo,
+    description: &NetworkDescription,
+) -> Result<(), SessionError> {
+    for b in &description.background {
+        let input = InputSpec::Background {
+            targets: b.neurons.clone(),
+            rate_hz: b.rate_hz * b.neurons.len() as f64,
+            mv: b.input_mv as f32,
+            duration: None,
+        };
+        spawn_input(rt, net, network, description, input, SimTime::ZERO)?;
+    }
+    Ok(())
+}
+
 /// Spawns `source` with these targets.
 ///
 /// Every event goes to one of all targets. So every node goes through all events, and has to know all targets. In a network
