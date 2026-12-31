@@ -458,4 +458,28 @@ nodeShares: Array<number> | null,
 /**
  * The shortest delay between those nodes in ms (as for `build`).
  */
+nodeDelayMs: number | null, } | { "type": "goOn", 
+/**
+ * The session.
+ */
+session: number, 
+/**
+ * Worker threads (default 1, as for `build`); on each node, with `nodes`.
+ */
+shards: number | null, 
+/**
+ * Node agents to go on with (as for `build`); none: the engine alone.
+ */
+nodes: Array<string> | null, 
+/**
+ * Worker threads of each of those nodes (as for `build`).
+ */
+nodeShards: Array<number> | null, 
+/**
+ * How much of the network each node runs (as for `build`). The others divide the part of one that doesn't answer.
+ */
+nodeShares: Array<number> | null, 
+/**
+ * The shortest delay between those nodes in ms (as for `build`).
+ */
 nodeDelayMs: number | null, };

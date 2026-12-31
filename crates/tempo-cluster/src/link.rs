@@ -6,11 +6,16 @@
 //! every node the decision and how many events it should have received from each node by then. A node starts the
 //! window only once they have all arrived. So every node processes the same windows, no event is ever late, and a run gives exactly
 //! the results of a single process.
+//!
+//! A node whose process ends closes its connections: the others know at once. One whose machine has lost its power, or its
+//! network, just falls silent. So while they [watch](StrictLink::watch), the nodes tell each other every few seconds that they
+//! are there, on a thread that does nothing else, however busy they are. One that nothing is heard of for [`SILENCE`] counts
+//! as lost.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,6 +28,11 @@ use crate::wire::{FieldCodec, Frame, decode_item, encode_event};
 
 /// Called with application frames ([`StrictLink::send_app`]) from another node: `(from, bytes)`.
 pub type AppHandler = Arc<dyn Fn(u32, &[u8]) + Send + Sync>;
+
+/// A node that nothing is heard of for so long has been lost (see [`StrictLink::watch`]).
+pub const SILENCE: Duration = Duration::from_secs(30);
+/// So many times in that time, each node says that it's there.
+const SIGNS: u32 = 6;
 
 /// A node's connection to its cluster, for [`tempo_runtime::Runtime::set_link`]. See the module documentation.
 pub struct StrictLink<M> {
@@ -152,6 +162,42 @@ struct Inner<M> {
     timeliness: Mutex<Vec<Timeliness>>,
     state: Mutex<State>,
     changed: Condvar,
+    watch: Watch,
+}
+
+/// Whether the other nodes are still there.
+struct Watch {
+    /// Those that fall silent count as lost.
+    on: AtomicBool,
+    /// How long that takes.
+    silence: Mutex<Duration>,
+    /// The thread that watches has been started.
+    started: AtomicBool,
+    began: Instant,
+    /// When something was last heard of each node, in ms since `began`.
+    heard: Vec<AtomicU64>,
+}
+
+impl Watch {
+    fn now(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+
+    fn heard_of(&self, node: u32) {
+        if let Some(heard) = self.heard.get(node as usize) {
+            heard.store(self.now(), Ordering::Relaxed);
+        }
+    }
+
+    /// From now on, all of them have time to say something.
+    fn begin(&self) {
+        let now = self.now();
+        self.heard.iter().for_each(|heard| heard.store(now, Ordering::Relaxed));
+    }
+
+    fn silence(&self) -> Duration {
+        *self.silence.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 /// A node has come to a meeting: which one, with what time, and how many events it had sent here.
@@ -171,6 +217,8 @@ struct State {
     /// The last run that each node is done with.
     over: HashMap<u32, u64>,
     failure: Option<String>,
+    /// The node whose loss that was, if it was one's.
+    lost: Option<u32>,
 }
 
 impl State {
@@ -184,13 +232,103 @@ impl<M> Inner<M> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn fail(&self, error: String) {
+    /// Notes that the cluster has failed, if that's news. Returns whether it is.
+    fn note_failure(&self, lost: Option<u32>, error: String) -> bool {
         let mut state = self.lock();
-        if state.failure.is_none() && !self.closing.load(Ordering::Acquire) {
+        let news = state.failure.is_none() && !self.closing.load(Ordering::Acquire);
+        if news {
             state.failure = Some(error);
+            state.lost = lost;
         }
         drop(state);
         self.changed.notify_all();
+        news
+    }
+
+    fn others(&self) -> impl Iterator<Item = u32> + use<M> {
+        let node = self.node;
+        (0..self.nodes).filter(move |&n| n != node)
+    }
+}
+
+impl<M: Serialize> Inner<M> {
+    fn fail(&self, error: String) {
+        self.failed(None, error);
+    }
+
+    /// The cluster has failed, maybe because a node was `lost`. The others are told: they may not know yet, or who it was.
+    fn failed(&self, lost: Option<u32>, why: String) {
+        if self.note_failure(lost, why.clone()) {
+            for node in self.others().filter(|&node| Some(node) != lost) {
+                self.send_frame(node, &Frame::Failed { lost, why: why.clone() });
+            }
+        }
+    }
+
+    fn send_frame(&self, to: u32, frame: &Frame<M>) {
+        let bytes = postcard::to_stdvec(frame).expect("frame encodes");
+        self.bytes_sent[to as usize].fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        match self.transport.get() {
+            Some(t) => t.send(to, bytes),
+            None => drop(self.note_failure(None, "the link has no transport".into())),
+        }
+    }
+}
+
+impl<M: Send + Serialize + 'static> Inner<M> {
+    /// Watches the others from now on, or stops it.
+    fn set_watching(self: &Arc<Self>, on: bool) {
+        if on {
+            self.watch.begin();
+        }
+        self.watch.on.store(on, Ordering::Release);
+        if on && !self.watch.started.swap(true, Ordering::AcqRel) {
+            let link = Arc::downgrade(self);
+            let watch = std::thread::Builder::new()
+                .name(format!("tempo-watch-{}", self.node))
+                .spawn(move || watch_the_others(&link));
+            if let Err(e) = watch {
+                self.fail(format!("node {} can't watch the others: {e}", self.node));
+            }
+        }
+    }
+}
+
+/// Says that this node is there, and notices if another one isn't any more, as long as there is the link.
+fn watch_the_others<M: Serialize>(link: &Weak<Inner<M>>) {
+    let mut looked = Instant::now();
+    let mut told = None;
+    while let Some(inner) = link.upgrade() {
+        let silence = inner.watch.silence();
+        // (If this process stood still for a while itself, it has to listen first.)
+        if looked.elapsed() > silence / 2 {
+            inner.watch.begin();
+        }
+        looked = Instant::now();
+        if inner.closing.load(Ordering::Acquire) || inner.lock().failure.is_some() {
+            return;
+        }
+        if told.is_none_or(|told: Instant| told.elapsed() >= silence / SIGNS) {
+            inner.others().for_each(|node| inner.send_frame(node, &Frame::Alive));
+            told = Some(looked);
+        }
+        if inner.watch.on.load(Ordering::Acquire) {
+            let now = inner.watch.now();
+            let since = |&node: &u32| now.saturating_sub(inner.watch.heard[node as usize].load(Ordering::Relaxed));
+            // (Nobody goes on without the coordinator, so its silence is no reason to end the run: it may be a laptop that was
+            // put to sleep. If its machine is gone, the connection to it breaks at some point.)
+            let silent = inner
+                .others()
+                .filter(|&node| node != 0)
+                .find(|node| u128::from(since(node)) > silence.as_millis());
+            // (Somebody may just have said that they aren't to be watched.)
+            if let Some(node) = silent.filter(|_| inner.watch.on.load(Ordering::Acquire)) {
+                let said_nothing = format!("nothing has been heard of node {node} for {} s", silence.as_secs_f64());
+                inner.failed(Some(node), said_nothing);
+            }
+        }
+        drop(inner);
+        std::thread::sleep((silence / SIGNS / 5).min(Duration::from_secs(1)));
     }
 }
 
@@ -222,6 +360,13 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
                 timeliness: Mutex::new((0..nodes).map(|_| Timeliness::default()).collect()),
                 state: Mutex::new(State::default()),
                 changed: Condvar::new(),
+                watch: Watch {
+                    on: AtomicBool::new(false),
+                    silence: Mutex::new(SILENCE),
+                    started: AtomicBool::new(false),
+                    began: Instant::now(),
+                    heard: (0..nodes).map(|_| AtomicU64::new(0)).collect(),
+                },
             }),
         }
     }
@@ -305,6 +450,31 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
         self.inner.lock().failure.clone()
     }
 
+    /// The cluster has failed because this node was lost.
+    pub fn lost(&self) -> Option<u32> {
+        self.inner.lock().lost
+    }
+
+    /// From now on, or no longer: a node other than 0 that nothing has been heard of for a while ([`SILENCE`]) counts as lost,
+    /// here and on every other node. The coordinator says so: when a run begins, for example, and no longer when it's paused (a laptop
+    /// that is put to sleep then doesn't end it).
+    pub fn watch(&self, on: bool) {
+        self.inner.set_watching(on);
+        self.inner
+            .others()
+            .for_each(|node| self.send_frame(node, &Frame::Watch(on)));
+    }
+
+    /// How long that takes on this node (for tests: otherwise [`SILENCE`]). Set it before it's watching.
+    pub fn set_silence(&self, silence: Duration) {
+        *self.inner.watch.silence.lock().unwrap_or_else(|p| p.into_inner()) = silence;
+    }
+
+    /// This node can't go on: ends the run everywhere, for this reason.
+    pub fn give_up(&self, why: String) {
+        self.inner.fail(why);
+    }
+
     /// The node is leaving the cluster: a run waiting for the others ends, and connections closing from now on
     /// aren't reported as failures.
     pub fn close(&self) {
@@ -317,12 +487,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
     }
 
     fn send_frame(&self, to: u32, frame: &Frame<M>) {
-        let bytes = postcard::to_stdvec(frame).expect("frame encodes");
-        self.inner.bytes_sent[to as usize].fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        match self.inner.transport.get() {
-            Some(t) => t.send(to, bytes),
-            None => self.inner.fail("the link has no transport".into()),
-        }
+        self.inner.send_frame(to, frame);
     }
 
     /// Waits for the other nodes (calling `idle`) until `ready` holds or the cluster fails. Returns `false` on failure.
@@ -567,9 +732,10 @@ struct Sink<M> {
     inner: Arc<Inner<M>>,
 }
 
-impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
+impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> FrameSink for Sink<M> {
     fn on_frame(&self, from: u32, bytes: &[u8]) {
         let inner = &self.inner;
+        inner.watch.heard_of(from);
         let frame: Frame<M> = match postcard::from_bytes(bytes) {
             Ok(f) => f,
             Err(e) => return inner.fail(format!("undecodable frame from node {from}: {e}")),
@@ -664,6 +830,10 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
                 inner.lock().over.insert(from, run);
                 inner.changed.notify_all();
             }
+            Frame::Alive => {}
+            Frame::Watch(on) => inner.set_watching(on),
+            // (The sender has told everyone.)
+            Frame::Failed { lost, why } => drop(inner.note_failure(lost, why)),
             Frame::App(bytes) => {
                 inner.app_received.fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 if let Some(app) = inner.app.get() {
@@ -674,7 +844,6 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
     }
 
     fn on_failure(&self, peer: u32, error: String) {
-        let _ = peer;
-        self.inner.fail(error);
+        self.inner.failed(Some(peer), error);
     }
 }

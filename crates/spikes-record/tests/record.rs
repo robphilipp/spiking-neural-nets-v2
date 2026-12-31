@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::datatypes::{Float32Type, UInt32Type, UInt64Type};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-use spikes_network::{BuildOptions, Event, PoissonInput, Runtime, build};
+use spikes_dna::NetworkDescription;
+use spikes_network::{BuildOptions, Event, Network, PoissonInput, Runtime, build};
 use spikes_record::{
-    Delays, EventTable, RecordOptions, Recorder, RunInfo, in_pieces, read_table, synapse_count, synapse_rows,
-    synapses_of, to_parquet, to_parquet_in_parts,
+    Delays, EventTable, RecordError, RecordOptions, Recorder, RunInfo, in_pieces, read_table, synapse_count,
+    synapse_rows, synapses_of, to_parquet, to_parquet_in_parts,
 };
 use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime};
 
@@ -25,11 +26,9 @@ fn out_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Records 2 s of the STDP test network driven by Poisson input, with the output neuron observed. Returns the
-/// directory and the events the runtime buffered, for comparison.
-fn record(name: &str, shards: usize, batch_rows: usize) -> (PathBuf, Vec<Emitted<Event>>) {
-    let text = source();
-    let description = spikes_dna::parse(&text).unwrap();
+/// The STDP test network, driven by Poisson input for 2 s, with the output neuron observed.
+fn driven(shards: usize) -> (Runtime, Network, NetworkDescription) {
+    let description = spikes_dna::parse(&source()).unwrap();
     let mut rt = Runtime::new(RuntimeConfig {
         seed: SEED,
         shards,
@@ -54,19 +53,28 @@ fn record(name: &str, shards: usize, batch_rows: usize) -> (PathBuf, Vec<Emitted
         start: SimTime::ZERO,
         until: SimTime::from_start(SimDuration::from_secs(2)),
     });
+    (rt, net, description)
+}
+
+/// Starts to record a [`driven`] network. Returns the directory, too.
+fn start(
+    name: &str,
+    (rt, net, description): (&Runtime, &Network, &NetworkDescription),
+    batch_rows: usize,
+) -> (PathBuf, Recorder) {
     let dir = out_dir(name);
-    let recorder = Recorder::start(
-        &dir,
-        &rt,
-        &net,
-        &description,
-        RunInfo {
-            seed: SEED,
-            description: &text,
-        },
-        RecordOptions { batch_rows },
-    )
-    .unwrap();
+    let info = RunInfo {
+        seed: SEED,
+        description: &source(),
+    };
+    let recorder = Recorder::start(&dir, rt, net, description, info, RecordOptions { batch_rows }).unwrap();
+    (dir, recorder)
+}
+
+/// Records 2 s of a [`driven`] network. Returns the directory and the events the runtime buffered, for comparison.
+fn record(name: &str, shards: usize, batch_rows: usize) -> (PathBuf, Vec<Emitted<Event>>) {
+    let (mut rt, net, description) = driven(shards);
+    let (dir, recorder) = start(name, (&rt, &net, &description), batch_rows);
     rt.run_until(SimTime::from_start(SimDuration::from_secs(2)));
     let summary = recorder.finish().unwrap();
     assert_eq!((summary.neurons, summary.synapses), (3, 2));
@@ -255,6 +263,8 @@ fn a_nodes_part_adds_to_a_recording() {
     });
     let (ours, theirs) = (out_dir("part-ours"), out_dir("part-theirs"));
     let recorder = start(&theirs, &rt);
+    rt.run_until(SimTime::from_start(SimDuration::from_millis(150)));
+    let half = recorder.marker().mark().unwrap().bytes();
     rt.run_until(SimTime::from_start(SimDuration::from_millis(300)));
     let there = recorder.finish().unwrap().rows.spikes;
     let recorder = start(&ours, &rt);
@@ -271,18 +281,76 @@ fn a_nodes_part_adds_to_a_recording() {
         assert!(added.is_err());
     }
     stopped.add_part(|table| std::io::Cursor::new(read(table))).unwrap();
+    // As far as it had got at some moment, it's a part, too.
+    let first_half = |table: EventTable| {
+        let (_, bytes) = half.into_iter().find(|half| half.0 == table).unwrap();
+        read(table).into_iter().take(bytes as usize)
+    };
+    stopped
+        .add_part(|table| std::io::Cursor::new(first_half(table).collect::<Vec<_>>()))
+        .unwrap();
     let rows = stopped.finish().unwrap().rows;
     let times = |dir: &Path| u64s(&read_table(&dir.join(EventTable::Spikes.file())).unwrap(), "t_ns");
     let (all, first) = (times(&ours), times(&theirs));
     assert_eq!((all.len() as u64, first.len() as u64), (rows.spikes, there));
-    let own = all.len() - first.len();
+    let half = first.iter().filter(|t| **t < 150_000_000).count();
+    let own = all.len() - first.len() - half;
     // (Enough for several batches of each.)
     assert!(own > 20 && there > 30, "{own} {there}");
-    assert_eq!(all[own..], first[..]);
+    assert!(half > 10 && half < first.len());
+    assert_eq!(all[own..], [&first[..], &first[..half]].concat());
     assert!(all[..own].iter().all(|t| *t >= 300_000_000));
     for table in EventTable::ALL {
         read_table(&ours.join(table.file())).unwrap();
     }
+}
+
+/// Whatever a recording had after some moment is cut off, and a run that goes on from there records it again.
+#[test]
+fn a_recording_goes_on_from_where_it_had_got() {
+    let ms = |ms| SimTime::from_start(SimDuration::from_millis(ms));
+    let (whole, _) = record("resume-whole", 1, 7);
+    let (mut rt, net, description) = driven(1);
+    let (dir, recorder) = start("resume", (&rt, &net, &description), 7);
+    let marker = recorder.marker();
+    let start = marker.mark().unwrap();
+    rt.run_until(ms(700));
+    let marks = marker.mark().unwrap();
+    assert!(
+        marks
+            .bytes()
+            .iter()
+            .zip(start.bytes())
+            .any(|(now, then)| now.1 > then.1)
+    );
+    rt.run_until(ms(900));
+    let listed = recorder.listed();
+    recorder.finish().unwrap();
+    assert!(matches!(marker.mark(), Err(RecordError::Over)));
+
+    // From 700 ms, from there once more, and from the start.
+    for (from, marks, until) in [(700, marks, 1_300), (700, marks, 2_000), (0, start, 2_000)] {
+        let (mut rt, ..) = driven(1);
+        rt.run_until(ms(from));
+        let options = RecordOptions { batch_rows: 7 };
+        let recorder = Recorder::resume(&dir, &rt, options, &marks, listed).unwrap();
+        rt.run_until(ms(until));
+        let summary = recorder.finish().unwrap();
+        assert_eq!((summary.neurons, summary.synapses), listed);
+        let spikes = read_table(&dir.join("spikes.arrows")).unwrap();
+        assert_eq!(spikes.num_rows() as u64, summary.rows.spikes);
+        if until == 2_000 {
+            for table in EventTable::ALL {
+                let [there, here] = [&whole, &dir].map(|dir| read_table(&dir.join(table.file())).unwrap());
+                assert_eq!(there, here, "{table:?} from {from} ms");
+            }
+        }
+    }
+
+    // It can't have been longer than it is.
+    std::fs::write(dir.join("weights.arrows"), b"").unwrap();
+    let resumed = Recorder::resume(&dir, &rt, RecordOptions::default(), &marks, listed);
+    assert!(resumed.unwrap_err().to_string().contains("weights.arrows has 0 bytes"));
 }
 
 /// A large network's synapses are never all in memory as rows.

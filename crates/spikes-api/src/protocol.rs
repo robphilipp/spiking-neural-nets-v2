@@ -520,6 +520,29 @@ pub enum Request {
         #[serde(default)]
         node_delay_ms: Option<f64>,
     },
+    /// Goes on with a session's run after it failed, from the last save there is of it (`goOnFromMs` in its summary): builds
+    /// it on those of these nodes that answer, and starts it as it was. If it was recorded, the recording goes on, too:
+    /// what came after the save is cut off, and the run records it again. The answer is `wentOn`. After an error it can be
+    /// tried again, with other nodes for example.
+    GoOn {
+        /// The session.
+        session: u32,
+        /// Worker threads (default 1, as for `build`); on each node, with `nodes`.
+        #[serde(default)]
+        shards: Option<u32>,
+        /// Node agents to go on with (as for `build`); none: the engine alone.
+        #[serde(default)]
+        nodes: Option<Vec<String>>,
+        /// Worker threads of each of those nodes (as for `build`).
+        #[serde(default)]
+        node_shards: Option<Vec<u32>>,
+        /// How much of the network each node runs (as for `build`). The others divide the part of one that doesn't answer.
+        #[serde(default)]
+        node_shares: Option<Vec<f64>>,
+        /// The shortest delay between those nodes in ms (as for `build`).
+        #[serde(default)]
+        node_delay_ms: Option<f64>,
+    },
 }
 
 /// How to build a network.
@@ -959,6 +982,26 @@ pub enum Response {
         /// One each, oldest first.
         saves: Vec<SavedRun>,
     },
+    /// A run goes on after a failure (`goOn`).
+    WentOn {
+        /// From when on.
+        from_ms: f64,
+        /// The nodes that didn't answer: it goes on without them.
+        without: Vec<LeftOut>,
+        /// The run is recorded, but its recording couldn't go on, and why not: there's a new one from there on.
+        new_recording: Option<String>,
+    },
+}
+
+/// A node agent that a run goes on without (see `goOn`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LeftOut {
+    /// The node, as it was given.
+    pub node: String,
+    /// Why.
+    pub why: String,
 }
 
 /// A saved run (see `saveRun`).
@@ -991,7 +1034,7 @@ pub enum State {
     Running,
     /// Running, clock paused.
     Paused,
-    /// Failed; rebuild.
+    /// Its run failed: go on from its last save (`goOn`), if there is one, or rebuild.
     Failed,
 }
 
@@ -1019,6 +1062,12 @@ pub struct SessionSummary {
     pub replay_start_ms: Option<f64>,
     /// Nodes the session runs on: 1 for this server alone.
     pub nodes: u32,
+    /// Why its run failed, if it did.
+    #[serde(default)]
+    pub failure: Option<String>,
+    /// After a failure: the time of the run's last save, from which it can go on (`goOn`).
+    #[serde(default)]
+    pub go_on_from_ms: Option<f64>,
 }
 
 /// A sensor connected to a session.
@@ -1705,9 +1754,12 @@ pub enum Notice {
     NetworkChanged,
     /// A sensor connected or disconnected: list them again (`listSensors`).
     SensorsChanged,
-    /// The run thread failed.
+    /// The run failed.
     Failed {
         /// Why.
         message: String,
+        /// The time of its last save, from which it can go on (`goOn`); `null` if there is none.
+        #[serde(default)]
+        go_on_from_ms: Option<f64>,
     },
 }

@@ -1992,6 +1992,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
         self.drain(shared, n, now);
         shared.control.save_part(self, shared.world, now);
+        self.core.events.flush(self.core.by_actor);
         // Nobody goes on before everyone is done.
         self.meet(shared, now, |met| {
             shared.clock.release();

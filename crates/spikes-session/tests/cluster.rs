@@ -1682,9 +1682,14 @@ fn a_cluster_counts_every_nodes_spikes() {
         let during = session.overview(all).unwrap();
         assert!(session.wait_for_run(Duration::from_secs(10)));
         let then = session.overview(all).unwrap();
-        assert_eq!((then.began, then.from), (first.until, first.until));
+        // It has the counts from before it was saved, too.
+        assert_eq!((then.began, then.from), (SimTime::ZERO, SimTime::ZERO));
+        assert_eq!(
+            (&then.rows, &then.counts[..first.counts.len()]),
+            (&first.rows, &first.counts[..])
+        );
         assert!(
-            during.until > during.began && during.until < then.until,
+            during.until > first.until && during.until < then.until,
             "{:?}",
             during.until
         );

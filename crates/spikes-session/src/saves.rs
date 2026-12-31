@@ -12,7 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tempo_runtime::SimTime;
 
+use crate::going_on::{Failed, Taken, last_of};
 use crate::pieces::{Writer, not_saved};
+use crate::session::SavedTo;
 use crate::{Session, SessionError, SessionNotice};
 
 const EXTENSION: &str = "spksave";
@@ -67,6 +69,10 @@ struct Order {
     since: Duration,
     /// The automatic saves there are, the oldest first.
     kept: Vec<PathBuf>,
+    /// The files with saves of this run since the network was built, the oldest first.
+    taken: Vec<Taken>,
+    /// It failed.
+    failed: Option<Failed>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -102,8 +108,10 @@ impl Session {
     /// # Errors
     /// Those of [`Self::save`], and if the file can't be written.
     pub fn save_in(&self, dir: &Path, name: &str) -> Result<SaveFile, SessionError> {
-        let saved = self.write_save(dir, name, false, |file| self.save_to(file).map(Some))?;
-        Ok(saved.expect("not left out").0)
+        let saved = self.write_save(dir, name, false, |file| self.save_all_to(file).map(Some))?;
+        let (save, taken) = saved.expect("not left out");
+        lock(&self.saves().order).taken.push(taken);
+        Ok(save)
     }
 
     fn write_save(
@@ -111,8 +119,8 @@ impl Session {
         dir: &Path,
         name: &str,
         automatic: bool,
-        save: impl FnOnce(std::fs::File) -> Result<Option<(std::fs::File, SimTime)>, SessionError>,
-    ) -> Result<Option<(SaveFile, SimTime)>, SessionError> {
+        save: impl FnOnce(std::fs::File) -> Result<Option<SavedTo<std::fs::File>>, SessionError>,
+    ) -> Result<Option<(SaveFile, Taken)>, SessionError> {
         std::fs::create_dir_all(dir).map_err(not_saved)?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -122,7 +130,12 @@ impl Session {
         let begun = dir.join(format!("{stamp}-{name}{kind}.{EXTENSION}-begun"));
         let write = || {
             let file = std::fs::File::create(&begun).map_err(not_saved)?;
-            let Some((file, at)) = save(file)? else {
+            let Some(SavedTo {
+                out: file,
+                at,
+                recorded,
+            }) = save(file)?
+            else {
                 return Ok(None);
             };
             // (Once it has its name, it's all there, even if the power fails.)
@@ -130,7 +143,9 @@ impl Session {
             let bytes = file.metadata().map_err(not_saved)?.len();
             let at_ms = at.since_start().as_millis_f64().round();
             let id = format!("{stamp}-{name}-{at_ms}ms{kind}.{EXTENSION}");
-            std::fs::rename(&begun, dir.join(&id)).map_err(not_saved)?;
+            let file = dir.join(&id);
+            std::fs::rename(&begun, &file).map_err(not_saved)?;
+            let taken = Taken { file, at, recorded };
             let file = SaveFile {
                 id,
                 name,
@@ -138,7 +153,7 @@ impl Session {
                 bytes,
                 automatic,
             };
-            Ok(Some((file, at)))
+            Ok(Some((file, taken)))
         };
         let saved = write();
         if !matches!(saved, Ok(Some(_))) {
@@ -184,8 +199,9 @@ impl Session {
                 continue;
             };
             let due = order.since >= auto.every;
+            // (Whoever holds the session may want the order next, not the other way round.)
+            drop(order);
             if due && self.sim_time() > saved_at {
-                drop(order);
                 let saved = self.write_save(&auto.into, self.name(), true, |file| {
                     let _one_at_a_time = lock(&saves.one);
                     let file = Arc::new(Writer::new(file).map_err(not_saved)?);
@@ -195,19 +211,29 @@ impl Session {
                 order.since = Duration::ZERO;
                 // (None: the run ended first.)
                 let Some(saved) = saved.transpose() else { continue };
-                if let Ok((save, at)) = &saved {
-                    saved_at = *at;
-                    order.keep(auto.into.join(&save.id));
-                }
+                let saved = saved.map(|(save, taken)| {
+                    saved_at = taken.at;
+                    order.keep(taken.file.clone());
+                    order.taken.push(taken);
+                    save
+                });
                 drop(order);
                 self.notify(match saved {
-                    Ok((save, _)) => SessionNotice::RunSaved(save),
+                    Ok(save) => SessionNotice::RunSaved(save),
                     Err(e) => SessionNotice::SaveFailed(e.to_string()),
                 });
                 order = lock(&saves.order);
                 continue;
             }
-            let wait = if due { LOOK_AGAIN } else { auto.every - order.since };
+            order = lock(&saves.order);
+            if !saves.is_running() || order.auto.as_ref() != Some(&auto) {
+                continue;
+            }
+            let wait = if due {
+                LOOK_AGAIN
+            } else {
+                auto.every.saturating_sub(order.since)
+            };
             let began = Instant::now();
             order = (saves.changed)
                 .wait_timeout(order, wait)
@@ -225,6 +251,63 @@ impl Saves {
 
     pub(crate) fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
+    }
+
+    /// The network is another one from now on: the last run can't go on from its saves any more.
+    pub(crate) fn forget(&self) {
+        let mut order = lock(&self.order);
+        let gone = (std::mem::take(&mut order.taken), order.failed.take());
+        drop(order);
+        drop(gone);
+    }
+
+    /// The run was opened from this file.
+    pub(crate) fn opened(&self, file: PathBuf, at: SimTime) {
+        lock(&self.order).taken = vec![Taken {
+            file,
+            at,
+            recorded: Ok(None),
+        }];
+    }
+
+    pub(crate) fn failed(&self, failed: Failed) {
+        lock(&self.order).failed = Some(failed);
+    }
+
+    pub(crate) fn why_it_failed(&self) -> Option<String> {
+        lock(&self.order).failed.as_ref().map(|failed| failed.why.clone())
+    }
+
+    /// See [`Session::can_go_on_from`].
+    pub(crate) fn can_go_on_from(&self) -> Option<SimTime> {
+        let order = lock(&self.order);
+        order.failed.as_ref()?;
+        last_of(&order.taken).map(|i| order.taken[i].at)
+    }
+
+    /// Whether the run that failed was recorded there.
+    pub(crate) fn failed_into(&self, dir: &Path) -> bool {
+        let order = lock(&self.order);
+        (order.failed.as_ref()).is_some_and(|failed| failed.started.record.as_deref() == Some(dir))
+    }
+
+    /// The run that failed is about to go on: it, and its saves.
+    pub(crate) fn take_failed(&self) -> Option<(Failed, Vec<Taken>)> {
+        let mut order = lock(&self.order);
+        let failed = order.failed.take()?;
+        Some((failed, std::mem::take(&mut order.taken)))
+    }
+
+    /// It couldn't.
+    pub(crate) fn put_back(&self, failed: Failed, taken: Vec<Taken>) {
+        let mut order = lock(&self.order);
+        (order.failed, order.taken) = (Some(failed), taken);
+    }
+
+    /// It goes on from the last of these.
+    pub(crate) fn go_on_from(&self, taken: Vec<Taken>) {
+        let mut order = lock(&self.order);
+        (order.since, order.taken) = (Duration::ZERO, taken);
     }
 }
 

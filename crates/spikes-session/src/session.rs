@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::{Read, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +17,8 @@ use spikes_network::{
     BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, Runtime, SimMsg,
 };
 use spikes_record::{
-    Delays, MomentRecorder, RecordError, RecordOptions, Recorder, RunInfo, SensorLog, Summary, SynapseTable,
+    Delays, Marks, MomentRecorder, RecordError, RecordOptions, Recorder, RunInfo, SensorLog, SensorMarks, Summary,
+    SynapseTable,
 };
 use tempo_runtime::{
     ClockHandle, Control, EarlierSnapshot, Homes, Jitter, Partition, RuntimeConfig, SimDuration, SimTime,
@@ -25,14 +26,16 @@ use tempo_runtime::{
 };
 
 use crate::cluster::{
-    ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
-    node_entries,
+    ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange, Together,
+    node_entries, note_missing,
 };
 use crate::deployment::NeuronHome;
+use crate::going_on::{Failed, RecordInto, Recorded, Recording, SoFar, Started};
 use crate::inputs::{InputOf, InputSpec, spawn_background, spawn_input};
 use crate::moments::{Moments, SavedMoment, Watcher};
 use crate::network::NetworkInfo;
-use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
+use crate::overview::{Counted, CountsThen, Overview, OverviewQuery, SpikeCounts};
+use crate::parts::{Leftover, add_earlier};
 use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::{RecentSpikes, SpikeList};
 use crate::saves::{SaveFile, Saves};
@@ -239,8 +242,13 @@ pub enum SessionNotice {
     RunSaved(SaveFile),
     /// It couldn't, and why not. It goes on, and will try again.
     SaveFailed(String),
-    /// The run thread panicked.
-    Failed(String),
+    /// The run failed: a machine of the cluster was lost, for example.
+    Failed {
+        /// What happened.
+        why: String,
+        /// When it can go on from: see [`Session::can_go_on_from`].
+        go_on_from: Option<SimTime>,
+    },
 }
 
 /// A neuron's state, as of its last update.
@@ -317,6 +325,10 @@ struct Inner {
     lockstep: bool,
     /// Paced runs that can't keep up slow their clock down (see [`Session::set_auto_slowdown`]).
     auto_slowdown: bool,
+    /// The recording of the run that goes on.
+    recording: Option<Recording>,
+    /// How the last run was started.
+    started: Option<Started>,
     /// Inputs added since the build, and when: a saved run adds them again before restoring.
     inputs: Vec<(InputSpec, SimTime)>,
     /// The input set given since the build ([`Session::set_inputs`]), and its trials, which a reset applies again.
@@ -417,6 +429,8 @@ impl Session {
                     part_failed: None,
                     lockstep: true,
                     auto_slowdown: false,
+                    recording: None,
+                    started: None,
                     inputs: Vec::new(),
                     input_set: None,
                     built_on: None,
@@ -540,6 +554,7 @@ impl Session {
         inner.recent = None;
         inner.wiring = None;
         inner.release_site = None;
+        self.shared.saves.forget();
         drop(inner);
         self.notify(SessionNotice::StateChanged(State::Loaded));
         Ok(())
@@ -586,6 +601,8 @@ impl Session {
                 settings.shards,
             )?)
         };
+        // This is another run: the last one can't go on from its saves any more.
+        self.shared.saves.forget();
         // A network built on nodes is gone from here on: a node agent serves one cluster at a time.
         if let Some(old) = inner.cluster.take() {
             old.close();
@@ -1058,6 +1075,7 @@ impl Session {
             }
             recorder => recorder.transpose().expect("no error"),
         };
+        inner.recording = (recorder.as_ref().zip(record)).map(|(r, dir)| Recording::new(r, dir, Vec::new()));
         let clock = rt.clock();
         let stop_token = clock.stop_token();
         if let Some(forwarder) = &inner.member {
@@ -1076,7 +1094,7 @@ impl Session {
         let session = self.clone();
         std::thread::Builder::new()
             .name(format!("node-run-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, (recorder, None), end, stop_token))
+            .spawn(move || session.run_thread(rt, net, (recorder, None, None), end, stop_token))
             .map_err(|e| SessionError::Invalid(format!("couldn't start the run thread: {e}")))?;
         Ok(())
     }
@@ -1107,12 +1125,18 @@ impl Session {
         }
     }
 
-    fn coordinator(&self) -> Option<Arc<Coordinator>> {
+    pub(crate) fn coordinator(&self) -> Option<Arc<Coordinator>> {
         self.inner().cluster.clone()
     }
 
     /// Starts (or continues) a run on a thread of its own.
     pub fn start(&self, run: RunSettings) -> Result<(), SessionError> {
+        let into = run.record.clone().map(RecordInto::New);
+        self.start_into(run, into)
+    }
+
+    /// Like [`Self::start`], recorded in `into`, if it is.
+    pub(crate) fn start_into(&self, run: RunSettings, into: Option<RecordInto>) -> Result<(), SessionError> {
         let speed = run.speed.check()?;
         let mut inner = self.inner();
         homes(&mut inner);
@@ -1125,12 +1149,31 @@ impl Session {
             }
         };
         let Built { rt, net } = *built;
-        let recorder = match (&run.record, &net) {
+        let started = Started {
+            end: run.duration.map_or(SimTime::MAX, |d| rt.now().saturating_add(d)),
+            record: run.record.clone(),
+        };
+        let copies = into.as_ref().map(|into| Leftover::of(into.dir()));
+        // (A machine may have been lost since the last run.)
+        if let Some(why) = inner.cluster.as_ref().and_then(|cluster| cluster.failure()) {
+            return Err(self.it_failed(inner, SessionError::Invalid(why), started, copies));
+        }
+        let recorder = match (&into, &net) {
             (Some(_), None) => {
                 inner.phase = Stage::Ready(Box::new(Built { rt, net }));
                 return Err(SessionError::Invalid("a replay can't be recorded again".into()));
             }
-            (Some(dir), Some(network)) => {
+            (Some(RecordInto::Again(recorded)), Some(_)) => match record_again(recorded, &rt) {
+                Ok((recorder, sensor_log)) => {
+                    *lock(&self.shared.sensor_log) = Some(sensor_log);
+                    Some(recorder)
+                }
+                Err(e) => {
+                    inner.phase = Stage::Ready(Box::new(Built { rt, net }));
+                    return Err(SessionError::Record(e.to_string()));
+                }
+            },
+            (Some(RecordInto::New(dir)), Some(network)) => {
                 let info = RunInfo {
                     seed: inner.settings.seed,
                     description: &inner.text,
@@ -1174,13 +1217,16 @@ impl Session {
             (None, _) => None,
         };
         self.shared.hub.set_recording(recorder.is_some());
+        let recording = recorder.as_ref().zip(into.as_ref());
+        inner.recording = recording.map(|(recorder, into)| Recording::new(recorder, into.dir(), into.parts()));
         let clock = rt.clock();
         // Taken before the run thread exists, so a stop() right after start() returns can't be missed.
         let stop_token = clock.stop_token();
         speed.apply(&clock);
         clock.set_auto_slowdown(inner.auto_slowdown);
         inner.speed = speed;
-        let end = run.duration.map_or(SimTime::MAX, |d| rt.now().saturating_add(d));
+        let end = started.end;
+        inner.started = Some(started.clone());
         // Best effort: every node paces from the same instant, a little in the future.
         let lockstep = inner.lockstep || matches!(speed, Speed::AsFastAsPossible);
         let paced = match speed {
@@ -1202,14 +1248,14 @@ impl Session {
             cluster.set_flat_out(matches!(speed, Speed::AsFastAsPossible));
         }
         if let Some(cluster) = &inner.cluster
-            && let Err(e) = cluster.run(end, lockstep, paced, run.record.as_deref())
+            && let Err(e) = cluster.run(
+                end,
+                lockstep,
+                paced,
+                into.as_ref().map(|into| (into.dir(), into.parts())),
+            )
         {
-            cluster.close();
-            inner.cluster = None;
-            inner.phase = Stage::Failed(e.to_string());
-            drop(inner);
-            self.notify(SessionNotice::StateChanged(State::Failed));
-            return Err(e);
+            return Err(self.it_failed(inner, e, started, copies));
         }
         inner.phase = Stage::Running {
             control: rt.control(),
@@ -1229,7 +1275,7 @@ impl Session {
         }
         std::thread::Builder::new()
             .name(format!("session-{}", self.shared.id.0))
-            .spawn(move || session.run_thread(rt, net, (recorder, watcher), end, stop_token))
+            .spawn(move || session.run_thread(rt, net, (recorder, copies, watcher), end, stop_token))
             .map_err(|e| {
                 self.run_is_over(true); // (for the watcher)
                 self.stop_saving();
@@ -1266,7 +1312,7 @@ impl Session {
         self,
         mut rt: Runtime,
         net: Option<Network>,
-        (recorder, watcher): (Option<Recorder>, Option<Watcher>),
+        (recorder, mut copies, watcher): (Option<Recorder>, Option<Leftover>, Option<Watcher>),
         end: SimTime,
         stop_token: tempo_runtime::StopToken,
     ) {
@@ -1282,6 +1328,11 @@ impl Session {
             let inner = self.inner();
             (inner.member.clone(), inner.cluster.clone())
         };
+        // Nobody else goes on without it.
+        let link = (cluster.as_ref().map(|c| &c.link)).or_else(|| member.as_ref().map(|m| m.link()));
+        if let (Err(panic), Some(link)) = (&outcome, link) {
+            link.give_up(format!("node {}: {}", link.node(), what_was_said(&**panic)));
+        }
         if outcome.is_ok() {
             self.shared.hub.tell_weights(&mut rt);
             if let Some(forwarder) = member {
@@ -1310,14 +1361,31 @@ impl Session {
         let mut incomplete = None;
         let recording = recorder.map(|recorder| {
             let mut recording = recorder.stop()?;
-            if let Some(cluster) = &cluster {
-                incomplete = self.collect(cluster, &mut recording, outcome.is_err()).err();
+            let earlier = self
+                .inner()
+                .recording
+                .as_ref()
+                .map(|r| r.earlier.clone())
+                .unwrap_or_default();
+            let added = add_earlier(&mut recording, &earlier);
+            if added.is_err()
+                && let Some(copies) = copies.take()
+            {
+                copies.keep_if(|_| true); // as they are all there is
             }
+            let collected = match &cluster {
+                Some(cluster) => self.collect(cluster, &mut recording, outcome.is_err()),
+                None if earlier.is_empty() || added.is_err() => Ok(()),
+                None => note_missing(recording.dir(), &[]).map_err(|e| e.to_string()),
+            };
+            let all: Vec<_> = [added, collected].into_iter().filter_map(Result::err).collect();
+            incomplete = (!all.is_empty()).then(|| all.join("; "));
             recording.finish()
         });
         self.shared.hub.set_recording(false);
         let sensor_log = lock(&self.shared.sensor_log).take().map(SensorLog::finish);
         let mut inner = self.inner();
+        inner.recording = None;
         if inner.member.is_some() {
             inner.part_failed = recording
                 .as_ref()
@@ -1349,16 +1417,16 @@ impl Session {
                 notices
             }
             Err(panic) => {
-                let message = panic
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_string())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "the run panicked".into());
+                let message = what_was_said(&*panic);
                 inner.phase = Stage::Failed(message.clone());
-                vec![
-                    SessionNotice::Failed(message),
-                    SessionNotice::StateChanged(State::Failed),
-                ]
+                if let Some(started) = inner.started.clone() {
+                    self.shared.saves.failed(Failed {
+                        why: message.clone(),
+                        started,
+                        copies,
+                    });
+                }
+                vec![self.failed_notice(message), SessionNotice::StateChanged(State::Failed)]
             }
         });
         // Notices go out before anyone can see the session as no longer running, so a caller woken by
@@ -1397,6 +1465,7 @@ impl Session {
         if let Some(cluster) = self.coordinator() {
             cluster.set_flat_out(false);
             cluster.clock_changed(&clock);
+            cluster.watch(false);
         }
         self.notify(SessionNotice::StateChanged(State::Paused));
         Ok(())
@@ -1410,6 +1479,7 @@ impl Session {
             Speed::Factor(_) => clock.resume(),
         }
         if let Some(cluster) = self.coordinator() {
+            cluster.watch(true);
             cluster.clock_changed(&clock);
         }
         self.notify(SessionNotice::StateChanged(State::Running));
@@ -1438,14 +1508,20 @@ impl Session {
                 let Stage::Ready(built) = &mut inner.phase else {
                     unreachable!()
                 };
-                if let Some(cluster) = &cluster {
+                let begun = cluster.as_ref().map_or(Ok(()), |cluster| {
                     cluster.set_flat_out(true);
-                    cluster.run(end, true, None, None)?;
-                }
-                built.rt.run_until(end);
-                self.shared.hub.tell_weights(&mut built.rt);
-                if let Some(cluster) = &cluster {
-                    cluster.wait_for_run_end(built.rt.now())?;
+                    cluster.run(end, true, None, None)
+                });
+                let ended = begun.and_then(|()| {
+                    built.rt.run_until(end);
+                    self.shared.hub.tell_weights(&mut built.rt);
+                    let Some(cluster) = &cluster else { return Ok(()) };
+                    let ended = cluster.wait_for_run_end(built.rt.now());
+                    cluster.run_ended();
+                    ended
+                });
+                if let Err(e) = ended {
+                    return Err(self.it_failed(inner, e, Started { end, record: None }, None));
                 }
                 self.shared.hub.advance(built.rt.now());
                 Ok(())
@@ -1602,7 +1678,10 @@ impl Session {
     /// Saves the state of what runs here (the whole run, unless this is a node of a cluster).
     pub(crate) fn save_here<W: Write + Send>(&self, to: &Writer<W>) -> Result<tempo_runtime::Moment, SessionError> {
         let codec = spikes_network::snapshot_codec();
-        self.between_runs("save", |rt| rt.save(&codec, &sink(to)).map_err(not_saved))
+        let at = self.between_runs("save", |rt| rt.save(&codec, &sink(to)).map_err(not_saved))?;
+        let counts = self.inner().counts.as_ref().map(|counts| counts.now());
+        add_counts(to, counts.as_ref())?;
+        Ok(at)
     }
 
     /// Restores a run's state into the runtime here (on a node of a cluster: the actors and events it holds).
@@ -1616,8 +1695,14 @@ impl Session {
                 .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
             Ok(rt.now())
         })?;
+        let counted = saved.counts();
+        let counted: io::Result<Vec<_>> = counted.into_iter().map(|i| saved.piece(i)).collect();
+        let counted = counted.map_err(not_restored)?;
         let inner = self.inner();
-        if let Some(counts) = &inner.counts {
+        // The coordinator has those of all nodes, and knows when they begin.
+        if let Some(counts) = inner.counts.as_ref().filter(|_| inner.member.is_none())
+            && (counted.is_empty() || !counts.go_on_with(counted))
+        {
             counts.begin_at(now);
         }
         if let Some(recent) = &inner.recent {
@@ -1627,8 +1712,9 @@ impl Session {
     }
 
     /// The whole run at a glance: how many spikes each group of neighboring neurons made in each stretch of time, since
-    /// the network was built (or since a saved run went on), or in the whole recording for a replay. They are always
-    /// counted, of every neuron, on every node of a cluster. Allowed once built, also while running.
+    /// it began, or in the whole recording for a replay. They are always counted, of every neuron, on every node of a
+    /// cluster, and saved with the run. (One that was saved by an earlier version has them only since it went on.) Allowed
+    /// once built, also while running.
     ///
     /// # Errors
     /// Before a build; for columns that aren't a multiple of 10 ms wide, or too many of them; if a node doesn't answer.
@@ -1639,6 +1725,8 @@ impl Session {
             let (counts, here) = self.counted_here(&query)?;
             let mut nodes = vec![here];
             if let Some(cluster) = &cluster {
+                // (Only this node knows when a saved run's counts begin.)
+                query.from = query.from.max(counts.began());
                 nodes.extend(cluster.counted(&query)?);
             }
             match counts.overview(&query, &nodes) {
@@ -1715,6 +1803,60 @@ impl Session {
 
     pub(crate) fn saves(&self) -> &Saves {
         &self.shared.saves
+    }
+
+    /// The run couldn't even begin, or not as a thread of its own.
+    fn it_failed(
+        &self,
+        mut inner: MutexGuard<'_, Inner>,
+        e: SessionError,
+        started: Started,
+        copies: Option<Leftover>,
+    ) -> SessionError {
+        // (If a machine was lost, that's why, whatever it looked like.)
+        let lost = inner.cluster.as_ref().and_then(|cluster| cluster.failure());
+        let e = lost.map_or(e, SessionError::Invalid);
+        if let Some(cluster) = inner.cluster.take() {
+            cluster.close();
+        }
+        let why = e.to_string();
+        inner.phase = Stage::Failed(why.clone());
+        inner.recording = None;
+        self.shared.saves.failed(Failed {
+            why: why.clone(),
+            started,
+            copies,
+        });
+        drop(inner);
+        self.notify(self.failed_notice(why));
+        self.notify(SessionNotice::StateChanged(State::Failed));
+        e
+    }
+
+    fn failed_notice(&self, why: String) -> SessionNotice {
+        SessionNotice::Failed {
+            why,
+            go_on_from: self.shared.saves.can_go_on_from(),
+        }
+    }
+
+    /// Whether a run is being recorded there, or was when it failed.
+    pub(crate) fn records_into(&self, dir: &Path) -> bool {
+        let inner = self.inner();
+        inner.recording.as_ref().is_some_and(|r| r.dir == dir) || self.shared.saves.failed_into(dir)
+    }
+
+    /// The run that failed couldn't go on: there's nothing here but that.
+    pub(crate) fn fail_again(&self) {
+        let mut inner = self.inner();
+        let Some(why) = self.shared.saves.why_it_failed() else {
+            return;
+        };
+        if !matches!(inner.phase, Stage::Running { .. }) {
+            inner.phase = Stage::Failed(why);
+            drop(inner);
+            self.notify(SessionNotice::StateChanged(State::Failed));
+        }
     }
 
     /// Starts writing a moment of the run into `dir`.
@@ -2016,6 +2158,10 @@ impl Session {
     /// # Errors
     /// Those of [`Self::save`], and any from `out`.
     pub fn save_to<W: Write + Send + 'static>(&self, out: W) -> Result<(W, SimTime), SessionError> {
+        self.save_all_to(out).map(|saved| (saved.out, saved.at))
+    }
+
+    pub(crate) fn save_all_to<W: Write + Send + 'static>(&self, out: W) -> Result<SavedTo<W>, SessionError> {
         self.not_replay("save")?;
         let _one_at_a_time = lock(&self.shared.saves.one);
         let file = Arc::new(Writer::new(out).map_err(not_saved)?);
@@ -2033,7 +2179,7 @@ impl Session {
             Some(cluster) => cluster.save_state(&file, || self.save_here(&file))?,
             None => self.save_here(&file)?,
         };
-        self.finish_save(&file, at, begun)
+        self.finish_save(&file, at, begun, Ok(None))
     }
 
     /// Saves the run that goes on, if there is one, without ending it. `None` if there is none, or it ends first: then there
@@ -2041,8 +2187,8 @@ impl Session {
     pub(crate) fn save_during_run<W: Write + Send + 'static>(
         &self,
         file: &Arc<Writer<W>>,
-    ) -> Result<Option<(W, SimTime)>, SessionError> {
-        let (control, clock, cluster, begun) = {
+    ) -> Result<Option<SavedTo<W>>, SessionError> {
+        let (control, clock, cluster, begun, recording, noting) = {
             let inner = self.inner();
             let Stage::Running { control, clock } = &inner.phase else {
                 return Ok(None);
@@ -2052,53 +2198,99 @@ impl Session {
                 clock.clone(),
                 inner.cluster.clone(),
                 Building::of(&inner),
+                inner.recording.clone(),
+                self.noting(&inner),
             )
         };
+        let (note, noted) = noting;
         let here = || {
-            let saved = control.save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(file));
+            let saved = control.save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(file), note);
             // (As long as the run gets on, or its state is written, however large it is.)
             let progress = || (clock.sim_time(), file.written());
             self.await_save(&control, &saved, progress)
         };
-        let at = match &cluster {
+        let saved = match &cluster {
             Some(cluster) => {
-                let at = cluster.save_during_run(file, here);
+                let saved = cluster.save_during_run(file, here);
                 // (Its clock has stood still for as long as that took.)
                 cluster.clock_changed(&clock);
-                at?
+                saved?
             }
-            None => here()?,
+            None => here()?.map(|at| Together {
+                at,
+                parts: Ok(recording.as_ref().map_or(Vec::new(), |r| r.earlier.clone())),
+            }),
         };
-        match at {
-            Some(at) => self.finish_save(file, at, begun).map(Some),
-            None if file.written() == 0 => Ok(None),
-            None => Err(SessionError::Invalid("the run ended while it was being saved".into())),
-        }
+        let Some(Together { at, parts }) = saved else {
+            return match file.written() {
+                0 => Ok(None),
+                _ => Err(SessionError::Invalid("the run ended while it was being saved".into())),
+            };
+        };
+        let SoFar { counts, recorded } = lock(&noted).take().unwrap_or_default();
+        add_counts(file, counts.as_ref())?;
+        let recorded = recording.zip(recorded).map(|(recording, marks)| {
+            let (own, sensors) = marks.map_err(|e| e.to_string())?;
+            Ok(Recorded {
+                dir: recording.dir,
+                listed: recording.listed,
+                own,
+                sensors,
+                parts: parts?,
+            })
+        });
+        self.finish_save(file, at, begun, recorded.transpose()).map(Some)
+    }
+
+    /// Notes what there is of the run besides its state, when it's called: at the moment it's saved. And where that is then.
+    fn noting(&self, inner: &Inner) -> (impl FnOnce() + Send + 'static, Noted) {
+        let noted = Noted::default();
+        let (counts, marker) = (inner.counts.clone(), inner.recording.as_ref().map(|r| r.marker.clone()));
+        let (note, shared) = (Arc::clone(&noted), Arc::downgrade(&self.shared));
+        let sensors = move || match shared.upgrade() {
+            Some(shared) => lock(&shared.sensor_log)
+                .as_mut()
+                .map_or(Ok(SensorMarks::default()), SensorLog::mark),
+            None => Err(RecordError::Over),
+        };
+        let so_far = move || SoFar {
+            counts: counts.map(|counts| counts.now()),
+            recorded: marker.map(|marker| Ok((marker.mark()?, sensors()?))),
+        };
+        (move || *lock(&note) = Some(so_far()), noted)
     }
 
     /// As a node of a cluster, during a run: has this node's part of its state saved to `to` when the coordinator has all of
     /// them save theirs. `None` if there is no run.
     pub(crate) fn join_save<W: Write + Send + 'static>(&self, to: &Arc<Writer<W>>) -> Option<JoinedSave> {
-        match &self.inner().phase {
-            Stage::Running { control, .. } => {
-                Some(control.join_save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(to)))
-            }
-            _ => None,
-        }
+        let inner = self.inner();
+        let Stage::Running { control, .. } = &inner.phase else {
+            return None;
+        };
+        let (note, so_far) = self.noting(&inner);
+        let saved = control.join_save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(to), note);
+        Some(JoinedSave { saved, so_far })
     }
 
-    /// As a node of a cluster: this node's part is saved, or will be right away. When that was; `None` if it wasn't.
+    /// As a node of a cluster: this node's part is saved, or will be right away. When that was, and how far its part of the
+    /// recording had got, if there is one; `None` if it wasn't.
+    #[expect(clippy::type_complexity, reason = "the parts of an answer")]
     pub(crate) fn joined_save<W: Write>(
         &self,
-        saved: &JoinedSave,
+        JoinedSave { saved, so_far }: &JoinedSave,
         to: &Writer<W>,
-    ) -> Result<Option<tempo_runtime::Moment>, SessionError> {
+    ) -> Result<Option<(tempo_runtime::Moment, Option<Result<(Marks, SensorMarks), RecordError>>)>, SessionError> {
         let control = match &self.inner().phase {
             Stage::Running { control, .. } => control.clone(),
             Stage::Ready(built) => built.rt.control(),
             _ => return Ok(None),
         };
-        self.await_save(&control, saved, || to.written())
+        let Some(at) = self.await_save(&control, saved, || to.written())? else {
+            return Ok(None);
+        };
+        let SoFar { counts, recorded } = lock(so_far).take().unwrap_or_default();
+        add_counts(to, counts.as_ref())?;
+        Ok(Some((at, recorded)))
     }
 
     /// As a node of a cluster: this node's part isn't wanted anymore, if it isn't saved yet.
@@ -2125,7 +2317,7 @@ impl Session {
     fn await_save<T: PartialEq>(
         &self,
         control: &Control<SimMsg, Event>,
-        saved: &JoinedSave,
+        saved: &tempo_runtime::Reply<Result<tempo_runtime::Moment, SnapshotError>>,
         progress: impl Fn() -> T,
     ) -> Result<Option<tempo_runtime::Moment>, SessionError> {
         let (mut so_far, mut since) = (progress(), Instant::now());
@@ -2157,14 +2349,19 @@ impl Session {
         file: &Writer<W>,
         at: tempo_runtime::Moment,
         begun: Building,
-    ) -> Result<(W, SimTime), SessionError> {
+        recorded: Result<Option<Recorded>, String>,
+    ) -> Result<SavedTo<W>, SessionError> {
         if !begun.is_still(&self.inner()) {
             return Err(SessionError::Invalid(
                 "the network was changed while it was being saved".into(),
             ));
         }
         let out = file.finish(at, begun.saved).map_err(not_saved)?;
-        Ok((out, at.now))
+        Ok(SavedTo {
+            out,
+            at: at.now,
+            recorded,
+        })
     }
 
     /// Continues a saved run (see [`Self::save`]): takes its description, builds it on `shards` shards (on the
@@ -3128,7 +3325,7 @@ impl<'a> SavedRun<'a> {
     fn open(mut file: impl Read + Seek + Send + 'a) -> Result<Self, SessionError> {
         let mut magic = [0; pieces::MAGIC.len()];
         match file.read_exact(&mut magic) {
-            Ok(()) if &magic == pieces::MAGIC => {
+            Ok(()) if [pieces::MAGIC, pieces::MAGIC_WITHOUT_COUNTS].contains(&&magic) => {
                 let (state, build) = Reader::open(file).map_err(not_restored)?;
                 let state = SavedState::Pieces(state);
                 return Ok(Self { build, state });
@@ -3190,7 +3387,50 @@ fn sink<W: Write>(to: &Writer<W>) -> impl Fn(Option<Partition>, &[u8]) -> Result
 }
 
 /// An answer that comes once a run's state is saved.
-pub(crate) type JoinedSave = tempo_runtime::Reply<Result<tempo_runtime::Moment, SnapshotError>>;
+pub(crate) struct JoinedSave {
+    saved: tempo_runtime::Reply<Result<tempo_runtime::Moment, SnapshotError>>,
+    so_far: Noted,
+}
+
+/// Where it's noted what there is of a run besides its state, once it's saved.
+type Noted = Arc<Mutex<Option<SoFar>>>;
+
+/// A saved run that was written.
+pub(crate) struct SavedTo<W> {
+    /// To this.
+    pub(crate) out: W,
+    pub(crate) at: SimTime,
+    /// How far its recording had got, if it was recorded, or why that isn't known.
+    pub(crate) recorded: Result<Option<Recorded>, String>,
+}
+
+/// Adds the counts to a run's file.
+fn add_counts<W: Write>(to: &Writer<W>, counts: Option<&CountsThen>) -> Result<(), SessionError> {
+    counts.map_or(Ok(()), |counts| {
+        counts.save(|piece| to.add_counts(piece)).map_err(not_saved)
+    })
+}
+
+/// Goes on with a recording from where it was at a save: whatever is newer goes.
+fn record_again(recorded: &Recorded, rt: &Runtime) -> spikes_record::Result<(Recorder, SensorLog)> {
+    let options = RecordOptions::default();
+    let sensor_log = SensorLog::resume(&recorded.dir, options.batch_rows, &recorded.sensors)?;
+    crate::parts::cut(&recorded.dir, &recorded.parts)?;
+    let recorder = Recorder::resume(&recorded.dir, rt, options, &recorded.own, recorded.listed)?;
+    Ok((recorder, sensor_log))
+}
+
+/// The message of a run's failure.
+fn what_was_said(panic: &(dyn std::any::Any + Send)) -> String {
+    (panic.downcast_ref::<&str>().map(|s| (*s).to_string()))
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "the run panicked".into())
+}
+
+/// A time in seconds, to the millisecond, for a message.
+pub(crate) fn seconds(at: SimTime) -> f64 {
+    at.since_start().as_millis_f64().round() / 1000.0
+}
 
 /// How the network was built that is being saved.
 struct Building {

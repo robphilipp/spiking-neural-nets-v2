@@ -331,6 +331,7 @@ fn save_during(control: &Control<Msg, (u64, u64)>) -> Result<Snapshot, Cancelled
             sink.lock().unwrap().push((partition, bytes.to_vec()));
             Ok(())
         }),
+        || {},
     );
     let begun = Instant::now();
     let at = loop {
@@ -436,6 +437,7 @@ fn the_time_a_save_takes_doesnt_put_a_run_behind() {
                 std::thread::sleep(Duration::from_millis(20));
                 Ok(())
             }),
+            || {},
         );
         let saved = saved.wait().unwrap().unwrap();
         let took = begun.elapsed();
@@ -452,10 +454,36 @@ fn the_time_a_save_takes_doesnt_put_a_run_behind() {
 }
 
 #[test]
+fn what_came_before_a_save_can_be_told_from_what_came_after_it() {
+    for shards in [1, 3] {
+        let mut rt = build(shards);
+        let stream = Arc::new(Mutex::new(rt.subscribe_lossless()));
+        let (control, clock) = (rt.control(), rt.clock());
+        clock.set_time_factor(0.2);
+        let run = std::thread::spawn(move || rt.run_until(at(500)));
+        for _ in 0..5 {
+            let (events, before) = (Arc::clone(&stream), Arc::new(Mutex::new(Vec::new())));
+            let noted = Arc::clone(&before);
+            let then = move || *noted.lock().unwrap() = events.lock().unwrap().drain();
+            let nothing = |_, _: &[u8]| Ok(());
+            let saved = control.save(Arc::new(codec()), Arc::new(nothing), then).wait();
+            let now = saved.unwrap().unwrap().now;
+            assert!(before.lock().unwrap().iter().all(|e| e.at < now), "{shards} shard(s)");
+            std::thread::sleep(Duration::from_millis(5));
+            let after = stream.lock().unwrap().drain();
+            assert!(!after.is_empty() && after.iter().all(|e| e.at >= now));
+        }
+        clock.set_as_fast_as_possible();
+        run.join().unwrap();
+    }
+}
+
+#[test]
 fn a_save_that_fails_leaves_the_run_as_it_was() {
     let (rt, _) = drive(3, Pacing::RealTime { time_factor: 0.2 }, |control, _| {
         let failing = |_, _: &[u8]| Err(SnapshotError("the disk is full".into()));
-        let saved = control.save(Arc::new(codec()), Arc::new(failing)).wait().unwrap();
+        let then = || panic!("it isn't saved");
+        let saved = control.save(Arc::new(codec()), Arc::new(failing), then).wait().unwrap();
         assert!(saved.unwrap_err().to_string().contains("the disk is full"));
         save_during(control).expect("the next one goes well");
     });
@@ -475,7 +503,7 @@ fn a_run_that_ends_first_isnt_saved() {
     let _ = answer;
     // One that was never met is taken back.
     let control = rt.control();
-    let saved = control.save(Arc::new(codec()), Arc::new(|_, _: &[u8]| Ok(())));
+    let saved = control.save(Arc::new(codec()), Arc::new(|_, _: &[u8]| Ok(())), || {});
     control.cancel_save();
     assert!(saved.wait().is_err());
 }

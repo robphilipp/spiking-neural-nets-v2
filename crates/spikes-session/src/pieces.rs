@@ -1,8 +1,8 @@
 //! The file of a saved run, and that of a machine's part of one.
 //!
 //! First [`MAGIC`], then the pieces of the run's state (see [`tempo_runtime::Snapshot`]), one after another and each
-//! compressed, then the contents: how long each piece is and which partition it is about, and what else there is to know. The
-//! last bytes say how long the contents are, and that this is the end ([`END`]): a file without them isn't complete. So a file
+//! compressed, then the contents: how long each piece is and which partition it is about, and what else there is to know. Some
+//! pieces have the run's [counts](crate::overview) so far instead. The last bytes say how long the contents are, and that this is the end ([`END`]): a file without them isn't complete. So a file
 //! is written from its beginning to its end, on several threads, with only a few pieces in memory; and whoever opens it reads
 //! only the pieces of the partitions that run there. (Compressed data has a checksum: damage is noticed.)
 
@@ -17,7 +17,13 @@ use tempo_runtime::{Moment, Partition};
 use crate::SessionError;
 
 /// The first bytes (with the format's version).
-pub(crate) const MAGIC: &[u8; 8] = b"SPKSAVE4";
+pub(crate) const MAGIC: &[u8; 8] = b"SPKSAVE5";
+
+/// Those of the version before: it has no [`COUNTS`].
+pub(crate) const MAGIC_WITHOUT_COUNTS: &[u8; 8] = b"SPKSAVE4";
+
+/// What the pieces with counts are about, instead of a partition.
+const COUNTS: Partition = Partition(u32::MAX);
 
 /// The last bytes.
 const END: &[u8; 8] = b"SPKSEND4";
@@ -100,6 +106,11 @@ impl<W: Write> Writer<W> {
     /// Adds a piece.
     pub(crate) fn add(&self, partition: Option<Partition>, bytes: &[u8]) -> io::Result<()> {
         self.add_packed(partition, &pack(bytes)?)
+    }
+
+    /// Adds a piece with counts.
+    pub(crate) fn add_counts(&self, bytes: &[u8]) -> io::Result<()> {
+        self.add(Some(COUNTS), bytes)
     }
 
     fn add_packed(&self, partition: Option<Partition>, bytes: &[u8]) -> io::Result<()> {
@@ -214,8 +225,17 @@ impl<'a> Reader<'a> {
 
     /// The pieces about these partitions, and those about what every machine has.
     pub(crate) fn pieces_of(&self, partitions: impl Fn(Partition) -> bool) -> Vec<usize> {
-        let mine = |piece: &Piece| piece.partition.is_none_or(&partitions);
-        (0..self.pieces.len()).filter(|&i| mine(&self.pieces[i])).collect()
+        self.those(|piece| piece.is_none_or(|p| p != COUNTS && partitions(p)))
+    }
+
+    /// The pieces with counts, those of every machine.
+    pub(crate) fn counts(&self) -> Vec<usize> {
+        self.those(|piece| piece == Some(COUNTS))
+    }
+
+    fn those(&self, wanted: impl Fn(Option<Partition>) -> bool) -> Vec<usize> {
+        let pieces = self.pieces.iter().enumerate();
+        pieces.filter(|(_, p)| wanted(p.partition)).map(|(i, _)| i).collect()
     }
 
     /// A piece.
@@ -273,6 +293,7 @@ mod tests {
         let (a, b) = (written(10), written(20));
         let writer = Writer::new(Vec::new()).unwrap();
         writer.add(Some(Partition(9)), b"first").unwrap();
+        writer.add_counts(b"so many").unwrap();
         for part in [&a, &b] {
             let (part, _) = Reader::open::<String>(Cursor::new(part)).unwrap();
             writer.add_all_of(&part).unwrap();
@@ -280,7 +301,9 @@ mod tests {
         let all = writer.finish(moment(), ()).unwrap();
         let (all, ()) = Reader::open(Cursor::new(&all)).unwrap();
         assert_eq!(all.piece(0).unwrap(), b"first");
-        assert_eq!(all.piece(14).unwrap(), vec![26; 6000]);
+        assert_eq!(all.piece(15).unwrap(), vec![26; 6000]);
+        // (Counts aren't about any partition.)
+        assert_eq!((all.counts(), all.pieces_of(|_| true).len()), (vec![1], 15));
         let writer = Writer::new(Vec::new()).unwrap();
         writer.add_some_of(&all, &all.pieces_of(|p| p.0 == 5)).unwrap();
         let some = writer.finish(moment(), ()).unwrap();
