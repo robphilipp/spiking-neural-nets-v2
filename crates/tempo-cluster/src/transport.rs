@@ -111,7 +111,10 @@ const MAGIC: &[u8; 4] = b"TMPO";
 impl TcpTransport {
     /// Connects node `node` to every other node: it calls the nodes before it (at `addresses`) and accepts calls
     /// from the nodes after it on `listener`. `cluster` identifies this cluster (every node passes the same value),
-    /// so a stray connection from another one is refused. Gives up after `timeout`.
+    /// so a stray connection from another one is refused.
+    ///
+    /// Gives up calling a node after `timeout`. For the others' calls it waits as long as `go_on` says so: they may have
+    /// a lot to do before.
     pub fn connect(
         node: u32,
         listener: &TcpListener,
@@ -119,6 +122,7 @@ impl TcpTransport {
         cluster: u64,
         sink: Arc<dyn FrameSink>,
         timeout: Duration,
+        go_on: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
         let nodes = addresses.len() as u32;
         let deadline = Instant::now() + timeout;
@@ -164,7 +168,7 @@ impl TcpTransport {
                     waiting -= 1;
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= deadline {
+                    if !go_on() {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
                             format!("{waiting} node(s) after node {node} didn't connect in time"),

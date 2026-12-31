@@ -38,10 +38,13 @@ use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
 
-/// How long nodes have to connect to each other (building a large network on a slow node counts too).
+/// How long a node tries to reach another. (It waits for as long as it has to until the others have built their parts, which
+/// takes minutes with a large network, and on some machines much longer than on others.)
 const MESH_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long to wait for a node agent to answer a request.
+/// How long to wait for a node agent to answer a request, or to show that it's still working on it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
+/// How often a node agent shows that.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
 /// How long a run's end waits for the other nodes to report theirs.
 const RUN_END_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -90,7 +93,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 27;
+const PROTOCOL: u32 = 28;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -266,8 +269,12 @@ enum Response {
     Err(String),
 }
 
+/// What a node agent says when it can't tell its answer.
+const TOO_LONG: &str = "a message of more than 4 GB";
+
 fn write_frame(stream: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
-    stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    let len = u32::try_from(bytes.len()).map_err(|_| io::Error::other(TOO_LONG))?;
+    stream.write_all(&len.to_le_bytes())?;
     stream.write_all(bytes)
 }
 
@@ -277,6 +284,66 @@ fn read_frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     let mut buf = vec![0u8; u32::from_le_bytes(len) as usize];
     stream.read_exact(&mut buf)?;
     Ok(buf)
+}
+
+/// Reads a node agent's answer. Until it has one, it sends empty messages from time to time ([`AtWork`]).
+fn read_answer(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    loop {
+        let answer = read_frame(stream)?;
+        if !answer.is_empty() {
+            return Ok(answer);
+        }
+    }
+}
+
+/// While a node agent works on a request, which may take minutes: shows the coordinator that it's still there, and notices
+/// if the coordinator no longer is.
+struct AtWork {
+    /// How often it shows that ([`SIGN_OF_LIFE`]).
+    every: Duration,
+    /// Since when, or when it was shown last. Nothing else is written to the coordinator meanwhile.
+    since: Mutex<Option<Instant>>,
+    hung_up: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl AtWork {
+    fn new(every: Duration) -> Self {
+        Self {
+            every,
+            since: Mutex::default(),
+            hung_up: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+        }
+    }
+
+    fn begin(&self) {
+        *lock(&self.since) = Some(Instant::now());
+    }
+
+    fn end(&self) {
+        *lock(&self.since) = None;
+    }
+
+    /// Watches over the connection until it has ended.
+    fn watch(&self, mut stream: TcpStream) {
+        while !self.ended.load(Ordering::Acquire) {
+            std::thread::sleep(self.every / 10);
+            let mut since = lock(&self.since);
+            let Some(shown) = &mut *since else { continue };
+            // (It sends nothing while it waits: only the end of the connection could be read.)
+            let gone = stream.set_read_timeout(Some(Duration::from_millis(1))).is_err()
+                || matches!(stream.peek(&mut [0]), Ok(0))
+                || stream.set_read_timeout(None).is_err();
+            if gone || shown.elapsed() >= self.every && write_frame(&mut stream, &[]).is_err() {
+                self.hung_up.store(true, Ordering::Release);
+                return;
+            }
+            if shown.elapsed() >= self.every {
+                *shown = Instant::now();
+            }
+        }
+    }
 }
 
 /// Why a request failed. (The system calls running out of time something else, like "resource temporarily unavailable".)
@@ -373,25 +440,23 @@ impl Reaches {
         }
     }
 
-    /// Notes what the other nodes told, once all of them have.
+    /// Notes what the other nodes told, once all of them have. (They may still be building.)
     pub(crate) fn note(
         &self,
         link: &StrictLink<SimMsg>,
+        go_on: &dyn Fn() -> bool,
         rt: &mut spikes_network::Runtime,
         net: &mut Network,
     ) -> Result<(), SessionError> {
         let failed = |what: &str| SessionError::Invalid(format!("connecting the nodes: {what}"));
         let others = link.nodes() as usize - 1;
         let mut told = lock(&self.told);
-        let mut before = (told.len(), Instant::now());
         while told.len() < others {
             if let Some(failure) = link.failure() {
                 return Err(failed(&failure));
             }
-            if told.len() > before.0 {
-                before = (told.len(), Instant::now());
-            } else if before.1.elapsed() > MESH_TIMEOUT {
-                return Err(failed("a node didn't say where its connections come from in time"));
+            if !go_on() {
+                return Err(failed("the coordinator has given up"));
             }
             let wait = self.changed.wait_timeout(told, Duration::from_millis(100));
             told = wait.unwrap_or_else(|p| p.into_inner()).0;
@@ -574,6 +639,8 @@ fn check_placement(placement: &tempo_runtime::NodePlacement, nodes: usize) -> Re
 struct NodeClient {
     address: String,
     stream: Mutex<TcpStream>,
+    /// The same, to hang up while someone waits for an answer.
+    line: TcpStream,
 }
 
 impl NodeClient {
@@ -594,6 +661,7 @@ impl NodeClient {
         stream.set_read_timeout(Some(answer)).map_err(|e| unreachable(&e))?;
         Ok(Self {
             address: address.to_string(),
+            line: stream.try_clone().map_err(|e| unreachable(&e))?,
             stream: Mutex::new(stream),
         })
     }
@@ -622,7 +690,7 @@ impl NodeClient {
         let failed = |e: &dyn std::fmt::Display| SessionError::Invalid(format!("node {}: {e}", self.address));
         let bytes = postcard::to_stdvec(request).map_err(|e| failed(&e))?;
         write_frame(stream, &bytes).map_err(|e| failed(&e))?;
-        let reply = read_frame(stream).map_err(|e| failed(&what_happened(&e)))?;
+        let reply = read_answer(stream).map_err(|e| failed(&what_happened(&e)))?;
         match postcard::from_bytes(&reply).map_err(|e| failed(&e))? {
             Response::Err(message) => Err(failed(&message)),
             response => Ok(response),
@@ -634,7 +702,7 @@ impl NodeClient {
         let request = postcard::to_stdvec(&Request::Prepare { protocol: PROTOCOL }).expect("encodes");
         let mut stream = lock(&self.stream);
         let reply = write_frame(&mut stream, &request)
-            .and_then(|()| read_frame(&mut stream))
+            .and_then(|()| read_answer(&mut stream))
             .map_err(|e| SessionError::Invalid(format!("node {}: {}", self.address, what_happened(&e))))?;
         match postcard::from_bytes(&reply) {
             Ok(Response::Err(message)) => Err(SessionError::Invalid(format!("node {}: {message}", self.address))),
@@ -652,6 +720,15 @@ impl NodeClient {
 
     fn ok(&self, request: &Request) -> Result<(), SessionError> {
         self.call(request).map(|_| ())
+    }
+
+    /// Ends the session on the node: if it's still busy with something, by hanging up.
+    fn leave(&self) {
+        if let Ok(mut stream) = self.stream.try_lock() {
+            let _ = self.exchange(&mut stream, &Request::Close);
+        } else {
+            let _ = self.line.shutdown(std::net::Shutdown::Both);
+        }
     }
 }
 
@@ -776,6 +853,8 @@ pub(crate) struct NodeSetup {
     pub(crate) node_delay: SimDuration,
     pub(crate) link: StrictLink<SimMsg>,
     pub(crate) reaches: Arc<Reaches>,
+    /// Whether it still makes sense to wait for the other nodes.
+    pub(crate) go_on: Box<dyn Fn() -> bool>,
     /// Connects the mesh once the runtime is built.
     pub(crate) connect: MeshConnect,
 }
@@ -933,19 +1012,21 @@ impl Coordinator {
             node_delay,
             link,
             reaches: Arc::clone(&coordinator.reaches),
+            // (Once all are connected, it hears of any that fails.)
+            go_on: Box::new(|| true),
             connect: Box::new(move |link, rt, net| {
+                // A node that failed to build never connects.
+                let first_error = std::cell::RefCell::new(None);
+                let go_on = || {
+                    let failed = done_rx.try_iter().find_map(|(_, result)| result.err());
+                    let mut first = first_error.borrow_mut();
+                    *first = first.take().or(failed);
+                    first.is_none()
+                };
+                let sink = link.sink();
                 let transport =
-                    TcpTransport::connect(0, &listener, &mesh_for_connect, cluster, link.sink(), MESH_TIMEOUT);
-                // A node that failed to build never connects: report its error rather than the timeout.
-                let mut first_error = None;
-                if transport.is_err() {
-                    for (_, result) in done_rx.try_iter() {
-                        if let Err(e) = result {
-                            first_error.get_or_insert(e);
-                        }
-                    }
-                }
-                let transport = match (transport, first_error) {
+                    TcpTransport::connect(0, &listener, &mesh_for_connect, cluster, sink, MESH_TIMEOUT, &go_on);
+                let transport = match (transport, first_error.into_inner()) {
                     (_, Some(e)) => return Err(e),
                     (Err(e), None) => return Err(SessionError::Invalid(format!("connecting the nodes: {e}"))),
                     (Ok(t), None) => t,
@@ -1493,7 +1574,7 @@ impl Coordinator {
         }
         self.link.close();
         for client in &self.clients {
-            let _ = client.ok(&Request::Close);
+            client.leave();
         }
     }
 }
@@ -1777,6 +1858,7 @@ pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
             session: None,
             parts: parts.clone(),
             part: None,
+            at_work: Arc::new(AtWork::new(SIGN_OF_LIFE)),
         };
         std::thread::Builder::new()
             .name(format!("node-{next}"))
@@ -1797,11 +1879,17 @@ struct NodeAgent {
     /// Where parts of recordings go, and the last recorded run's until it's collected.
     parts: PathBuf,
     part: Option<PathBuf>,
+    at_work: Arc<AtWork>,
 }
 
 /// The node's session for one coordinator.
 fn serve_coordinator(mut stream: TcpStream, mut agent: NodeAgent) -> io::Result<()> {
     stream.set_nodelay(true)?;
+    let at_work = Arc::clone(&agent.at_work);
+    let (watching, line) = (Arc::clone(&at_work), stream.try_clone()?);
+    std::thread::Builder::new()
+        .name("node-at-work".into())
+        .spawn(move || watching.watch(line))?;
     let result = loop {
         let bytes = match read_frame(&mut stream) {
             Ok(b) => b,
@@ -1815,12 +1903,21 @@ fn serve_coordinator(mut stream: TcpStream, mut agent: NodeAgent) -> io::Result<
         // (A large network's are many.)
         drop(bytes);
         let close = matches!(request, Request::Close);
+        at_work.begin();
         let response = handle(request, &stream, &mut agent).unwrap_or_else(|e| Response::Err(e.to_string()));
-        write_frame(&mut stream, &postcard::to_stdvec(&response).expect("encodes"))?;
+        let mut answer = postcard::to_stdvec(&response).expect("encodes");
+        if answer.len() > u32::MAX as usize {
+            answer = postcard::to_stdvec(&Response::Err(TOO_LONG.into())).expect("encodes");
+        }
+        at_work.end();
+        if let Err(e) = write_frame(&mut stream, &answer) {
+            break Err(e);
+        }
         if close {
             break Ok(());
         }
     };
+    at_work.ended.store(true, Ordering::Release);
     if let Some(session) = agent.session {
         session.leave_cluster();
     }
@@ -1834,6 +1931,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         session,
         parts,
         part,
+        at_work,
     } = agent;
     let record_error = |e: io::Error| SessionError::Record(e.to_string());
     let built = |s: &Option<crate::Session>| {
@@ -1895,15 +1993,18 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 shards,
                 vec![field_codec::<spikes_network::ModulatorField>()],
             );
+            let (here, there) = (Arc::clone(at_work), Arc::clone(at_work));
             let setup = NodeSetup {
                 placement,
                 node_names: node_names.into_iter().collect(),
                 node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
                 reaches: Arc::default(),
+                go_on: Box::new(move || !there.hung_up.load(Ordering::Acquire)),
                 connect: Box::new(move |link, rt, net| {
+                    let (sink, go_on) = (link.sink(), || !here.hung_up.load(Ordering::Acquire));
                     let transport =
-                        TcpTransport::connect(node, &listener, &addresses, cluster, link.sink(), MESH_TIMEOUT)
+                        TcpTransport::connect(node, &listener, &addresses, cluster, sink, MESH_TIMEOUT, &go_on)
                             .map_err(|e| SessionError::Invalid(format!("connecting the nodes: {e}")))?;
                     link.attach(Arc::new(transport));
                     Reaches::tell(link, rt, net);
@@ -2068,13 +2169,95 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 link.close();
             });
-            let error = reaches.note(&link, &mut rt, &mut net).unwrap_err().to_string();
+            let error = reaches
+                .note(&link, &|| true, &mut rt, &mut net)
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("connecting the nodes: "), "{error}");
         });
         reaches.add(2, Made::default());
         reaches
-            .note(&link, &mut rt, &mut net)
+            .note(&link, &|| true, &mut rt, &mut net)
             .expect("the first's is still there, and now the second's");
+    }
+
+    /// Both ends of a connection.
+    fn line() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let here = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (here, listener.accept().unwrap().0)
+    }
+
+    /// Waits until `done`, but not for ever.
+    fn soon(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// However long an answer takes, it's waited for while the node shows that it's there.
+    #[test]
+    fn an_answer_may_take_longer_than_the_time_limit_while_the_node_is_at_work() {
+        const LIMIT: Duration = Duration::from_millis(1_000);
+        let (mut asking, node) = line();
+        asking.set_read_timeout(Some(LIMIT)).unwrap();
+        let at_work = AtWork::new(LIMIT / 20);
+        std::thread::scope(|scope| {
+            let watched = node.try_clone().unwrap();
+            scope.spawn(|| at_work.watch(watched));
+            for answer in [b"first", b"again"] {
+                at_work.begin();
+                scope.spawn(|| {
+                    std::thread::sleep(LIMIT * 3 / 2);
+                    at_work.end();
+                    write_frame(&mut node.try_clone().unwrap(), answer).unwrap();
+                });
+                assert_eq!(read_answer(&mut asking).unwrap(), answer);
+            }
+            // And it's still an error if nothing comes at all.
+            assert!(read_answer(&mut asking).is_err());
+            assert!(!at_work.hung_up.load(Ordering::Acquire));
+            // A node that waits for the others is told when nobody waits for it any longer.
+            at_work.begin();
+            asking.shutdown(std::net::Shutdown::Both).unwrap();
+            soon("it should notice", || at_work.hung_up.load(Ordering::Acquire));
+        });
+        drop(node);
+    }
+
+    /// The others don't wait for a node that can't build its part, and neither does the session.
+    #[test]
+    fn a_build_ends_as_soon_as_a_node_fails() {
+        let agent = || {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap().to_string();
+            (listener, address)
+        };
+        let (real, first) = agent();
+        std::thread::spawn(move || serve_node(real, std::env::temp_dir()));
+        // The last one gets ready, and then can't.
+        let (failing, last) = agent();
+        std::thread::spawn(move || {
+            let (mut stream, _) = failing.accept().unwrap();
+            let mesh = TcpListener::bind("127.0.0.1:0").unwrap();
+            let answers = [
+                Response::Prepared(mesh.local_addr().unwrap(), PROTOCOL),
+                Response::Err("not today".into()),
+            ];
+            for answer in answers {
+                read_frame(&mut stream).unwrap();
+                write_frame(&mut stream, &postcard::to_stdvec(&answer).unwrap()).unwrap();
+            }
+        });
+        let text = "(populations=[(name=a, count=20, random=(box=(corner=[0, 0, 0], size=[9, 9, 9])))])";
+        let session = crate::Engine::new().create("fails", text).unwrap();
+        session.set_nodes(vec![first, last.clone()]).unwrap();
+        let started = Instant::now();
+        let error = session.build(BuildSettings::default()).unwrap_err().to_string();
+        assert!(error.contains(&last) && error.contains("not today"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     /// The other nodes of a cluster that is only thought up: nothing comes from them, and nothing gets there.
@@ -2099,16 +2282,16 @@ mod tests {
     /// it takes, and how much memory.
     ///
     /// ```text
-    /// SHARE="<neurons> <machines> <connections of each>" \
+    /// SHARE="<neurons> <machines> <connections of each> <ms to run>" \
     ///     cargo test --release -p spikes-session --lib -- --ignored --nocapture one_share
     /// ```
     #[test]
     #[ignore = "a measurement: it takes a minute and several GB"]
     fn one_share_of_a_large_network() {
-        let asked = std::env::var("SHARE").unwrap_or_else(|_| "1e8 64 10".into());
+        let asked = std::env::var("SHARE").unwrap_or_else(|_| "1e8 64 10 100".into());
         let asked: Vec<f64> = asked.split_whitespace().map(|x| x.parse().expect("numbers")).collect();
-        let [neurons, machines, connections] = asked[..] else {
-            panic!("three numbers")
+        let [neurons, machines, connections, run_ms] = asked[..] else {
+            panic!("four numbers")
         };
         let (n, nodes) = (neurons as u32, machines as u32);
         let side = (neurons / 100_000.0).sqrt() * 1_000.0;
@@ -2138,6 +2321,7 @@ mod tests {
             node_delay: SimDuration::ZERO,
             link,
             reaches,
+            go_on: Box::new(|| true),
             connect: Box::new(|link, _, _| {
                 link.attach(Arc::new(Nowhere));
                 Ok(Vec::new())
@@ -2190,12 +2374,12 @@ mod tests {
             auto_slowdown: false,
         };
         let dir = std::env::temp_dir().join(format!("spikes-share-{}", std::process::id()));
-        let end = SimTime::from_start(ms(100));
+        let end = SimTime::from_start(ms(run_ms as u64));
         session.run_member(end, false, &order, wanted, Some(&dir)).unwrap();
         assert!(session.wait_for_run(Duration::from_secs(3_600)));
         assert_eq!(session.failure(), None);
         session.recorded_part().unwrap();
-        at("run and recorded for 100 ms");
+        at(&format!("run and recorded for {run_ms} ms"));
         let recorded = std::fs::metadata(dir.join(EventTable::Spikes.file())).unwrap().len();
         std::fs::remove_dir_all(&dir).unwrap();
         let query = OverviewQuery {

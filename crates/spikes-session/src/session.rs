@@ -598,7 +598,7 @@ impl Session {
             // Each node made the connections onto its own neurons: the senders' nodes learn where their routes lead, and the
             // counts add up. The other nodes' synapses are there (listed only for networks of listable size).
             let connected = (setup.connect)(&setup.link, &rt, &net).and_then(|others| {
-                setup.reaches.note(&setup.link, &mut rt, &mut net)?;
+                setup.reaches.note(&setup.link, &setup.go_on, &mut rt, &mut net)?;
                 let mut per_node = vec![net.synapse_count];
                 per_node.extend(&others);
                 net.synapse_count = per_node.iter().sum();
@@ -992,6 +992,9 @@ impl Session {
             Arc::clone(&wishes),
             Arc::clone(&setup.reaches),
         );
+        (setup.connect)(&setup.link, &rt, &net)?;
+        setup.reaches.note(&setup.link, &setup.go_on, &mut rt, &mut net)?;
+        // (Only now: it reports to the coordinator from time to time, and the others may have taken much longer to build.)
         let forwarder = Forwarder::start(
             rt.subscribe_lossless(),
             rt.system_events(),
@@ -1001,8 +1004,6 @@ impl Session {
             crate::cluster::Activity::of(&rt),
             clock,
         );
-        (setup.connect)(&setup.link, &rt, &net)?;
-        setup.reaches.note(&setup.link, &mut rt, &mut net)?;
         let synapses = net.synapse_count;
         inner.member = Some(forwarder);
         rt.shrink_to_fit();
