@@ -2,25 +2,29 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use spikes_dna::NetworkDescription;
+use spikes_dna::{NetworkDescription, NeuronRuns};
 use spikes_model::Phase;
 use spikes_network::{
-    BackgroundInput, BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, NeuronRef,
-    PeriodicInput, PoissonInput, PulseInput, Runtime, SignalInput, SimMsg,
+    BuildOptions, Event, ModulatorMsg, ModulatorRef, Network, NeuronActor, NeuronMsg, Runtime, SimMsg,
 };
-use spikes_record::{MomentRecorder, RecordOptions, Recorder, RunInfo, SensorLog, Summary};
+use spikes_record::{
+    Delays, MomentRecorder, RecordError, RecordOptions, Recorder, RunInfo, SensorLog, Summary, SynapseTable,
+};
 use tempo_runtime::{ClockHandle, Control, Homes, Jitter, RuntimeConfig, SimDuration, SimTime, Visit};
 
 use crate::cluster::{
     ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
     node_entries,
 };
+use crate::deployment::NeuronHome;
+use crate::inputs::{InputOf, InputSpec, spawn_input};
 use crate::moments::{Moments, SavedMoment, Watcher};
 use crate::network::NetworkInfo;
 use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
@@ -146,154 +150,6 @@ impl Default for RunSettings {
     }
 }
 
-/// A synthetic input running inside the simulation, from the current time on.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum InputSpec {
-    /// Each event goes to one target chosen at random, at Poisson-distributed times.
-    Poisson {
-        /// Neurons (by index).
-        targets: Vec<u32>,
-        /// Mean rate in Hz (over all targets).
-        rate_hz: f64,
-        /// Input per event in mV.
-        mv: f32,
-        /// How long; `None` for ever.
-        duration: Option<SimDuration>,
-    },
-    /// Every target, every `period`.
-    Periodic {
-        /// Neurons (by index).
-        targets: Vec<u32>,
-        /// Interval.
-        period: SimDuration,
-        /// Input per pulse in mV.
-        mv: f32,
-        /// How long; `None` for ever.
-        duration: Option<SimDuration>,
-    },
-    /// Every target at each of `times` (from the input's start).
-    Pulses {
-        /// Neurons (by index).
-        targets: Vec<u32>,
-        /// When, from the input's start.
-        times: Vec<SimDuration>,
-        /// Input per pulse in mV.
-        mv: f32,
-    },
-    /// A formula sampled in simulated time (`t` in ms from the input's start), encoded, into each channel's neurons.
-    Signal {
-        /// Each channel's neurons (by index).
-        channels: Vec<Vec<u32>>,
-        /// The formula (see `spikes_signal::formula`).
-        formula: String,
-        /// Time between samples.
-        sample: SimDuration,
-        /// How samples become input.
-        encoding: spikes_signal::SampleEncoding,
-        /// The noise key (set by [`Session::set_inputs`] from the seed and the source's name).
-        key: u64,
-        /// How long; `None` for ever.
-        duration: Option<SimDuration>,
-        /// The data files the formula's `data(…)` looks up (those it uses). Part of the spec, so a reset and a
-        /// saved run keep them.
-        data: Vec<spikes_signal::DataFile>,
-    },
-    /// [`Self::Poisson`] with the events drawn inside the neurons rather than sent to them: the same random process
-    /// (other random numbers), and much less to compute where every neuron gets hundreds of events a second or more.
-    /// Neurons that can't (see `spikes_model::Model::draws_background`), and slow sources, get them sent.
-    Background {
-        /// Neurons (by index).
-        targets: Vec<u32>,
-        /// Mean rate in Hz (over all targets).
-        rate_hz: f64,
-        /// Input per event in mV.
-        mv: f32,
-        /// How long; `None` for ever.
-        duration: Option<SimDuration>,
-    },
-}
-
-/// Below this rate per neuron, in Hz, a neuron doesn't draw its events itself: it would wake to look ahead about as
-/// often as they come.
-const MIN_BACKGROUND_HZ: f64 = 200.0;
-
-impl InputSpec {
-    /// Every neuron it reaches.
-    fn targets(&self) -> Vec<u32> {
-        match self {
-            Self::Poisson { targets, .. }
-            | Self::Background { targets, .. }
-            | Self::Periodic { targets, .. }
-            | Self::Pulses { targets, .. } => targets.clone(),
-            Self::Signal { channels, .. } => channels.iter().flatten().copied().collect(),
-        }
-    }
-
-    /// Checks it can run, without starting it.
-    fn validate(&self, network: &NetworkInfo) -> Result<(), SessionError> {
-        if let Some(&i) = self.targets().iter().find(|&&i| network.id(i).is_none()) {
-            return Err(SessionError::NotFound(format!("neuron {i}")));
-        }
-        match self {
-            Self::Poisson { rate_hz, .. } | Self::Background { rate_hz, .. }
-                if !(rate_hz.is_finite() && *rate_hz > 0.0) =>
-            {
-                Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")))
-            }
-            Self::Periodic { period, .. } if period.is_zero() => {
-                Err(SessionError::Invalid("the period must be positive".into()))
-            }
-            Self::Signal {
-                formula,
-                sample,
-                channels,
-                data,
-                ..
-            } => {
-                if sample.is_zero() {
-                    return Err(SessionError::Invalid("the sample interval must be positive".into()));
-                }
-                let compiled = spikes_signal::Formula::compile(formula)
-                    .map_err(|e| SessionError::Invalid(format!("formula: {e}")))?;
-                check_data(&compiled, data, channels.len())
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
-/// Checks that every data file a formula looks up is given, can be read, and has the channels the formula reads
-/// (`data("x", t, c)` needs one per channel of the source; `data("x", t)` one; `data("x", t, 3)` four).
-fn check_data(
-    formula: &spikes_signal::Formula,
-    files: &[spikes_signal::DataFile],
-    channels: usize,
-) -> Result<(), SessionError> {
-    use spikes_signal::DataChannel;
-    let invalid = |m: String| SessionError::Invalid(m);
-    let sets = spikes_signal::DataSets::load(files).map_err(|e| invalid(e.to_string()))?;
-    for u in formula.data_uses() {
-        let set = sets
-            .get(&u.name)
-            .ok_or_else(|| invalid(format!("no data file named '{}'", u.name)))?;
-        let needed = match u.channel {
-            DataChannel::Zero => 1,
-            DataChannel::C => channels,
-            DataChannel::Fixed(k) => k as usize + 1,
-            DataChannel::Computed => 0,
-        };
-        if set.channel_count() < needed {
-            return Err(invalid(format!(
-                "data file '{}' has {} channel{}, the source needs {needed}",
-                u.name,
-                set.channel_count(),
-                if set.channel_count() == 1 { "" } else { "s" }
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// A trial of a run's input protocol (app plan 05 §2.1): the UI expands an input file's trials into its sources'
 /// on-periods, and gives the engine the trials too, to record them and show them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +247,10 @@ pub struct NeuronSnapshot {
     pub synapses: Vec<(u32, f32, f32)>,
 }
 
+/// The recording of a run of a network with more synapses than this doesn't list them. (They would take 40 GB or more. They
+/// follow from the network's description, but for what it learned before.)
+const MOST_RECORDED_SYNAPSES: u64 = 1_000_000_000;
+
 struct Built {
     rt: Runtime,
     /// The built network (`None` for a replay, whose actors are ghosts of a recorded run).
@@ -448,6 +308,8 @@ struct Inner {
     built_on: Option<BuiltOn>,
     /// Where the neurons live, once asked for or a run starts (a run takes the runtime, but not this with it).
     homes: Option<Homes>,
+    /// While the synapses here are being listed piece by piece: how long they take.
+    delays: Option<Delays>,
 }
 
 /// What a network was built on: node agents (none for this process alone), how it's divided between them, and the
@@ -541,6 +403,7 @@ impl Session {
                     input_set: None,
                     built_on: None,
                     homes: None,
+                    delays: None,
                 }),
                 changed: Condvar::new(),
                 collecting: Collecting::default(),
@@ -740,7 +603,13 @@ impl Session {
                 per_node.extend(&others);
                 net.synapse_count = per_node.iter().sum();
                 let rows = if net.synapse_count <= crate::network::SYNAPSE_LIST_LIMIT {
-                    [spikes_record::synapse_rows(&rt, &net), coordinator.synapses()?].concat()
+                    let mut rows = spikes_record::synapse_rows(&rt, &net);
+                    let size = (net.ids.len() as u32, net.synapse_count);
+                    coordinator.each_synapse(size, |more| {
+                        rows.extend(more);
+                        Ok(())
+                    })?;
+                    rows
                 } else {
                     Vec::new()
                 };
@@ -897,7 +766,7 @@ impl Session {
                 None => return Err(SessionError::NotFound(format!("input '{source}'"))),
             }
         };
-        self.stimulate(&targets, mv)
+        self.stimulate(&targets.iter().collect::<Vec<_>>(), mv)
     }
 
     /// Builds the runtime and network (as one node of a cluster with `node`).
@@ -945,13 +814,15 @@ impl Session {
             Vec::new()
         };
         let mut network = NetworkInfo::new(&net, &inner.description, &rows);
-        let (counts, recent) = SpikeCounts::of_run(&mut rt, &network);
+        // Only the coordinator is asked about neurons elsewhere.
+        let member = node.is_some_and(|n| n.placement.node != 0);
+        let own = member.then(|| net.ids.those(|id| rt.is_local(id)));
+        let (counts, recent) = SpikeCounts::of_run(&mut rt, &network, own.as_ref());
         (inner.counts, inner.recent) = (Some(counts), Some(recent));
         inner.release_site =
             (!network.modulators.is_empty()).then(|| net.add_release_site(&mut rt, network.centroid()));
-        // Only the coordinator is asked about neurons elsewhere.
-        if node.is_some_and(|n| n.placement.node != 0)
-            && let Some(neurons) = net.keep_own_places(&rt)
+        if let Some(own) = &own
+            && let Some(neurons) = net.keep_own_places(own)
         {
             network.keep_places_of(&net);
             inner.description.neurons = neurons;
@@ -967,6 +838,7 @@ impl Session {
         inner.input_set = None;
         inner.built_on = None;
         inner.homes = None;
+        inner.delays = None;
         Ok((rt, net, network))
     }
 
@@ -983,15 +855,27 @@ impl Session {
         )
     }
 
-    /// Where the built network runs: its nodes and their shards, each neuron's node and shard, and how its
-    /// populations and sets are spread over the nodes (with their pins), once built.
+    /// Where these neurons run, and the nodes they're pinned to, once built.
+    pub fn neuron_homes(&self, neurons: &[u32]) -> Option<Vec<NeuronHome>> {
+        let mut inner = self.inner();
+        let homes = homes(&mut inner)?;
+        let pins = inner.description.pins_of(neurons);
+        let home = |(&neuron, pin): (&u32, Option<String>)| {
+            let home = inner.network.id(neuron).and_then(|id| homes.of(id));
+            let (node, shard) = home.unwrap_or_default();
+            NeuronHome { node, shard, pin }
+        };
+        Some(neurons.iter().zip(pins).map(home).collect())
+    }
+
+    /// Where the built network runs: its nodes and their shards, and how its populations and sets are spread over the nodes
+    /// (with their pins), once built.
     pub fn deployment(&self) -> Option<crate::deployment::Deployment> {
         let mut inner = self.inner();
         let homes = homes(&mut inner)?;
         let network = &inner.network;
-        // Each neuron's node and shard.
-        let homes: Vec<(u32, u16)> = (network.ids().iter())
-            .map(|id| homes.of(id).unwrap_or_default())
+        let homes: Vec<(u32, (u32, u16))> = (network.ids().stretches())
+            .map(|(neurons, first)| (neurons.end, homes.of(first).unwrap_or_default()))
             .collect();
         let on = inner.built_on.clone().unwrap_or_default();
         let synapses = if on.synapses.is_empty() {
@@ -1113,7 +997,7 @@ impl Session {
             rt.system_events(),
             setup.link.clone(),
             Arc::clone(&wishes),
-            NodeViews::new(network, rt.homes(), setup.placement.node, wishes),
+            NodeViews::new(network, &rt.homes(), setup.placement.node, wishes),
             crate::cluster::Activity::of(&rt),
             clock,
         );
@@ -1229,30 +1113,31 @@ impl Session {
                     seed: inner.settings.seed,
                     description: &inner.text,
                 };
-                let synapses: Result<Vec<spikes_record::SynapseRow>, _> = match &inner.cluster {
-                    // Every node's synapses, as learning has left them.
-                    Some(cluster) => cluster
-                        .synapses()
-                        .map(|remote| [spikes_record::synapse_rows(&rt, network), remote].concat()),
-                    None => Ok(spikes_record::synapse_rows(&rt, network)),
+                let count = inner.network.synapse_count;
+                // Every node's synapses, as learning has left them.
+                let synapses = |table: &mut SynapseTable| {
+                    spikes_record::each_synapse(&rt, network, |rows| table.add(rows))?;
+                    let Some(cluster) = &inner.cluster else { return Ok(()) };
+                    let failed = |e: String| RecordError::Io(std::io::Error::other(e));
+                    cluster
+                        .each_synapse((network.ids.len() as u32, count), |rows| {
+                            table.add(&rows).map_err(|e| SessionError::Record(e.to_string()))
+                        })
+                        .map_err(|e| failed(e.to_string()))
                 };
-                let started = synapses
-                    .map_err(|e| spikes_record::RecordError::Io(std::io::Error::other(e.to_string())))
-                    .and_then(|synapses| {
-                        Recorder::start_with(
-                            dir,
-                            &rt,
-                            network,
-                            &inner.description,
-                            info,
-                            RecordOptions::default(),
-                            &synapses,
-                        )
-                    })
-                    .and_then(|recorder| {
-                        record_trials(&inner, dir)?;
-                        Ok((recorder, SensorLog::create(dir, RecordOptions::default().batch_rows)?))
-                    });
+                let started = Recorder::start_with(
+                    dir,
+                    &rt,
+                    network,
+                    &inner.description,
+                    info,
+                    RecordOptions::default(),
+                    (count <= MOST_RECORDED_SYNAPSES).then_some(synapses),
+                )
+                .and_then(|recorder| {
+                    record_trials(&inner, dir)?;
+                    Ok((recorder, SensorLog::create(dir, RecordOptions::default().batch_rows)?))
+                });
                 match started {
                     Ok((recorder, sensor_log)) => {
                         *lock(&self.shared.sensor_log) = Some(sensor_log);
@@ -1658,7 +1543,9 @@ impl Session {
             });
         };
         let start = start.unwrap_or_else(|| built.rt.now());
-        spawn_input(built, &network, &inner.description, input, start)?;
+        let Built { rt, net } = &mut **built;
+        let net = net.as_ref().expect("a built network");
+        spawn_input(rt, net, &network, &inner.description, input, start)?;
         inner.inputs.push((input_copy.clone(), start));
         // Every node spawns it too, and drives its own neurons.
         if let Some(cluster) = inner.cluster.clone() {
@@ -1776,10 +1663,16 @@ impl Session {
         })
     }
 
-    /// Each neuron's place in the order that an [overview](Self::overview)'s rows are in, by index; empty before a build.
-    pub fn overview_places(&self) -> Vec<u32> {
+    /// These neurons' places in the order that an [overview](Self::overview)'s rows are in; their numbers before a build.
+    pub fn overview_places(&self, neurons: impl IntoIterator<Item = u32>) -> Vec<u32> {
         let counts = self.inner().counts.clone();
-        counts.map_or_else(Vec::new, |counts| counts.places().to_vec())
+        let place = |neuron| {
+            counts
+                .as_ref()
+                .and_then(|counts| counts.place(neuron))
+                .unwrap_or(neuron)
+        };
+        neurons.into_iter().map(place).collect()
     }
 
     pub(crate) fn moments(&self) -> &Moments {
@@ -1818,9 +1711,14 @@ impl Session {
 
     /// All synapses as they are now, of every node of a cluster; also while running.
     pub(crate) fn synapses_now(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
-        let mut all = self.synapses_here()?;
+        let network = self.network();
+        let size = (network.neurons.len() as u32, network.synapse_count);
+        let mut all = self.synapses_here(0..size.0)?;
         if let Some(cluster) = self.coordinator() {
-            all.extend(cluster.synapses()?);
+            cluster.each_synapse(size, |rows| {
+                all.extend(rows);
+                Ok(())
+            })?;
         }
         Ok(all)
     }
@@ -2147,13 +2045,18 @@ impl Session {
     /// If the file isn't a saved run, or is damaged, or can't continue on these nodes; for a replay.
     pub fn load_saved(&self, bytes: &[u8], shards: usize) -> Result<Arc<NetworkInfo>, SessionError> {
         self.not_replay("load a saved run into")?;
-        let (body, routes_by_number) = match bytes.split_first_chunk() {
-            Some((magic, body)) if magic == SAVED_MAGIC => (body, false),
-            Some((magic, body)) if magic == SAVED_MAGIC_BY_NUMBER => (body, true),
+        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
+        let with_lists = |body| {
+            let (saved, rest) = postcard::take_from_bytes::<SavedRun<Vec<u32>>>(body)?;
+            Ok((SavedRun::from(saved), rest))
+        };
+        let (read, routes_by_number) = match bytes.split_first_chunk() {
+            Some((magic, body)) if magic == SAVED_MAGIC => (postcard::take_from_bytes(body), false),
+            Some((magic, body)) if magic == SAVED_MAGIC_WITH_LISTS => (with_lists(body), false),
+            Some((magic, body)) if magic == SAVED_MAGIC_BY_NUMBER => (with_lists(body), true),
             _ => return Err(SessionError::Invalid("not a saved run".into())),
         };
-        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
-        let (mut saved, rest): (SavedRun, &[u8]) = postcard::take_from_bytes(body).map_err(damaged)?;
+        let (mut saved, rest): (SavedRun, &[u8]) = read.map_err(damaged)?;
         // (Saves of earlier versions end here.)
         let layout: Option<SavedLayout> = match rest {
             [] => None,
@@ -2205,20 +2108,20 @@ impl Session {
             unreachable!("restored just now")
         };
         let net = built.net.as_ref().expect("a built network");
-        let here = spikes_record::synapse_rows(&built.rt, net);
-        let rows = match &cluster {
-            Some(cluster) => [here, cluster.synapses()?].concat(),
-            None => here,
-        };
-        let count = rows
-            .iter()
-            .filter(|r| r.pre != tempo_runtime::ActorId::WORLD.raw())
-            .count() as u64;
-        let listed = if count <= crate::network::SYNAPSE_LIST_LIMIT {
-            rows
-        } else {
-            Vec::new()
-        };
+        let mut count = spikes_record::synapse_count(&built.rt, net);
+        if let Some(cluster) = &cluster {
+            count += cluster.synapse_count()?;
+        }
+        let mut listed = Vec::new();
+        if count <= crate::network::SYNAPSE_LIST_LIMIT {
+            listed = spikes_record::synapse_rows(&built.rt, net);
+            if let Some(cluster) = &cluster {
+                cluster.each_synapse((net.ids.len() as u32, count), |rows| {
+                    listed.extend(rows);
+                    Ok(())
+                })?;
+            }
+        }
         let mut info = NetworkInfo::new(net, &inner.description, &listed);
         info.synapse_count = count;
         let network = Arc::new(info);
@@ -2288,6 +2191,7 @@ impl Session {
         inner.settings = settings;
         inner.built_on = Some(BuiltOn::default());
         inner.homes = None;
+        inner.delays = None;
         inner.wiring = None;
         inner.release_site = None;
         inner.phase = Stage::Ready(Box::new(Built { rt, net: None }));
@@ -2466,16 +2370,26 @@ impl Session {
         self.change_route(owner, op)
     }
 
-    /// The synapses of the neurons stored here (on a node of a cluster: its own).
-    pub(crate) fn synapses_here(&self) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
-        let control = {
-            let inner = self.inner();
+    /// The synapses of those of `neurons` that are stored here (on a node of a cluster: its own). (Between runs, asking for
+    /// all neurons piece by piece, in order, takes no longer than at once.)
+    pub(crate) fn synapses_here(&self, neurons: Range<u32>) -> Result<Vec<spikes_record::SynapseRow>, SessionError> {
+        let (control, network) = {
+            let mut guard = self.inner();
+            let inner = &mut *guard;
             match &inner.phase {
                 Stage::Ready(built) => {
-                    let net = built.net.as_ref();
-                    return Ok(net.map_or_else(Vec::new, |net| spikes_record::synapse_rows(&built.rt, net)));
+                    let Some(net) = &built.net else { return Ok(Vec::new()) };
+                    let delays = match inner.delays.take() {
+                        Some(delays) if neurons.start > 0 => delays,
+                        _ => Delays::of(&built.rt, net),
+                    };
+                    let rows = spikes_record::synapses_of(&built.rt, net, &delays, neurons.clone());
+                    if (neurons.end as usize) < net.ids.len() {
+                        inner.delays = Some(delays);
+                    }
+                    return Ok(rows);
                 }
-                Stage::Running { control, .. } => control.clone(),
+                Stage::Running { control, .. } => (control.clone(), Arc::clone(&inner.network)),
                 other => {
                     return Err(SessionError::State {
                         state: state_of_phase(other),
@@ -2484,13 +2398,33 @@ impl Session {
                 }
             }
         };
-        let shards = control.visit(|visit: &mut Visit<'_, NeuronActor, SimMsg, Event>| {
+        let shards = control.visit(move |visit: &mut Visit<'_, NeuronActor, SimMsg, Event>| {
             let mut rows = Vec::new();
-            visit.each(|neuron, visited| rows.extend(spikes_record::synapse_rows_of(visited.id(), neuron)));
+            visit.each(|neuron, visited| {
+                let wanted = network.index(visited.id()).is_some_and(|i| neurons.contains(&i));
+                if wanted {
+                    rows.extend(spikes_record::synapse_rows_of(visited.id(), neuron));
+                }
+            });
             rows
         });
         let shards: Result<Vec<_>, _> = shards.into_iter().map(|rows| self.await_reply(rows)).collect();
         Ok(shards?.concat())
+    }
+
+    /// How many synapses the neurons stored here have now (between runs).
+    pub(crate) fn synapse_count_here(&self) -> Result<u64, SessionError> {
+        let inner = self.inner();
+        match &inner.phase {
+            Stage::Ready(built) => {
+                let net = built.net.as_ref();
+                Ok(net.map_or(0, |net| spikes_record::synapse_count(&built.rt, net)))
+            }
+            other => Err(SessionError::State {
+                state: state_of_phase(other),
+                action: "count the synapses of",
+            }),
+        }
     }
 
     /// Neuron `pre` (here) sends along its route: it may have had no outgoing connections, and so not have been
@@ -2979,14 +2913,32 @@ fn state_of_phase(phase: &Stage) -> State {
 
 /// A saved run (see [`Session::save`]): what rebuilds the network, and the runtime's state.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SavedRun {
+struct SavedRun<T = NeuronRuns> {
     description: String,
     seed: u64,
     min_delay: SimDuration,
     jitter: Jitter,
     record_weights: bool,
-    inputs: Vec<(InputSpec, SimTime)>,
+    inputs: Vec<(InputOf<T>, SimTime)>,
     snapshot: tempo_runtime::Snapshot,
+}
+
+impl From<SavedRun<Vec<u32>>> for SavedRun {
+    fn from(saved: SavedRun<Vec<u32>>) -> Self {
+        Self {
+            description: saved.description,
+            seed: saved.seed,
+            min_delay: saved.min_delay,
+            jitter: saved.jitter,
+            record_weights: saved.record_weights,
+            inputs: saved
+                .inputs
+                .into_iter()
+                .map(|(input, at)| (input.in_runs(), at))
+                .collect(),
+            snapshot: saved.snapshot,
+        }
+    }
 }
 
 /// Which neuron is which in a saved run's state, which goes by the neurons' ids: they depend on the network alone, but
@@ -3025,7 +2977,7 @@ impl SavedLayout {
     /// Whether a run saved like this can continue on the network as `inner` has it built now.
     fn check(saved: Option<&Self>, inner: &Inner) -> Result<(), SessionError> {
         let now = Self::of(inner);
-        let pins = inner.description.pinned_nodes().iter().any(Option::is_some);
+        let pins = inner.description.pins_any();
         let invalid = |message: String| Err(SessionError::Invalid(message));
         match saved {
             Some(saved) if saved.ids == now.ids => Ok(()),
@@ -3213,133 +3165,13 @@ fn load_weights_by_id(
 }
 
 /// A saved run's first bytes (with the format's version).
-const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE2";
+const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE3";
 
-/// Those of the version before, in which routes had numbers.
+/// Those of the version before, in which inputs had a list of their neurons.
+const SAVED_MAGIC_WITH_LISTS: &[u8; 8] = b"SPKSAVE2";
+
+/// Those of the version before that, in which routes had numbers, too.
 const SAVED_MAGIC_BY_NUMBER: &[u8; 8] = b"SPKSAVE1";
-
-/// Spawns a synthetic input that starts at `start`. Every node of a cluster has a copy, driving its own neurons with
-/// what a single source would send them: background input to a whole network would otherwise be most of the traffic
-/// between nodes.
-fn spawn_input(
-    built: &mut Built,
-    network: &NetworkInfo,
-    description: &NetworkDescription,
-    input: InputSpec,
-    start: SimTime,
-) -> Result<(), SessionError> {
-    let rt = &mut built.rt;
-    input.validate(network)?;
-    let resolve =
-        |list: &[u32]| -> Vec<NeuronRef> { list.iter().filter_map(|&i| network.id(i).map(NeuronRef::new)).collect() };
-    let targets = resolve(&input.targets());
-    let delay = spikes_network::INPUT_DELAY;
-    match input {
-        InputSpec::Poisson {
-            rate_hz, mv, duration, ..
-        } => {
-            if !(rate_hz.is_finite() && rate_hz > 0.0) {
-                return Err(SessionError::Invalid(format!("rate must be positive, not {rate_hz}")));
-            }
-            rt.spawn_replicated(PoissonInput {
-                rate_hz,
-                targets,
-                mv,
-                delay,
-                start,
-                until: duration.map_or(SimTime::MAX, |d| start.saturating_add(d)),
-            });
-        }
-        InputSpec::Background {
-            targets,
-            rate_hz,
-            mv,
-            duration,
-        } => {
-            let hz = rate_hz / targets.len().max(1) as f64;
-            let able = hz >= MIN_BACKGROUND_HZ && built.net.as_ref().is_some_and(|n| n.params.may_draw_background());
-            let (own, sent): (Vec<u32>, Vec<u32>) = targets.iter().partition(|&&i| {
-                let Some(d) = description.neurons.get(i as usize) else {
-                    return false;
-                };
-                able && spikes_model::Model::draws_background(d.params(), d.receptors())
-            });
-            let until = duration.map_or(SimTime::MAX, |d| start.saturating_add(d));
-            if !own.is_empty() {
-                rt.spawn_replicated(BackgroundInput {
-                    hz: hz as f32,
-                    targets: resolve(&own),
-                    mv,
-                    delay,
-                    start,
-                    until,
-                });
-            }
-            if !sent.is_empty() {
-                rt.spawn_replicated(PoissonInput {
-                    rate_hz: hz * sent.len() as f64,
-                    targets: resolve(&sent),
-                    mv,
-                    delay,
-                    start,
-                    until,
-                });
-            }
-        }
-        InputSpec::Periodic {
-            period, mv, duration, ..
-        } => {
-            if period.is_zero() {
-                return Err(SessionError::Invalid("the period must be positive".into()));
-            }
-            rt.spawn_replicated(PeriodicInput {
-                period,
-                targets,
-                mv,
-                delay,
-                start,
-                until: duration.map_or(SimTime::MAX, |d| start.saturating_add(d)),
-            });
-        }
-        InputSpec::Pulses { times, mv, .. } => {
-            let mut times: Vec<SimTime> = times.iter().map(|&t| start.saturating_add(t)).collect();
-            times.sort_unstable();
-            rt.spawn_replicated(PulseInput {
-                targets,
-                times,
-                mv,
-                delay,
-            });
-        }
-        InputSpec::Signal {
-            channels,
-            formula,
-            sample,
-            encoding,
-            key,
-            duration,
-            data,
-        } => {
-            let formula = spikes_signal::Formula::compile(&formula)
-                .map_err(|e| SessionError::Invalid(format!("formula: {e}")))?;
-            let data = spikes_signal::DataSets::load(&data).map_err(|e| SessionError::Invalid(e.to_string()))?;
-            rt.spawn_replicated(SignalInput {
-                channels: channels.iter().map(|c| resolve(c)).collect(),
-                formula,
-                encoding,
-                sample,
-                key,
-                delay,
-                start,
-                until: duration.map_or(SimTime::MAX, |d| start.saturating_add(d)),
-                data,
-                encoders: Vec::new(),
-                next: 0,
-            });
-        }
-    }
-    Ok(())
-}
 
 fn state_of(inner: &Inner) -> State {
     state_of_phase(&inner.phase)

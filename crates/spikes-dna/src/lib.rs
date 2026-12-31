@@ -32,7 +32,7 @@ pub use description::{
 pub use migrate::migrate;
 pub use neurons::{NeuronNames, NeuronView, Neurons};
 pub use path::Whereabouts;
-pub use places::{Corners, Places, Scattered};
+pub use places::{Along, Corners, Places, Scattered, longest_side};
 pub use runs::NeuronRuns;
 pub use shape::{Shape, Tube};
 pub use syntax::{ParseError, Span};

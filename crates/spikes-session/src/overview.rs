@@ -14,8 +14,9 @@
 //! The counts live as long as the built network. A recording has every spike: a replay's overview is made from them.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use spikes_dna::{Along, NeuronRuns, longest_side};
 use spikes_network::{Event, Runtime};
 use tempo_runtime::{Emitted, SimDuration, SimTime};
 
@@ -33,8 +34,10 @@ const MIDDLES: usize = (BLOCK / MIDDLE) as usize;
 
 /// A network has about so many tiles, unless that makes them larger than [`TILE_NEURONS`].
 const TILES: usize = 256;
-/// The most neurons in a tile.
+/// The most neurons in a tile, unless there are too many tiles then ([`MOST_TILES`]).
 const TILE_NEURONS: usize = 1_000;
+/// About the most tiles: some for each row that an overview can have.
+const MOST_TILES: usize = 4 * MOST_ROWS;
 /// The narrow counts kept, in bytes: hours of a network of thousands of neurons.
 const NARROW_LIMIT: usize = 256 << 20;
 /// The most columns and rows an overview can have.
@@ -87,71 +90,188 @@ pub(crate) struct Counted {
     from: SimTime,
     until: SimTime,
     bin: SimDuration,
-    counts: Vec<u32>,
+    pub(crate) counts: Vec<u32>,
 }
 
 /// The neurons in small groups of neighbors.
 struct Tiles {
     count: usize,
     /// The most neurons in one.
-    size: usize,
-    /// In order: a population's name, and how many neurons each of its tiles has (as many as one can, but for the last).
-    populations: Vec<(String, Vec<u32>)>,
-    /// Where each population begins: its first neuron's place, and its first tile.
-    starts: Vec<(u32, u32)>,
-    /// Each neuron's place in the order they are in, tile by tile.
-    places: Vec<u32>,
+    size: u32,
+    /// In order: the populations, and the neurons listed on their own together.
+    groups: Vec<Group>,
+    /// Consecutive neurons of a group, ascending.
+    stretches: Vec<Stretch>,
+    /// How many neurons each tile has, once asked for.
+    sizes: OnceLock<Vec<u32>>,
+}
+
+/// Neurons that are divided into tiles together.
+struct Group {
+    name: String,
+    neurons: u32,
+    /// Its first neuron's place, and its first tile.
+    place: u32,
+    tile: u32,
+    order: Order,
+}
+
+struct Stretch {
+    first: u32,
+    group: u32,
+    /// The first one's number in the group.
+    number: u32,
+}
+
+/// The order of a group's neurons: along the longest side of the box around them.
+enum Order {
+    /// It follows from their numbers.
+    Known(Along),
+    /// Each one's place, by number in the group: every one's, or if they are given only of these (ascending).
+    Kept(Vec<u32>, Option<NeuronRuns>),
+}
+
+impl Order {
+    /// Of neurons that are at these places. If only `some` (ascending) will be asked about, only theirs is kept.
+    fn of(count: u32, place: impl Fn(u32) -> [f64; 3], some: Option<NeuronRuns>) -> Self {
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in (0..count).map(&place) {
+            low = std::array::from_fn(|d| low[d].min(p[d]));
+            high = std::array::from_fn(|d| high[d].max(p[d]));
+        }
+        let along = longest_side(low, high);
+        let mut order: Vec<u32> = (0..count).collect();
+        order.sort_by(|&a, &b| place(a)[along].total_cmp(&place(b)[along]).then(a.cmp(&b)));
+        let mut places = vec![0; count as usize];
+        for (&number, place) in order.iter().zip(0..) {
+            places[number as usize] = place;
+        }
+        drop(order);
+        if let Some(some) = &some {
+            places = some.iter().map(|number| places[number as usize]).collect();
+        }
+        Self::Kept(places, some)
+    }
+
+    fn place(&self, number: u32) -> u32 {
+        match self {
+            Self::Known(along) => along.place(number),
+            Self::Kept(places, None) => places[number as usize],
+            Self::Kept(places, Some(some)) => some.position(number).map_or(0, |at| places[at]),
+        }
+    }
 }
 
 impl Tiles {
-    /// The network's.
-    fn new(network: &NetworkInfo) -> Self {
+    /// The network's. With `own` neurons (ascending), nobody will ask which tile another one is in.
+    fn new(network: &NetworkInfo, own: Option<&NeuronRuns>) -> Self {
         let n = network.neurons.len();
-        let size = n.div_ceil(TILES).clamp(1, TILE_NEURONS);
+        let size = (n.div_ceil(TILES).clamp(1, TILE_NEURONS)).max(n.div_ceil(MOST_TILES)) as u32;
+        let mut tiles = Self {
+            count: 0,
+            size,
+            groups: Vec::new(),
+            stretches: Vec::new(),
+            sizes: OnceLock::new(),
+        };
+        if let Some(neurons) = network.neurons.described() {
+            let own_of = |first: u32, count: u32| {
+                let own = own?.and(&(first..first + count).into());
+                let mut numbers = NeuronRuns::new();
+                own.ranges()
+                    .for_each(|r| numbers.push_range(r.start - first..r.end - first));
+                Some(numbers)
+            };
+            let listed = neurons.listed();
+            let count = listed.len() as u32;
+            if count > 0 {
+                let order = Order::of(count, |i| listed[i as usize].location_um, own_of(0, count));
+                tiles.stretch(0, tiles.groups.len(), 0);
+                tiles.group("", count, order);
+            }
+            for p in neurons.populations().filter(|p| p.count > 0) {
+                let order = p.places.along().map_or_else(
+                    || {
+                        let place = |k| p.places.get(k as usize).expect("in range");
+                        Order::of(p.count, place, own_of(p.first, p.count))
+                    },
+                    Order::Known,
+                );
+                tiles.stretch(p.first, tiles.groups.len(), 0);
+                tiles.group(p.name, p.count, order);
+            }
+            return tiles;
+        }
+        // As recorded: neurons one by one.
         let mut members: Vec<(String, Vec<u32>)> = Vec::new();
         let mut index = std::collections::HashMap::new();
+        let mut before = usize::MAX;
         for neuron in network.neurons.iter() {
             let at = *index.entry(neuron.population).or_insert_with_key(|name| {
                 members.push((name.clone(), Vec::new()));
                 members.len() - 1
             });
+            if at != before {
+                tiles.stretch(neuron.index, at, members[at].1.len() as u32);
+                before = at;
+            }
             members[at].1.push(neuron.index);
         }
-        let mut tiles = Self {
-            count: 0,
-            size,
-            populations: Vec::with_capacity(members.len()),
-            starts: Vec::with_capacity(members.len()),
-            places: vec![0; n],
-        };
-        let mut place = 0;
-        for (name, mut neurons) in members {
-            along_the_longest_side(network, &mut neurons);
-            tiles.starts.push((place, tiles.count as u32));
-            for &i in &neurons {
-                tiles.places[i as usize] = place;
-                place += 1;
-            }
-            let sizes: Vec<u32> = neurons.chunks(size).map(|tile| tile.len() as u32).collect();
-            tiles.count += sizes.len();
-            tiles.populations.push((name, sizes));
+        for (name, neurons) in members {
+            let place = |k: u32| network.neurons.position(neurons[k as usize]).unwrap_or_default();
+            let count = neurons.len() as u32;
+            tiles.group(&name, count, Order::of(count, place, None));
         }
         tiles
     }
 
-    /// The one that a neuron is in.
-    fn of(&self, neuron: u32) -> u32 {
-        let place = self.places[neuron as usize];
-        let population = self.starts.partition_point(|&(first, _)| first <= place) - 1;
-        let (first, tile) = self.starts[population];
-        tile + (place - first) / self.size as u32
+    /// Adds a group after the others.
+    fn group(&mut self, name: &str, neurons: u32, order: Order) {
+        self.groups.push(Group {
+            name: name.to_string(),
+            neurons,
+            place: self.groups.last().map_or(0, |g| g.place + g.neurons),
+            tile: self.count as u32,
+            order,
+        });
+        self.count += neurons.div_ceil(self.size) as usize;
     }
 
-    /// At most `rows` rows, each of as many tiles of a population as it takes: what they are, and each tile's.
-    fn rows(&self, rows: usize) -> (Vec<OverviewRow>, Vec<u32>) {
-        let count = |per_row: usize| -> usize { self.populations.iter().map(|p| p.1.len().div_ceil(per_row)).sum() };
-        let most = self.populations.iter().map(|p| p.1.len()).max().unwrap_or(1);
-        // (The fewest tiles per row that do; with all of them in one, there can't be fewer rows.)
+    /// From neuron `first` on, they are a group's, numbered from `number`.
+    fn stretch(&mut self, first: u32, group: usize, number: u32) {
+        self.stretches.push(Stretch {
+            first,
+            group: group as u32,
+            number,
+        });
+    }
+
+    /// A neuron's group, and its place among the group's.
+    fn find(&self, neuron: u32) -> (&Group, u32) {
+        let at = self.stretches.partition_point(|s| s.first <= neuron) - 1;
+        let stretch = &self.stretches[at];
+        let group = &self.groups[stretch.group as usize];
+        (group, group.order.place(stretch.number + (neuron - stretch.first)))
+    }
+
+    /// Its place in the order they are in, tile by tile.
+    fn place(&self, neuron: u32) -> u32 {
+        let (group, place) = self.find(neuron);
+        group.place + place
+    }
+
+    /// The one that a neuron is in.
+    fn of(&self, neuron: u32) -> u32 {
+        let (group, place) = self.find(neuron);
+        group.tile + place / self.size
+    }
+
+    /// How many tiles of a group make a row, for at most `rows` rows.
+    fn per_row(&self, rows: usize) -> usize {
+        let tiles = |g: &Group| g.neurons.div_ceil(self.size) as usize;
+        let count = |per_row: usize| -> usize { self.groups.iter().map(|g| tiles(g).div_ceil(per_row)).sum() };
+        let most = self.groups.iter().map(tiles).max().unwrap_or(1);
+        // (The fewest that do; with all of them in one, there can't be fewer rows.)
         let (mut low, mut high) = (1, most.max(1));
         while low < high {
             let middle = usize::midpoint(low, high);
@@ -161,36 +281,44 @@ impl Tiles {
                 low = middle + 1;
             }
         }
-        let mut shown = Vec::with_capacity(count(low));
-        let mut row_of = Vec::with_capacity(self.count);
-        for (name, sizes) in &self.populations {
-            for tiles in sizes.chunks(low) {
-                row_of.extend(tiles.iter().map(|_| shown.len() as u32));
-                shown.push(OverviewRow {
-                    population: name.clone(),
-                    neurons: tiles.iter().sum(),
-                });
-            }
-        }
-        (shown, row_of)
+        low
     }
-}
 
-/// Puts neurons in the order of their places along the longest side of the box around them.
-fn along_the_longest_side(network: &NetworkInfo, neurons: &mut [u32]) {
-    let place = |i: u32| network.neurons.position(i).unwrap_or_default();
-    let mut low = [f64::INFINITY; 3];
-    let mut high = [f64::NEG_INFINITY; 3];
-    for &i in neurons.iter() {
-        for (a, x) in place(i).into_iter().enumerate() {
-            low[a] = low[a].min(x);
-            high[a] = high[a].max(x);
+    /// Each tile's row, of at most `rows`, and how many rows there are.
+    fn row_of(&self, rows: usize) -> (Vec<u32>, usize) {
+        let per_row = self.per_row(rows) as u32;
+        let (mut row_of, mut first) = (Vec::with_capacity(self.count), 0);
+        for group in &self.groups {
+            let tiles = group.neurons.div_ceil(self.size);
+            row_of.extend((0..tiles).map(|tile| first + tile / per_row));
+            first += tiles.div_ceil(per_row);
         }
+        (row_of, first as usize)
     }
-    let side = |a: usize| high[a] - low[a];
-    // (The first of equally long ones.)
-    let longest = (1..3).fold(0, |best, a| if side(a) > side(best) { a } else { best });
-    neurons.sort_by(|&a, &b| place(a)[longest].total_cmp(&place(b)[longest]).then(a.cmp(&b)));
+
+    /// What those rows are.
+    fn rows(&self, rows: usize) -> Vec<OverviewRow> {
+        let sizes = self.sizes.get_or_init(|| {
+            (self.groups.iter())
+                .flat_map(|g| match &g.order {
+                    Order::Known(along) => along.counts(self.size),
+                    Order::Kept(..) => (0..g.neurons.div_ceil(self.size))
+                        .map(|tile| self.size.min(g.neurons - tile * self.size))
+                        .collect(),
+                })
+                .collect()
+        });
+        let per_row = self.per_row(rows);
+        let mut shown = Vec::new();
+        for group in &self.groups {
+            let tiles = &sizes[group.tile as usize..][..group.neurons.div_ceil(self.size) as usize];
+            shown.extend(tiles.chunks(per_row).map(|tiles| OverviewRow {
+                population: group.name.clone(),
+                neurons: tiles.iter().sum(),
+            }));
+        }
+        shown
+    }
 }
 
 /// Counts in few bytes: small ones take one, and any number of zeros in a row two or three.
@@ -354,9 +482,14 @@ impl SpikeCounts {
         }
     }
 
-    /// Counts the spikes that `rt`'s neurons make from now on, and keeps the latest one by one.
-    pub(crate) fn of_run(rt: &mut Runtime, network: &NetworkInfo) -> (Arc<Self>, Arc<RecentSpikes>) {
-        let counts = Arc::new(Self::new(Tiles::new(network), NARROW_LIMIT));
+    /// Counts the spikes that `rt`'s neurons make from now on, and keeps the latest one by one. If it has not all of the
+    /// network's, `own` are those it has (ascending), unless there will be questions about others.
+    pub(crate) fn of_run(
+        rt: &mut Runtime,
+        network: &NetworkInfo,
+        own: Option<&NeuronRuns>,
+    ) -> (Arc<Self>, Arc<RecentSpikes>) {
+        let counts = Arc::new(Self::new(Tiles::new(network, own), NARROW_LIMIT));
         let recent = Arc::new(RecentSpikes::new());
         let ids = network.ids().clone();
         let (counting, keeping) = (Arc::clone(&counts), Arc::clone(&recent));
@@ -371,15 +504,16 @@ impl SpikeCounts {
         (counts, recent)
     }
 
-    /// Each neuron's place in the order that an overview's rows are in: a row's neurons follow those of the rows before
-    /// it.
-    pub(crate) fn places(&self) -> &[u32] {
-        &self.tiles.places
+    /// A neuron's place in the order that an overview's rows are in: a row's neurons follow those of the rows before it.
+    /// `None` if there is no such neuron.
+    pub(crate) fn place(&self, neuron: u32) -> Option<u32> {
+        let neurons = self.tiles.groups.last().map_or(0, |g| g.place + g.neurons);
+        (neuron < neurons).then(|| self.tiles.place(neuron))
     }
 
     /// Those of a recording, by neuron (index).
     pub(crate) fn of_recording(network: &NetworkInfo, spikes: impl Iterator<Item = (u32, SimTime)>) -> Arc<Self> {
-        let counts = Self::new(Tiles::new(network), NARROW_LIMIT);
+        let counts = Self::new(Tiles::new(network, None), NARROW_LIMIT);
         let mut store = lock(&counts.store);
         for (neuron, at) in spikes {
             store.add(counts.tiles.of(neuron), at.as_nanos());
@@ -422,14 +556,14 @@ impl SpikeCounts {
         let open = store.open.clone();
         drop(store);
 
-        let (rows, row_of) = self.tiles.rows(query.rows);
-        let mut counts = vec![0; columns as usize * rows.len()];
+        let (row_of, rows) = self.tiles.row_of(query.rows);
+        let mut counts = vec![0; columns as usize * rows];
         // Adds what is in the part of a second that is `place` widths from its start, for the tile it's of.
         let mut add = |second: u64, width: u64, place: usize, count: u32| {
             let widths = (BLOCK / width) as usize;
             let at = second * BLOCK + (place % widths) as u64 * width;
             if let Some(column) = at.checked_sub(from).map(|t| t / bin).filter(|&c| c < columns) {
-                counts[column as usize * rows.len() + row_of[place / widths] as usize] += count;
+                counts[column as usize * rows + row_of[place / widths] as usize] += count;
             }
         };
         for (second, block) in &done {
@@ -479,7 +613,7 @@ impl SpikeCounts {
             from: here.from,
             until,
             bin: widest,
-            rows: self.tiles.rows(query.rows).0,
+            rows: self.tiles.rows(query.rows),
             counts,
         })
     }
@@ -540,7 +674,7 @@ mod tests {
 
     /// A network's tiles, and which one each neuron is in.
     fn tiles_of(network: &NetworkInfo) -> (Tiles, Vec<u32>) {
-        let tiles = Tiles::new(network);
+        let tiles = Tiles::new(network, None);
         let of = (0..network.neurons.len() as u32).map(|i| tiles.of(i)).collect();
         (tiles, of)
     }
@@ -557,15 +691,14 @@ mod tests {
             (168, 169, 201),
             "in one place: as they are listed"
         );
-        let place = |i: usize| tiles.places[i];
+        let place = |i: u32| tiles.place(i);
         assert_eq!(
             (place(249), place(248), place(0), place(499), place(599)),
             (0, 1, 249, 250, 599)
         );
 
         let sizes = |rows: usize| -> Vec<(String, u32)> {
-            let (rows, _) = tiles.rows(rows);
-            rows.into_iter().map(|r| (r.population, r.neurons)).collect()
+            (tiles.rows(rows).into_iter().map(|r| (r.population, r.neurons))).collect()
         };
         assert_eq!(sizes(2_000).len(), 202);
         assert_eq!(sizes(202).len(), 202);
@@ -598,16 +731,16 @@ mod tests {
 
     /// What an overview has to be, counted one by one.
     fn expected(tiles: &Tiles, of: &[u32], query: &OverviewQuery) -> Vec<u32> {
-        let (rows, row_of) = tiles.rows(query.rows);
+        let (row_of, rows) = tiles.row_of(query.rows);
         let bin = query.bin.as_nanos();
         let from = query.from.as_nanos() / bin * bin;
         let to = query.to.map_or(now(), |to| to.min(now())).as_nanos();
-        let mut counts = vec![0; ((to - from).div_ceil(bin)) as usize * rows.len()];
+        let mut counts = vec![0; ((to - from).div_ceil(bin)) as usize * rows];
         for (neuron, at) in spikes() {
             // (The narrowest that are counted are whole.)
             if (from..to.next_multiple_of(10 * MS)).contains(&at.as_nanos()) {
                 let column = ((at.as_nanos() - from) / bin) as usize;
-                counts[column * rows.len() + row_of[of[neuron as usize] as usize] as usize] += 1;
+                counts[column * rows + row_of[of[neuron as usize] as usize] as usize] += 1;
             }
         }
         counts
@@ -662,7 +795,7 @@ mod tests {
         let network = network();
         let (tiles, of) = tiles_of(&network);
         let filled = |limit: usize| {
-            let counts = SpikeCounts::new(Tiles::new(&network), limit);
+            let counts = SpikeCounts::new(Tiles::new(&network, None), limit);
             for (neuron, at) in spikes() {
                 lock(&counts.store).add(of[neuron as usize], at.as_nanos());
             }

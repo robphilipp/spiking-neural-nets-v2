@@ -335,21 +335,27 @@ impl NetworkDescription {
             || self.sets.iter().any(|s| s.node.is_some())
     }
 
-    /// The node each neuron is pinned to (`None`: placed automatically): its own `node` (or its population's), or
-    /// else the first set's that pins it.
+    /// The node each neuron is pinned to: see [`Self::pins_of`].
     pub fn pinned_nodes(&self) -> Vec<Option<String>> {
-        let mut nodes: Vec<Option<String>> = self.neurons.iter().map(|n| n.node().map(str::to_string)).collect();
-        for set in &self.sets {
-            if let Some(node) = &set.node {
-                for i in set.members.iter() {
-                    let slot = &mut nodes[i as usize];
-                    if slot.is_none() {
-                        *slot = Some(node.clone());
-                    }
-                }
-            }
+        let every: Vec<u32> = (0..self.neurons.len() as u32).collect();
+        self.pins_of(&every)
+    }
+
+    /// The node each of these neurons is pinned to (`None`: placed automatically): its own `node` (or its population's), or
+    /// else the first set's that pins it.
+    pub fn pins_of(&self, neurons: &[u32]) -> Vec<Option<String>> {
+        if !self.pins_any() {
+            return vec![None; neurons.len()];
         }
-        nodes
+        let sets: Vec<(&String, NeuronRuns)> = (self.sets.iter())
+            .filter_map(|set| Some((set.node.as_ref()?, set.members.ascending())))
+            .collect();
+        let pin = |&i: &u32| {
+            let own = self.neurons.get(i as usize).and_then(|n| n.node().map(str::to_string));
+            let set = || sets.iter().find(|(_, members)| members.position(i).is_some());
+            own.or_else(|| set().map(|(node, _)| (*node).clone()))
+        };
+        neurons.iter().map(pin).collect()
     }
 }
 

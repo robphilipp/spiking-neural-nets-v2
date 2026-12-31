@@ -25,7 +25,7 @@ fn noisy(name: &str) -> InputSource {
         name: name.into(),
         start: SimDuration::ZERO,
         input: InputSpec::Signal {
-            channels: (0..8).map(|i| vec![i]).collect(),
+            channels: (0..8).map(|i| (i..i + 1).into()).collect(),
             formula: "clamp(0.5 + 0.3 * gauss(), 0, 1)".into(),
             sample: ms(1),
             encoding: SampleEncoding::Rate {
@@ -44,7 +44,7 @@ fn taps(name: &str, targets: Vec<u32>, at: &[u64]) -> InputSource {
         name: name.into(),
         start: SimDuration::ZERO,
         input: InputSpec::Pulses {
-            targets,
+            targets: targets.into(),
             times: at.iter().map(|&t| ms(t)).collect(),
             mv: 15.0,
         },

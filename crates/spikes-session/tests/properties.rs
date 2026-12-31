@@ -108,7 +108,7 @@ fn apply(ops: Vec<Op>) {
             Op::Query { neuron } => acceptable(session.query_neuron(neuron).map(|_| ())),
             Op::Observe { neuron } => acceptable(session.observe(&[neuron], true)),
             Op::AddInput => acceptable(session.add_input(InputSpec::Poisson {
-                targets: vec![0, 1, 2],
+                targets: vec![0, 1, 2].into(),
                 rate_hz: 50.0,
                 mv: 3.0,
                 duration: Some(SimDuration::from_millis(100)),

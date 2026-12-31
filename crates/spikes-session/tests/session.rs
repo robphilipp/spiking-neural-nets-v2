@@ -321,7 +321,7 @@ fn reset_puts_the_network_back_as_built_and_a_run_from_there_repeats_exactly() {
         .collect();
     session
         .add_input(spikes_session::InputSpec::Poisson {
-            targets: inputs.clone(),
+            targets: inputs.clone().into(),
             rate_hz: 100.0,
             mv: 10.0,
             duration: None,

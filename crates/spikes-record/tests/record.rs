@@ -6,7 +6,10 @@ use arrow::array::{Array, AsArray, RecordBatch};
 use arrow::datatypes::{Float32Type, UInt32Type, UInt64Type};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use spikes_network::{BuildOptions, Event, PoissonInput, Runtime, build};
-use spikes_record::{EventTable, RecordOptions, Recorder, RunInfo, read_table, to_parquet, to_parquet_in_parts};
+use spikes_record::{
+    Delays, EventTable, RecordOptions, Recorder, RunInfo, in_pieces, read_table, synapse_count, synapse_rows,
+    synapses_of, to_parquet, to_parquet_in_parts,
+};
 use tempo_runtime::{Emitted, RuntimeConfig, SimDuration, SimTime};
 
 const SEED: u64 = 7;
@@ -280,4 +283,39 @@ fn a_nodes_part_adds_to_a_recording() {
     for table in EventTable::ALL {
         read_table(&ours.join(table.file())).unwrap();
     }
+}
+
+/// A large network's synapses are never all in memory as rows.
+#[test]
+fn synapses_are_listed_piece_by_piece() {
+    let text = "(neurons=[(name=one, position=[1, 2, 3])],
+        populations=[(name=a, count=50, random=(box=(corner=[0, 0, 0], size=[100, 100, 100])))],
+        connections=[(from=a, to=[a, one], pattern=random, probability=0.3, weight=1, delay=2 ms)])";
+    let description = spikes_dna::parse(text).unwrap();
+    let mut rt = Runtime::new(RuntimeConfig {
+        shards: 3,
+        ..RuntimeConfig::default()
+    });
+    let net = build(&mut rt, &description, &BuildOptions::default());
+    let all = synapse_rows(&rt, &net);
+    assert!(all.len() > 500 && all.iter().all(|row| row.delay_ns.is_some()));
+    assert_eq!(
+        (all.len() as u64, synapse_count(&rt, &net)),
+        (net.synapse_count, net.synapse_count)
+    );
+
+    let pieces: Vec<_> = in_pieces(51, 51 << 18).collect();
+    assert_eq!(pieces.len(), 13, "of 4 neurons each: {pieces:?}");
+    let delays = Delays::of(&rt, &net);
+    let mut rows = Vec::new();
+    for neurons in pieces {
+        rows.extend(synapses_of(&rt, &net, &delays, neurons));
+    }
+    assert_eq!(rows, all);
+    assert_eq!(
+        in_pieces(10, 0).map(|r| (r.start, r.end)).collect::<Vec<_>>(),
+        [(0, 10)]
+    );
+    assert_eq!(in_pieces(0, 0).count(), 0);
+    assert_eq!(in_pieces(3, u64::MAX).count(), 3);
 }

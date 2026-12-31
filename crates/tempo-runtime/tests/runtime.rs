@@ -458,8 +458,22 @@ fn actors_that_live_on_another_node_are_only_counted() {
     for (i, &id) in ids.iter().enumerate() {
         assert_eq!(homes.of(id), Some((i as u32 % 4 / 2, 0)));
         assert_eq!((one.is_local(id), other.is_local(id)), (i % 4 < 2, i % 4 >= 2));
+        assert_eq!(homes.node_of(id), Some(i as u32 % 4 / 2));
+        assert_eq!(
+            [one.partition_of(id), other.partition_of(id)],
+            [Some(Partition(i as u32 % 4)); 2]
+        );
     }
-    assert_eq!(homes.of(ActorId::WORLD), None);
+    assert_eq!((homes.of(ActorId::WORLD), homes.node_of(ActorId::WORLD)), (None, None));
+    // One that every node has is on no node, and in no partition, alone.
+    let (mut one, mut other) = (one, other);
+    let everywhere = one.spawn_replicated(Recorder::default());
+    assert_eq!(everywhere, other.spawn_replicated(Recorder::default()));
+    for rt in [one, other] {
+        let homes = rt.homes();
+        assert!(homes.of(everywhere).is_some());
+        assert_eq!((homes.node_of(everywhere), rt.partition_of(everywhere)), (None, None));
+    }
 }
 
 /// Many actors at once get the IDs, random numbers and homes that they get one by one, in more than one block, too.

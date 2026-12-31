@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
-use spikes_dna::{NetworkDescription, NeuronNames};
+use spikes_dna::{NetworkDescription, NeuronNames, NeuronRuns};
 use spikes_network::{Network, NeuronIds};
 use tempo_runtime::{ActorId, SimDuration, parallel};
 
@@ -120,6 +120,14 @@ impl NeuronList {
         }
     }
 
+    /// Those of the description, unless this is a replay.
+    pub(crate) fn described(&self) -> Option<&spikes_dna::Neurons> {
+        match &self.0 {
+            List::Described(names) => Some(names.neurons()),
+            List::Listed(_) => None,
+        }
+    }
+
     /// Neuron `index`'s position in µm.
     pub fn position(&self, index: u32) -> Option<[f64; 3]> {
         match &self.0 {
@@ -139,6 +147,35 @@ impl NeuronList {
             List::Described(names) => names.index(name),
             List::Listed(neurons) => neurons.iter().position(|n| n.name == name).map(|i| i as u32),
         }
+    }
+
+    /// The neurons whose names start with this (ascending): all of them for an empty one.
+    pub fn starting_with(&self, prefix: &str) -> NeuronRuns {
+        let List::Described(names) = &self.0 else {
+            let found = self.iter().filter(|n| n.name.starts_with(prefix));
+            return found.map(|n| n.index).collect();
+        };
+        let mut found = NeuronRuns::new();
+        for (neuron, i) in names.neurons().listed().iter().zip(0..) {
+            if neuron.id.starts_with(prefix) {
+                found.push(i);
+            }
+        }
+        for p in names.neurons().populations() {
+            if p.names.is_none() {
+                // (They are called <population>-0 and so on.)
+                let start = format!("{}-", p.name);
+                if start.starts_with(prefix) {
+                    found.push_range(p.first..p.first + p.count);
+                }
+                if start.len() >= prefix.len() || !prefix.starts_with(&start) {
+                    continue;
+                }
+            }
+            let starts = |&i: &u32| names.name(i).is_some_and(|name| name.starts_with(prefix));
+            (p.first..p.first + p.count).filter(starts).for_each(|i| found.push(i));
+        }
+        found
     }
 
     /// The populations, in order.
@@ -205,7 +242,7 @@ pub struct NetworkInfo {
     /// Learning rules new connections can use.
     pub learning_rules: Vec<String>,
     /// The description's sets: name and members (neuron indices), in description order.
-    pub sets: Vec<(String, spikes_dna::NeuronRuns)>,
+    pub sets: Vec<(String, NeuronRuns)>,
     /// The length of the steps that all neurons are computed in together, if they are.
     pub time_step: Option<SimDuration>,
     /// Why they aren't, although it was asked for.
@@ -315,7 +352,7 @@ impl NetworkInfo {
                 here[there as usize] = Some(i);
             }
         }
-        let renumber = |neurons: &mut spikes_dna::NeuronRuns| {
+        let renumber = |neurons: &mut NeuronRuns| {
             let mut found: Vec<u32> = neurons.iter().filter_map(|i| here[i as usize]).collect();
             found.sort_unstable();
             *neurons = found.into();
@@ -428,4 +465,38 @@ fn corners(neurons: &NeuronList) -> [[f64; 3]; 2] {
         }
     }
     [low, high]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neurons_are_found_by_how_their_names_start() {
+        let text = "(neurons=[(name=a0-1, position=[0, 0, 0]), (name=b, position=[9, 0, 0])], \
+             populations=[(name=a, count=25, line=(from=[0, 0, 0], to=[9, 9, 9])), \
+             (name=ab, count=5, line=(from=[0, 0, 0], to=[9, 9, 9]))])";
+        let mut description = spikes_dna::parse(text).unwrap();
+        let own = ["a-x", "y", "a-2z"].map(String::from);
+        let like = description.neurons.listed()[0].clone();
+        let places = spikes_dna::Places::Listed(vec![[0.0; 3]; 3]);
+        (description.neurons).push_population("c".into(), like, places, Some(own.to_vec()));
+        let described = NeuronList(List::Described(Arc::new(description.neurons.names())));
+        let listed = NeuronList(List::Listed(described.iter().collect()));
+        assert_eq!(listed.len(), 35);
+        for prefix in [
+            "", "a", "a-", "a-1", "a-2", "a-24", "a-24x", "a-25", "ab", "ab-", "a0", "b", "y", "z", "a-x",
+        ] {
+            let expected: NeuronRuns = (described.iter().filter(|n| n.name.starts_with(prefix)))
+                .map(|n| n.index)
+                .collect();
+            assert_eq!(described.starting_with(prefix), expected, "'{prefix}'");
+            assert_eq!(listed.starting_with(prefix), expected, "'{prefix}'");
+        }
+        assert_eq!(described.starting_with("a-2").len(), 1 + 5 + 1);
+        assert_eq!(
+            described.starting_with("a").ranges().collect::<Vec<_>>(),
+            [0..1, 2..33, 34..35]
+        );
+    }
 }

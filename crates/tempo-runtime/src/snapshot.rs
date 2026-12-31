@@ -142,6 +142,34 @@ impl Snapshot {
         all
     }
 
+    /// What one of a cluster's nodes needs of it to [restore](Runtime::restore) its own part. `node_of` says which node an
+    /// actor lives on (as [`crate::Homes::node_of`] does), if on only one.
+    pub fn part_of(&self, node: u32, node_of: impl Fn(ActorId) -> Option<u32>) -> Snapshot {
+        let there = |id: u64| node_of(ActorId::from_raw(id)).is_none_or(|n| n == node);
+        let needed = |e: &&EventRecord| match &e.item {
+            EventItem::Message { dst, .. } | EventItem::Routed { dst, .. } => there(*dst),
+            EventItem::Topology { owner, .. } => there(*owner),
+            EventItem::Broadcast { .. } | EventItem::Field { .. } => true,
+        };
+        // (An actor's node knows where all of its route leads, and each edge is kept with its target.)
+        let edges = |(owner, edges): &(u64, Vec<SavedEdge>)| {
+            let kept: Vec<SavedEdge> = if there(*owner) {
+                edges.clone()
+            } else {
+                edges.iter().filter(|(target, ..)| there(*target)).copied().collect()
+            };
+            (!kept.is_empty()).then_some((*owner, kept))
+        };
+        Snapshot {
+            now: self.now,
+            world_seq: self.world_seq,
+            actors: self.actors.iter().filter(|a| there(a.id)).cloned().collect(),
+            events: self.events.iter().filter(needed).cloned().collect(),
+            routes: self.routes.iter().filter_map(edges).collect(),
+            fields: self.fields.clone(),
+        }
+    }
+
     /// For a snapshot that knows routes by numbers, as those of earlier versions do (the first added is 0): `owner` says
     /// which actor sends along each. Any that nobody sends along are left out.
     pub fn name_routes(&mut self, owner: impl Fn(u32) -> Option<ActorId>) {

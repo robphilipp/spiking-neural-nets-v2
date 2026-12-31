@@ -33,7 +33,7 @@ fn source(formula: &str, channels: u32, data: Vec<DataFile>) -> InputSource {
         name: "odour".into(),
         start: SimDuration::ZERO,
         input: InputSpec::Signal {
-            channels: (0..channels).map(|i| vec![i]).collect(),
+            channels: (0..channels).map(|i| (i..i + 1).into()).collect(),
             formula: formula.into(),
             sample: ms(1),
             encoding: SampleEncoding::Rate {

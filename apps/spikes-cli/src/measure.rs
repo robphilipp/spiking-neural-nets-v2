@@ -192,7 +192,7 @@ fn one(kind: Kind, args: &MeasureArgs) -> Result<Measured> {
     let built = memory();
     // One strong event makes a neuron fire.
     session.add_input(InputSpec::Poisson {
-        targets: (0..n as u32).collect(),
+        targets: (0..n as u32).into(),
         rate_hz: HZ * n as f64,
         mv: 60.0,
         duration: None,

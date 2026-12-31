@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use arrow::array::{
     ArrayRef, BooleanArray, Float32Array, Float64Array, Int64Array, RecordBatch, StringArray, UInt32Array, UInt64Array,
 };
-use arrow::datatypes::{DataType, Field};
+use arrow::datatypes::{DataType, Field, SchemaRef};
 use arrow::ipc::writer::FileWriter;
 use spikes_dna::NetworkDescription;
 use spikes_model::Sign;
@@ -78,12 +79,12 @@ impl Recorder {
         run: RunInfo<'_>,
         options: RecordOptions,
     ) -> Result<Self> {
-        let synapses = synapse_rows(rt, network);
-        Self::start_with(dir, rt, network, description, run, options, &synapses)
+        let synapses = |table: &mut SynapseTable| each_synapse(rt, network, |rows| table.add(rows));
+        Self::start_with(dir, rt, network, description, run, options, Some(synapses))
     }
 
-    /// Like [`Self::start`], with the synapses as given (on a cluster's coordinator: every node's, see
-    /// [`synapse_rows`]).
+    /// Like [`Self::start`], with the synapses that `synapses` adds (on a cluster's coordinator: every node's). `None`: they
+    /// aren't to be in it.
     pub fn start_with(
         dir: impl AsRef<Path>,
         rt: &Runtime,
@@ -91,13 +92,20 @@ impl Recorder {
         description: &NetworkDescription,
         run: RunInfo<'_>,
         options: RecordOptions,
-        synapses: &[SynapseRow],
+        synapses: Option<impl FnOnce(&mut SynapseTable) -> Result<()>>,
     ) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir)?;
         write_run(&dir, rt.shards(), run, (rt.now(), None))?;
         let neurons = write_neurons(&dir, network, description)?;
-        let synapses = write_synapses(&dir, synapses)?;
+        let synapses = match synapses {
+            Some(add) => {
+                let mut table = SynapseTable::create(&dir)?;
+                add(&mut table)?;
+                table.finish()?
+            }
+            None => 0,
+        };
 
         let streams = Streams::create(&dir, options.batch_rows, false)?;
         Self::record(dir, rt, streams, true, (neurons, synapses))
@@ -270,7 +278,14 @@ impl MomentRecorder {
         synapses: Option<&[SynapseRow]>,
     ) -> Result<Summary> {
         write_run(&self.dir, shards, run, (from, Some(until)))?;
-        let synapses = synapses.map_or(Ok(0), |rows| write_synapses(&self.dir, rows))?;
+        let synapses = match synapses {
+            Some(rows) => {
+                let mut table = SynapseTable::create(&self.dir)?;
+                table.add(rows)?;
+                table.finish()?
+            }
+            None => 0,
+        };
         Ok(Summary {
             dir: self.dir,
             neurons: self.neurons,
@@ -280,13 +295,35 @@ impl MomentRecorder {
     }
 }
 
+/// A table's file, open for more rows.
+struct Table {
+    schema: SchemaRef,
+    writer: FileWriter<File>,
+}
+
+impl Table {
+    fn create(dir: &Path, name: &str, fields: Vec<Field>) -> Result<Self> {
+        let schema = schema(fields);
+        let file = File::create(dir.join(format!("{name}.arrow")))?;
+        Ok(Self {
+            writer: FileWriter::try_new(file, &schema)?,
+            schema,
+        })
+    }
+
+    fn add(&mut self, columns: Vec<ArrayRef>) -> Result<()> {
+        Ok((self.writer).write(&RecordBatch::try_new(self.schema.clone(), columns)?)?)
+    }
+
+    fn finish(mut self) -> Result<()> {
+        Ok(self.writer.finish()?)
+    }
+}
+
 fn write_table(dir: &Path, name: &str, fields: Vec<Field>, columns: Vec<ArrayRef>) -> Result<()> {
-    let schema = schema(fields);
-    let batch = RecordBatch::try_new(schema.clone(), columns)?;
-    let mut writer = FileWriter::try_new(File::create(dir.join(format!("{name}.arrow")))?, &schema)?;
-    writer.write(&batch)?;
-    writer.finish()?;
-    Ok(())
+    let mut table = Table::create(dir, name, fields)?;
+    table.add(columns)?;
+    table.finish()
 }
 
 fn col(name: &str, data_type: DataType) -> Field {
@@ -325,26 +362,30 @@ fn write_run(dir: &Path, shards: usize, run: RunInfo<'_>, span: (SimTime, Option
     )
 }
 
+/// The rows of a table of neurons or synapses that are made at once: a large network's take far more memory than a machine
+/// has.
+const ROWS_AT_ONCE: usize = 1 << 20;
+
 fn write_neurons(dir: &Path, network: &Network, description: &NetworkDescription) -> Result<u64> {
+    let fields = vec![
+        col("neuron", DataType::UInt64),
+        col("name", DataType::Utf8),
+        col("population", DataType::Utf8),
+        col("kind", DataType::Utf8),
+        col("inhibitory", DataType::Boolean),
+        col("x", DataType::Float64),
+        col("y", DataType::Float64),
+        col("z", DataType::Float64),
+    ];
+    let mut table = Table::create(dir, "neurons", fields)?;
     let n = description.neurons.len().min(network.ids.len());
-    let neurons = || description.neurons.iter().take(n);
-    let position = |axis: usize| Float64Array::from_iter_values(neurons().map(|d| d.location_um()[axis]));
-    write_table(
-        dir,
-        "neurons",
-        vec![
-            col("neuron", DataType::UInt64),
-            col("name", DataType::Utf8),
-            col("population", DataType::Utf8),
-            col("kind", DataType::Utf8),
-            col("inhibitory", DataType::Boolean),
-            col("x", DataType::Float64),
-            col("y", DataType::Float64),
-            col("z", DataType::Float64),
-        ],
-        vec![
+    for first in (0..n.max(1)).step_by(ROWS_AT_ONCE) {
+        let some = first..n.min(first + ROWS_AT_ONCE);
+        let neurons = || some.clone().filter_map(|i| description.neurons.get(i));
+        let position = |axis: usize| Float64Array::from_iter_values(neurons().map(|d| d.location_um()[axis]));
+        table.add(vec![
             Arc::new(UInt64Array::from_iter_values(
-                network.ids.iter().take(n).map(ActorId::raw),
+                some.clone().map(|i| network.ids.at(i as u32).raw()),
             )),
             Arc::new(StringArray::from_iter_values(neurons().map(|d| d.id()))),
             Arc::new(StringArray::from_iter_values(
@@ -355,8 +396,9 @@ fn write_neurons(dir: &Path, network: &Network, description: &NetworkDescription
             Arc::new(position(0)),
             Arc::new(position(1)),
             Arc::new(position(2)),
-        ],
-    )?;
+        ])?;
+    }
+    table.finish()?;
     Ok(n as u64)
 }
 
@@ -416,27 +458,114 @@ pub struct SynapseRow {
     pub delay_ns: Option<u32>,
 }
 
-/// The synapses of the neurons stored in `rt` (on a node of a cluster, only its own).
-pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
-    let mut rows = Vec::new();
-    // Where each neuron's begin.
-    let mut first = Vec::with_capacity(network.ids.len());
-    for id in network.ids.iter() {
-        first.push(rows.len());
-        if let Some(neuron) = rt.actor::<NeuronActor>(id) {
-            rows.extend(synapse_rows_of(id, neuron));
+/// How long the synapses of the neurons stored in a runtime take: that is with the routes, not with the neurons.
+#[derive(Clone, Debug)]
+pub struct Delays {
+    /// By the block of a neuron's actor and its index there, where in `delays` its synapses' begin.
+    first: Vec<Vec<usize>>,
+    /// In ns, [`Self::UNKNOWN`] if it isn't known (of a pruned synapse).
+    delays: Vec<u32>,
+}
+
+impl Delays {
+    const UNKNOWN: u32 = u32::MAX;
+
+    /// Those of the neurons in `rt`.
+    pub fn of(rt: &Runtime, network: &Network) -> Self {
+        let mut first: Vec<Vec<usize>> = Vec::new();
+        let mut count = 0;
+        for (neurons, _) in network.ids.stretches().filter(|(_, first)| rt.is_local(*first)) {
+            for id in neurons.map(|i| network.ids.at(i)) {
+                let Some(neuron) = rt.actor::<NeuronActor>(id) else {
+                    continue;
+                };
+                let (block, index) = (id.block().raw() as usize, usize::from(id.index_in_block()));
+                if first.len() <= block {
+                    first.resize_with(block + 1, Vec::new);
+                }
+                if first[block].len() <= index {
+                    first[block].resize(index + 1, 0);
+                }
+                first[block][index] = count;
+                count += neuron.synapses.len();
+            }
         }
+        let mut delays = vec![Self::UNKNOWN; count];
+        for (pre, edge) in rt.edges_here() {
+            let (post, index) = (edge.target, edge.edge.0 as usize);
+            if let Some(neuron) = rt.actor::<NeuronActor>(post)
+                && index < neuron.pre.len()
+                && neuron.pre.get(index) == pre
+            {
+                let first = first[post.block().raw() as usize][usize::from(post.index_in_block())];
+                delays[first + index] = u32::try_from(edge.delay.as_nanos()).unwrap_or(Self::UNKNOWN);
+            }
+        }
+        Self { first, delays }
     }
-    // The delays are with the routes.
-    for (pre, edge) in rt.edges_here() {
-        if let Some(post) = network.index(edge.target)
-            && let Some(row) = rows.get_mut(first[post as usize] + edge.edge.0 as usize)
-            && (row.post, row.pre) == (edge.target.raw(), pre.raw())
-        {
-            row.delay_ns = u32::try_from(edge.delay.as_nanos()).ok();
+
+    fn get(&self, post: ActorId, synapse: usize) -> Option<u32> {
+        let neurons = self.first.get(post.block().raw() as usize)?;
+        let first = neurons.get(usize::from(post.index_in_block()))?;
+        self.delays
+            .get(first + synapse)
+            .copied()
+            .filter(|&d| d != Self::UNKNOWN)
+    }
+}
+
+/// How many synapses the neurons stored in `rt` have, without pruned ones.
+pub fn synapse_count(rt: &Runtime, network: &Network) -> u64 {
+    let here = network.ids.stretches().filter(|(_, first)| rt.is_local(*first));
+    here.flat_map(|(neurons, _)| neurons)
+        .filter_map(|i| rt.actor::<NeuronActor>(network.ids.at(i)))
+        .map(|neuron| neuron.pre.iter().filter(|&pre| pre != ActorId::WORLD).count() as u64)
+        .sum()
+}
+
+/// The synapses of those of `neurons` that are stored in `rt`, which `delays` are of.
+pub fn synapses_of(rt: &Runtime, network: &Network, delays: &Delays, neurons: Range<u32>) -> Vec<SynapseRow> {
+    let mut rows = Vec::new();
+    let some = (network.ids.stretches_from(neurons.start)).take_while(|(some, _)| some.start < neurons.end);
+    for (some, _) in some.filter(|(_, first)| rt.is_local(*first)) {
+        for id in (some.start..some.end.min(neurons.end)).map(|i| network.ids.at(i)) {
+            if let Some(neuron) = rt.actor::<NeuronActor>(id) {
+                rows.extend(synapse_rows_of(id, neuron).map(|row| SynapseRow {
+                    delay_ns: delays.get(id, row.synapse as usize),
+                    ..row
+                }));
+            }
         }
     }
     rows
+}
+
+/// All neurons of a network with so many synapses, in pieces, in order: of so many neurons at once that their synapses don't
+/// take much memory.
+pub fn in_pieces(neurons: u32, synapses: u64) -> impl Iterator<Item = Range<u32>> {
+    let each = synapses.div_ceil(u64::from(neurons.max(1))).max(1);
+    let at_once = (ROWS_AT_ONCE as u64).div_ceil(each) as usize;
+    (0..neurons)
+        .step_by(at_once)
+        .map(move |first| first..neurons.min(first.saturating_add(at_once as u32)))
+}
+
+/// Gives `each` the synapses of the neurons stored in `rt` (on a node of a cluster, only its own), piece by piece.
+pub fn each_synapse<E>(
+    rt: &Runtime,
+    network: &Network,
+    mut each: impl FnMut(&[SynapseRow]) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let delays = Delays::of(rt, network);
+    for neurons in in_pieces(network.ids.len() as u32, delays.delays.len() as u64) {
+        each(&synapses_of(rt, network, &delays, neurons))?;
+    }
+    Ok(())
+}
+
+/// The synapses of the neurons stored in `rt` (on a node of a cluster, only its own).
+pub fn synapse_rows(rt: &Runtime, network: &Network) -> Vec<SynapseRow> {
+    synapses_of(rt, network, &Delays::of(rt, network), 0..network.ids.len() as u32)
 }
 
 /// One neuron's synapses, for example of a network that runs (see `tempo_runtime::Control::visit`).
@@ -453,23 +582,23 @@ pub fn synapse_rows_of(id: ActorId, neuron: &NeuronActor) -> impl Iterator<Item 
     })
 }
 
-fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {
-    let (mut post, mut index, mut pre, mut weight, mut equilibrium, mut inhibitory) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let delay: UInt32Array = rows.iter().map(|r| r.delay_ns).collect();
-    for r in rows {
-        post.push(r.post);
-        index.push(r.synapse);
-        pre.push(r.pre);
-        weight.push(r.weight);
-        equilibrium.push(r.equilibrium);
-        inhibitory.push(Some(r.inhibitory));
+/// A recording's synapses, which are added piece by piece.
+pub struct SynapseTable {
+    table: Table,
+    rows: u64,
+}
+
+impl std::fmt::Debug for SynapseTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SynapseTable")
+            .field("rows", &self.rows)
+            .finish_non_exhaustive()
     }
-    let rows = post.len() as u64;
-    write_table(
-        dir,
-        "synapses",
-        vec![
+}
+
+impl SynapseTable {
+    fn create(dir: &Path) -> Result<Self> {
+        let fields = vec![
             col("post", DataType::UInt64),
             col("synapse", DataType::UInt32),
             col("pre", DataType::UInt64),
@@ -477,16 +606,35 @@ fn write_synapses(dir: &Path, rows: &[SynapseRow]) -> Result<u64> {
             col("equilibrium", DataType::Float32),
             col("inhibitory", DataType::Boolean),
             Field::new("delay_ns", DataType::UInt32, true),
-        ],
-        vec![
-            Arc::new(UInt64Array::from(post)),
-            Arc::new(UInt32Array::from(index)),
-            Arc::new(UInt64Array::from(pre)),
-            Arc::new(Float32Array::from(weight)),
-            Arc::new(Float32Array::from(equilibrium)),
-            Arc::new(BooleanArray::from(inhibitory)),
-            Arc::new(delay),
-        ],
-    )?;
-    Ok(rows)
+        ];
+        Ok(Self {
+            table: Table::create(dir, "synapses", fields)?,
+            rows: 0,
+        })
+    }
+
+    /// Adds these at the end.
+    ///
+    /// # Errors
+    /// If they can't be written.
+    pub fn add(&mut self, rows: &[SynapseRow]) -> Result<()> {
+        for some in rows.chunks(ROWS_AT_ONCE) {
+            self.table.add(vec![
+                Arc::new(some.iter().map(|r| Some(r.post)).collect::<UInt64Array>()),
+                Arc::new(some.iter().map(|r| Some(r.synapse)).collect::<UInt32Array>()),
+                Arc::new(some.iter().map(|r| Some(r.pre)).collect::<UInt64Array>()),
+                Arc::new(some.iter().map(|r| Some(r.weight)).collect::<Float32Array>()),
+                Arc::new(some.iter().map(|r| Some(r.equilibrium)).collect::<Float32Array>()),
+                Arc::new(some.iter().map(|r| Some(r.inhibitory)).collect::<BooleanArray>()),
+                Arc::new(some.iter().map(|r| r.delay_ns).collect::<UInt32Array>()),
+            ])?;
+        }
+        self.rows += rows.len() as u64;
+        Ok(())
+    }
+
+    fn finish(self) -> Result<u64> {
+        self.table.finish()?;
+        Ok(self.rows)
+    }
 }

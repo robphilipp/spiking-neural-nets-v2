@@ -123,7 +123,7 @@ describe("data for the engine", () => {
     (f.sources[0] as { layout?: unknown }).layout = { kind: "axis", axis: "x" };
     const loaded = loadData(f, { "data/odour.csv": CSV });
     const input = engineSources(f, network, loaded.sets)[0]!.input;
-    expect(input.type === "signal" && input.channels).toEqual([[0, 1, 2], [3, 4, 5]]); // 6 neurons in 2 slabs (channels = 2)
+    expect(input.type === "signal" && input.channels).toEqual([[[0, 2]], [[3, 5]]]); // 6 neurons in 2 slabs (channels = 2)
   });
 
   it("sends the data the sources use, base64, and not too much", () => {

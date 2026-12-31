@@ -405,6 +405,11 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.world.dir.home(id)
     }
 
+    /// The partition an actor was added to, if it exists and isn't replicated ([`Self::spawn_replicated`]).
+    pub fn partition_of(&self, id: ActorId) -> Option<Partition> {
+        self.world.dir.partition(id)
+    }
+
     /// Where every actor added so far lives, to look up without the runtime. (It takes little memory: actors that live
     /// together are known together.)
     pub fn homes(&self) -> Homes {

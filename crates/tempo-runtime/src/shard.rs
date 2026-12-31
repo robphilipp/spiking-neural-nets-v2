@@ -27,6 +27,7 @@ use crate::ctx::ActorMeta;
 use crate::events::EventOut;
 use crate::field::AnyField;
 use crate::metrics::{PacingStats, Stats};
+use crate::placement::Partition;
 use crate::route::{Edge, Edges, Jitter};
 use crate::slices::Slices;
 use crate::steps::{StepClock, Stepping};
@@ -216,6 +217,12 @@ impl Homes {
     pub fn of(&self, id: ActorId) -> Option<(u32, u16)> {
         self.0.home(id)
     }
+
+    /// The node an actor lives on, if it exists and isn't on every node ([`crate::Runtime::spawn_replicated`]).
+    pub fn node_of(&self, id: ActorId) -> Option<u32> {
+        let (node, _) = self.0.home(id)?;
+        (!self.0.is_replicated(id)).then_some(node)
+    }
 }
 
 /// The set bits of `bits`, lowest first.
@@ -256,6 +263,12 @@ impl Directory {
     pub(crate) fn home(&self, id: ActorId) -> Option<(u32, u16)> {
         let entry = self.blocks.get(id.block().raw() as usize)?.as_ref()?;
         (u32::from(id.index_in_block()) < entry.count).then_some((entry.node, entry.shard))
+    }
+
+    /// The partition an actor was added to, unless every node has a copy of it.
+    pub(crate) fn partition(&self, id: ActorId) -> Option<Partition> {
+        let entry = self.blocks.get(id.block().raw() as usize)?.as_ref()?;
+        (!entry.replicated && u32::from(id.index_in_block()) < entry.count).then_some(Partition(entry.counted))
     }
 
     /// Whether every node has its own copy of an actor.

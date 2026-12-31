@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   backgroundOf,
   engineSources,
+  neuronRanges,
   expandTrials,
   formatTime,
   InputFileError,
@@ -112,10 +113,19 @@ describe("input files", () => {
   it("become the engine's sources: enabled, simulated, targets resolved", () => {
     const sources = engineSources(parseInputFile(EXAMPLE), network);
     expect(sources.map((s) => s.name)).toEqual(["background", "tail touch", "nose touch"]); // the microphone: off (and realtime)
-    expect(sources[0]).toEqual({ name: "background", startMs: 0, input: { type: "poisson", targets: [0, 1, 2], rateHz: 6, mv: 12, durationMs: null } });
+    expect(sources[0]).toEqual({ name: "background", startMs: 0, input: { type: "poisson", targets: [[0, 2]], rateHz: 6, mv: 12, durationMs: null } });
     expect(sources[1]!.input).toMatchObject({ type: "signal", channels: [[5], [6], [7]], sampleMs: 1, durationMs: 10_000 });
     expect(sources[1]!.startMs).toBe(1000);
     expect(sources[2]!.input).toEqual({ type: "pulses", targets: [3, 4], atMs: [4000, 4500, 5000], mv: 15 });
+  });
+
+  it("name consecutive neurons by the first and the last", () => {
+    expect(neuronRanges([])).toEqual([]);
+    expect(neuronRanges([4])).toEqual([4]);
+    expect(neuronRanges([4, 5])).toEqual([4, 5]);
+    expect(neuronRanges([4, 5, 6])).toEqual([[4, 6]]);
+    expect(neuronRanges([9, 1, 2, 3, 4, 7, 8, 8, 9, 10, 3])).toEqual([9, [1, 4], 7, 8, [8, 10], 3]);
+    expect(neuronRanges(Array.from({ length: 100_000 }, (_, i) => i))).toEqual([[0, 99_999]]);
   });
 
   it("refuse to run a source that reaches nothing", () => {

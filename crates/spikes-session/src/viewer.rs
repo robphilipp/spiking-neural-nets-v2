@@ -44,20 +44,84 @@ pub enum Selection {
 }
 
 impl Selection {
-    pub(crate) fn mask(&self, n: usize) -> Option<Vec<bool>> {
+    /// The neurons, to ask about each: of a network of `n`. `None` for none.
+    pub(crate) fn mask(&self, n: usize) -> Option<Mask> {
         match self {
-            Self::All => Some(vec![true; n]),
+            Self::All => Some(Mask::All),
             Self::Nothing => None,
             Self::Neurons(list) => {
-                let mut mask = vec![false; n];
-                for &i in list {
-                    if let Some(m) = mask.get_mut(i as usize) {
-                        *m = true;
+                let mut pages = Vec::new();
+                for &i in list.iter().filter(|&&i| (i as usize) < n) {
+                    let page = (i / PAGE) as usize;
+                    if pages.len() <= page {
+                        pages.resize(page + 1, None);
                     }
+                    let bits = pages[page].get_or_insert_with(|| Box::new([0u64; PAGE as usize / 64]));
+                    bits[(i % PAGE / 64) as usize] |= 1 << (i % 64);
                 }
-                Some(mask)
+                Some(Mask::Some(pages))
             }
         }
+    }
+}
+
+/// How many neurons a [`Mask`] keeps together.
+const PAGE: u32 = 4_096;
+
+/// Some of a network's neurons: quick to ask about each, and small however large the network is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Mask {
+    All,
+    /// A bit for each neuron, where there are any.
+    Some(Vec<Option<Box<[u64; PAGE as usize / 64]>>>),
+}
+
+impl Mask {
+    #[inline]
+    pub(crate) fn has(&self, neuron: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Some(pages) => (pages.get((neuron / PAGE) as usize))
+                .and_then(|page| page.as_ref())
+                .is_some_and(|bits| bits[(neuron % PAGE / 64) as usize] >> (neuron % 64) & 1 != 0),
+        }
+    }
+
+    /// Adds another's.
+    pub(crate) fn add(&mut self, other: &Self) {
+        let (Self::Some(pages), Self::Some(others)) = (&mut *self, other) else {
+            *self = Self::All; // (One of them is.)
+            return;
+        };
+        pages.resize(pages.len().max(others.len()), None);
+        for (page, other) in pages.iter_mut().zip(others) {
+            let Some(other) = other else { continue };
+            match page {
+                Some(bits) => bits.iter_mut().zip(&**other).for_each(|(b, o)| *b |= o),
+                None => *page = Some(other.clone()),
+            }
+        }
+    }
+
+    /// The share of them that are `own` neurons (ascending) of the network's `n` (0 to 1).
+    pub(crate) fn share(&self, own: &spikes_dna::NeuronRuns, n: usize) -> f64 {
+        let (ours, all) = match self {
+            Self::All => (own.len(), n),
+            Self::Some(pages) => {
+                let bits = (pages.iter().zip(0..)).flat_map(|(page, p)| {
+                    let words = page.iter().flat_map(|bits| bits.iter().zip(0..));
+                    words.flat_map(move |(&word, w)| {
+                        (0..64)
+                            .filter(move |b| word >> b & 1 != 0)
+                            .map(move |b| p * PAGE + w * 64 + b)
+                    })
+                });
+                bits.fold((0, 0), |(ours, all), i| {
+                    (ours + usize::from(own.position(i).is_some()), all + 1)
+                })
+            }
+        };
+        ours as f64 / all.max(1) as f64
     }
 }
 

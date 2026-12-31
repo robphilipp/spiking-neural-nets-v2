@@ -190,6 +190,125 @@ impl Places {
             Self::Scattered(s) => s.cell(0, 0),
         })
     }
+
+    /// Their order along the longest side of the box around them, unless they are listed.
+    pub fn along(&self) -> Option<Along> {
+        if self.are_listed() || self.is_empty() {
+            return None;
+        }
+        let (low, high) = self.corners()?;
+        let axis = longest_side(low, high);
+        let order = match self {
+            Self::Grid { spacing, shape, .. } if high[axis] > low[axis] => Order::Grid {
+                shape: *shape,
+                axis,
+                backwards: spacing[axis] < 0.0,
+            },
+            Self::Line { from, to, count } => Order::Listed {
+                count: *count,
+                backwards: to[axis] < from[axis],
+            },
+            Self::Scattered(s) => Order::Scattered(s.clone(), axis),
+            // (All in one place.)
+            _ => Order::Listed {
+                count: self.len() as u32,
+                backwards: false,
+            },
+        };
+        Some(Along(order))
+    }
+}
+
+/// The longest side of a box with these corners; the first of equally long ones.
+pub fn longest_side(low: [f64; 3], high: [f64; 3]) -> usize {
+    let side = |d: usize| high[d] - low[d];
+    (1..3).fold(0, |best, d| if side(d) > side(best) { d } else { best })
+}
+
+/// The order of neurons along the longest side of the box around them, from the lowest coordinate to the highest
+/// ([`Places::along`]); those with the same coordinate by number. It's worked out, not kept.
+///
+/// Of neurons at random in a box, [`Scattered`]'s tiles are in this order, one row across the box after the other, and the
+/// neurons of a tile by number.
+#[derive(Clone, Debug)]
+pub struct Along(Order);
+
+#[derive(Clone, Debug)]
+enum Order {
+    /// As they are numbered, or the other way round.
+    Listed { count: u32, backwards: bool },
+    /// A grid's layers across this side, or the other way round.
+    Grid {
+        shape: [u32; 3],
+        axis: usize,
+        backwards: bool,
+    },
+    /// Along this side.
+    Scattered(Scattered, usize),
+}
+
+impl Along {
+    /// Number `k`'s place in the order, below how many there are. (At random in a box, two can have the same.)
+    #[inline]
+    pub fn place(&self, k: u32) -> u32 {
+        match &self.0 {
+            Order::Listed { count, backwards } => {
+                if *backwards {
+                    count - 1 - k
+                } else {
+                    k
+                }
+            }
+            Order::Grid { shape, axis, backwards } => {
+                let [nx, ny, nz] = *shape;
+                let [x, y, z] = [k % nx, k / nx % ny, k / nx / ny];
+                let (layer, within, in_one) = match axis {
+                    0 => (x, y + ny * z, ny * nz),
+                    1 => (y, x + nx * z, nx * nz),
+                    _ => (z, x + nx * y, nx * ny),
+                };
+                let layer = if *backwards { shape[*axis] - 1 - layer } else { layer };
+                layer * in_one + within
+            }
+            Order::Scattered(s, axis) => {
+                let tile = s.tile(k);
+                let place = s.first(u64::from(s.along(*axis, tile))) + (k - s.first(u64::from(tile)));
+                place.min(s.count - 1)
+            }
+        }
+    }
+
+    /// How many have their place in each stretch of `size` places (the last one can be shorter).
+    pub fn counts(&self, size: u32) -> Vec<u32> {
+        let count = match &self.0 {
+            Order::Listed { count, .. } => *count,
+            Order::Grid { shape, .. } => shape.iter().product(),
+            Order::Scattered(s, _) => s.count,
+        };
+        let stretches = count.div_ceil(size);
+        let Order::Scattered(s, axis) = &self.0 else {
+            return (0..stretches).map(|i| size.min(count - i * size)).collect();
+        };
+        let mut counts = vec![0; stretches as usize];
+        for tile in 0..(1u64 << s.cuts) as u32 {
+            let first = s.first(u64::from(s.along(*axis, tile)));
+            let mut left = s.first(u64::from(tile) + 1) - s.first(u64::from(tile));
+            let mut at = first;
+            while left > 0 {
+                // (What would be beyond the last place is at it.)
+                let stretch = (at / size).min(stretches - 1);
+                let here = if stretch == stretches - 1 {
+                    left
+                } else {
+                    left.min((stretch + 1) * size - at)
+                };
+                counts[stretch as usize] += here;
+                left -= here;
+                at += here;
+            }
+        }
+        counts
+    }
 }
 
 /// Which of the `count` numbers `i` have `origin + step * i` between these two values, and at most one more on each side.
@@ -261,8 +380,23 @@ impl Scattered {
         (tile * u64::from(self.count)).div_ceil(tiles) as u32
     }
 
+    /// The tile that number `k` is in.
+    #[inline]
+    fn tile(&self, k: u32) -> u32 {
+        ((u64::from(k) << self.cuts) / u64::from(self.count)) as u32
+    }
+
+    /// Where a tile comes if they are in order along a side: first those at its beginning, by number.
+    fn along(&self, axis: usize, tile: u32) -> u32 {
+        let side = self.sides[axis];
+        let others = ((1u64 << self.cuts) - 1) as u32 & !side;
+        let in_a_layer = others.count_ones();
+        // (With all bits on this side, or none, there's nothing to move them by.)
+        (u64::from(gather(tile, side)) << in_a_layer) as u32 | gather(tile, others)
+    }
+
     fn place(&self, k: u32) -> [f64; 3] {
-        let tile = ((u64::from(k) << self.cuts) / u64::from(self.count)) as u32;
+        let tile = self.tile(k);
         let mut random = mix(self.seed ^ mix(u64::from(k) ^ 0x5CA7_7E2E_D000_0000));
         std::array::from_fn(|d| {
             random = random.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -452,6 +586,65 @@ mod tests {
                 far == 0 || matches!(places, Places::Listed(_)),
                 "{what}: {far} far away"
             );
+        }
+    }
+
+    #[test]
+    fn their_order_along_the_longest_side_is_that_of_their_places() {
+        let more = [
+            (
+                "a grid whose longest side goes back",
+                Places::Grid {
+                    origin: [5.0, 5.0, 5.0],
+                    spacing: [1.0, -7.0, 2.0],
+                    shape: [4, 5, 6],
+                },
+            ),
+            (
+                "a grid all in one place",
+                Places::Grid {
+                    origin: [5.0; 3],
+                    spacing: [0.0; 3],
+                    shape: [4, 5, 1],
+                },
+            ),
+        ];
+        for (what, places) in all().into_iter().chain(more) {
+            let Some(along) = places.along() else {
+                assert!(matches!(places, Places::Listed(_)), "{what}");
+                continue;
+            };
+            let (low, high) = places.corners().unwrap();
+            let axis = longest_side(low, high);
+            let n = places.len() as u32;
+            let order: Vec<u32> = (0..n).map(|k| along.place(k)).collect();
+            let at = |k: u32| places.get(k as usize).unwrap()[axis];
+            if let Places::Scattered(s) = &places {
+                // Those of a tile stay together, so they are at most one tile's length out of order.
+                let length = (high[axis] - low[axis]) / f64::from(1u32 << s.sides[axis].count_ones());
+                let mut furthest = vec![f64::NEG_INFINITY; n as usize + 1];
+                for k in 0..n {
+                    let place = order[k as usize] as usize;
+                    furthest[place + 1] = furthest[place + 1].max(at(k));
+                }
+                (1..furthest.len()).for_each(|i| furthest[i] = furthest[i].max(furthest[i - 1]));
+                assert!(
+                    (0..n).all(|k| furthest[order[k as usize] as usize] <= at(k) + length),
+                    "{what}"
+                );
+            } else {
+                let mut sorted: Vec<u32> = (0..n).collect();
+                sorted.sort_by(|&a, &b| at(a).total_cmp(&at(b)).then(a.cmp(&b)));
+                assert!(
+                    (0..).zip(&sorted).all(|(place, &k)| order[k as usize] == place),
+                    "{what}"
+                );
+            }
+            for size in [1, 7, 64, 1_000, n, 2 * n] {
+                let mut counts = vec![0; n.div_ceil(size) as usize];
+                order.iter().for_each(|&place| counts[(place / size) as usize] += 1);
+                assert_eq!(along.counts(size), counts, "{what}: by {size}");
+            }
         }
     }
 

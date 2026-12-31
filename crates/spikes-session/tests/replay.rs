@@ -71,7 +71,7 @@ fn record(engine: &Engine, name: &str) -> (PathBuf, Seen) {
     let live = engine.create("stdp", v1("stdp-test.boo")).unwrap();
     live.build(BuildSettings::default()).unwrap();
     live.add_input(InputSpec::Poisson {
-        targets: vec![0, 1],
+        targets: vec![0, 1].into(),
         rate_hz: 80.0,
         mv: 3.0,
         duration: None,

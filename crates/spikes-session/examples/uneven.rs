@@ -32,7 +32,7 @@ connections=[
     for chunk in (0..80_000u32).collect::<Vec<_>>().chunks(5000) {
         session
             .add_input(InputSpec::Poisson {
-                targets: chunk.to_vec(),
+                targets: chunk.to_vec().into(),
                 rate_hz: 5.0 * 5000.0,
                 mv: 12.0,
                 duration: None,

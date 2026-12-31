@@ -119,14 +119,28 @@ impl NeuronRuns {
             (other, self)
         };
         for range in few.ranges() {
-            let mut at = many.runs.partition_point(|r| r.first <= range.start).saturating_sub(1);
-            while let Some(run) = many.runs.get(at).filter(|run| run.first < range.end) {
-                let end = run.first + (run.end - many.start(at));
-                out.push_range(run.first.max(range.start)..end.min(range.end));
-                at += 1;
-            }
+            many.add_common(range, &mut out);
         }
         out
+    }
+
+    /// Those that are in `some`, too, which must be ascending ([`Self::ascending`]): in the order they have here, with repeats.
+    pub fn among(&self, some: &Self) -> Self {
+        let mut out = Self::new();
+        for range in self.ranges() {
+            some.add_common(range, &mut out);
+        }
+        out
+    }
+
+    /// Adds those in `range` that are in this list, which must be ascending, to another.
+    fn add_common(&self, range: Range<u32>, to: &mut Self) {
+        let mut at = self.runs.partition_point(|r| r.first <= range.start).saturating_sub(1);
+        while let Some(run) = self.runs.get(at).filter(|run| run.first < range.end) {
+            let end = run.first + (run.end - self.start(at));
+            to.push_range(run.first.max(range.start)..end.min(range.end));
+            at += 1;
+        }
     }
 
     /// How many neurons come before run `i`.
@@ -242,8 +256,17 @@ mod tests {
             for b in &lists {
                 let expected: NeuronRuns = a.iter().filter(|&n| b.position(n).is_some()).collect();
                 assert_eq!(a.and(b), expected, "{a:?} and {b:?}");
+                assert_eq!(a.among(b), expected, "{a:?} among {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn those_among_others_keep_their_order_and_repeats() {
+        let list: NeuronRuns = vec![9, 1, 2, 3, 10, 11, 3, 4, 5, 6, 0, 3].into();
+        let some: NeuronRuns = vec![0, 3, 4, 10, 11, 12].into();
+        assert_eq!(list.among(&some), vec![3, 10, 11, 3, 4, 0, 3].into());
+        assert!(list.among(&NeuronRuns::new()).is_empty());
     }
 
     #[test]
