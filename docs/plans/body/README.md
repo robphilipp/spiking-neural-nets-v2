@@ -1,6 +1,6 @@
 # Plan: a body in the network
 
-Status: **steps 1, 2, 3, 5 and 6 done** (2026-12-31); step 4, the worm, is next. The engine parts of steps 2 and 3
+Status: **all six steps done** (2026-12-31). The engine parts of steps 2 and 3
 follow the answers of the "Spikes engine performance" session, which read the code and measured the cost.
 
 ## Goal
@@ -110,10 +110,14 @@ This adds `stretch` to the language, and the drive to the engine.
 Steps 2 and 3 can be one branch: until something feels the bend, the engine's bend only repeats the app's. Within it, the
 test that the two agree comes first.
 
-### 4. The worm uses it
+### 4. The worm uses it (done)
 
 In `snn-worm`, on a branch: the muscles' sides, and the sense for the B neurons (forward crawling only). In the file and
 the notes, two things are marked as **assumptions**, not findings: that DB senses more than VB, and that the sense fades.
+
+**As built:** both feel the bend equally, at 0.6 mV/ms, not at the 1.2 and 3.6 planned (and shown in the example above).
+At those the worm went forward whatever it was given, also when its head was touched. At 0.6 it still goes backward
+then, but the wave behind the front is weaker.
 
 ### 5. The 3D view shows the muscles (done)
 
