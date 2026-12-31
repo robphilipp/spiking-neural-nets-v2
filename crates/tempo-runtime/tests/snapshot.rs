@@ -2,12 +2,14 @@
 #![cfg(feature = "serde")]
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use tempo_runtime::{
-    Actor, ActorId, Ctx, EdgeIdx, Field, Persist, PersistField, QueueKind, RouteEdge, Runtime, RuntimeConfig,
-    SimDuration, SimTime, Snapshot, SnapshotCodec, Timer, TimerToken, TopologyOp,
+    Actor, ActorId, Cancelled, ClockHandle, Control, Ctx, EdgeIdx, Field, Pacing, Persist, PersistField, QueueKind,
+    RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime, Snapshot, SnapshotCodec, SnapshotError, Timer, TimerToken,
+    TopologyOp,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -319,6 +321,165 @@ fn postcard_roundtrip(s: &Snapshot) -> Snapshot {
     postcard::from_bytes(&bytes).expect("decodes")
 }
 
+/// Saves the run through its control plane as it goes on.
+fn save_during(control: &Control<Msg, (u64, u64)>) -> Result<Snapshot, Cancelled> {
+    let pieces = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&pieces);
+    let saved = control.save(
+        Arc::new(codec()),
+        Arc::new(move |partition, bytes: &[u8]| {
+            sink.lock().unwrap().push((partition, bytes.to_vec()));
+            Ok(())
+        }),
+    );
+    let begun = Instant::now();
+    let at = loop {
+        if let Some(at) = saved.wait_timeout(Duration::from_millis(5)) {
+            break at?;
+        }
+        // (Asked for after the run's end, it would wait for the next one.)
+        if control.clock().sim_time() >= at(500) {
+            control.cancel_save();
+        }
+        assert!(begun.elapsed() < Duration::from_secs(10), "no answer");
+    };
+    let pieces = std::mem::take(&mut *pieces.lock().unwrap());
+    let at = at.expect("saved");
+    Ok(Snapshot { at, pieces })
+}
+
+/// Runs to 500 ms on `shards` shards, as `drive` controls it. Returns what the run came to, and what that returned.
+fn drive<T>(
+    shards: usize,
+    pacing: Pacing,
+    drive: impl FnOnce(&Control<Msg, (u64, u64)>, &ClockHandle) -> T,
+) -> (Runtime<Msg, (u64, u64)>, T) {
+    let mut rt = build(shards);
+    let (control, clock) = (rt.control(), rt.clock());
+    match pacing {
+        Pacing::AsFastAsPossible => clock.set_as_fast_as_possible(),
+        Pacing::RealTime { time_factor } => clock.set_time_factor(time_factor),
+    }
+    std::thread::scope(|s| {
+        let run = s.spawn(move || {
+            rt.run_until(at(500));
+            rt
+        });
+        let driven = drive(&control, &clock);
+        (run.join().unwrap(), driven)
+    })
+}
+
+fn reference() -> (Vec<u64>, Vec<(u64, u64, u64)>) {
+    let mut reference = build(1);
+    reference.run_until(at(500));
+    (values(&reference), events(&mut reference))
+}
+
+#[test]
+fn a_run_can_be_saved_as_it_goes_on() {
+    let expected = reference();
+    for (shards, pacing) in [
+        (1, Pacing::AsFastAsPossible),
+        (3, Pacing::AsFastAsPossible),
+        (1, Pacing::RealTime { time_factor: 0.4 }),
+        (3, Pacing::RealTime { time_factor: 0.4 }),
+    ] {
+        // Again and again, until the run is over.
+        let (mut rt, snapshots) = drive(shards, pacing, |control, _| {
+            let mut all = Vec::new();
+            while let Ok(snapshot) = save_during(control) {
+                all.push(snapshot);
+                std::thread::sleep(Duration::from_millis(5));
+                if all.last().unwrap().at.now >= at(480) {
+                    break;
+                }
+            }
+            all
+        });
+        assert_eq!(rt.now(), at(500));
+        assert_eq!(
+            (values(&rt), events(&mut rt)),
+            expected,
+            "{shards} shard(s), {pacing:?}"
+        );
+        if pacing != Pacing::AsFastAsPossible {
+            assert!(snapshots.len() > 5, "{} saved on {shards} shard(s)", snapshots.len());
+        }
+        // Each is the run as it was then: continued elsewhere, it goes the same way.
+        for snapshot in snapshots {
+            let mut restored = build(2);
+            restored.restore(&codec(), &snapshot).expect("restore");
+            assert_eq!(restored.now(), snapshot.at.now);
+            restored.run_until(at(500));
+            let events = events(&mut restored);
+            let from = snapshot.at.now.as_nanos();
+            assert!(events.iter().all(|e| e.0 >= from));
+            assert_eq!(events[..], expected.1[expected.1.partition_point(|e| e.0 < from)..]);
+            assert_eq!(
+                values(&restored),
+                expected.0,
+                "{shards} shard(s), saved at {:?}",
+                snapshot.at
+            );
+        }
+    }
+}
+
+#[test]
+fn the_time_a_save_takes_doesnt_put_a_run_behind() {
+    let (rt, waited) = drive(2, Pacing::RealTime { time_factor: 1.0 }, |control, clock| {
+        let begun = Instant::now();
+        let saved = control.save(
+            Arc::new(codec()),
+            Arc::new(|_, _: &[u8]| {
+                std::thread::sleep(Duration::from_millis(20));
+                Ok(())
+            }),
+        );
+        let saved = saved.wait().unwrap().unwrap();
+        let took = begun.elapsed();
+        assert!(took >= Duration::from_millis(40), "{took:?}");
+        // The clock goes on from where it was.
+        let ahead = clock.horizon().unwrap().saturating_duration_since(saved.now);
+        assert!(ahead < MS * 15, "{ahead}");
+        assert!(clock.time_factor() == Some(1.0) && !clock.is_paused());
+        clock.set_as_fast_as_possible();
+        took
+    });
+    assert_eq!(rt.now(), at(500));
+    assert!(waited < Duration::from_secs(5));
+}
+
+#[test]
+fn a_save_that_fails_leaves_the_run_as_it_was() {
+    let (rt, _) = drive(3, Pacing::RealTime { time_factor: 0.2 }, |control, _| {
+        let failing = |_, _: &[u8]| Err(SnapshotError("the disk is full".into()));
+        let saved = control.save(Arc::new(codec()), Arc::new(failing)).wait().unwrap();
+        assert!(saved.unwrap_err().to_string().contains("the disk is full"));
+        save_during(control).expect("the next one goes well");
+    });
+    assert_eq!(values(&rt), reference().0);
+}
+
+#[test]
+fn a_run_that_ends_first_isnt_saved() {
+    let (rt, answer) = drive(2, Pacing::RealTime { time_factor: 1.0 }, |control, clock| {
+        // Whichever comes first: it's saved, or cancelled, but there is an answer, and the run ends.
+        clock.pause();
+        std::thread::sleep(Duration::from_millis(20));
+        clock.stop();
+        save_during(control).err()
+    });
+    assert!(rt.now() < at(500));
+    let _ = answer;
+    // One that was never met is taken back.
+    let control = rt.control();
+    let saved = control.save(Arc::new(codec()), Arc::new(|_, _: &[u8]| Ok(())));
+    control.cancel_save();
+    assert!(saved.wait().is_err());
+}
+
 #[test]
 fn a_paused_run_can_be_saved_through_the_control_plane() {
     // The reference.
@@ -337,25 +498,10 @@ fn a_paused_run_can_be_saved_through_the_control_plane() {
         rt.run_until(at(500));
         rt
     });
-    let pieces = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&pieces);
-    let saved = control
-        .save(
-            Arc::new(codec()),
-            Arc::new(move |partition, bytes: &[u8]| {
-                sink.lock().unwrap().push((partition, bytes.to_vec()));
-                Ok(())
-            }),
-        )
-        .wait_timeout(std::time::Duration::from_secs(10))
-        .expect("an answer")
-        .expect("not cancelled")
-        .expect("saved");
-    assert_eq!(saved.now, at(100));
-    let snapshot = Snapshot {
-        at: saved,
-        pieces: std::mem::take(&mut *pieces.lock().unwrap()),
-    };
+    let snapshot = save_during(&control).expect("saved");
+    assert_eq!(snapshot.at.now, at(100));
+    // It hasn't gone any further by that.
+    assert_eq!(save_during(&control).expect("saved again").at, snapshot.at);
     clock.stop();
     let rt = run.join().unwrap();
     assert!(rt.now() <= at(500));

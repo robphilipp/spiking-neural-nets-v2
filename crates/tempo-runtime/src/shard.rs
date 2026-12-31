@@ -20,7 +20,7 @@ use tempo_queue::{HeapQueue, Room, TimeQueue, WheelQueue};
 use crate::activity::{Activity, EventCounts};
 use crate::barrier::{Decision, Proposal, WindowBarrier};
 use crate::broadcast::{GroupId, SpatialIndex, Target};
-use crate::clock::{ClockHandle, ClockState, ClockView, wait_for};
+use crate::clock::{ClockHandle, ClockState, ClockView, MAX_SLEEP, wait_for};
 use crate::cluster::{ALL_SHARDS, Link, Remote, RemoteItem, WindowDecision, WindowReport};
 use crate::control::{ControlShared, TopologyOp};
 use crate::ctx::ActorMeta;
@@ -942,6 +942,9 @@ pub(crate) struct Shard<M, E> {
     pub(crate) last_event: SimTime,
     /// Wall time spent waiting for the other shards (and nodes) at window ends.
     pub(crate) sync_wait: std::time::Duration,
+    /// The run's state is to be saved once all nodes have come here (one already has), and whether the last epoch went that
+    /// far.
+    save_at: Option<(SimTime, bool)>,
     /// How many events the actors here handled in the current run, by partition.
     handled: EventCounts,
     /// Reused buffer for draining mailboxes.
@@ -972,6 +975,11 @@ impl<M, E> RunShared<'_, M, E> {
 
     fn should_abort(&self) -> bool {
         self.stop_requested() || self.barrier.is_poisoned()
+    }
+
+    /// Whether the run's state is to be saved: someone here wants it, or another node waits for this one to join in.
+    fn wants_save(&self) -> bool {
+        self.control.wants_save() || self.link.is_some_and(|link| !link.is_lockstep() && link.is_called())
     }
 
     /// Whether the shards go through this window (they are counted from 1), as the first of them to ask finds. A stop can
@@ -1029,6 +1037,7 @@ fn next_window(plan: &RunPlan, clock: &ClockHandle, last_end: SimTime, next: Sim
             start = start.min(horizon.max(last_end));
         }
     }
+    let start = start.min(plan.end);
     let end = start.saturating_add(span.max(SimDuration::NANOSECOND)).min(plan.end);
     Window { start, end }
 }
@@ -1129,6 +1138,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             pacing: PacingStats::default(),
             groups: Vec::new(),
             spatial: SpatialIndex::new(settings.spatial_cell),
+            save_at: None,
             last_event: SimTime::ZERO,
             sync_wait: std::time::Duration::ZERO,
             handled,
@@ -1842,6 +1852,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         self.core.node_lookahead_proposal = SimDuration::MAX;
         let epoch_end = self.core.epoch_end;
         let me = self.core.shard;
+        // On the way to where all nodes save the run's state: none goes any further.
+        let save_at = self.save_at;
+        let plan = &RunPlan {
+            end: save_at.map_or(plan.end, |(at, _)| at.min(plan.end)),
+            ..*plan
+        };
+        let saves = || save_at.map_or_else(|| shared.wants_save(), |(_, there)| there);
         // In a cluster, waiting at the barrier can take a while (a paused cluster waits here): keep applying control
         // commands, at the end of the epoch (the other nodes may be done with it). (A single node applies them at the
         // next window start.)
@@ -1864,13 +1881,23 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 epoch_end: epoch_end.as_nanos(),
                 checked_in,
                 stop,
+                save: false,
+            };
+            // (No window, but a stop between two.)
+            let save = |done: SimTime, node_lookahead: SimDuration| Decision {
+                save: true,
+                ..decision(Window { start: done, end: done }, node_lookahead, done, true, false)
             };
             let node_lookahead = SimDuration::from_nanos(all.node_lookahead);
             let Some(link) = shared.link else {
+                let stop = shared.stop_requested();
+                if !stop && saves() {
+                    return save(last_end, node_lookahead);
+                }
                 let w = next_window(plan, shared.clock, last_end, next, span);
                 let w = w.aligned(plan).in_steps(plan);
                 let end = w.end;
-                return decision(w, node_lookahead, end, true, shared.stop_requested());
+                return decision(w, node_lookahead, end, true, stop);
             };
             if last_end < epoch_end && next < epoch_end {
                 // More to do before the nodes check in. (A stop waits until then, so every node stops at one time.)
@@ -1893,22 +1920,35 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 },
                 stop: shared.stop_requested(),
             };
-            let decide = |cluster: WindowReport| {
+            let decide = |cluster: WindowReport, idle: &mut dyn FnMut()| {
                 let span = if lockstep {
                     cluster.lookahead.min(plan.max_window)
                 } else {
                     window_span(plan, shared.clock, cluster.lookahead)
                 };
                 // (Every node computes in the same steps, if any does.)
-                let w = next_window(plan, shared.clock, done, cluster.next, span).in_steps(plan);
+                let mut w = next_window(plan, shared.clock, done, cluster.next, span).in_steps(plan);
+                let mut stop = cluster.stop;
+                // While paused, no node is let go any further, so its state can be saved without that.
+                while save_at.is_none() && shared.clock.is_paused_before(w.start) && !stop && !saves() {
+                    idle();
+                    std::thread::sleep(MAX_SLEEP);
+                    stop = shared.should_abort();
+                    // (There may be new events now, of any time from here on.)
+                    w = next_window(plan, shared.clock, done, done, span).in_steps(plan);
+                }
                 WindowDecision {
                     start: w.start,
                     end: w.end,
                     lookahead: cluster.lookahead,
-                    stop: cluster.stop,
+                    stop,
+                    save: !stop && saves(),
                 }
             };
             let d = link.decide(report, &decide, idle);
+            if d.save {
+                return save(done, d.lookahead);
+            }
             // The epoch's first window starts with it: only then are the other nodes' messages in the queues, so only
             // the next one can skip to this node's own next event.
             let end = d.start.saturating_add(span.max(SimDuration::NANOSECOND));
@@ -1927,8 +1967,75 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         decision
     }
 
+    /// Between two windows, with everything before `now` done: saves this shard's part of the run's state, as every shard of
+    /// every node does at the same simulated time. If some nodes have come further than others, does nothing yet, but has
+    /// them all go there first ([`Self::save_at`]).
+    fn save_here(&mut self, shared: &RunShared<'_, M, E>, n: usize, now: SimTime) {
+        // (What commands sent while it waited belongs to it, too.)
+        self.flush_outbox(shared, n);
+        let _waiting = shared.activity.wait(self.core.shard);
+        if self.core.shard == 0 && shared.link.is_some_and(|link| !link.is_lockstep()) {
+            shared.clock.waits_for(now);
+        }
+        // Every shard has sent what it had to. Has every node come here?
+        let met = self.meet(shared, now, |met| {
+            if met.is_none() {
+                shared.control.forget_save();
+            }
+        });
+        self.save_at = match met {
+            Some((first, last)) if first < last => Some((last, false)),
+            _ => None,
+        };
+        if met != Some((now, now)) {
+            return;
+        }
+        self.drain(shared, n, now);
+        shared.control.save_part(self, shared.world, now);
+        // Nobody goes on before everyone is done.
+        self.meet(shared, now, |met| {
+            shared.clock.release();
+            match met {
+                Some(_) => shared.control.saved(now),
+                None => shared.control.forget_save(),
+            }
+        });
+    }
+
+    /// Waits for all shards of all nodes, with the clock held. Returns the earliest and the latest time any of them has come
+    /// to (this one to `now`), or `None` if they can't meet. The last shard here to come calls `then` with that, before any
+    /// goes on.
+    fn meet(
+        &mut self,
+        shared: &RunShared<'_, M, E>,
+        now: SimTime,
+        then: impl FnOnce(Option<(SimTime, SimTime)>),
+    ) -> Option<(SimTime, SimTime)> {
+        let nothing = Proposal {
+            next: u64::MAX,
+            lookahead: u64::MAX,
+            node_lookahead: u64::MAX,
+        };
+        let met = shared.barrier.arrive(nothing, &mut || {}, |_, _| {
+            shared.clock.hold();
+            let met = shared.link.map_or(Some((now, now)), |link| link.meet(now));
+            if met.is_none() {
+                shared.clock.release();
+            }
+            then(met);
+            let (first, last) = met.unwrap_or((now, now));
+            Decision {
+                start: first.as_nanos(),
+                end: last.as_nanos(),
+                stop: met.is_none(),
+                ..Decision::STOP
+            }
+        });
+        (!met.stop).then_some((SimTime::from_nanos(met.start), SimTime::from_nanos(met.end)))
+    }
+
     /// Waits until the clock allows simulation time `t`, applying control commands meanwhile. Returns `false` if
-    /// the run is stopped first.
+    /// the run is stopped first, or its state is to be saved.
     fn wait_until(
         &mut self,
         clock: &mut ClockView<'_>,
@@ -1943,11 +2050,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
         loop {
             if wait_for(clock, t, plan.spin_threshold, || {
-                shared.should_abort() || shared.control.has_pending(me)
+                shared.should_abort() || shared.wants_save() || shared.control.has_pending(me)
             }) {
                 return true;
             }
-            if shared.should_abort() {
+            if shared.should_abort() || shared.wants_save() {
                 return false;
             }
             self.apply_commands(shared.control, shared.world, t);
@@ -1978,6 +2085,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let mut last_end = plan.start;
         let mut window = 0;
 
+        self.save_at = None;
         self.core.lookahead_proposal = plan.lookahead;
         self.core.node_lookahead_proposal = plan.node_lookahead;
         self.core.window_end = plan.start;
@@ -2020,6 +2128,14 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             }
             lookahead = agreed;
             agreed_once = true;
+            if decision.save {
+                self.save_here(shared, n, last_end);
+                decision = self.arrive(shared, plan, last_end);
+                continue;
+            }
+            if let Some((at, there)) = &mut self.save_at {
+                *there = self.core.epoch_end >= *at;
+            }
             let start = SimTime::from_nanos(decision.start);
             self.drain(shared, n, start.min(plan.end));
             self.apply_commands(shared.control, world, start);
@@ -2033,21 +2149,25 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 let reached = plan.end == SimTime::MAX
                     || self.wait_until(&mut clock, plan.end, shared, plan)
                     || shared.link.is_some();
+                window += 1;
+                if !shared.agree(window, reached) {
+                    // It's stopped here, or its state saved.
+                    self.flush_outbox(shared, n);
+                    decision = self.arrive(shared, plan, last_end);
+                    continue;
+                }
                 self.publish_outputs(plan.end.min(last_end.max(start)), true);
                 return ShardOutcome {
-                    processed: if reached && plan.end != SimTime::MAX {
-                        plan.end
-                    } else {
-                        last_end
-                    },
-                    stopped: !reached,
+                    processed: if plan.end == SimTime::MAX { last_end } else { plan.end },
+                    stopped: false,
                 };
             }
 
             // If the run is stopped while waiting, all shards skip this window, or none does. A cluster node goes
             // through it anyway, so every node stops at the same time (the stop takes effect at the next barrier).
             window += 1;
-            let in_time = self.wait_until(&mut clock, start, shared, plan);
+            // (On its way to where the run's state is saved, it doesn't wait.)
+            let in_time = self.save_at.is_some() || self.wait_until(&mut clock, start, shared, plan);
             if shared.link.is_some() || shared.agree(window, in_time) {
                 if on_its_own {
                     shared.clock.works_on(start, SimTime::from_nanos(decision.end));

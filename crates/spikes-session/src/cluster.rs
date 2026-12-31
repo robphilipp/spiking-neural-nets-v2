@@ -35,7 +35,7 @@ use crate::inputs::InputSpec;
 use crate::overview::{Counted, OverviewQuery};
 use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::SpikeList;
-use crate::session::{BuildSettings, NeuronSnapshot};
+use crate::session::{BuildSettings, JoinedSave, NeuronSnapshot};
 use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
@@ -95,7 +95,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 30;
+const PROTOCOL: u32 = 31;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -228,6 +228,11 @@ enum Request {
     /// Save the node's part of the run's state, in a file of its own (see [`crate::pieces`]). Reply with how long it is
     /// ([`Response::Saved`]).
     SaveState,
+    /// During a run: have its part saved like that when the coordinator has every node save theirs. Reply once that's
+    /// arranged, or with [`Response::NoRun`].
+    JoinSave,
+    /// They have: reply with how long the file is ([`Response::Saved`]), or [`Response::NoRun`] if the run ended first.
+    StateSaved,
     /// The next bytes of that file, at most so many.
     ReadState {
         from: u64,
@@ -284,6 +289,8 @@ enum Response {
     Bytes(Vec<u8>),
     /// The node's part of the run's state is in a file of so many bytes.
     Saved(u64),
+    /// The node's run is over.
+    NoRun,
     Err(String),
 }
 
@@ -1476,20 +1483,66 @@ impl Coordinator {
             });
             (here(), others.join().expect("no panic"))
         });
-        let collect = || {
-            let mut at = here?;
-            for (client, size) in self.clients.iter().zip(sizes?) {
-                let file = RemoteState { client, size, at: 0 };
-                let (part, ()) = Reader::open(file).map_err(not_saved)?;
-                all.add_all_of(&part).map_err(not_saved)?;
-                at = at.with(part.at);
-            }
-            Ok(at)
-        };
-        let collected = collect();
-        // Either way, the nodes don't need their files anymore. (One that can't be asked has hung up, and deletes it.)
-        let _ = self.ask_all(&Request::StateCollected, |_| Some(()));
+        let collected = here.and_then(|at| self.collect_state(all, at, sizes?));
+        self.state_collected();
         collected
+    }
+
+    /// Saves the state of the run that goes on, like [`Self::save_state`]: `here` has every node save its part, when they have
+    /// all come to the same simulated time, and waits for that. The run goes on while the parts are collected. `None` if it
+    /// ends first.
+    pub(crate) fn save_during_run<W: Write>(
+        &self,
+        all: &Writer<W>,
+        here: impl FnOnce() -> Result<Option<Moment>, SessionError>,
+    ) -> Result<Option<Moment>, SessionError> {
+        let save = || {
+            let joined = self.ask_all(&Request::JoinSave, |answer| match answer {
+                Response::Ok => Some(true),
+                Response::NoRun => Some(false),
+                _ => None,
+            })?;
+            if joined.contains(&false) {
+                return Ok(None);
+            }
+            let Some(at) = here()? else {
+                return Ok(None);
+            };
+            let sizes = self.ask_all(&Request::StateSaved, |answer| match answer {
+                Response::Saved(size) => Some(Some(size)),
+                Response::NoRun => Some(None),
+                _ => None,
+            })?;
+            match sizes.into_iter().collect::<Option<Vec<_>>>() {
+                Some(sizes) => self.collect_state(all, at, sizes).map(Some),
+                None => Ok(None),
+            }
+        };
+        let saved = save();
+        self.state_collected();
+        saved
+    }
+
+    /// Adds what the other nodes saved to `all`: files of these sizes.
+    fn collect_state<W: Write>(
+        &self,
+        all: &Writer<W>,
+        mut at: Moment,
+        sizes: Vec<u64>,
+    ) -> Result<Moment, SessionError> {
+        for (client, size) in self.clients.iter().zip(sizes) {
+            let file = RemoteState { client, size, at: 0 };
+            let (part, ()) = Reader::open(file).map_err(not_saved)?;
+            all.add_all_of(&part).map_err(not_saved)?;
+            at = at.with(part.at);
+        }
+        Ok(at)
+    }
+
+    /// Whatever became of it: the nodes don't need their files anymore. (One that can't be asked has hung up, and deletes
+    /// its own.)
+    fn state_collected(&self) {
+        let _ = self.ask_all(&Request::StateCollected, |_| Some(()));
     }
 
     /// Restores a saved run's state on all nodes at the same time: `here` this one's part, and each other node the one it
@@ -1997,6 +2050,7 @@ pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
             session: None,
             linked: None,
             state: None,
+            joined: None,
             parts: parts.clone(),
             part: None,
             at_work: Arc::new(AtWork::new(SIGN_OF_LIFE)),
@@ -2018,6 +2072,8 @@ struct NodeAgent {
     linked: Option<(StrictLink<SimMsg>, Arc<Reaches>)>,
     /// Its part of the run's state, between here and the coordinator.
     state: Option<StateFile>,
+    /// What writes that during a run, and says when it's done.
+    joined: Option<(Arc<Writer<std::fs::File>>, JoinedSave)>,
     /// Where the other nodes will connect.
     mesh: Option<TcpListener>,
     session: Option<crate::Session>,
@@ -2076,6 +2132,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         session,
         linked,
         state,
+        joined,
         parts,
         part,
         at_work,
@@ -2250,19 +2307,37 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         Request::SaveState => {
             // (One that was never collected only takes space.)
             *state = None;
-            let file = StateFile::new(parts).map_err(not_saved)?;
-            let out = std::fs::File::create(&file.0)
-                .and_then(Writer::new)
-                .map_err(not_saved)?;
+            let (file, out) = StateFile::create(parts).map_err(not_saved)?;
             let at = built(session)?.save_here(&out)?;
-            let size = out.finish(at, ()).and_then(|file| Ok(file.metadata()?.len()));
+            let size = finish_state(&out, at)?;
             *state = Some(file);
-            Response::Saved(size.map_err(not_saved)?)
+            Response::Saved(size)
         }
+        Request::JoinSave => {
+            *state = None;
+            let (file, out) = StateFile::create(parts).map_err(not_saved)?;
+            let out = Arc::new(out);
+            let Some(saved) = built(session)?.join_save(&out) else {
+                return Ok(Response::NoRun);
+            };
+            *joined = Some((out, saved));
+            *state = Some(file);
+            Response::Ok
+        }
+        Request::StateSaved => match joined.take() {
+            Some((out, saved)) => match built(session)?.joined_save(&saved, &*out)? {
+                Some(at) => Response::Saved(finish_state(&out, at)?),
+                None => Response::NoRun,
+            },
+            None => Response::NoRun,
+        },
         Request::ReadState { from, most } => {
             Response::Bytes(read_part(&saved_state(state)?.0, from, most).map_err(not_saved)?)
         }
         Request::StateCollected => {
+            if joined.take().is_some() {
+                built(session)?.leave_save();
+            }
             *state = None;
             Response::Ok
         }
@@ -2312,6 +2387,19 @@ impl StateFile {
         std::fs::create_dir_all(parts)?;
         Ok(Self(parts.join(format!("state-{}", part_name()))))
     }
+
+    /// One to write to now.
+    fn create(parts: &Path) -> io::Result<(Self, Writer<std::fs::File>)> {
+        let file = Self::new(parts)?;
+        let out = Writer::new(std::fs::File::create(&file.0)?)?;
+        Ok((file, out))
+    }
+}
+
+/// Completes a node's part of the run's state, saved at this moment. How long the file is then.
+fn finish_state(out: &Writer<std::fs::File>, at: Moment) -> Result<u64, SessionError> {
+    let size = out.finish(at, ()).and_then(|file| Ok(file.metadata()?.len()));
+    size.map_err(not_saved)
 }
 
 impl Drop for StateFile {

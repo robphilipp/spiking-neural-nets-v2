@@ -155,10 +155,6 @@ fn a_paused_run_is_saved_where_it_waits_and_keeps_running_after() {
         })
         .unwrap();
     session.pause().unwrap();
-    // Running and not paused: refused.
-    session.resume().unwrap();
-    assert!(matches!(session.save(), Err(SessionError::State { .. })));
-    session.pause().unwrap();
     let saved = session.save().unwrap();
     assert_eq!(session.state(), spikes_session::State::Paused, "still paused");
     session.stop().unwrap();

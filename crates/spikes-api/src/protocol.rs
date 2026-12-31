@@ -481,12 +481,22 @@ pub enum Request {
         /// Where to.
         ms: f64,
     },
-    /// Saves a session's run so far (when ready: built, or stopped), to continue later with `openSave`.
+    /// Saves a session's run so far, to continue later with `openSave`: once it's built, also while it runs or is paused
+    /// (the run waits while its state is written, and then goes on).
     SaveRun {
         /// The session.
         session: u32,
         /// A name for it.
         name: String,
+    },
+    /// Has runs save themselves every so many minutes (`null`: no more; the default): the current run from now on, and
+    /// later ones. The last two of these saves are kept. Each is told of with the notice `runSaved`, or `saveFailed`. Not
+    /// for a replay.
+    SetAutoSave {
+        /// The session.
+        session: u32,
+        /// How long the run goes on from one save to the next, in real time.
+        every_minutes: Option<f64>,
     },
     /// Saved runs.
     ListSaves,
@@ -964,6 +974,8 @@ pub struct SavedRun {
     pub at_ms: f64,
     /// Size in bytes.
     pub bytes: f64,
+    /// The run saved itself (see `setAutoSave`).
+    pub automatic: bool,
 }
 
 /// Where a session is in its life.
@@ -1676,6 +1688,16 @@ pub enum Notice {
     MomentFailed {
         /// When it was due, simulated ms.
         at_ms: f64,
+        /// Why not.
+        message: String,
+    },
+    /// The run has saved itself (see `setAutoSave`).
+    RunSaved {
+        /// It.
+        save: SavedRun,
+    },
+    /// It couldn't. It goes on, and will try again.
+    SaveFailed {
         /// Why not.
         message: String,
     },

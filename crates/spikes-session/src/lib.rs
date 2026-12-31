@@ -21,6 +21,7 @@ mod pieces;
 mod preview;
 mod recent;
 mod replay;
+mod saves;
 mod sensors;
 mod session;
 mod test_run;
@@ -40,6 +41,7 @@ pub use network::{GRID, NEURON_LIST_LIMIT, NetworkInfo, NeuronInfo, PopulationIn
 pub use overview::{Overview, OverviewQuery, OverviewRow};
 pub use preview::{Preview, preview};
 pub use recent::SpikeList;
+pub use saves::{AutoSave, SaveFile, saved_runs};
 pub use sensors::{Encoding, OnPause, SampleBatch, Sensor, SensorInfo, SensorSpec, SensorStats, SpikeBatch};
 pub use session::{
     BuildSettings, DEFAULT_MIN_DELAY, InputSource, NeuronSnapshot, RunSettings, Session, SessionNotice, Speed, State,

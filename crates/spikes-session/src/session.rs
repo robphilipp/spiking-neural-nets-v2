@@ -35,6 +35,7 @@ use crate::network::NetworkInfo;
 use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
 use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::{RecentSpikes, SpikeList};
+use crate::saves::{SaveFile, Saves};
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
 use crate::watching::{NodeViews, Wanted, Wishes};
@@ -43,6 +44,12 @@ use crate::{SessionError, SessionId};
 
 /// How long a query waits for a running simulation to answer.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long saving a run waits for it to get on.
+const SAVE_PATIENCE: Duration = Duration::from_secs(60);
+
+/// How long it waits for a run to end that is about to.
+const RUN_END_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where a session is in its life.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -228,6 +235,10 @@ pub enum SessionNotice {
         /// Why not.
         why: String,
     },
+    /// The run has saved itself (see [`Session::set_auto_save`]).
+    RunSaved(SaveFile),
+    /// It couldn't, and why not. It goes on, and will try again.
+    SaveFailed(String),
     /// The run thread panicked.
     Failed(String),
 }
@@ -336,6 +347,7 @@ struct Shared {
     changed: Condvar,
     collecting: Collecting,
     moments: Moments,
+    saves: Saves,
     listeners: Mutex<Vec<Sender<SessionNotice>>>,
     hub: Arc<Hub>,
     /// Sensor data of the current recorded run.
@@ -414,6 +426,7 @@ impl Session {
                 changed: Condvar::new(),
                 collecting: Collecting::default(),
                 moments: Moments::default(),
+                saves: Saves::default(),
                 listeners: Mutex::new(Vec::new()),
                 hub: Hub::start(id.0),
                 sensor_log: Mutex::new(None),
@@ -1058,6 +1071,7 @@ impl Session {
             control: rt.control(),
             clock,
         };
+        self.shared.saves.run_goes_on(true);
         drop(inner);
         let session = self.clone();
         std::thread::Builder::new()
@@ -1201,17 +1215,24 @@ impl Session {
             control: rt.control(),
             clock,
         };
+        self.shared.saves.run_goes_on(true);
         drop(inner);
 
         self.shared.hub.run_started();
         let session = self.clone();
         // (Not a replay.)
         let watcher = net.is_some().then(|| self.watch_run(rt.now()).ok()).flatten();
+        if net.is_some()
+            && let Err(e) = self.watch_the_clock(rt.now())
+        {
+            self.notify(SessionNotice::SaveFailed(format!("the run won't save itself: {e}")));
+        }
         std::thread::Builder::new()
             .name(format!("session-{}", self.shared.id.0))
             .spawn(move || session.run_thread(rt, net, (recorder, watcher), end, stop_token))
             .map_err(|e| {
                 self.run_is_over(true); // (for the watcher)
+                self.stop_saving();
                 SessionError::Invalid(format!("couldn't start the run thread: {e}"))
             })?;
         self.notify(SessionNotice::StateChanged(State::Running));
@@ -1254,6 +1275,7 @@ impl Session {
         }));
         // The simulation has stopped (its clock hasn't): frames from now on keep the lag the run had.
         self.shared.hub.run_ended();
+        self.stop_saving();
         // A cluster's run ends everywhere at once. The coordinator waits until every node has sent the events it
         // emitted (they precede its end report), so views and recordings are complete; a node sends them.
         let (member, cluster) = {
@@ -1691,6 +1713,10 @@ impl Session {
         &self.shared.moments
     }
 
+    pub(crate) fn saves(&self) -> &Saves {
+        &self.shared.saves
+    }
+
     /// Starts writing a moment of the run into `dir`.
     pub(crate) fn moment_recorder(&self, dir: &Path) -> Result<MomentRecorder, SessionError> {
         let inner = self.inner();
@@ -1974,12 +2000,12 @@ impl Session {
     }
 
     /// Saves the run so far: the description, how it was built, the inputs added and every neuron's, synapse's and
-    /// pending event's state (on a cluster, every node's). Allowed when ready (built, or stopped), or paused (in one
-    /// process: the run stays paused); [`Self::load_saved`] continues from it, also on another number of shards or
-    /// nodes.
+    /// pending event's state (on a cluster, every node's). Allowed once it's built, also while it runs or is paused: the run
+    /// then waits while its state is written, and goes on as if nothing had happened. [`Self::load_saved`] continues from
+    /// it, also on another number of shards or nodes.
     ///
     /// # Errors
-    /// While running (pause first), or paused on a cluster (stop first); before a build; for a replay.
+    /// Before a build; for a replay; if a node of the cluster can't write its part.
     pub fn save(&self) -> Result<Vec<u8>, SessionError> {
         self.save_to(Vec::new()).map(|(bytes, _)| bytes)
     }
@@ -1991,53 +2017,153 @@ impl Session {
     /// Those of [`Self::save`], and any from `out`.
     pub fn save_to<W: Write + Send + 'static>(&self, out: W) -> Result<(W, SimTime), SessionError> {
         self.not_replay("save")?;
-        // A paused run (in one process) is saved where it waits; otherwise, between runs.
-        let paused = {
-            let inner = self.inner();
-            match &inner.phase {
-                Stage::Running { control, clock } => {
-                    if !clock.is_paused() {
-                        return Err(SessionError::State {
-                            state: State::Running,
-                            action: "save (pause it first)",
-                        });
-                    }
-                    if inner.cluster.is_some() {
-                        return Err(SessionError::Invalid(
-                            "a run on a cluster can't be saved while paused: stop it first".into(),
-                        ));
-                    }
-                    Some(control.clone())
-                }
-                _ => None,
-            }
-        };
+        let _one_at_a_time = lock(&self.shared.saves.one);
         let file = Arc::new(Writer::new(out).map_err(not_saved)?);
-        let at = match (paused, self.coordinator()) {
-            (Some(control), _) => {
-                let codec = Arc::new(spikes_network::snapshot_codec());
-                let to = Arc::clone(&file);
-                let sink = Arc::new(move |partition, bytes: &[u8]| sink(&*to)(partition, bytes));
-                // (As long as it's being written, however large it is.)
-                self.await_while(control.save(codec, sink), || file.written())?
-                    .map_err(not_saved)?
+        if let Some(saved) = self.save_during_run(&file)? {
+            return Ok(saved);
+        }
+        // Between runs, or the run ended before it could be saved.
+        if !self.wait_for_run(RUN_END_TIMEOUT) {
+            return Err(SessionError::Invalid(
+                "the run is about to end: save it once it has".into(),
+            ));
+        }
+        let begun = Building::of(&self.inner());
+        let at = match self.coordinator() {
+            Some(cluster) => cluster.save_state(&file, || self.save_here(&file))?,
+            None => self.save_here(&file)?,
+        };
+        self.finish_save(&file, at, begun)
+    }
+
+    /// Saves the run that goes on, if there is one, without ending it. `None` if there is none, or it ends first: then there
+    /// is nothing in the file yet.
+    pub(crate) fn save_during_run<W: Write + Send + 'static>(
+        &self,
+        file: &Arc<Writer<W>>,
+    ) -> Result<Option<(W, SimTime)>, SessionError> {
+        let (control, clock, cluster, begun) = {
+            let inner = self.inner();
+            let Stage::Running { control, clock } = &inner.phase else {
+                return Ok(None);
+            };
+            (
+                control.clone(),
+                clock.clone(),
+                inner.cluster.clone(),
+                Building::of(&inner),
+            )
+        };
+        let here = || {
+            let saved = control.save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(file));
+            // (As long as the run gets on, or its state is written, however large it is.)
+            let progress = || (clock.sim_time(), file.written());
+            self.await_save(&control, &saved, progress)
+        };
+        let at = match &cluster {
+            Some(cluster) => {
+                let at = cluster.save_during_run(file, here);
+                // (Its clock has stood still for as long as that took.)
+                cluster.clock_changed(&clock);
+                at?
             }
-            (None, Some(cluster)) => cluster.save_state(&file, || self.save_here(&file))?,
-            (None, None) => self.save_here(&file)?,
+            None => here()?,
         };
-        let inner = self.inner();
-        let built = SavedBuild {
-            description: inner.text.clone(),
-            seed: inner.settings.seed,
-            min_delay: inner.settings.min_delay,
-            jitter: inner.settings.jitter,
-            record_weights: inner.settings.record_weights,
-            inputs: inner.inputs.clone(),
-            time_step: inner.settings.time_step,
-            layout: Some(SavedLayout::of(&inner)),
+        match at {
+            Some(at) => self.finish_save(file, at, begun).map(Some),
+            None if file.written() == 0 => Ok(None),
+            None => Err(SessionError::Invalid("the run ended while it was being saved".into())),
+        }
+    }
+
+    /// As a node of a cluster, during a run: has this node's part of its state saved to `to` when the coordinator has all of
+    /// them save theirs. `None` if there is no run.
+    pub(crate) fn join_save<W: Write + Send + 'static>(&self, to: &Arc<Writer<W>>) -> Option<JoinedSave> {
+        match &self.inner().phase {
+            Stage::Running { control, .. } => {
+                Some(control.join_save(Arc::new(spikes_network::snapshot_codec()), self.saving_to(to)))
+            }
+            _ => None,
+        }
+    }
+
+    /// As a node of a cluster: this node's part is saved, or will be right away. When that was; `None` if it wasn't.
+    pub(crate) fn joined_save<W: Write>(
+        &self,
+        saved: &JoinedSave,
+        to: &Writer<W>,
+    ) -> Result<Option<tempo_runtime::Moment>, SessionError> {
+        let control = match &self.inner().phase {
+            Stage::Running { control, .. } => control.clone(),
+            Stage::Ready(built) => built.rt.control(),
+            _ => return Ok(None),
         };
-        drop(inner);
-        let out = file.finish(at, built).map_err(not_saved)?;
+        self.await_save(&control, saved, || to.written())
+    }
+
+    /// As a node of a cluster: this node's part isn't wanted anymore, if it isn't saved yet.
+    pub(crate) fn leave_save(&self) {
+        match &self.inner().phase {
+            Stage::Running { control, .. } => control.cancel_save(),
+            Stage::Ready(built) => built.rt.control().cancel_save(),
+            _ => {}
+        }
+    }
+
+    /// Where the runtime puts a run's state, to have it written to `file`.
+    fn saving_to<W: Write + Send + 'static>(&self, file: &Arc<Writer<W>>) -> Arc<tempo_runtime::Sink<'static>> {
+        let (file, shared) = (Arc::clone(file), Arc::downgrade(&self.shared));
+        Arc::new(move |partition, bytes: &[u8]| {
+            if let Some(shared) = shared.upgrade() {
+                shared.saves.written.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            }
+            sink(&*file)(partition, bytes)
+        })
+    }
+
+    /// Waits until the run's state is saved, as long as `progress` changes from time to time. `None` if the run ends first.
+    fn await_save<T: PartialEq>(
+        &self,
+        control: &Control<SimMsg, Event>,
+        saved: &JoinedSave,
+        progress: impl Fn() -> T,
+    ) -> Result<Option<tempo_runtime::Moment>, SessionError> {
+        let (mut so_far, mut since) = (progress(), Instant::now());
+        let mut given_up = false;
+        loop {
+            match saved.wait_timeout(Duration::from_millis(10)) {
+                Some(Ok(at)) => return at.map(Some).map_err(not_saved),
+                Some(Err(_)) if given_up => return Err(SessionError::Timeout),
+                Some(Err(_)) => return Ok(None),
+                None => {}
+            }
+            let now = progress();
+            if now != so_far {
+                (so_far, since) = (now, Instant::now());
+            }
+            // (It may be over, but its recording isn't here yet.)
+            let running = matches!(self.inner().phase, Stage::Running { .. }) && self.shared.saves.is_running();
+            if !running || since.elapsed() >= SAVE_PATIENCE {
+                // (The answer is then that it's cancelled, or that it was saved just now.)
+                given_up = running;
+                control.cancel_save();
+            }
+        }
+    }
+
+    /// Completes the file of a saved run.
+    fn finish_save<W: Write>(
+        &self,
+        file: &Writer<W>,
+        at: tempo_runtime::Moment,
+        begun: Building,
+    ) -> Result<(W, SimTime), SessionError> {
+        if !begun.is_still(&self.inner()) {
+            return Err(SessionError::Invalid(
+                "the network was changed while it was being saved".into(),
+            ));
+        }
+        let out = file.finish(at, begun.saved).map_err(not_saved)?;
         Ok((out, at.now))
     }
 
@@ -2439,11 +2565,8 @@ impl Session {
     /// Waits for a control-plane reply. If the run ends meanwhile, the command is still waiting in the runtime's
     /// inbox: apply it on the idle runtime, so it's answered now (and exactly once).
     fn await_reply<T>(&self, reply: tempo_runtime::Reply<T>) -> Result<T, SessionError> {
-        self.await_while(reply, || 0)
-    }
-
-    /// Like [`Self::await_reply`], but as long as `progress` goes up.
-    fn await_while<T>(&self, reply: tempo_runtime::Reply<T>, progress: impl Fn() -> u64) -> Result<T, SessionError> {
+        // (While the run's state is being saved, nobody answers.)
+        let progress = || self.shared.saves.written.load(Ordering::Relaxed);
         let mut deadline = std::time::Instant::now() + QUERY_TIMEOUT;
         let mut so_far = progress();
         loop {
@@ -3064,6 +3187,38 @@ impl<'a> SavedState<'a> {
 /// Puts the pieces of a snapshot in a file.
 fn sink<W: Write>(to: &Writer<W>) -> impl Fn(Option<Partition>, &[u8]) -> Result<(), SnapshotError> {
     |partition, bytes| to.add(partition, bytes).map_err(|e| SnapshotError(e.to_string()))
+}
+
+/// An answer that comes once a run's state is saved.
+pub(crate) type JoinedSave = tempo_runtime::Reply<Result<tempo_runtime::Moment, SnapshotError>>;
+
+/// How the network was built that is being saved.
+struct Building {
+    saved: SavedBuild,
+    wiring: Option<Arc<Network>>,
+}
+
+impl Building {
+    fn of(inner: &Inner) -> Self {
+        let saved = SavedBuild {
+            description: inner.text.clone(),
+            seed: inner.settings.seed,
+            min_delay: inner.settings.min_delay,
+            jitter: inner.settings.jitter,
+            record_weights: inner.settings.record_weights,
+            inputs: inner.inputs.clone(),
+            time_step: inner.settings.time_step,
+            layout: Some(SavedLayout::of(inner)),
+        };
+        let wiring = inner.wiring.clone();
+        Self { saved, wiring }
+    }
+
+    /// Whether nobody built another one meanwhile, or added an input to it.
+    fn is_still(&self, inner: &Inner) -> bool {
+        let which = |wiring: &Option<Arc<Network>>| wiring.as_ref().map(Arc::as_ptr);
+        which(&self.wiring) == which(&inner.wiring) && self.saved.inputs.len() == inner.inputs.len()
+    }
 }
 
 /// Which neuron is which in a saved run's state, which goes by the neurons' ids: they depend on the network alone, but

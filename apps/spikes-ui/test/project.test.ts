@@ -8,7 +8,7 @@ describe("project.toml", () => {
   it("round-trips, with its input files and the selected one", () => {
     const p = {
       ...newProject("ring"),
-      run: { seed: 7, shards: 4, timeStepMs: null, speed: null, autoSlowdown: false, durationS: 30 },
+      run: { seed: 7, shards: 4, timeStepMs: null, speed: null, autoSlowdown: false, saveEveryMin: null, durationS: 30 },
       inputs: ["baseline.inputs.toml", "touch.inputs.toml"],
       selectedInputs: "touch.inputs.toml",
     };
@@ -24,6 +24,16 @@ describe("project.toml", () => {
     const on = { ...p, run: { ...p.run, autoSlowdown: true } };
     expect(serializeProject(on)).toContain("auto_slowdown = true");
     expect(parseProject(serializeProject(on)).project).toEqual(on);
+  });
+
+  it("has runs save themselves only when it says how often", () => {
+    const p = newProject("ring");
+    expect(p.run.saveEveryMin).toBe(null);
+    expect(serializeProject(p)).not.toContain("save_every_min");
+    const set = { ...p, run: { ...p.run, saveEveryMin: 2.5 } };
+    expect(serializeProject(set)).toContain("save_every_min = 2.5");
+    expect(parseProject(serializeProject(set)).project).toEqual(set);
+    expect(() => parseProject("[run]\nsave_every_min = 0")).toThrow("run.save_every_min isn't valid (0)");
   });
 
   it("leaves the time step to the network file unless it says so", () => {

@@ -54,6 +54,19 @@ pub(crate) struct ControlShared<M, E> {
     pub(crate) clock: ClockHandle,
     ingress_delay: SimDuration,
     pub(crate) journal: Option<Mutex<Vec<Injected<M>>>>,
+    /// Someone wants the state of the run saved as it goes on ([`Control::save`]).
+    wants_save: AtomicBool,
+    saver: Mutex<Option<Saver<M, E>>>,
+}
+
+/// Has a shard save its part of the run's state. (They all do so at the same simulated time.)
+type SavePart<M, E> = dyn Fn(&mut Shard<M, E>, &World, SimTime) + Send + Sync;
+
+/// How the state of a run is saved while it goes on.
+struct Saver<M, E> {
+    part: Arc<SavePart<M, E>>,
+    /// Once they all have, says so.
+    done: Box<dyn FnOnce(SimTime) + Send>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,7 +89,39 @@ impl<M, E> ControlShared<M, E> {
             clock,
             ingress_delay,
             journal: journal.then(|| Mutex::new(Vec::new())),
+            wants_save: AtomicBool::new(false),
+            saver: Mutex::new(None),
         }
+    }
+
+    /// Whether the run's state is to be saved, as soon as every shard has come to the same point.
+    pub(crate) fn wants_save(&self) -> bool {
+        self.wants_save.load(Ordering::Acquire)
+    }
+
+    /// Every shard has come to `now`, with everything before that done: saves this one's part, if anyone wants it.
+    pub(crate) fn save_part(&self, shard: &mut Shard<M, E>, world: &World, now: SimTime) {
+        let part = lock(&self.saver).as_ref().map(|saver| Arc::clone(&saver.part));
+        if let Some(part) = part {
+            part(shard, world, now);
+        }
+    }
+
+    /// Every shard, of every node, has saved its part.
+    pub(crate) fn saved(&self, now: SimTime) {
+        self.wants_save.store(false, Ordering::Release);
+        let saver = lock(&self.saver).take();
+        if let Some(Saver { part, done }) = saver {
+            // (With it goes what the parts were written to: whoever is told can have that back.)
+            drop(part);
+            done(now);
+        }
+    }
+
+    /// It can't be saved anymore: the run is over, here or on another node.
+    pub(crate) fn forget_save(&self) {
+        self.wants_save.store(false, Ordering::Release);
+        *lock(&self.saver) = None;
     }
 
     pub(crate) fn set_directory(&self, directory: Arc<Directory>) {
@@ -388,60 +433,60 @@ where
     M: Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static,
     E: Clone + Send + 'static,
 {
-    /// Saves the run's state during a run (as [`crate::Runtime::save`] does between runs): every shard saves its part at the
-    /// start of a window, and the parts are one consistent state if every shard did so at the same window. While the clock is
-    /// paused they always do (every shard waits at the same window start); while it runs they may not, and the reply is then
-    /// an error (try again, or pause first). Not on a cluster (its nodes don't wait at the same point): stop the run instead.
+    /// Saves the run's state while it goes on, as [`crate::Runtime::save`] does between runs: once every shard has come to
+    /// the same point, between two windows, each saves its part, and then they go on. A paced run doesn't fall behind its
+    /// clock by the time that takes. A paused run is saved where it waits.
+    ///
+    /// On a cluster, ask for it on the first node, once every other one has been told to join in ([`Self::join_save`]).
+    /// Every node then saves its part at the same simulated time, and a whole snapshot has all of them
+    /// ([`crate::Moment::with`]). (So that they can meet, a run that was just paused can get a little further first.)
+    ///
+    /// Only one save goes on at a time: this one takes the place of one that hasn't begun. The reply is cancelled if the run
+    /// ends first (or on a cluster, another node's).
     pub fn save(
         &self,
         codec: Arc<crate::SnapshotCodec<M, E>>,
         sink: Arc<crate::Sink<'static>>,
     ) -> Reply<Result<crate::Moment, crate::SnapshotError>> {
-        type Part = (SimTime, Result<(), crate::SnapshotError>);
+        let saved = self.join_save(codec, sink);
+        self.shared.wants_save.store(true, Ordering::Release);
+        saved
+    }
+
+    /// On another node than a cluster's first: saves this node's part when the first has everyone save ([`Self::save`]).
+    pub fn join_save(
+        &self,
+        codec: Arc<crate::SnapshotCodec<M, E>>,
+        sink: Arc<crate::Sink<'static>>,
+    ) -> Reply<Result<crate::Moment, crate::SnapshotError>> {
         let (tx, rx) = reply();
-        let shards = self.shared.inboxes.len();
-        let parts: Arc<Mutex<Vec<Part>>> = Arc::new(Mutex::new(Vec::with_capacity(shards)));
-        let tx = Arc::new(Mutex::new(Some(tx)));
-        for shard in 0..shards {
-            let (parts, tx, codec, sink, control) = (
-                Arc::clone(&parts),
-                Arc::clone(&tx),
-                Arc::clone(&codec),
-                Arc::clone(&sink),
-                Arc::clone(&self.shared),
-            );
-            self.shared.submit(
-                shard as u16,
-                Box::new(move |shard, world, window_start| {
-                    let saved = if world.nodes > 1 {
-                        Err(crate::SnapshotError(
-                            "a cluster's run can't be saved while it runs or is paused: stop it first".into(),
-                        ))
-                    } else {
-                        shard.save(world, window_start, &codec, &*sink)
-                    };
-                    drop(sink);
-                    let mut all = lock(&parts);
-                    all.push((window_start, saved));
-                    if all.len() < shards {
-                        return;
-                    }
-                    let all = std::mem::take(&mut *all);
-                    let now = all[0].0;
-                    let saved = if all.iter().any(|&(at, _)| at != now) {
-                        Err(crate::SnapshotError(
-                            "the shards were at different points of the run: pause it, then save".into(),
-                        ))
-                    } else {
-                        all.into_iter().try_for_each(|(_, saved)| saved)
-                    };
-                    let world_seq = control.world_seq.load(Ordering::Acquire);
-                    if let Some(tx) = lock(&tx).take() {
-                        tx.send(saved.map(|()| crate::Moment { now, world_seq }));
-                    }
-                }),
-            );
-        }
+        let failure = Arc::new(Mutex::new(None));
+        let failed = Arc::clone(&failure);
+        let part = move |shard: &mut Shard<M, E>, world: &World, now: SimTime| {
+            if let Err(e) = shard.save(world, now, &codec, &*sink) {
+                lock(&failed).get_or_insert(e);
+            }
+        };
+        let control = Arc::clone(&self.shared);
+        let done = move |now: SimTime| {
+            let world_seq = control.world_seq.load(Ordering::Acquire);
+            tx.send(match lock(&failure).take() {
+                Some(e) => Err(e),
+                None => Ok(crate::Moment { now, world_seq }),
+            });
+        };
+        *lock(&self.shared.saver) = Some(Saver {
+            part: Arc::new(part),
+            done: Box::new(done),
+        });
         rx
+    }
+}
+
+impl<M, E> Control<M, E> {
+    /// Takes back a request to save the run's state that hasn't been met ([`Self::save`], [`Self::join_save`]). Its reply is
+    /// cancelled.
+    pub fn cancel_save(&self) {
+        self.shared.forget_save();
     }
 }

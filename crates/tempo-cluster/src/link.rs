@@ -147,10 +147,15 @@ struct Inner<M> {
     closing: AtomicBool,
     /// Best effort: windows follow this node's clock and don't wait for the others.
     best_effort: AtomicBool,
+    /// Another node waits for this one at the next meeting ([`Link::is_called`]).
+    called: AtomicBool,
     timeliness: Mutex<Vec<Timeliness>>,
     state: Mutex<State>,
     changed: Condvar,
 }
+
+/// A node has come to a meeting: which one, with what time, and how many events it had sent here.
+type Arrival = (u32, SimTime, u64);
 
 #[derive(Default)]
 struct State {
@@ -158,7 +163,20 @@ struct State {
     reports: HashMap<u64, Reports>,
     /// Other nodes: the coordinator's decision per round, with the events expected by then.
     gos: HashMap<u64, (WindowDecision, Vec<u64>)>,
+    /// How many runs there have been, and how many meetings in this one.
+    run: u64,
+    point: u64,
+    /// Who has come to which meeting (by run, and number).
+    here: HashMap<(u64, u64), Vec<Arrival>>,
+    /// The last run that each node is done with.
+    over: HashMap<u32, u64>,
     failure: Option<String>,
+}
+
+impl State {
+    fn is_called(&self) -> bool {
+        self.here.contains_key(&(self.run, self.point))
+    }
 }
 
 impl<M> Inner<M> {
@@ -200,6 +218,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
                 network_ns: AtomicU64::new(0),
                 closing: AtomicBool::new(false),
                 best_effort: AtomicBool::new(false),
+                called: AtomicBool::new(false),
                 timeliness: Mutex::new((0..nodes).map(|_| Timeliness::default()).collect()),
                 state: Mutex::new(State::default()),
                 changed: Condvar::new(),
@@ -306,16 +325,24 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
         }
     }
 
-    /// Waits (calling `idle`) until `ready` holds or the cluster fails. Returns `false` on failure.
-    fn wait(&self, idle: &mut dyn FnMut(), mut ready: impl FnMut(&mut State) -> bool) -> bool {
+    /// Waits for the other nodes (calling `idle`) until `ready` holds or the cluster fails. Returns `false` on failure.
+    fn wait(&self, idle: &mut dyn FnMut(), ready: impl FnMut(&mut State) -> bool) -> bool {
         let started = std::time::Instant::now();
+        let ok = self.wait_until(idle, ready);
+        let waited = started.elapsed().as_nanos() as u64;
+        self.inner.waited_ns.fetch_add(waited, Ordering::Relaxed);
+        self.inner.round_waited_ns.fetch_add(waited, Ordering::Relaxed);
+        ok
+    }
+
+    fn wait_until(&self, idle: &mut dyn FnMut(), mut ready: impl FnMut(&mut State) -> bool) -> bool {
         let mut state = self.inner.lock();
-        let ok = loop {
+        loop {
             if ready(&mut state) {
-                break true;
+                return true;
             }
             if state.failure.is_some() {
-                break false;
+                return false;
             }
             let (s, _) = self
                 .inner
@@ -325,12 +352,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> StrictLink<M> {
             drop(s);
             idle();
             state = self.inner.lock();
-        };
-        drop(state);
-        let waited = started.elapsed().as_nanos() as u64;
-        self.inner.waited_ns.fetch_add(waited, Ordering::Relaxed);
-        self.inner.round_waited_ns.fetch_add(waited, Ordering::Relaxed);
-        ok
+        }
     }
 
     /// Waits until every event this node should have by now has arrived: from each node, as many as it has sent.
@@ -389,7 +411,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
     fn decide(
         &self,
         report: WindowReport,
-        decide: &dyn Fn(WindowReport) -> WindowDecision,
+        decide: &dyn Fn(WindowReport, &mut dyn FnMut()) -> WindowDecision,
         idle: &mut dyn FnMut(),
     ) -> WindowDecision {
         let inner = &self.inner;
@@ -398,7 +420,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
             return if inner.lock().failure.is_some() {
                 WindowDecision::STOP
             } else {
-                decide(report)
+                decide(report, idle)
             };
         }
         let round = inner.round.fetch_add(1, Ordering::AcqRel);
@@ -463,7 +485,7 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
                 stop: acc.stop || r.window.stop,
             },
         );
-        let decision = decide(reduced);
+        let decision = decide(reduced, idle);
         // (`all` is in node order.)
         let expected = |to: usize| all.iter().map(|r| r.sent[to]).collect::<Vec<u64>>();
         for node in 1..nodes {
@@ -473,6 +495,71 @@ impl<M: Clone + Send + Serialize + DeserializeOwned + 'static> Link<M> for Stric
             return WindowDecision::STOP;
         }
         decision
+    }
+
+    fn meet(&self, at: SimTime) -> Option<(SimTime, SimTime)> {
+        let inner = &self.inner;
+        let others = inner.nodes as usize - 1;
+        let here = {
+            let state = inner.lock();
+            (state.run, state.point)
+        };
+        for node in (0..inner.nodes).filter(|&n| n != inner.node) {
+            let sent = inner.sent[node as usize].load(Ordering::Acquire);
+            self.send_frame(
+                node,
+                &Frame::Here {
+                    run: here.0,
+                    point: here.1,
+                    at: at.as_nanos(),
+                    sent,
+                },
+            );
+        }
+        // (Everyone comes, or for all who do, someone is missing: a node that leaves a run doesn't come to later meetings.)
+        let mut all = None;
+        let mut idle = || {};
+        self.wait_until(&mut idle, |state| {
+            let came: &[_] = state.here.get(&here).map_or(&[], Vec::as_slice);
+            if came.len() == others {
+                all = Some(came.to_vec());
+                return true;
+            }
+            let missing = |node: &u32| !came.iter().any(|(from, ..)| from == node);
+            let left = state.over.iter().filter(|&(_, &run)| run >= here.0);
+            left.map(|(node, _)| node).any(missing)
+        });
+        {
+            let mut state = inner.lock();
+            state.here.remove(&here);
+            state.point += 1;
+            inner.called.store(state.is_called(), Ordering::Release);
+        }
+        let all = all?;
+        let received = |from: u32| inner.received[from as usize].load(Ordering::Acquire);
+        let complete = self.wait_until(&mut idle, |_| all.iter().all(|&(from, _, sent)| received(from) >= sent));
+        let times = all.iter().map(|&(_, at, _)| at);
+        complete.then(|| times.fold((at, at), |(first, last), at| (first.min(at), last.max(at))))
+    }
+
+    fn is_called(&self) -> bool {
+        self.inner.called.load(Ordering::Acquire)
+    }
+
+    fn begins(&self) {
+        let mut state = self.inner.lock();
+        state.run += 1;
+        state.point = 0;
+        let run = state.run;
+        state.here.retain(|&(of, _), _| of >= run);
+        self.inner.called.store(state.is_called(), Ordering::Release);
+    }
+
+    fn ends(&self) {
+        let run = self.inner.lock().run;
+        for node in (0..self.inner.nodes).filter(|&n| n != self.inner.node) {
+            self.send_frame(node, &Frame::Over { run });
+        }
     }
 }
 
@@ -550,6 +637,7 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
                 end,
                 lookahead,
                 stop,
+                save,
                 expected,
             } => {
                 let decision = WindowDecision {
@@ -557,8 +645,23 @@ impl<M: Clone + Send + DeserializeOwned + 'static> FrameSink for Sink<M> {
                     end: SimTime::from_nanos(end),
                     lookahead: SimDuration::from_nanos(lookahead),
                     stop,
+                    save,
                 };
                 inner.lock().gos.insert(round, (decision, expected));
+                inner.changed.notify_all();
+            }
+            Frame::Here { run, point, at, sent } => {
+                let mut state = inner.lock();
+                if (run, point) >= (state.run, state.point) {
+                    let came = state.here.entry((run, point)).or_default();
+                    came.push((from, SimTime::from_nanos(at), sent));
+                }
+                inner.called.store(state.is_called(), Ordering::Release);
+                drop(state);
+                inner.changed.notify_all();
+            }
+            Frame::Over { run } => {
+                inner.lock().over.insert(from, run);
                 inner.changed.notify_all();
             }
             Frame::App(bytes) => {

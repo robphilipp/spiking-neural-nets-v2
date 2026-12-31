@@ -19,4 +19,8 @@ atMs: number,
 /**
  * Size in bytes.
  */
-bytes: number, };
+bytes: number, 
+/**
+ * The run saved itself (see `setAutoSave`).
+ */
+automatic: boolean, };

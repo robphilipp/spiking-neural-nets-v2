@@ -84,6 +84,13 @@ a second, 100 ms by 100 ms, so it misses nothing however fast the run is. When t
 (`momentDue`), waits until the run is past the end of the moment, and saves it (`momentSaved`). At the end of a run it
 saves what is still due before the run counts as over. None of this changes the run: it only reads.
 
+**Saving a run** (`saveRun`, or `setAutoSave` for every so many minutes) writes the state of every partition, piece by
+piece, into one file. During a run, the shards agree at the barrier between two windows that they save there. They *meet*:
+everything sent before has arrived. Each writes its partitions, they meet again, and go on. The clock is held in between. On a
+cluster the nodes meet too, and each writes a file of its own; the coordinator collects those while the run goes on. In
+lockstep all nodes are at the same time anyway. At best effort those behind first run to where the furthest one is, without
+waiting for the clock.
+
 ## Code map
 
 | Concern | Where |
@@ -99,5 +106,6 @@ saves what is still due before the run counts as over. None of this changes the 
 | The whole run at a glance, counted as it goes | `crates/spikes-session/src/overview.rs` |
 | The latest spikes, one by one | `crates/spikes-session/src/recent.rs` |
 | Moments saved after they happened, and triggers | `crates/spikes-session/src/moments.rs` |
+| Files of saved runs, and runs that save themselves | `crates/spikes-session/src/{pieces,saves}.rs`; at the barrier: `save_here` in `crates/tempo-runtime/src/shard.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
 | UI side | `apps/spikes-ui/src/{live,overview,moments,runGate,chartSettings}.ts` |

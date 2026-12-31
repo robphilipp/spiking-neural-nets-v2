@@ -49,11 +49,12 @@ fn network(work: [Duration; 2], delay: Duration) -> Duration {
                     lookahead: SimDuration::from_millis(1),
                     stop: false,
                 };
-                let go = |r: WindowReport| WindowDecision {
+                let go = |r: WindowReport, _: &mut dyn FnMut()| WindowDecision {
                     start: r.next,
                     end: r.next + r.lookahead,
                     lookahead: r.lookahead,
                     stop: false,
+                    save: false,
                 };
                 for _ in 0..=ROUNDS {
                     std::thread::sleep(work);
@@ -84,4 +85,73 @@ fn waiting_for_the_network_is_told_from_waiting_for_a_slower_node() {
         // (The first round may have started later on one.)
         assert!(least < waited + ms(2) && waited < least + ms(6), "{work:?}: {waited:?}");
     }
+}
+
+/// Three nodes of a best-effort cluster, without a runtime.
+fn nodes() -> Vec<StrictLink<LifMsg>> {
+    let memory = MemoryNetwork::new(3);
+    let links: Vec<StrictLink<LifMsg>> = (0..3).map(|n| StrictLink::new(n, 3, 1, Vec::new())).collect();
+    for (n, link) in links.iter().enumerate() {
+        link.set_lockstep(false);
+        link.attach(memory.transport(n as u32, link.sink()));
+    }
+    links
+}
+
+fn at(ms: u64) -> SimTime {
+    SimTime::from_start(SimDuration::from_millis(ms))
+}
+
+fn eventually(what: impl Fn() -> bool) {
+    let begun = Instant::now();
+    while !what() {
+        assert!(begun.elapsed() < Duration::from_secs(10), "it doesn't come to that");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn nodes_meet_and_learn_how_far_the_others_are() {
+    let links = nodes();
+    // (The first hears from the others before its own run has begun.)
+    links[1].begins();
+    links[2].begins();
+    std::thread::scope(|s| {
+        let others: Vec<_> = [(1, 7), (2, 5)]
+            .map(|(n, time)| {
+                let link = &links[n];
+                s.spawn(move || link.meet(at(time)))
+            })
+            .into();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!links[0].is_called() && others.iter().all(|o| !o.is_finished()));
+        links[0].begins();
+        assert!(links[0].is_called());
+        assert_eq!(links[0].meet(at(6)), Some((at(5), at(7))));
+        assert!(others.into_iter().all(|o| o.join().unwrap() == Some((at(5), at(7)))));
+    });
+    assert!(links.iter().all(|link| !link.is_called()));
+}
+
+#[test]
+fn nobody_waits_for_a_node_whose_run_is_over() {
+    let links = nodes();
+    links.iter().for_each(|link| link.begins());
+    std::thread::scope(|s| {
+        let waits = s.spawn(|| links[0].meet(at(1)));
+        eventually(|| links[1].is_called() && links[2].is_called());
+        links[2].ends();
+        assert_eq!(waits.join().unwrap(), None);
+        // The next to come finds out, too, and isn't called again.
+        assert_eq!(links[1].meet(at(1)), None);
+        assert!(!links[1].is_called());
+    });
+    // In the next run, they can meet again.
+    links.iter().for_each(|link| link.begins());
+    assert!(links.iter().all(|link| !link.is_called()));
+    std::thread::scope(|s| {
+        for link in &links {
+            s.spawn(move || assert_eq!(link.meet(at(2)), Some((at(2), at(2)))));
+        }
+    });
 }

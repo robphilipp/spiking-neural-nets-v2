@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import { withDue, withoutDue, withSaved } from "./moments";
-import { collecting, momentsChanged, networkUpdated, stateChanged, useEngine, useSession, useSettings } from "./store";
+import { collecting, momentsChanged, networkUpdated, savedItself, stateChanged, useEngine, useSession, useSettings } from "./store";
 import { inTauri, TauriClient } from "./tauriClient";
 
 interface Connection {
@@ -150,6 +150,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         momentsChanged((m) => withoutDue(m, notice.atMs));
         report(`the moment at ${(notice.atMs / 1000).toFixed(1)} s wasn't saved: ${notice.message}`);
       }
+      if (notice.type === "runSaved") savedItself(notice.save.atMs);
+      if (notice.type === "saveFailed") report(`the run goes on, but couldn't save itself: ${notice.message}`);
       // The run itself went on, so nothing else would say so.
       if (notice.type === "recordingFailed") report(`the recording: ${notice.message}`);
       if (notice.type === "networkChanged") {
