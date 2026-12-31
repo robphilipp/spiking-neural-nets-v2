@@ -188,6 +188,33 @@ Found on the way, and left as it is:
   a signal comes. None of the networks here have that.
 - For cells driven by NMDA alone, the exact engine brings about 1% too little: it holds their gates for up to 2 ms.
 
+### What came out of C
+
+Built on the branch `claude/grid-everywhere`.
+
+- **Clusters** use the grid if every machine can. Results are the same to the last bit as in one process, however the
+  neurons are spread. A run that was saved on a cluster goes on in one process, and the other way round.
+- **In the app** the Run page has a time step, next to the seed. If a network can't use it, the page says why.
+- **Input during a run,** as from a sensor, stopped the grid each time: with 100 inputs a second, t10 ran a third slower.
+  Now it costs nothing that can be measured.
+- **Showing weights** takes 4 to 12% of the speed in t10 (3% of an exact run's), and 20% with 19 million connections (the
+  same as in an exact run). It was left as it is.
+- **Memory** with 19 million connections (20,000 neurons), in MB:
+
+| | Before | Now |
+| --- | --- | --- |
+| After building | 830 | 541 |
+| During an exact run | 847 | 563 |
+| During a run in steps | 1,290 | 1,064 |
+| After a run in steps | 1,290 | 625 |
+
+- **Where that came from:** after building, a third of the memory was no longer used, but not given back to the system.
+  The grid's own part, 24 bytes per connection, now goes when the run ends.
+- **Still there twice** during a run in steps are 4 bytes for each connection that stays as it is, and 16 for each that
+  learns. Dropping them for the time of a run would save about 230 MB here. It would make each look at the neurons slower,
+  so the better way is to build a network right into the grid. That belongs to the billion neurons.
+- **Speed** and results of single runs are as after B: `h6-a` and t10 give the same weights byte for byte.
+
 ## Not worth it now
 
 | Idea | Gain | Why not |
