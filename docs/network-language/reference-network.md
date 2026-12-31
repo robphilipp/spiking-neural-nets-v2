@@ -31,6 +31,7 @@ The network file doesn't hold the network's input, how long it runs, what is rec
 | `shape` | record: [shape](#record-shape) | – | A shape that all neurons have to be inside of, such as a tube around a curved body. |
 | `body` | record: [body](#record-body) | – | A body that bends as the network's muscles pull, for drawing it. |
 | `wiring` | `by_position`, `by_name` | `by_position` | What seeds each connection's random draws onto each neuron: places in the lists, or names (so adding neurons or connections leaves the rest as they were). |
+| `placement` | `by_neuron`, `by_area` | `by_neuron` | How the neurons are divided among threads and machines: one by one, or, for a very large network, by area, so that each machine needs to know only its own part. |
 | `time_step` | time (ms) | – | Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network that is active everywhere, and as exact as the step is short. Without it, each event counts at its own time. |
 | `defaults` | `v1`, `cortical` | `v1` | Which defaults neurons get for settings they leave out: `v1`, the original simulator's (membrane decay 250 ms, refractory period 20 ms, relative refractoriness 0.08, rise time 2 ms, membrane noise 0.1 mV), or `cortical`, closer to cortical neurons and with nothing implicit (decay 20 ms, refractory period 2 ms, no relative refractoriness, no rise time, no noise). Settings a file gives are used either way. |
 

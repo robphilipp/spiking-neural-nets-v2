@@ -125,6 +125,19 @@
         "details": "What seeds the random draws that build the network: each connection's random weights, and which senders a random pattern (`fan_in`, `random`) picks for each receiving neuron.\n\n- `by_position` (default): the connection's place in `connections` and the receiving neuron's place among all the neurons. Adding a neuron to `neurons`, a population above others or a connection above others renumbers the rest, so their synapses are drawn again: a different network.\n- `by_name`: the connection's senders, receivers (by name), pattern, `within` and `autapses`, and the receiving neuron's name. Adding neurons or connections leaves every other connection's synapses and weights as they were, so weights saved from a run still fit (see the CLI's `--load-weights`).\n\n**Note:** the seed (Run page, or `--seed`) still applies either way. Switching between the two builds a different network from the same seed. Changing a connection's senders, receivers or pattern draws that connection again under either setting; changing only its synapse settings doesn't change which synapses it makes."
       },
       {
+        "key": "placement",
+        "doc": "How the neurons are divided among threads and machines: one by one, or, for a very large network, by area, so that each machine needs to know only its own part.",
+        "value": {
+          "type": "choice",
+          "values": [
+            "by_neuron",
+            "by_area"
+          ]
+        },
+        "default": "by_neuron",
+        "details": "How the network's neurons are divided among the threads and machines that run it, and how `random` places them.\n\n- `by_neuron` (default): each neuron counts for itself, so the parts are as compact as possible. Every machine knows the place of every neuron. That is best up to about a million neurons.\n- `by_area`: the network is divided into patches of neurons that are close together, and each machine gets an area. It works out the neurons in that area and near it from the description, and knows nothing of the others: for networks of 10 million neurons and more, on several machines. A population can then have up to 4 billion neurons.\n\n**Note:** with `by_area`, neurons placed at random in a box (`random=(box=(…))`) are in other places than with `by_neuron`: each one's place follows from its number, and neurons with close numbers are close together. It is a different network, but as good a sample of the same description. Neurons placed in any other way stay where they are. Neurons can't be pinned to a machine (`node`): give the machines different shares instead."
+      },
+      {
         "key": "time_step",
         "doc": "Computes all neurons together, in steps of this length (0.02 ms to 1 ms): much faster for a large network that is active everywhere, and as exact as the step is short. Without it, each event counts at its own time.",
         "value": {

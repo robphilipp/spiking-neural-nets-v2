@@ -14,13 +14,13 @@ use spikes_signal::formula::Formula;
 use crate::body::{Body, BodySide, Muscles, Stretch, Touch};
 use crate::description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
+    Placement, PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
 };
 use crate::schema;
 use crate::shape::{SAMPLES, Shape, TOLERANCE_UM, Tube};
 use crate::syntax::{Field, Node, ParseError, Span, Value};
 use crate::units::Quantity;
-use crate::{NeuronRuns, Neurons};
+use crate::{NeuronRuns, Neurons, Places, Scattered};
 
 /// Collects errors while converting.
 #[derive(Default)]
@@ -448,6 +448,13 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         "by_name" => WiringSeed::ByName,
         _ => WiringSeed::ByPosition,
     };
+    let placement = match top
+        .word("placement", Some("by_neuron"), schema::PLACEMENTS, &mut errors)
+        .as_str()
+    {
+        "by_area" => Placement::ByArea,
+        _ => Placement::ByNeuron,
+    };
     let time_step_ms = top.optional("time_step", Quantity::Time, &mut errors);
     if time_step_ms.is_some_and(|ms| !TIME_STEPS_MS.contains(&ms)) {
         let (from, to) = (TIME_STEPS_MS.start(), TIME_STEPS_MS.end());
@@ -487,6 +494,13 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         let name = rec.optional_word("node", &[], errors)?;
         if name != "main" && !nodes.contains(&name) {
             errors.add(rec.span_of("node"), format!("node '{name}' isn't defined in 'nodes'"));
+        }
+        if placement == Placement::ByArea {
+            errors.add(
+                rec.span_of("node"),
+                "'node' doesn't go together with 'placement=by_area', where each machine gets an area: give the machines \
+                 different shares of the network instead",
+            );
         }
         Some(name)
     };
@@ -597,7 +611,11 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         };
         template.node = node_name.clone();
         template.span = rec.span;
-        let (locations, own_names) = placement(&rec, &name, &mut errors);
+        let (places, own_names) = places(&rec, &name, placement, &mut errors);
+        if neurons.len() + places.len() >= u32::MAX as usize {
+            errors.add(rec.span, "a network can have at most 4,294,967,294 neurons");
+            continue;
+        }
         if let Some(own_names) = &own_names {
             for n in own_names {
                 if let Some(first) = taken.insert(n.clone(), rec.span) {
@@ -606,11 +624,11 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             }
         }
         let first = neurons.len() as u32;
-        let count = locations.len() as u32;
+        let count = places.len() as u32;
         muscles.add(&settings, first..first + count, &name, &mut errors);
         touch.add(&settings, first..first + count, &name, &mut errors);
         stretch.add(&settings, first..first + count, &name, &mut errors);
-        neurons.push_population(name.clone(), template, locations, own_names);
+        neurons.push_population(name.clone(), template, places, own_names);
         populations.push(PopulationDescription {
             name,
             first,
@@ -744,6 +762,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     if errors.0.is_empty() {
         Ok(NetworkDescription {
             wiring,
+            placement,
             time_step_ms,
             shape,
             body,
@@ -1273,22 +1292,28 @@ fn resolve(
 }
 
 /// A population's positions (and names, if it names its neurons), from its placement.
-fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, Option<Vec<String>>) {
+fn places(rec: &Rec<'_>, name: &str, placement: Placement, errors: &mut Errors) -> (Places, Option<Vec<String>>) {
+    let none = || (Places::Listed(Vec::new()), None);
     let given: Vec<&str> = ["positions", "random", "grid", "line", "ring"]
         .into_iter()
         .filter(|k| rec.get(k).is_some())
         .collect();
-    let counted = |errors: &mut Errors| -> usize {
+    // (Where each neuron counts for itself, or its place is kept.)
+    const FEW: f64 = 1e8;
+    let most = match placement {
+        Placement::ByArea => 4e9,
+        Placement::ByNeuron => FEW,
+    };
+    let counted = |most: f64, errors: &mut Errors| -> u32 {
         let c = rec.quantity("count", Quantity::Dimensionless, None, errors);
-        const MAX: f64 = 100_000_000.0;
-        if !((1.0..=MAX).contains(&c) && c.fract() == 0.0) {
+        if !((1.0..=most).contains(&c) && c.fract() == 0.0) {
             errors.add(
                 rec.span_of("count"),
-                format!("'count' must be a whole number from 1 to {MAX:e}"),
+                format!("'count' must be a whole number from 1 to {most:e}"),
             );
             return 0;
         }
-        c as usize
+        c as u32
     };
     let no_count = |why: &str, errors: &mut Errors| {
         if rec.get("count").is_some() {
@@ -1300,7 +1325,7 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
             no_count("the positions", errors);
             let Some(Value::List(items)) = rec.get("positions").map(|n| &n.value) else {
                 errors.add(rec.span_of("positions"), "'positions' must be a list of points");
-                return (Vec::new(), None);
+                return none();
             };
             let named = items
                 .first()
@@ -1319,15 +1344,14 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                         [0.0; 3]
                     }));
                 }
-                (locations, Some(names))
+                (Places::Listed(locations), Some(names))
             } else {
-                (items.iter().map(|n| point(n, errors)).collect(), None)
+                (Places::Listed(items.iter().map(|n| point(n, errors)).collect()), None)
             }
         }
         ["random"] => {
-            let n = counted(errors);
             let Some(r) = rec.record("random", "random placement", errors) else {
-                return (Vec::new(), None);
+                return none();
             };
             r.check_keys(&schema::keys("randomPlacement", None), errors);
             let seed = rec.quantity("seed", Quantity::Dimensionless, Some(1.0), errors) as u64;
@@ -1336,9 +1360,11 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
             let name_hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
                 (h ^ u64::from(b)).wrapping_mul(0x1000_0000_01b3)
             });
-            let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(seed ^ name_hash);
+            let seed = seed ^ name_hash;
+            let mut rng = rand_xoshiro::Xoshiro256PlusPlus::seed_from_u64(seed);
             match (r.record("box", "box", errors), r.record("ball", "ball", errors)) {
                 (Some(b), None) => {
+                    let n = counted(most, errors);
                     b.check_keys(&schema::keys("box", None), errors);
                     let corner = b.point("corner", errors).unwrap_or_else(|| {
                         b.missing("corner", errors);
@@ -1351,12 +1377,18 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                     if size.iter().any(|s| s.is_nan() || *s < 0.0) {
                         errors.add(b.span, "a box's sides can't be negative");
                     }
-                    let locations = (0..n)
-                        .map(|_| std::array::from_fn(|d| corner[d] + size[d] * rng.random::<f64>()))
-                        .collect();
-                    (locations, None)
+                    let places = match placement {
+                        Placement::ByArea => Places::Scattered(Scattered::new(corner, size, n, seed)),
+                        Placement::ByNeuron => Places::Listed(
+                            (0..n)
+                                .map(|_| std::array::from_fn(|d| corner[d] + size[d] * rng.random::<f64>()))
+                                .collect(),
+                        ),
+                    };
+                    (places, None)
                 }
                 (None, Some(b)) => {
+                    let n = counted(FEW, errors);
                     b.check_keys(&schema::keys("ball", None), errors);
                     let center = b.point("center", errors).unwrap_or_else(|| {
                         b.missing("center", errors);
@@ -1365,7 +1397,7 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                     let radius = b.quantity("radius", Quantity::Length, None, errors);
                     if radius.is_nan() || radius <= 0.0 {
                         errors.add(b.span, "a ball needs a positive radius");
-                        return (Vec::new(), None);
+                        return none();
                     }
                     let locations = (0..n)
                         .map(|_| {
@@ -1377,18 +1409,19 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                             }
                         })
                         .collect();
-                    (locations, None)
+                    (Places::Listed(locations), None)
                 }
                 _ => {
+                    counted(most, errors);
                     errors.add(r.span, "random placement needs a box=(…) or a ball=(…), not both");
-                    (Vec::new(), None)
+                    none()
                 }
             }
         }
         ["grid"] => {
             no_count("the grid's shape", errors);
             let Some(g) = rec.record("grid", "grid", errors) else {
-                return (Vec::new(), None);
+                return none();
             };
             g.check_keys(&schema::keys("grid", None), errors);
             let origin = g.point("origin", errors).unwrap_or([0.0; 3]);
@@ -1400,29 +1433,20 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                 g.missing("shape", errors);
                 [1.0; 3]
             });
-            if shape.iter().any(|s| *s < 1.0 || s.fract() != 0.0) || shape.iter().product::<f64>() > 1e8 {
+            if shape.iter().any(|s| *s < 1.0 || s.fract() != 0.0) || shape.iter().product::<f64>() > most {
                 errors.add(
                     g.span_of("shape"),
-                    "a grid's shape is three whole numbers of at least 1",
+                    format!("a grid's shape is three whole numbers of at least 1, for at most {most:e} neurons"),
                 );
-                return (Vec::new(), None);
+                return none();
             }
-            let [nx, ny, nz] = shape.map(|s| s as usize);
-            let mut locations = Vec::with_capacity(nx * ny * nz);
-            for k in 0..nz {
-                for j in 0..ny {
-                    for i in 0..nx {
-                        let at = [i, j, k];
-                        locations.push(std::array::from_fn(|d| origin[d] + spacing[d] * at[d] as f64));
-                    }
-                }
-            }
-            (locations, None)
+            let shape = shape.map(|s| s as u32);
+            (Places::Grid { origin, spacing, shape }, None)
         }
         ["line"] => {
-            let n = counted(errors);
+            let count = counted(most, errors);
             let Some(l) = rec.record("line", "line", errors) else {
-                return (Vec::new(), None);
+                return none();
             };
             l.check_keys(&schema::keys("line", None), errors);
             let from = l.point("from", errors).unwrap_or_else(|| {
@@ -1433,25 +1457,22 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                 l.missing("to", errors);
                 [0.0; 3]
             });
-            let at = |i: usize| if n > 1 { i as f64 / (n - 1) as f64 } else { 0.0 };
-            let locations = (0..n)
-                .map(|i| std::array::from_fn(|d| from[d] + (to[d] - from[d]) * at(i)))
-                .collect();
-            (locations, None)
+            (Places::Line { from, to, count }, None)
         }
         ["ring"] => {
-            let n = counted(errors);
+            let n = counted(FEW, errors);
             let Some(r) = rec.record("ring", "ring", errors) else {
-                return (Vec::new(), None);
+                return none();
             };
             r.check_keys(&schema::keys("ring", None), errors);
             let center = r.point("center", errors).unwrap_or([0.0; 3]);
             let radius = r.quantity("radius", Quantity::Length, None, errors);
             let axis = r.word("axis", Some("z"), &["x", "y", "z"], errors);
             let start = r.quantity("start_angle", Quantity::Angle, Some(0.0), errors);
+            // (Listed, as not every machine comes to the same sine.)
             let locations = (0..n)
                 .map(|i| {
-                    let a = start + std::f64::consts::TAU * i as f64 / n as f64;
+                    let a = start + std::f64::consts::TAU * f64::from(i) / f64::from(n);
                     let (u, v) = (radius * a.cos(), radius * a.sin());
                     let offset = match axis.as_str() {
                         "x" => [0.0, u, v],
@@ -1461,21 +1482,21 @@ fn placement(rec: &Rec<'_>, name: &str, errors: &mut Errors) -> (Vec<[f64; 3]>, 
                     std::array::from_fn(|d| center[d] + offset[d])
                 })
                 .collect();
-            (locations, None)
+            (Places::Listed(locations), None)
         }
         [] => {
             errors.add(
                 rec.span,
                 "a population needs a placement: positions, random, grid, line or ring",
             );
-            (Vec::new(), None)
+            none()
         }
         _ => {
             errors.add(
                 rec.span,
                 format!("a population has one placement, not {}", given.join(" and ")),
             );
-            (Vec::new(), None)
+            none()
         }
     }
 }

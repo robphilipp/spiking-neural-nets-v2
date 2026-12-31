@@ -1,17 +1,18 @@
 //! A description's neurons, compactly: neurons listed one by one (`neurons`) as they are, and each population
-//! (`populations`) as one template and its neurons' positions. A population of millions costs 24 bytes a neuron, not
-//! a full description each. A copy of [`Neurons`] shares them, so whatever needs the neurons' names or places keeps one.
+//! (`populations`) as one template and its neurons' positions: a formula, if possible, or 24 bytes a neuron. A copy of [`Neurons`] shares them, so whatever needs the neurons' names or places keeps one.
 //!
 //! Neurons are numbered densely: listed ones first, in file order, then each population's in turn. A population's
 //! neurons are named `<population>-<i>`, unless they were named one by one.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use spikes_model::{NeuronParams, Receptor};
 
-use crate::{NeuronDescription, Span};
+use crate::places::{Corners, Places};
+use crate::{NeuronDescription, NeuronRuns, Span, StableHash};
 
 /// The neurons of a network (see the module documentation).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -28,7 +29,7 @@ struct PopulationNeurons {
     template: NeuronDescription,
     /// The number of its first neuron.
     first: usize,
-    locations: Vec<[f64; 3]>,
+    places: Places,
     /// The neurons' names, when named one by one (else `<name>-<i>`).
     #[serde(default)]
     names: Option<Vec<String>>,
@@ -55,6 +56,12 @@ pub struct PopulationView<'a> {
     pub template: &'a NeuronDescription,
     /// Their names, when named one by one (else `<name>-<i>`).
     pub names: Option<&'a [String]>,
+}
+
+impl PopulationNeurons {
+    fn numbers(&self) -> Range<u32> {
+        self.first as u32..(self.first + self.places.len()) as u32
+    }
 }
 
 impl<'a> NeuronView<'a> {
@@ -134,22 +141,22 @@ impl Neurons {
         self.len += 1;
     }
 
-    /// Adds a population: `locations.len()` neurons like `template`, named `names` (as many) or `<name>-<i>`.
+    /// Adds a population: as many neurons like `template` as there are places, named `names` (as many) or `<name>-<i>`.
     pub fn push_population(
         &mut self,
         name: String,
         template: NeuronDescription,
-        locations: Vec<[f64; 3]>,
+        places: Places,
         names: Option<Vec<String>>,
     ) {
-        debug_assert!(names.as_ref().is_none_or(|n| n.len() == locations.len()));
+        debug_assert!(names.as_ref().is_none_or(|n| n.len() == places.len()));
         let first = self.len;
-        self.len += locations.len();
+        self.len += places.len();
         Arc::make_mut(&mut self.populations).push(PopulationNeurons {
             name,
             template,
             first,
-            locations,
+            places,
             names,
         });
     }
@@ -181,7 +188,7 @@ impl Neurons {
         Some(NeuronView {
             template: &p.template,
             member: Some((&p.name, k as u32)),
-            location: *p.locations.get(k)?,
+            location: p.places.get(k)?,
             own_name: p.names.as_ref().map(|n| n[k].as_str()),
         })
     }
@@ -195,7 +202,7 @@ impl Neurons {
             location: n.location_um,
         });
         let members = self.populations.iter().flat_map(|p| {
-            p.locations.iter().zip(0u32..).map(move |(&location, i)| NeuronView {
+            p.places.iter().zip(0u32..).map(move |(location, i)| NeuronView {
                 template: &p.template,
                 member: Some((&p.name, i)),
                 own_name: p.names.as_ref().map(|n| n[i as usize].as_str()),
@@ -208,12 +215,99 @@ impl Neurons {
         }
     }
 
-    /// Every neuron's position in µm, in order. (Copied, unless they are all of one population.)
+    /// Every neuron's position in µm, in order. (Copied, unless they are all of one population that lists them.)
     pub fn locations(&self) -> Cow<'_, [[f64; 3]]> {
-        match (&self.listed[..], &self.populations[..]) {
-            ([], [only]) => Cow::Borrowed(&only.locations),
-            _ => Cow::Owned(self.iter().map(|n| n.location_um()).collect()),
+        if let ([], [only]) = (&self.listed[..], &self.populations[..])
+            && let Places::Listed(places) = &only.places
+        {
+            return Cow::Borrowed(places);
         }
+        Cow::Owned(self.iter().map(|n| n.location_um()).collect())
+    }
+
+    /// Neuron `i`'s position in µm.
+    ///
+    /// # Panics
+    /// If there is no such neuron.
+    pub fn place(&self, i: u32) -> [f64; 3] {
+        self.get(i as usize).expect("a neuron of the network").location_um()
+    }
+
+    /// Divides the neurons, in order, into patches of consecutive ones that are close to each other
+    /// ([`Places::patches`]). Calls `each` with every patch's neurons, and the middle of where they are.
+    pub fn patches(&self, most: u32, mut each: impl FnMut(Range<u32>, [f64; 3])) {
+        for (n, i) in self.listed.iter().zip(0..) {
+            each(i..i + 1, n.location_um);
+        }
+        for p in self.populations.iter() {
+            let first = p.first as u32;
+            p.places.patches(most, |numbers, middle| {
+                each(first + numbers.start..first + numbers.end, middle)
+            });
+        }
+    }
+
+    /// Those of `some` (ascending) that may be in the box: all that are, and others close to it, or anywhere if their places
+    /// are listed.
+    pub fn around(&self, some: &NeuronRuns, area: Corners) -> NeuronRuns {
+        let mut found = NeuronRuns::new();
+        let listed = NeuronRuns::from(0..self.listed.len() as u32);
+        found.append(&some.and(&listed));
+        for p in self.populations.iter() {
+            let own = some.and(&p.numbers().into());
+            if own.is_empty() {
+                continue;
+            }
+            let mut there = NeuronRuns::new();
+            let first = p.first as u32;
+            p.places.within(area, &mut |numbers| {
+                there.push_range(first + numbers.start..first + numbers.end)
+            });
+            found.append(&own.and(&there));
+        }
+        found
+    }
+
+    /// Hashes the names of these neurons, those of a population's together: there may be very many.
+    pub(crate) fn hash_names(&self, some: &NeuronRuns, h: &mut StableHash) {
+        for range in some.ranges() {
+            let mut next = range.start;
+            while next < range.end {
+                let after = self.populations.partition_point(|p| p.first <= next as usize);
+                match after.checked_sub(1).map(|at| &self.populations[at]) {
+                    Some(p) if p.names.is_none() => {
+                        let numbers = p.numbers();
+                        let end = range.end.min(numbers.end);
+                        h.bytes(p.name.as_bytes());
+                        h.bytes(&[0]);
+                        h.bytes(&(next - numbers.start).to_le_bytes());
+                        h.bytes(&(end - numbers.start).to_le_bytes());
+                        next = end;
+                    }
+                    _ => {
+                        h.bytes(
+                            self.get(next as usize)
+                                .expect("a neuron of the network")
+                                .id()
+                                .as_bytes(),
+                        );
+                        h.bytes(&[0]);
+                        next += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A box that all neurons are in, if there are any.
+    pub fn corners(&self) -> Option<Corners> {
+        let listed = self.listed.iter().map(|n| (n.location_um, n.location_um));
+        (listed.chain(self.populations.iter().filter_map(|p| p.places.corners()))).reduce(|a, b| {
+            (
+                std::array::from_fn(|d| a.0[d].min(b.0[d])),
+                std::array::from_fn(|d| a.1[d].max(b.1[d])),
+            )
+        })
     }
 
     /// The neurons listed one by one.
@@ -226,7 +320,7 @@ impl Neurons {
         self.populations.iter().map(|p| PopulationView {
             name: &p.name,
             first: p.first as u32,
-            count: p.locations.len() as u32,
+            count: p.places.len() as u32,
             template: &p.template,
             names: p.names.as_deref(),
         })
@@ -306,7 +400,7 @@ impl NeuronNames {
         }
         let k: usize = k.parse().ok()?;
         (self.neurons.populations.iter())
-            .find(|p| p.name == population && k < p.locations.len() && p.names.is_none())
+            .find(|p| p.name == population && k < p.places.len() && p.names.is_none())
             .map(|p| (p.first + k) as u32)
     }
 

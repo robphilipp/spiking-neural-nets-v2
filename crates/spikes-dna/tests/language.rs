@@ -152,6 +152,117 @@ fn populations_are_placed_and_named() {
     assert_eq!(parse(POPULATIONS).unwrap().neurons, d.neurons);
 }
 
+/// Placed by area, only neurons at random in a box are elsewhere; and no neuron's place takes memory if a formula gives it.
+#[test]
+fn placed_by_area_only_random_neurons_in_a_box_move() {
+    let by_neuron = parse(POPULATIONS).unwrap();
+    let by_area = parse(&POPULATIONS.replacen('(', "(placement=by_area,", 1)).unwrap();
+    let mut moved = 0;
+    for (a, b) in by_neuron.neurons.iter().zip(by_area.neurons.iter()) {
+        assert_eq!(a.id(), b.id());
+        if a.population() == Some("slab") {
+            moved += usize::from(a.location_um() != b.location_um());
+            let inside = b
+                .location_um()
+                .iter()
+                .zip([100.0, 100.0, 10.0])
+                .all(|(v, size)| (0.0..=size).contains(v));
+            assert!(inside, "{b:?}");
+        } else {
+            assert_eq!(a.location_um(), b.location_um(), "{}", a.id());
+        }
+    }
+    assert_eq!(moved, 40);
+
+    let large = parse(
+        "(placement=by_area, populations=[
+            (name=sheet, grid=(spacing=[10, 10, 1], shape=[30000, 30000, 1])),
+            (name=slab, count=3e9, random=(box=(corner=[0, 0, 0], size=[1e6, 1e6, 100])), seed=5),
+            (name=row, count=1e8, line=(from=[0, 0, 0], to=[1e6, 0, 0]))],
+        connections=[(from=[sheet, slab], to=slab, pattern=fan_in, count=10, within=100, weight=1)])",
+    )
+    .unwrap();
+    assert_eq!(large.neurons.len(), 4_000_000_000);
+    let last = large.neuron("sheet-899999999").unwrap().location_um();
+    assert_eq!(last, [299_990.0, 299_990.0, 0.0]);
+    let i = large.neurons.names().index("slab-2999999999").unwrap();
+    assert_eq!(large.neurons.get(i as usize).unwrap().id(), "slab-2999999999");
+    let near = large
+        .neurons
+        .around(&large.connections[0].from, ([500.0, 500.0, 0.0], [600.0, 600.0, 100.0]));
+    assert!((30..2_000).contains(&near.len()), "{}", near.len());
+    assert_eq!(large.connection_keys().len(), 1);
+    assert_eq!(large.neurons.corners().unwrap().1, [1e6, 1e6, 100.0]);
+}
+
+/// The key of a connection doesn't depend on where it or its neurons are in the file.
+#[test]
+fn the_keys_of_connections_stay_when_others_are_added() {
+    for placement in ["by_neuron", "by_area"] {
+        let keys = |before: &str, from: &str| {
+            let text = format!(
+                "(placement={placement}, neurons=[{before}(name=one, position=[0, 0, 0])], populations=[
+                    (name=a, count=100, line=(from=[0, 0, 0], to=[90, 0, 0])),
+                    (name=b, positions=[(name=left, at=[-5, 0, 0]), (name=right, at=[5, 0, 0])])],
+                sets=[(name=some, members=[a-3, a-4, a-5, left, one])],
+                connections=[(from={from}, to=b, weight=1)])"
+            );
+            parse(&text).unwrap().connection_keys()[0]
+        };
+        let more = "(name=another, position=[1, 1, 1]), ";
+        let all = [
+            "a",
+            "b",
+            "one",
+            "some",
+            "[a, b]",
+            "[b, a]",
+            "[one, some]",
+            "a-0",
+            "a-99",
+            "left",
+        ];
+        for from in all {
+            assert_eq!(keys("", from), keys(more, from), "{from}");
+        }
+        let different: std::collections::HashSet<u64> = all.iter().map(|from| keys("", from)).collect();
+        assert_eq!(different.len(), all.len(), "{placement}");
+    }
+}
+
+#[test]
+fn placed_by_area_no_neuron_is_pinned_to_a_machine() {
+    let text = |placement: &str| {
+        format!(
+            "(placement={placement}, nodes=[(name=helper)], neurons=[(name=one, position=[0, 0, 0])],
+            populations=[(name=a, node=helper, count=100, line=(from=[0, 0, 0], to=[90, 0, 0]))],
+            sets=[(name=some, members=[one], node=main)])"
+        )
+    };
+    parse(&text("by_neuron")).unwrap();
+    let errors = parse(&text("by_area")).unwrap_err();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors.iter().all(|e| e.message.contains("different shares")),
+        "{errors:?}"
+    );
+    // Only a large network placed by area can have that many neurons.
+    let many = |placement: &str, count: &str| {
+        parse(&format!(
+            "(placement={placement}, populations=[
+                (name=a, count={count}, line=(from=[0, 0, 0], to=[90, 0, 0])),
+                (name=b, count={count}, random=(box=(corner=[0, 0, 0], size=[1, 1, 1])))])"
+        ))
+    };
+    assert!(many("by_neuron", "2e8").unwrap_err()[0].message.contains("1e8"));
+    assert_eq!(many("by_area", "2e9").unwrap().neurons.len(), 4_000_000_000);
+    let errors = many("by_area", "3e9").unwrap_err();
+    assert!(
+        errors[0].message.contains("at most 4,294,967,294 neurons"),
+        "{errors:?}"
+    );
+}
+
 const CONNECTIONS: &str = "(
 learning_rules=[(name=stdp, rule=stdp_hard, depression=0.01, depression_time=20 ms, potentiation=0.02, potentiation_time=20 ms)],
 stickiness=[(name=sticky, time=1 s)],

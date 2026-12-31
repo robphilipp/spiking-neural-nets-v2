@@ -36,6 +36,9 @@ pub struct NetworkDescription {
     /// What seeds each receiving neuron's random draws (`wiring`).
     #[serde(default)]
     pub wiring: WiringSeed,
+    /// How neurons are divided among shards and machines (`placement`).
+    #[serde(default)]
+    pub placement: Placement,
     /// The length in ms of the steps that neurons are computed in together (`time_step`), if they are to be: `None`
     /// computes each event at its own time.
     #[serde(default)]
@@ -58,6 +61,17 @@ pub enum WiringSeed {
     /// The connection's senders, receivers and pattern, and the receiver's name (`by_name`): adding neurons or
     /// connections leaves the others' draws as they were.
     ByName,
+}
+
+/// How neurons are divided among shards and machines (`placement`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Placement {
+    /// Each neuron by its place (`by_neuron`): every machine knows all of them.
+    #[default]
+    ByNeuron,
+    /// By patches of neurons that are close together (`by_area`): a machine knows only those in its area and near it. Random
+    /// places in a box follow from the neurons' numbers ([`crate::Scattered`]).
+    ByArea,
 }
 
 /// A neuromodulator: how it spreads from a release and how fast it is cleared.
@@ -265,9 +279,14 @@ impl NetworkDescription {
                 let mut h = StableHash::new();
                 for (list, tag) in [(&c.from, b'f'), (&c.to, b't')] {
                     h.bytes(&[tag]);
-                    for i in list.iter() {
-                        h.bytes(names.name(i).as_deref().unwrap_or("").as_bytes());
-                        h.bytes(&[0]);
+                    match self.placement {
+                        Placement::ByNeuron => {
+                            for i in list.iter() {
+                                h.bytes(names.name(i).as_deref().unwrap_or("").as_bytes());
+                                h.bytes(&[0]);
+                            }
+                        }
+                        Placement::ByArea => self.neurons.hash_names(list, &mut h),
                     }
                 }
                 match c.pattern {
