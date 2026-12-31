@@ -3,6 +3,7 @@
 //! - [`messages`]: the message enum [`SimMsg`], events [`Event`], and typed handles ([`NeuronRef`], [`Tell`]).
 //! - [`neuron`]: the neuron actor, a thin adapter between messages and `spikes-model`.
 //! - [`senders`]: which neuron each synapse comes from.
+//! - [`body`]: the body that muscles bend and neurons feel.
 //! - [`inputs`]: Poisson and periodic input actors.
 //! - [`modulators`]: neuromodulator releases and concentrations.
 //! - [`build`]: builds a runtime network from a parsed `.boo` description.
@@ -19,6 +20,7 @@
 //! rt.run_until(SimTime::from_start(SimDuration::from_secs(1)));
 //! ```
 
+pub mod body;
 pub mod build;
 mod connect;
 pub mod ids;

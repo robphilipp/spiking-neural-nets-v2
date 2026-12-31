@@ -1,6 +1,7 @@
 // The body view's model: which way a body bends when the muscles along its back and its belly pull. A picture of what
-// the muscles do, not a simulation of a body: no weight, no ground to push against, and nothing goes back to the
-// network. The body view (components/BodyView.tsx) draws it.
+// the muscles do, not a simulation of a body: no weight, no ground to push against. The body view
+// (components/BodyView.tsx) draws it. For neurons that feel the bend, the engine works it out by the same rule
+// (crates/spikes-network/src/body.rs; a test compares the two).
 
 import type { Body as NetworkBody, ListOf, Network, Neuron, Shape } from "@spikes/client";
 import { type BodySpec, selectNeurons } from "./chartView";

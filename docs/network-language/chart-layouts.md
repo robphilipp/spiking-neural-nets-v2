@@ -630,7 +630,8 @@ more. The back is drawn at the top, in blue, and the belly in red, each as stron
 - **How far it bends** goes by the difference between the sides, in Hz. A side that fires 25 Hz more than the other bends
   the body to about three quarters of the most it can; `bend = 2` takes half that.
 - **It's a picture of the muscles, not a simulation of a body.** There is no ground to push against, so it shows the shape
-  and not where the body would go. Nothing goes back to the network either: the neurons don't feel the bend.
+  and not where the body would go. The neurons
+  only feel the bend if the network says so ([stretch](reference-neuron-settings.md#record-stretch)).
 
 It needs to know which neurons fired, so it stays straight, and says so, when a very large network sends only counts per
 region.

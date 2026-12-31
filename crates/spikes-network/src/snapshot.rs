@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use spikes_model::{Background, NeuronState, Synapse, Synapses};
 use tempo_runtime::{ActorId, Persist, PersistField, SnapshotCodec, Timer};
 
+use crate::body::{Body, BodySnapshot};
 use crate::messages::{Event, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorRelease, ReleaseEvent};
 use crate::neuron::NeuronActor;
@@ -80,6 +81,18 @@ impl Persist<SimMsg, Event> for SignalInput {
     }
 }
 
+impl Persist<SimMsg, Event> for Body {
+    type State = BodySnapshot;
+
+    fn save(&self) -> BodySnapshot {
+        self.save_state()
+    }
+
+    fn restore(&mut self, s: BodySnapshot) {
+        self.restore_state(s);
+    }
+}
+
 impl PersistField for ModulatorField {
     type State = Vec<ReleaseEvent>;
 
@@ -102,6 +115,7 @@ pub fn snapshot_codec() -> SnapshotCodec<SimMsg, Event> {
         .stateless::<BackgroundInput>("background input")
         .stateless::<PulseInput>("pulse input")
         .actor::<SignalInput>("signal input")
+        .actor::<Body>("body")
         .stateless::<ModulatorRelease>("modulator release")
         .field::<ModulatorField>()
 }
@@ -132,6 +146,7 @@ mod tests {
             weight_events: Arc::default(),
             receptors: vec![Vec::new()],
             releases: vec![None],
+            pulls: vec![None],
             modulators: Arc::default(),
             plasticity_schedule: Vec::new(),
         });

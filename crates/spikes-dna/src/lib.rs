@@ -22,7 +22,7 @@ mod shape;
 mod syntax;
 pub mod units;
 
-pub use body::{Body, BodySide, Muscles, Touch};
+pub use body::{Body, BodySide, Muscles, Stretch, Touch};
 pub use convert::TIME_STEPS_MS;
 pub use description::{
     ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,

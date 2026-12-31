@@ -407,6 +407,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 "Makes the neuron feel a touch on the network's `body`, which you give it with the mouse.",
                 Value::Record { record: "touch" },
             ),
+            key(
+                "stretch",
+                "Makes the neuron feel the network's `body` bend.",
+                Value::List { record: "stretch" },
+            ),
         ],
     },
     RecordSchema {
@@ -567,6 +572,29 @@ pub static RECORDS: &[RecordSchema] = &[
             key("behind", "How far it feels from its own place toward the body's end (its tail).", UM).default("0 µm"),
             key("rate", "How often it gets input while it's touched, at random times.", q("frequency", "Hz")).default("100 Hz"),
             key("input", "Each of these inputs.", MV).default("12 mV"),
+        ],
+    },
+    RecordSchema {
+        name: "stretch",
+        doc: "A stretch of the body whose bend a neuron feels, and what that does to the neuron.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key(
+                "side",
+                "A bend toward this side excites the neuron, one toward the other side inhibits it.",
+                Value::Choice { values: BODY_SIDES },
+            )
+            .required(),
+            key(
+                "strength",
+                "How fast it moves the neuron's potential when the body bends the most it can.",
+                q("drive", "mV/ms"),
+            )
+            .required(),
+            key("ahead", "How far it feels from its own place toward the body's start (its head).", UM).default("0 µm"),
+            key("behind", "How far it feels from its own place toward the body's end (its tail).", UM).default("0 µm"),
+            key("fade_time", "How long a bend that stays is felt: the time constant with which it stops.", MS),
         ],
     },
     RecordSchema {

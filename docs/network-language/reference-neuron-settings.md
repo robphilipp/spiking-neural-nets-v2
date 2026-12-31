@@ -5,7 +5,7 @@
 *Part of [the network language](README.md). The other reference pages: [the network and placement](reference-network.md) · [synapses, connections and learning](reference-synapses.md).*
 
 Every setting of a neuron, and the records within them: intrinsic plasticity, resonance, homeostasis, adaptation, threshold adaptation, receptors and releases, the modulators they refer to, muscles, and
-         touch. A key marked *required* must be given; one with no default is off when absent.
+         what neurons feel of a body. A key marked *required* must be given; one with no default is off when absent.
 
 ## Record: neuronSettings
 
@@ -75,6 +75,7 @@ After an integrator crosses the threshold, the spike leaves after $\tau_\text{ri
 | `releases` | record: [modulatorRelease](#record-modulatorrelease) | – | A modulator this neuron releases when it spikes. |
 | `muscle` | record: [muscle](#record-muscle) | – | Makes the neuron a muscle of the network's `body`. |
 | `touch` | record: [touch](#record-touch) | – | Makes the neuron feel a touch on the network's `body`, which you give it with the mouse. |
+| `stretch` | list of [stretch](#record-stretch) | – | Makes the neuron feel the network's `body` bend. |
 
 ## Record: intrinsicPlasticity
 
@@ -323,3 +324,32 @@ A neuron needn't feel where its cell body is: many touch neurons feel along a fi
 | `behind` | length (µm) | `0 µm` | How far it feels from its own place toward the body's end (its tail). |
 | `rate` | frequency (Hz) | `100 Hz` | How often it gets input while it's touched, at random times. |
 | `input` | potential (mV) | `12 mV` | Each of these inputs. |
+
+## Record: stretch
+
+*Written as `stretch=[…]` in [neuronSettings](#record-neuronsettings).*
+
+**Purpose:** lets a neuron feel the network's [body](reference-network.md#record-body) bend, which closes the loop from the neurons to the muscles, the body and back.
+
+**What it does:** the neuron's potential $u$ gets a drive that goes with the bend $\kappa$, averaged over the stretch from `behind` the neuron to `ahead` of it:
+
+$$
+\frac{du}{dt} = \dots + S\,(b - \bar b), \qquad b = \pm\frac{\langle\kappa\rangle}{\kappa_\text{max}}, \qquad \tau \frac{d\bar b}{dt} = b - \bar b
+$$
+
+- $S$: `strength`
+- $\pm$: + for `side=back`, − for `side=belly`
+- $\kappa_\text{max}$: the body's `most_bend`
+- $\tau$: `fade_time`; without it, $\bar b = 0$
+
+**When:** the body feels a muscle's spike 5 ms later, and the neurons get their drive once a millisecond, 1 ms after it is worked out.
+
+**Input lost:** as all input from outside, what arrives during a neuron's refractory period does nothing.
+
+| Key | Value | Default | Meaning |
+| --- | --- | --- | --- |
+| `side` | `back`, `belly` | *required* | A bend toward this side excites the neuron, one toward the other side inhibits it. |
+| `strength` | drive (mV/ms) | *required* | How fast it moves the neuron's potential when the body bends the most it can. |
+| `ahead` | length (µm) | `0 µm` | How far it feels from its own place toward the body's start (its head). |
+| `behind` | length (µm) | `0 µm` | How far it feels from its own place toward the body's end (its tail). |
+| `fade_time` | time (ms) | – | How long a bend that stays is felt: the time constant with which it stops. |

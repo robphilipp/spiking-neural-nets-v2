@@ -161,7 +161,7 @@ $$
 - $D$: `full_difference`
 - $\kappa_\text{max}$: `most_bend`; $\kappa$ is above 0 where it bends toward the back
 
-It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. Nothing goes back to the network either: the neurons don't feel the bend, and stay where they are for connections and delays.
+It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. The neurons stay where they are for connections and delays. They only feel the bend if their [stretch](reference-neuron-settings.md#record-stretch) says so; without that, the simulation is the same as without a body.
 
 | Key | Value | Default | Meaning |
 | --- | --- | --- | --- |

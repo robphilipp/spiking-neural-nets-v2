@@ -246,7 +246,18 @@ tail. Switch **Touch** on in the [3D view](chart-layouts.md#network3d) and press
 hold it, the neurons that feel that place get input, 100 random pulses a second of 12 mV each unless their `touch` says
 otherwise ([touch](reference-neuron-settings.md#record-touch)).
 
-This is for drawing only. The simulation is the same with and without it: the neurons don't feel the bend.
+### Neurons that feel the bend
+
+So far the body is for drawing only, and the simulation is the same with and without it. A neuron can also feel the body
+bend, and then the bend acts back on the network:
+
+```
+(name=motor_neuron, stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]),
+```
+
+A bend toward the back, between the neuron's own place and 200 µm toward the head, excites it; one toward the belly inhibits
+it. `strength` is how fast its potential is pushed when the body bends the most it can. With `fade_time=3 s`, a bend that
+stays is felt less and less ([stretch](reference-neuron-settings.md#record-stretch)).
 
 ## Connections
 

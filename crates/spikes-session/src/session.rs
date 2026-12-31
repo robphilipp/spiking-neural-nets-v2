@@ -940,6 +940,7 @@ impl Session {
                 .time_step
                 .or(described)
                 .filter(|&step| step > SimDuration::ZERO),
+            ..BuildOptions::default()
         };
         let net = spikes_network::build(&mut rt, &inner.description, &options);
         // Sensors belong to a built network: numbering them afresh makes a rebuilt network with the same inputs

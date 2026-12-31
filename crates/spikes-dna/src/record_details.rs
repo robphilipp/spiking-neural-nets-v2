@@ -112,7 +112,7 @@ $$
 - $D$: `full_difference`
 - $\kappa_\text{max}$: `most_bend`; $\kappa$ is above 0 where it bends toward the back
 
-It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. Nothing goes back to the network either: the neurons don't feel the bend, and stay where they are for connections and delays."#,
+It's a picture of what the muscles do, not a simulation of a body: it has no weight and nothing to push against. The neurons stay where they are for connections and delays. They only feel the bend if their [stretch](reference-neuron-settings.md#record-stretch) says so; without that, the simulation is the same as without a body."#,
     ),
     (
         "muscle",
@@ -127,6 +127,25 @@ It's a picture of what the muscles do, not a simulation of a body: it has no wei
 **What it does:** the neuron feels the stretch of the body from `behind` it to `ahead` of it. While you touch that, it gets random input: a Poisson process with `rate`, each of `input`. So all neurons that feel the place get input, at times of their own.
 
 A neuron needn't feel where its cell body is: many touch neurons feel along a fiber that runs far from it. With `ahead` alone, it feels from its cell body forward."#,
+    ),
+    (
+        "stretch",
+        r#"**Purpose:** lets a neuron feel the network's [body](reference-network.md#record-body) bend, which closes the loop from the neurons to the muscles, the body and back.
+
+**What it does:** the neuron's potential $u$ gets a drive that goes with the bend $\kappa$, averaged over the stretch from `behind` the neuron to `ahead` of it:
+
+$$
+\frac{du}{dt} = \dots + S\,(b - \bar b), \qquad b = \pm\frac{\langle\kappa\rangle}{\kappa_\text{max}}, \qquad \tau \frac{d\bar b}{dt} = b - \bar b
+$$
+
+- $S$: `strength`
+- $\pm$: + for `side=back`, − for `side=belly`
+- $\kappa_\text{max}$: the body's `most_bend`
+- $\tau$: `fade_time`; without it, $\bar b = 0$
+
+**When:** the body feels a muscle's spike 5 ms later, and the neurons get their drive once a millisecond, 1 ms after it is worked out.
+
+**Input lost:** as all input from outside, what arrives during a neuron's refractory period does nothing."#,
     ),
     (
         "tube",

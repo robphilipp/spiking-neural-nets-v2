@@ -24,13 +24,14 @@ pub fn direct_delay(description: &spikes_dna::NetworkDescription) -> SimDuration
 }
 
 /// Likewise the shortest delay of any direct message between neurons on different nodes of a cluster: what the runtime's
-/// `min_node_delay` must be at most. Only modulator releases go between nodes (every node has its own copy of each
-/// input, for its own neurons); `SimDuration::MAX` without modulators.
+/// `min_node_delay` must be at most. Only modulator releases go between nodes, and muscles' spikes to a body that neurons
+/// feel (every node has its own copy of the body and of each input, for its own neurons); `SimDuration::MAX` without either.
 pub fn direct_delay_between_nodes(description: &spikes_dna::NetworkDescription) -> SimDuration {
     description
         .modulators
         .iter()
         .map(|m| SimDuration::from_millis_f64(m.latency_ms))
+        .chain((description.body.iter().filter(|b| b.is_felt())).map(|_| crate::body::PULL_DELAY))
         .fold(SimDuration::MAX, SimDuration::min)
 }
 

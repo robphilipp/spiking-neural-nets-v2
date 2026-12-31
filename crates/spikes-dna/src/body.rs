@@ -1,5 +1,6 @@
-//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`), and what feels a touch on it (`touch`). So
-//! far the simulation doesn't use it: it's for drawing the body, and for touching it in the app.
+//! A body that bends as the network's muscles pull (`body`, and neurons' `muscle`), what feels it bend (`stretch`), and what
+//! feels a touch on it (`touch`). The simulation uses it only if neurons feel it bend; otherwise it's for drawing the body, and
+//! for touching it in the app.
 
 use crate::NeuronRuns;
 
@@ -19,6 +20,16 @@ pub struct Body {
     pub muscles: Vec<Muscles>,
     /// The neurons that feel a touch on it, those with the same settings together, in order of their first neurons.
     pub touch: Vec<Touch>,
+    /// The neurons that feel it bend, those with the same settings together, in order of their first neurons. A neuron that
+    /// feels several stretches is in several.
+    pub stretch: Vec<Stretch>,
+}
+
+impl Body {
+    /// Whether its bend does anything to a neuron, so that the simulation needs it.
+    pub fn is_felt(&self) -> bool {
+        self.stretch.iter().any(|s| s.strength > 0.0)
+    }
 }
 
 /// Neurons that are muscles with the same settings.
@@ -43,6 +54,24 @@ pub struct Touch {
     pub rate_hz: f64,
     /// Each of these inputs, in mV (`input`).
     pub input_mv: f64,
+    /// Which neurons they are, in ascending order.
+    pub neurons: NeuronRuns,
+}
+
+/// Neurons that feel the body bend, with the same settings.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Stretch {
+    /// The side toward which a bend excites them; a bend the other way inhibits them (`side`).
+    pub side: BodySide,
+    /// How strongly, in mV per ms, when the body bends the most it can (`strength`).
+    pub strength: f64,
+    /// How far each feels from its own place along the body, in µm: toward the body's start, its head (`ahead`).
+    pub ahead_um: f64,
+    /// The same toward its end (`behind`).
+    pub behind_um: f64,
+    /// The time constant with which a bend that stays stops being felt, in ms (`fade_time`). None: it's felt as long as it
+    /// lasts.
+    pub fade_ms: Option<f64>,
     /// Which neurons they are, in ascending order.
     pub neurons: NeuronRuns,
 }

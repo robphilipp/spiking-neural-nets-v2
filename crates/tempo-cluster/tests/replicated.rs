@@ -213,13 +213,12 @@ fn listen(
         ..RuntimeConfig::default()
     });
     rt.buffer_events();
-    // (The group comes after its callers, whose IDs the listener needs; the first is number 0.)
-    let group = GroupId(0);
+    let group = rt.add_group(&[]);
     let callers: Vec<ActorId> = (0..PARTITIONS)
         .map(|p| rt.spawn_in(Partition(p), Caller { group }))
         .collect();
     let listener = rt.spawn_replicated(Listener { heard: 0, callers });
-    assert_eq!(rt.add_group(&[listener]), group);
+    rt.join_group(group, listener);
     if let Some(link) = link {
         rt.set_link(Arc::new(link));
     }

@@ -317,6 +317,8 @@ impl NetworkInfo {
         };
         body.muscles.iter_mut().for_each(|m| renumber(&mut m.neurons));
         body.touch.iter_mut().for_each(|t| renumber(&mut t.neurons));
+        // (Nothing asks what feels it bend.)
+        body.stretch.clear();
         body.muscles.retain(|m| !m.neurons.is_empty());
         body.touch.retain(|t| !t.neurons.is_empty());
         let has = |side| body.muscles.iter().any(|m| m.side == side);
