@@ -11,13 +11,17 @@
 //   line's comment gives the count), up to 12 mV. GABAergic neurons (DD, VD, RME, RIS, AVL, DVB, RIB) are inhibitory
 //   and all others excitatory: real signs also depend on the receptors (glutamate can inhibit, through chloride
 //   channels), which the connectome doesn't give. Where there is other evidence that glutamate inhibits, the connection
-//   has the type `glutamate_inhibitory`: so far 15. The 7 from the anterior touch neurons (ALM, AVM) onto the forward
+//   has the type `glutamate_inhibitory`: so far 19. The 7 from the anterior touch neurons (ALM, AVM) onto the forward
 //   command interneurons (PVC, AVB) are presumed inhibitory from behavior (touching the head stops forward movement),
 //   not measured. The 4 from PHB, a chemical sensor in the tail, onto AVA have good evidence: stimulating the tail
 //   inhibits AVA through the glutamate-gated chloride channel AVR-14 (Gat et al. 2023, "Integration of spatially
 //   opposing cues by a single interneuron guides decision-making in C. elegans", Cell Reports 42:113075; read in full).
 //   So do the 4 from AIB onto RIM, through AVR-14 too (Piggott et al. 2011, "The neural circuits and synaptic
 //   mechanisms underlying motor initiation in C. elegans", Cell).
+//   The other 4 are of the salt neurons, whose two sides differ, seen in search extracts only. ASEL, which answers to a
+//   rise, onto AIB (2): activating ASEL is reported to inhibit AIB. ASER, which answers to a fall, onto AIY (2): less
+//   certain. It comes partly from a model, and is said to turn around with the salt that the worm is used to. The
+//   network has the sign for a worm in salt that it is used to, or less.
 // - Four more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
 //   chloride channel LGC-55 in AVB; Pirri et al. 2009, Neuron 62:526-538), and AVB onto AVA (4, type
 //   `acetylcholine_inhibitory`: the usual view, but less certain: Zhang et al. 2025, below, say that the two act on
@@ -34,7 +38,7 @@
 // - KNOWN LIMITATION: smell, temperature and salt (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not
 //   the motor neurons (but salt bends the head, which DB and VB feel, so the worm goes forward). On that way AIY
 //   inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a neuron that is silent at rest, as all
-//   are here. Resting activity didn't solve it: see docs/notes.md.
+//   are here. Resting activity didn't solve it: see docs/senses.md.
 // - The same senses all excite AIY here. AFD is reported to inhibit it, through the glutamate-gated chloride channel
 //   GLC-3 (Ohnishi et al. 2011, EMBO J 30:1376), which would carry no signal either, for the same reason; for AWC the
 //   evidence conflicts, and for ASE it's weak.
@@ -71,7 +75,7 @@
 // - KNOWN LIMITATION: the worm doesn't crawl by itself. DB and VB feel the body bend and pass a wave on toward the
 //   tail, but nothing here starts one: that takes a rhythm from outside at the front
 //   (crawl-forward-by-feel.inputs.toml), and a steady drive. Without it back and belly contract together, not in turn.
-//   Nothing feels the bend for crawling backward. See docs/notes.md.
+//   Nothing feels the bend for crawling backward. See docs/body.md.
 // - Left out: 192 gap junctions between body muscles (96 pairs), 5 between them and neurons, and everything onto the
 //   muscles of the pharynx, the vulva and the gut, and other end organs.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
@@ -113,7 +117,7 @@ neuron_types=[
     // it. In the worm these neurons do respond to the bend ahead of them, which reaches about 200 µm (Wen et al. 2012,
     // Neuron 76:750-761; read in full). ASSUMPTIONS: how strongly, and that a bend that stays fades from the sense. The
     // fading goes against that paper: a neuron stayed active for about 30 s while the body was held bent. Without it,
-    // at this strength, the worm goes forward more often when it shouldn't. See docs/notes.md.
+    // at this strength, the worm goes forward more often when it shouldn't. See docs/body.md.
     (name=db, extends=neuron, stretch=[(side=back, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
     (name=vb, extends=neuron, stretch=[(side=belly, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
     // A body muscle: it fires all-or-none spikes, as in the worm. The settings are the neurons', not measured ones.
@@ -1092,8 +1096,8 @@ connections=[
     (from=ASEL, to=ADFR, type=chemical, weight=0.2),  // 1
     (from=ASEL, to=AFDR, type=chemical, weight=0.6),  // 3
     (from=ASEL, to=AIAL, type=chemical, weight=1.2),  // 6
-    (from=ASEL, to=AIBL, type=chemical, weight=3.2),  // 16
-    (from=ASEL, to=AIBR, type=chemical, weight=2.6),  // 13
+    (from=ASEL, to=AIBL, type=glutamate_inhibitory, weight=3.2),  // 16
+    (from=ASEL, to=AIBR, type=glutamate_inhibitory, weight=2.6),  // 13
     (from=ASEL, to=AIYL, type=chemical, weight=6.4),  // 32
     (from=ASEL, to=AIYR, type=chemical, weight=4.2),  // 21
     (from=ASEL, to=AIZL, type=chemical, weight=0.2),  // 1
@@ -1114,8 +1118,8 @@ connections=[
     (from=ASER, to=AIAR, type=chemical, weight=0.8),  // 4
     (from=ASER, to=AIBL, type=chemical, weight=0.8),  // 4
     (from=ASER, to=AIBR, type=chemical, weight=6.4),  // 32
-    (from=ASER, to=AIYL, type=chemical, weight=1.8),  // 9
-    (from=ASER, to=AIYR, type=chemical, weight=7.6),  // 38
+    (from=ASER, to=AIYL, type=glutamate_inhibitory, weight=1.8),  // 9
+    (from=ASER, to=AIYR, type=glutamate_inhibitory, weight=7.6),  // 38
     (from=ASER, to=AIZL, type=chemical, weight=0.2),  // 1
     (from=ASER, to=ASEL, type=chemical, weight=0.6),  // 3
     (from=ASER, to=ASHR, type=chemical, weight=0.4),  // 2
