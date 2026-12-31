@@ -44,6 +44,7 @@ cargo run --release -p spikes-server                                          # 
 cargo run -p spikes-sensor --example tones                                    # a sensor streaming into it
 npm install                                                                   # once, at the root (npm workspaces)
 (cd packages/spikes-client && npm test)                                      # TS client tests (needs: cargo build -p spikes-server)
+(cd apps/spikes-ui && npm test)                                             # UI unit tests, after a check of the React hooks (oxlint)
 (cd apps/spikes-ui && npm run build && npm run e2e)                          # UI tests in Chromium
 (cd apps/spikes-ui && npm run desktop)                                       # the desktop app (dev mode)
 (cd apps/spikes-ui && npm run desktop:selftest)                              # desktop self-test
