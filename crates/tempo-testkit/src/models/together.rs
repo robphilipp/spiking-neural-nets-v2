@@ -159,6 +159,10 @@ impl Stepper<Msg, Event> for Together {
         assert!(self.coming.iter().all(Vec::is_empty), "all has come in time");
     }
 
+    fn show(&mut self, member: u32, actor: &mut Cell) {
+        actor.clone_from(&self.cells[member as usize]);
+    }
+
     fn end(&mut self, members: &mut Members<'_, Cell, Msg, Event>) {
         members.each(|i, member| *member.actor = std::mem::take(&mut self.cells[i as usize]));
     }

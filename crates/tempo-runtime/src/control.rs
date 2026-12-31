@@ -174,7 +174,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
         match self.shared.shard_of(id) {
             Some(shard) => self.shared.submit(
                 shard,
-                Box::new(move |shard, world, _| tx.send(shard.actor_mut::<A>(world, id).map(|a| f(a)))),
+                Box::new(move |shard, world, _| tx.send(shard.actor::<A>(world, id).map(f))),
             ),
             None => tx.send(None),
         }
@@ -191,7 +191,7 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Control<M, E> {
         match self.shared.shard_of(id) {
             Some(shard) => self.shared.submit(
                 shard,
-                Box::new(move |shard, world, now| tx.send(shard.actor_mut::<A>(world, id).map(|a| f(a, now)))),
+                Box::new(move |shard, world, now| tx.send(shard.actor::<A>(world, id).map(|a| f(a, now)))),
             ),
             None => tx.send(None),
         }

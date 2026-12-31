@@ -185,6 +185,10 @@ impl Stepper<SimMsg, Event> for NeuronsInSteps {
         }
     }
 
+    fn show(&mut self, member: u32, actor: &mut NeuronActor) {
+        self.grid().give_back(member, &mut actor.state, &mut actor.synapses);
+    }
+
     fn end(&mut self, members: &mut Members<'_, NeuronActor, SimMsg, Event>) {
         let grid = self.grid();
         members.each(|number, m| grid.give_back(number, &mut m.actor.state, &mut m.actor.synapses));

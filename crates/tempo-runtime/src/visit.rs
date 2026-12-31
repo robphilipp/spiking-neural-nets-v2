@@ -7,13 +7,15 @@ use tempo_core::{ActorId, BlockId, SimTime};
 use crate::Actor;
 use crate::events::{Emitted, EventOut};
 use crate::shard::{Arena, KindStore, Shard};
+use crate::steps::Stepping;
 
 /// The actors of type `A` on one shard, for [`Control::visit`](crate::Control::visit) and
 /// [`Runtime::visit`](crate::Runtime::visit).
 pub struct Visit<'a, A, M, E> {
     shard: u16,
     at: SimTime,
-    stores: &'a [Box<dyn KindStore<M, E>>],
+    stores: &'a mut [Box<dyn KindStore<M, E>>],
+    stepping: Option<&'a mut Stepping<M, E>>,
     blocks: &'a [BlockId],
     events: &'a mut EventOut<E>,
     kind: PhantomData<fn() -> A>,
@@ -28,7 +30,7 @@ impl<A, M, E> std::fmt::Debug for Visit<'_, A, M, E> {
     }
 }
 
-impl<A: Actor<M, E>, M: 'static, E: Clone + 'static> Visit<'_, A, M, E> {
+impl<A: Actor<M, E>, M: Clone + 'static, E: Clone + 'static> Visit<'_, A, M, E> {
     /// The shard's number on this node, from 0.
     pub fn shard(&self) -> usize {
         usize::from(self.shard)
@@ -41,13 +43,18 @@ impl<A: Actor<M, E>, M: 'static, E: Clone + 'static> Visit<'_, A, M, E> {
 
     /// Goes through the actors, in the order of their IDs.
     pub fn each(&mut self, mut f: impl FnMut(&A, &mut Visited<'_, E>)) {
-        for (store, block) in self.stores.iter().zip(self.blocks) {
-            let Some(arena) = store.as_any().downcast_ref::<Arena<A>>() else {
-                continue;
-            };
-            for (index, actor) in (0..).zip(&arena.actors) {
+        for (store, block) in self.blocks.iter().enumerate() {
+            let arena = self.stores[store].as_any().downcast_ref::<Arena<A>>();
+            for index in 0..arena.map_or(0, |a| a.actors.len()) {
+                if let Some(stepping) = &mut self.stepping {
+                    stepping.show(self.stores, store, index as u32);
+                }
+                let arena = self.stores[store].as_any().downcast_ref::<Arena<A>>();
+                let Some(actor) = arena.and_then(|a| a.actors.get(index)) else {
+                    break;
+                };
                 let mut visited = Visited {
-                    id: ActorId::from_parts(*block, index),
+                    id: ActorId::from_parts(*block, index as u16),
                     at: self.at,
                     events: self.events,
                 };
@@ -96,7 +103,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let result = f(&mut Visit {
             shard: core.shard,
             at: core.window_end,
-            stores: &self.stores,
+            stores: &mut self.stores,
+            stepping: self.stepping.as_mut(),
             blocks: &core.blocks,
             events: &mut core.events,
             kind: PhantomData,
