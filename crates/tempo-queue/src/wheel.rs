@@ -27,7 +27,7 @@ use std::mem;
 
 use tempo_core::{OrderKey, SimDuration};
 
-use crate::{Entry, TimeQueue};
+use crate::{Entry, Room, TimeQueue};
 
 const SLOT_BITS: u32 = 6;
 const SLOTS: usize = 1 << SLOT_BITS;
@@ -41,6 +41,9 @@ pub struct WheelQueue<T> {
     /// The wheel's current tick.
     elapsed: u64,
     ready: BinaryHeap<Entry<T>>,
+    /// How many events were made ready at once last, and how much space they need.
+    readied: usize,
+    ready_room: Room,
     levels: Vec<Level<T>>,
     overflow: BinaryHeap<Entry<T>>,
     len: usize,
@@ -51,13 +54,35 @@ struct Level<T> {
     /// Bit `i` is set when slot `i` holds events.
     occupied: u64,
     slots: Vec<Vec<Entry<T>>>,
+    /// Large lists of slots that are empty now, for the next slots that need one. (If each slot kept its own, a level
+    /// would take the space of 64 full slots, although only a few are ever full at once.)
+    spare: Vec<Vec<Entry<T>>>,
+    /// How much space a slot's list needs.
+    room: Room,
 }
+
+/// Lists with space for more than this go from slot to slot.
+const LARGE: usize = 256;
+/// So many of them wait for a slot at most.
+const SPARE: usize = 2;
 
 impl<T> Level<T> {
     fn new() -> Self {
         Self {
             occupied: 0,
             slots: (0..SLOTS).map(|_| Vec::new()).collect(),
+            spare: Vec::new(),
+            room: Room::default(),
+        }
+    }
+
+    /// Takes back the list of a slot that has just been emptied, after it held `held`.
+    fn keep(&mut self, slot: usize, mut list: Vec<Entry<T>>, held: usize) {
+        self.room.emptied(&mut list, held);
+        if list.capacity() <= LARGE {
+            self.slots[slot] = list;
+        } else if self.spare.len() < SPARE {
+            self.spare.push(list);
         }
     }
 }
@@ -81,6 +106,8 @@ impl<T> WheelQueue<T> {
             bucket_ns: bucket.as_nanos(),
             elapsed: 0,
             ready: BinaryHeap::new(),
+            readied: 0,
+            ready_room: Room::default(),
             levels: (0..LEVELS).map(|_| Level::new()).collect(),
             overflow: BinaryHeap::new(),
             len: 0,
@@ -111,7 +138,15 @@ impl<T> WheelQueue<T> {
         } else {
             let slot = ((tick >> (level as u32 * SLOT_BITS)) as usize) & (SLOTS - 1);
             let lvl = &mut self.levels[level];
-            lvl.slots[slot].push(entry);
+            let list = &mut lvl.slots[slot];
+            if list.len() == LARGE
+                && list.capacity() == LARGE
+                && let Some(mut larger) = lvl.spare.pop()
+            {
+                larger.append(list);
+                *list = larger;
+            }
+            list.push(entry);
             lvl.occupied |= 1 << slot;
         }
     }
@@ -133,6 +168,10 @@ impl<T> WheelQueue<T> {
     /// Advances the wheel until `ready` holds the smallest entry. Returns `false` if the queue is empty.
     fn refill(&mut self) -> bool {
         while self.ready.is_empty() {
+            let readied = mem::take(&mut self.readied);
+            if let Some(enough) = self.ready_room.after(readied, self.ready.capacity()) {
+                self.ready.shrink_to(enough);
+            }
             if let Some(level) = self.levels.iter().position(|l| l.occupied != 0) {
                 // The lowest occupied level holds the earliest events: everything in it lies inside the current
                 // slot of every higher level.
@@ -147,11 +186,12 @@ impl<T> WheelQueue<T> {
                 debug_assert!(slot_start > self.elapsed, "wheel slots must lie ahead of elapsed");
                 self.elapsed = slot_start;
 
+                let held = entries.len();
                 for entry in entries.drain(..) {
                     self.place(entry);
                 }
                 // Cascaded entries land in `ready` or lower levels, never back in this slot; keep the allocation.
-                self.levels[level].slots[slot] = entries;
+                self.levels[level].keep(slot, entries, held);
                 self.pull_overflow();
             } else if let Some(min) = self.overflow.peek() {
                 self.elapsed = self.tick(&min.key);
@@ -159,6 +199,7 @@ impl<T> WheelQueue<T> {
             } else {
                 return false;
             }
+            self.readied = self.ready.len();
         }
         true
     }
@@ -275,6 +316,38 @@ mod tests {
         assert!(q.next_batch().is_none(), "events are ready already");
         assert_eq!(q.len(), 3);
         assert_eq!(drain(&mut q), vec![10_100, 10_300, 90_000]);
+    }
+
+    /// So many entries it has space for.
+    fn space(q: &WheelQueue<u64>) -> usize {
+        let of = |lists: &[Vec<Entry<u64>>]| lists.iter().map(Vec::capacity).sum::<usize>();
+        let levels = q.levels.iter().map(|l| of(&l.slots) + of(&l.spare));
+        q.ready.capacity() + levels.sum::<usize>()
+    }
+
+    #[test]
+    fn it_takes_the_space_of_what_it_holds() {
+        const N: u64 = 200_000;
+        let mut q = WheelQueue::new();
+        // All at once, and then each again and again, some ms later: over so many of its slots, each has been full.
+        for i in 0..N {
+            q.push(key(5_000_000, i), i);
+        }
+        let (mut most, mut popped, mut last) = (0, 0, SimTime::ZERO);
+        while let Some((k, i)) = q.pop() {
+            assert!(k.at >= last);
+            (last, popped) = (k.at, popped + 1);
+            if last < SimTime::from_nanos(300_000_000) {
+                let wait = 5_000_000 + (i * 7_919 + popped) % 10_000_000;
+                q.push(key(k.at.as_nanos() + wait, i), i);
+            }
+            if popped > 2 * N && popped % 10_000 == 0 {
+                most = most.max(space(&q));
+            }
+        }
+        assert!(popped > 20 * N, "{popped}");
+        // (With a list for each slot that keeps its space, it was 47 times as many.)
+        assert!(most < 5 * N as usize, "space for {most} entries");
     }
 
     #[test]

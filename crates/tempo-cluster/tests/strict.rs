@@ -165,6 +165,7 @@ fn three_nodes_over_tcp_match_one_process() {
                                 42,
                                 link.sink(),
                                 Duration::from_secs(10),
+                                &|| true,
                             )
                             .unwrap();
                             link.attach(Arc::new(transport));

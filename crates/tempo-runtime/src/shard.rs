@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tempo_core::{ActorId, BlockId, OrderKey, SimDuration, SimTime, fetch_ahead};
-use tempo_queue::{HeapQueue, TimeQueue, WheelQueue};
+use tempo_queue::{HeapQueue, Room, TimeQueue, WheelQueue};
 
 use crate::activity::{Activity, EventCounts};
 use crate::barrier::{Decision, Proposal, WindowBarrier};
@@ -919,6 +919,7 @@ pub(crate) struct Shard<M, E> {
     pub(crate) stepping: Option<Stepping<M, E>>,
     /// What the queue had for the current round, in order.
     queued: VecDeque<(OrderKey, Item<M>)>,
+    queued_room: Room,
     /// The events of the current round.
     round: Round<M>,
     pub(crate) pacing: PacingStats,
@@ -933,6 +934,7 @@ pub(crate) struct Shard<M, E> {
     handled: EventCounts,
     /// Reused buffer for draining mailboxes.
     spare: Batch<M>,
+    spare_room: Room,
 }
 
 /// The shared state of one multi-shard run.
@@ -1110,6 +1112,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             restless: Restless::default(),
             stepping: None,
             queued: VecDeque::new(),
+            queued_room: Room::default(),
             round: Round::default(),
             pacing: PacingStats::default(),
             groups: Vec::new(),
@@ -1118,6 +1121,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             sync_wait: std::time::Duration::ZERO,
             handled,
             spare: Vec::new(),
+            spare_room: Room::default(),
         }
     }
 
@@ -1493,6 +1497,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         while let Some(event) = self.core.queue.pop_before(to) {
             self.queued.push_back(event);
         }
+        let mut queued = self.queued.len();
         if self.stepping.is_some() {
             // Whole steps: what changes for all of them is changed at the beginning.
             self.core.round_end = to;
@@ -1500,6 +1505,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             while let Some((key, item)) = self.collect(world, to) {
                 self.deliver(world, key, item);
             }
+            self.release_queued(queued);
             self.take_turns(world, from, Limit::Time(to));
             self.core.round_end = SimTime::ZERO;
             return to;
@@ -1511,6 +1517,9 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             self.core.round_end = to;
             self.core.calendar.go_to(from);
             let change = self.collect(world, to);
+            if self.queued.is_empty() {
+                self.release_queued(std::mem::take(&mut queued));
+            }
             let limit = change.as_ref().map_or(Limit::Time(to), |(key, _)| Limit::Event(*key));
             self.take_turns(world, from, limit);
             let Some((key, item)) = change else {
@@ -1531,6 +1540,13 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             self.core.queue.push(key, item);
         }
         to
+    }
+
+    /// Gives back the space of a burst, once nothing is left of the `held` events that the queue had for a round.
+    fn release_queued(&mut self, held: usize) {
+        if let Some(enough) = self.queued_room.after(held, self.queued.capacity()) {
+            self.queued.shrink_to(enough);
+        }
     }
 
     /// Adds what the queue had before `to` to the round, up to the first event that changes what actors share, which it
@@ -1740,9 +1756,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 }
                 std::mem::swap(&mut *mailbox, &mut self.spare);
             }
+            let held = self.spare.len();
             for (key, item) in self.spare.drain(..) {
                 self.core.queue.push(key, item);
             }
+            self.spare_room.emptied(&mut self.spare, held);
         }
     }
 

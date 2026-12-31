@@ -65,6 +65,9 @@ them (0.2 seconds and 0.3 GB, for 1/64 of those neurons):
 - The engine's machine still collects recordings and saved runs. For now, the network's state has to fit there to be saved. When a
   saved run continues, each machine gets only its own part.
 
+- Building can take minutes, and much longer on one machine than on another. They wait for each other. If one of them fails,
+  the build ends right away on all of them.
+
 Results don't depend on the number of machines and shards, as ever.
 
 ## Machines that aren't equally fast

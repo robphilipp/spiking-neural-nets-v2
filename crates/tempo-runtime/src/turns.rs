@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use tempo_core::{ActorId, OrderKey, SimDuration, SimTime};
+use tempo_queue::{Room, trim};
 
 use crate::route::{Edges, ToPass};
 use crate::shard::DeliveryKind;
@@ -158,6 +159,9 @@ pub(crate) struct Calendar<M> {
     len: usize,
     /// An empty list, kept for its space.
     spare: Vec<Going>,
+    /// How much space a day's lists need.
+    going_room: Room,
+    mail_room: Room,
 }
 
 impl<M> Calendar<M> {
@@ -180,6 +184,8 @@ impl<M> Calendar<M> {
             first_sent: 0,
             len: 0,
             spare: Vec::new(),
+            going_room: Room::default(),
+            mail_room: Room::default(),
         }
     }
 
@@ -291,6 +297,7 @@ impl<M> Calendar<M> {
             self.sent.pop_front();
             self.first_sent = self.first_sent.wrapping_add(1);
         }
+        trim(&mut self.sent);
     }
 
     fn sent(&self, number: u32) -> &Sent<M> {
@@ -341,6 +348,9 @@ impl<M> Calendar<M> {
             });
             mail.extend(now.inspect(|_| taken += 1).filter_map(|m| apart.mail(m)));
             day.first = first;
+            if day.mail.is_empty() {
+                self.mail_room.emptied(&mut day.mail, taken);
+            }
         }
         if !day.signals.is_empty() {
             let mut signals = std::mem::take(&mut day.signals);
@@ -365,6 +375,7 @@ impl<M> Calendar<M> {
             day.signals = signals;
         }
         let day_end = self.day_end(from);
+        let held = going.len();
         let mut all = going.drain(..);
         while let Some(mut g) = all.next() {
             if let Some(later) = all.as_slice().get(2) {
@@ -399,6 +410,7 @@ impl<M> Calendar<M> {
             }
         }
         drop(all);
+        self.going_room.emptied(&mut going, held);
         self.spare = going;
         self.len -= taken;
         start
@@ -508,6 +520,10 @@ pub(crate) struct Round<M> {
     keys: Vec<u64>,
     /// See [`Self::split`].
     pieces: VecDeque<Piece<M>>,
+    /// How much space the lists of signals, mail and a group need.
+    signals_room: Room,
+    mail_room: Room,
+    group_room: Room,
 }
 
 impl<M> Default for Round<M> {
@@ -524,6 +540,9 @@ impl<M> Default for Round<M> {
             counts: Vec::new(),
             keys: Vec::new(),
             pieces: VecDeque::new(),
+            signals_room: Room::default(),
+            mail_room: Room::default(),
+            group_room: Room::default(),
         }
     }
 }
@@ -615,8 +634,7 @@ impl<M: Clone> Round<M> {
             }
             self.mail.append(&mut mail);
         }
-        self.signals.clear();
-        self.runs.clear();
+        self.empty_signals();
         (self.sorted, self.store) = (0, 0);
         self.sort_mail(homes, actors);
     }
@@ -678,7 +696,8 @@ impl<M: Clone> Round<M> {
             (s.at, sent.src, sent.seq, s.edge)
         };
         // Counting takes a look at every actor; with few signals, comparing them is faster.
-        if group.len() * 8 < actors {
+        let held = group.len();
+        if held * 8 < actors {
             group.sort_unstable_by(|(a, s), (b, t)| a.cmp(b).then_with(|| place(s).cmp(&place(t))));
             let mut last = None;
             for (i, (actor, s)) in group.drain(..).enumerate() {
@@ -688,6 +707,7 @@ impl<M: Clone> Round<M> {
                 }
                 sorted[i] = s;
             }
+            self.group_room.emptied(group, held);
             return;
         }
         let mask = actors - 1;
@@ -739,7 +759,7 @@ impl<M: Clone> Round<M> {
                 }
             }
         }
-        group.clear();
+        self.group_room.empty(group);
     }
 
     fn sort_mail(&mut self, homes: &[Home], actors: u32) {
@@ -807,9 +827,19 @@ impl<M: Clone> Round<M> {
 
     /// Its events are done.
     pub(crate) fn clear(&mut self) {
+        self.empty_signals();
+        if let Some(enough) = self.mail_room.after(self.mail.len(), self.mail.capacity()) {
+            (self.mail, self.order) = (Vec::with_capacity(enough), Vec::with_capacity(enough));
+        }
+        self.mail.clear();
+    }
+
+    fn empty_signals(&mut self) {
+        if let Some(enough) = self.signals_room.after(self.signals.len(), self.signals.capacity()) {
+            (self.signals, self.runs) = (Vec::with_capacity(enough), Vec::with_capacity(enough));
+        }
         self.signals.clear();
         self.runs.clear();
-        self.mail.clear();
     }
 
     /// The first actor from `cursor` on that has an event. (Call [`Self::sort_more`] first, until it has nothing to do.)

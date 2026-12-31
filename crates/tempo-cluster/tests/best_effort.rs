@@ -28,9 +28,16 @@ fn links() -> Vec<StrictLink<LifMsg>> {
                 let addresses = &addresses;
                 s.spawn(move || {
                     let link = StrictLink::new(n as u32, SHARDS.len() as u32, SHARDS[n], Vec::new());
-                    let t =
-                        TcpTransport::connect(n as u32, listener, addresses, 7, link.sink(), Duration::from_secs(10))
-                            .unwrap();
+                    let t = TcpTransport::connect(
+                        n as u32,
+                        listener,
+                        addresses,
+                        7,
+                        link.sink(),
+                        Duration::from_secs(10),
+                        &|| true,
+                    )
+                    .unwrap();
                     link.attach(Arc::new(t));
                     link.set_lockstep(false);
                     link

@@ -2389,3 +2389,22 @@ fn a_large_network_is_divided_into_the_same_shares() {
         },
     )
 }
+
+/// A node that has built its part waits for the later ones to connect to it, for as long as they build.
+#[test]
+fn a_cluster_builds_although_its_last_node_is_much_slower() {
+    tempo_testkit::with_timeout(
+        Duration::from_secs(60),
+        "a_cluster_builds_although_its_last_node_is_much_slower",
+        || {
+            let engine = Engine::new();
+            let mut nodes = agents(3);
+            // (Longer than nodes wait before they first report how they are doing.)
+            nodes[2] = slow_way_to(nodes[2].clone(), Duration::from_millis(800));
+            let session = engine.create("t", data("networks", "stdp-test.boo")).unwrap();
+            session.set_nodes(nodes).unwrap();
+            let built = session.build(BuildSettings::default()).unwrap();
+            assert!(built.synapse_count > 0);
+        },
+    );
+}
