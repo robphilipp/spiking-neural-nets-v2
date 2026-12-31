@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use spikes_dna::{NetworkDescription, Neurons, Placement, SynapseSpec};
+use spikes_dna::{NetworkDescription, NeuronRuns, Neurons, Placement, SynapseSpec};
 use spikes_model::{LearningRule, NeuronParams, Receptor, Sign, SynapseParams};
 use tempo_runtime::parallel::cores;
 use tempo_runtime::placement::{Partition, spatial_partitions_pinned, spatial_partitions_weighted};
@@ -286,15 +286,15 @@ impl Network {
         names
     }
 
-    /// Forgets the listed places of all neurons but those `rt` has: after that, how long a new connection from or onto one would be ([`Self::connection`]) isn't known here.
-    /// Returns the neurons as they are now, if there are such places.
-    pub fn keep_own_places(&mut self, rt: &Runtime) -> Option<Neurons> {
+    /// Forgets the listed places of all neurons but its `own` (ascending): after that, how long a new connection from or onto
+    /// another one would be ([`Self::connection`]) isn't known here. Returns the neurons as they are now, if there are such
+    /// places.
+    pub fn keep_own_places(&mut self, own: &NeuronRuns) -> Option<Neurons> {
         let neurons = self.names.neurons();
         if !neurons.are_listed() {
             return None;
         }
-        let own = (0..).zip(self.ids.iter()).filter(|&(_, id)| rt.is_local(id));
-        let neurons = neurons.keeping(&own.map(|(i, _)| i).collect());
+        let neurons = neurons.keeping(own);
         self.names = Arc::new(self.names.of(neurons.clone()));
         Some(neurons)
     }

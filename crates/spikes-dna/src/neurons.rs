@@ -56,6 +56,8 @@ pub struct PopulationView<'a> {
     pub template: &'a NeuronDescription,
     /// Their names, when named one by one (else `<name>-<i>`).
     pub names: Option<&'a [String]>,
+    /// Where they are.
+    pub places: &'a Places,
 }
 
 impl PopulationNeurons {
@@ -360,6 +362,7 @@ impl Neurons {
             count: p.places.len() as u32,
             template: &p.template,
             names: p.names.as_deref(),
+            places: &p.places,
         })
     }
 

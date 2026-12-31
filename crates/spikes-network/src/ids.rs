@@ -1,7 +1,9 @@
 //! Which actor each neuron is, and which neuron an actor is.
 
+use std::ops::Range;
 use std::sync::Arc;
 
+use spikes_dna::NeuronRuns;
 use tempo_runtime::{ActorId, BlockId};
 
 /// The actors behind a network's neurons, both ways. A copy shares them.
@@ -144,6 +146,39 @@ impl NeuronIds {
         }
     }
 
+    /// The neurons, in order, in stretches of consecutive ones whose actors are in the same block, so on the same shard of the
+    /// same node: each with the first one's actor. (Neighbors can be in the same block, too.)
+    pub fn stretches(&self) -> impl Iterator<Item = (Range<u32>, ActorId)> + '_ {
+        self.stretches_from(0)
+    }
+
+    /// The same without the neurons before `first`.
+    pub fn stretches_from(&self, first: u32) -> impl Iterator<Item = (Range<u32>, ActorId)> + '_ {
+        let mut next = first;
+        std::iter::from_fn(move || {
+            let first = next;
+            let actor = self.get(first)?;
+            next = match &self.0 {
+                Tables::Each(own) => {
+                    let block = |id: &u32| id >> 16;
+                    let there = &own.ids[first as usize..];
+                    first + there.iter().take_while(|id| block(id) == block(&there[0])).count() as u32
+                }
+                Tables::Runs(own) => own.numbers.first(own.numbers.of(first).0 + 1),
+            };
+            Some((first..next, actor))
+        })
+    }
+
+    /// The neurons, ascending, whose actors are `here`, which must hold for all actors of a block or none.
+    pub fn those(&self, here: impl Fn(ActorId) -> bool) -> NeuronRuns {
+        let mut found = NeuronRuns::new();
+        for (neurons, _) in self.stretches().filter(|(_, first)| here(*first)) {
+            found.push_range(neurons);
+        }
+        found
+    }
+
     /// Every neuron's actor, in order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = ActorId> + Clone + '_ {
         (0..self.len()).map(|i| self.at(i as u32))
@@ -257,6 +292,8 @@ mod tests {
         let ids = NeuronIds::new(actors.iter().copied());
         assert_eq!(ids.len(), 5);
         assert!(ids.iter().eq(actors.iter().copied()));
+        assert!((ids.stretches()).eq(actors.iter().zip(0..).map(|(&id, i)| (i..i + 1, id))));
+        assert_eq!(ids.those(|id| id.block() == BlockId::new(9)), vec![0, 2, 4].into());
         for (&actor, i) in actors.iter().zip(0..) {
             assert_eq!((ids.get(i), ids.index(actor)), (Some(actor), Some(i)));
         }
@@ -291,6 +328,11 @@ mod tests {
             (0..count).map(move |i| ActorId::from_parts(first.block(), first.index_in_block() + i as u16))
         });
         assert!(ids.iter().eq(expected));
+        assert!((ids.stretches()).eq(runs.iter().map(|&(first, count, id)| (first..first + count, id))));
+        let in_block = |block| ids.those(|id| id.block() == BlockId::new(block));
+        assert_eq!(in_block(3), vec![0, 1, 2, 3, 4, 35_005, 35_006].into());
+        assert_eq!(in_block(9), (35_007..95_010).into());
+        assert!(in_block(4).is_empty());
         for (id, i) in ids.iter().zip(0..) {
             assert_eq!(ids.index(id), Some(i));
         }
@@ -317,6 +359,13 @@ mod tests {
         let runs: Vec<_> = (0..1_999).map(|k| ((7 * k + 3) % 1_999, 1, id(k))).collect();
         let ids = NeuronIds::in_runs(1_999, runs.clone());
         assert!(matches!(ids.0, Tables::Each(_)));
+        let mut next = 0;
+        for (neurons, first) in ids.stretches() {
+            assert_eq!((neurons.start, ids.get(next)), (next, Some(first)));
+            assert!(neurons.clone().all(|i| ids.at(i).block() == first.block()));
+            next = neurons.end;
+        }
+        assert_eq!(next, 1_999);
         for (i, _, actor) in runs {
             assert_eq!((ids.get(i), ids.index(actor)), (Some(actor), Some(i)));
         }
