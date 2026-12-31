@@ -10,10 +10,10 @@ use spikes_model::{
     SynapseParams, Synapses, Wakeup, WeightChange,
 };
 use tempo_runtime::{
-    Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, Reserved, SimDuration, SimTime, Timer, Turn, fetch_ahead,
+    Actor, ActorId, ActorRng, Arrival, Ctx, EdgeIdx, GroupId, Reserved, SimDuration, SimTime, Timer, Turn, fetch_ahead,
 };
 
-use crate::messages::{Event, NeuronMsg, SimMsg};
+use crate::messages::{Event, InputMsg, NeuronMsg, SimMsg};
 use crate::modulators::{ModulatorField, ModulatorKind, release};
 use crate::senders::Senders;
 
@@ -26,6 +26,9 @@ pub struct NetworkParams {
     pub receptors: Vec<Vec<Receptor>>,
     /// Each population's modulator release on spiking: (modulator, amount).
     pub releases: Vec<Option<(u16, f64)>>,
+    /// Which populations are muscles of a body that neurons feel: where their spikes go besides their targets, and how
+    /// long that takes.
+    pub pulls: Vec<Option<(GroupId, SimDuration)>>,
     /// The network's modulators.
     pub modulators: Arc<Vec<ModulatorKind>>,
     /// Synapse parameter sets, indexed by [`Synapse::params`].
@@ -367,6 +370,9 @@ impl Works<'_> {
         }
         if let Some((kind, amount)) = self.params.releases[self.population] {
             release(ctx, &self.params.modulators, kind, amount, self.position, at);
+        }
+        if let Some((body, delay)) = self.params.pulls[self.population] {
+            ctx.multicast(body, rise + delay, SimMsg::Input(InputMsg::Pull));
         }
     }
 

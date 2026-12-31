@@ -11,6 +11,7 @@ use tempo_runtime::placement::{spatial_partitions_pinned, spatial_partitions_wei
 use tempo_runtime::{ActorId, Jitter, SimDuration, parallel};
 
 use crate::Runtime;
+use crate::body::Body;
 use crate::connect::Connecting;
 use crate::ids::NeuronIds;
 use crate::messages::{ModulatorRef, NeuronRef};
@@ -43,6 +44,8 @@ pub struct BuildOptions {
     /// Compute all neurons together in steps of this length ([`Runtime::run_in_steps`]) instead of each event at its own
     /// time, if everything in the network can be: [`Network::time_step`], [`Network::not_in_steps`].
     pub time_step: Option<SimDuration>,
+    /// How often the bend of a body that neurons feel is worked out and felt ([`crate::body::TICK`]).
+    pub body_tick: SimDuration,
 }
 
 impl Default for BuildOptions {
@@ -56,6 +59,7 @@ impl Default for BuildOptions {
             nodes: HashMap::new(),
             threads: 0,
             time_step: None,
+            body_tick: crate::body::TICK,
         }
     }
 }
@@ -278,8 +282,9 @@ impl<T: std::fmt::Debug> Table<T> {
 /// differ a little.)
 const MOST_NEURONS_IN_STEPS: usize = 900_000;
 
-/// A population: dynamics, receptors, and modulator release on spiking.
-type Population = (NeuronParams, Vec<Receptor>, Option<(u16, f64)>);
+/// A population: dynamics, receptors, modulator release on spiking, and whether its spikes pull a body that neurons
+/// feel.
+type Population = (NeuronParams, Vec<Receptor>, Option<(u16, f64)>, bool);
 
 /// Each neuron's expected work, for placement: 1, plus its expected incoming connections (a connection with
 /// `within` is counted as if the radius took in every sender).
@@ -353,7 +358,7 @@ fn synapse_params(spec: &SynapseSpec, description: &NetworkDescription, frozen: 
 
 /// A neuron's parameters, receptors and release; with plasticity frozen, without intrinsic plasticity,
 /// homeostasis or three-factor learning.
-fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams, Vec<Receptor>, Option<(u16, f64)>) {
+fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool, pulls: bool) -> Population {
     let mut params = d.params().clone();
     let mut receptors = d.receptors().to_vec();
     if frozen {
@@ -363,7 +368,7 @@ fn neuron_params(d: &spikes_dna::NeuronView<'_>, frozen: bool) -> (NeuronParams,
             r.three_factor = None;
         }
     }
-    (params, receptors, d.release())
+    (params, receptors, d.release(), pulls)
 }
 
 /// Builds `description` into `rt`: one actor per neuron, placed by location; one route per neuron with
@@ -385,11 +390,14 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     let mut kinds: Vec<Kind> = Vec::new();
     let mut seen: HashMap<*const spikes_dna::NeuronDescription, u32> = HashMap::new();
     // Each neuron's kind.
-    let neuron_kinds: Vec<u32> = (description.neurons.iter())
-        .map(|d| {
+    let felt = description.body.as_ref().filter(|b| b.is_felt());
+    let is_muscle = |i: u32| felt.is_some_and(|b| b.muscles.iter().any(|m| m.neurons.position(i).is_some()));
+    let neuron_kinds: Vec<u32> = (0u32..)
+        .zip(description.neurons.iter())
+        .map(|(i, d)| {
             *seen.entry(std::ptr::from_ref(d.template())).or_insert_with(|| {
                 kinds.push(Kind {
-                    population: population_table.insert(neuron_params(&d, options.freeze_plasticity)),
+                    population: population_table.insert(neuron_params(&d, options.freeze_plasticity, is_muscle(i))),
                     conduction_m_per_s: d.conduction_m_per_s(),
                     inhibitory: d.inhibitory(),
                 });
@@ -425,7 +433,7 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         population_table
             .items
             .iter()
-            .flat_map(|(_, receptors, _)| receptors)
+            .flat_map(|(_, receptors, ..)| receptors)
             .any(|r| usize::from(r.modulator) == k && effect(r))
     };
     let modulators: Arc<Vec<ModulatorKind>> = Arc::new(
@@ -443,19 +451,21 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
     if !modulators.is_empty() {
         rt.add_field(ModulatorField::new(Arc::clone(&modulators)));
     }
-    let (neurons, receptors, releases) = population_table.items.into_iter().fold(
-        (Vec::new(), Vec::new(), Vec::new()),
-        |(mut n, mut r, mut l), (neuron, receptors, release)| {
-            n.push(neuron);
-            r.push(receptors);
-            l.push(release);
-            (n, r, l)
-        },
-    );
+    // Where the muscles' spikes go. (The body itself comes after the neurons, whose IDs it doesn't change so.)
+    let body = felt.map(|_| rt.add_group(&[]));
+    let pull_delay = crate::body::PULL_DELAY.max(rt.node_delay());
+    let (mut neurons, mut receptors, mut releases, mut pulls) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (neuron, own, release, muscle) in population_table.items {
+        neurons.push(neuron);
+        receptors.push(own);
+        releases.push(release);
+        pulls.push(body.filter(|_| muscle).map(|body| (body, pull_delay)));
+    }
     let params = Arc::new(NetworkParams {
         neurons,
         receptors,
         releases,
+        pulls,
         modulators,
         synapses: synapse_table.items,
         record_weights: options.record_weights,
@@ -498,6 +508,12 @@ pub fn build(rt: &mut Runtime, description: &NetworkDescription, options: &Build
         .collect();
     drop(partitions);
     let ids = NeuronIds::new(ids.into_iter());
+    if let Some(group) = body
+        && let Some(body) = Body::of(description, |i| ids.at(i), options.body_tick)
+    {
+        let body = rt.spawn_replicated(body);
+        rt.join_group(group, body);
+    }
 
     // On a cluster, a neuron's targets may all be on other nodes: every neuron sends along its route (an empty one costs a
     // lookup per spike). Alone, only the neurons with targets do: it's switched on when a neuron gains a connection.

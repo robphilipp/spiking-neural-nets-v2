@@ -89,6 +89,8 @@ pub enum NeuronMsg {
 pub enum InputMsg {
     /// Its own timer.
     Tick,
+    /// For the network's body ([`crate::body::Body`]): the sender is a muscle, and now its spike pulls.
+    Pull,
 }
 
 impl From<NeuronMsg> for SimMsg {

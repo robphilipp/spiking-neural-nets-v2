@@ -7,7 +7,7 @@ use spikes_dna::{NetworkDescription, NeuronRuns};
 use spikes_model::grid::{self, Grid};
 use tempo_runtime::{EdgeIdx, Members, SimDuration, SimTime, Stepper, Steps};
 
-use crate::messages::{Event, NeuronMsg, SimMsg};
+use crate::messages::{Event, InputMsg, NeuronMsg, SimMsg};
 use crate::neuron::{NetworkParams, NeuronActor};
 
 /// Why a network's neurons and connections can't be computed in steps of this length, if they can't.
@@ -160,6 +160,9 @@ impl Stepper<SimMsg, Event> for NeuronsInSteps {
                     if neuron.sends {
                         let mv = params.neurons[neuron.population as usize].spike_mv as f32;
                         ctx.fanout_at(at + half, SimMsg::Neuron(NeuronMsg::Spike { mv }));
+                    }
+                    if let Some((body, delay)) = params.pulls[neuron.population as usize] {
+                        ctx.multicast(body, spiker.rise + delay, SimMsg::Input(InputMsg::Pull));
                     }
                 });
             }

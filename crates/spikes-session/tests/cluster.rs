@@ -1924,3 +1924,64 @@ fn collecting_a_recording_can_be_stopped() {
         },
     );
 }
+
+/// Muscles and the neurons that feel the body bend, spread over the nodes: every spike, by neuron.
+fn crawler(engine: &Engine, nodes: Vec<String>, shards: usize, node_delay: SimDuration) -> Vec<String> {
+    let mut populations = String::new();
+    let mut connections = String::new();
+    for (side, y) in [("back", 20), ("belly", -20)] {
+        populations += &format!(
+            "(name={side}, muscle=(side={side}), count=20, line=(from=[0, {y}, 0], to=[1000, {y}, 0])),
+             (name={side}_motor, stretch=[(side={side}, strength=2 mV/ms, ahead=200 µm, fade_time=2 s)], count=20,
+                line=(from=[0, {y}, 9], to=[1000, {y}, 9])),"
+        );
+        connections += &format!("(from={side}_motor, to={side}, pattern=one_to_one, weight=12, delay=6 ms),");
+    }
+    let text = format!("(body=(), populations=[{populations}], connections=[{connections}])");
+    let session = engine.create("crawler", text).unwrap();
+    session.set_nodes(nodes).unwrap();
+    session.set_node_delay(node_delay).unwrap();
+    let network = session
+        .build(BuildSettings {
+            shards,
+            ..BuildSettings::default()
+        })
+        .unwrap();
+    let front = (0..5)
+        .map(|i| network.neurons.index(&format!("back_motor-{i}")).unwrap())
+        .collect();
+    session
+        .add_input(InputSpec::Poisson {
+            targets: front,
+            rate_hz: 200.0,
+            mv: 6.0,
+            duration: None,
+        })
+        .unwrap();
+    run(&session, 1500, None);
+    let states = (0..network.neurons.len() as u32)
+        .map(|i| format!("{:?}", session.query_neuron(i).unwrap()))
+        .collect();
+    engine.close(session.id()).unwrap();
+    states
+}
+
+/// Each node has its own copy of the body, which hears the muscles on all of them.
+#[test]
+fn a_body_that_neurons_feel_bends_the_same_on_a_cluster() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_body_that_neurons_feel_bends_the_same_on_a_cluster",
+        || {
+            let engine = Engine::new();
+            let alone = crawler(&engine, Vec::new(), 1, SimDuration::ZERO);
+            let network = alone.iter().filter(|state| !state.contains("spikes: 0,")).count();
+            assert!(network > 20, "the bend spreads: {network} neurons fired");
+            assert_eq!(crawler(&engine, Vec::new(), 4, SimDuration::ZERO), alone);
+            assert_eq!(crawler(&engine, agents(2), 2, SimDuration::ZERO), alone);
+            // (A longer delay between nodes than the muscles' makes it another network, but one that works.)
+            let longer = crawler(&engine, agents(2), 2, SimDuration::from_millis(6));
+            assert!(longer != alone && longer.iter().filter(|s| !s.contains("spikes: 0,")).count() > 20);
+        },
+    )
+}

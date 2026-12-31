@@ -864,3 +864,69 @@ fn neurons_feel_touch_on_a_stretch_of_the_body() {
         assert!(found.iter().any(|f| f.contains(text)), "{text}: {found:#?}");
     }
 }
+
+/// Neurons with the same `stretch` are together; a neuron can feel several.
+#[test]
+fn neurons_feel_the_body_bend() {
+    use spikes_dna::BodySide;
+    let messages = |text: &str| -> Vec<String> { parse(text).unwrap_err().iter().map(ToString::to_string).collect() };
+    let at = "position=[0, 0, 0]";
+    let muscles = format!("(name=a, muscle=(side=back), {at}), (name=b, muscle=(side=belly), {at})");
+    let of = |rest: &str| format!("(body=(), {rest})");
+    let d = parse(&of(&format!(
+        "neuron_types=[(name=feels, stretch=[(side=back, strength=2 mV/ms, ahead=0.2 mm, fade_time=3 s)])],
+          neurons=[{muscles}, (name=c, type=feels, {at}),
+            (name=d, stretch=[(side=belly, strength=500 uV/ms, behind=5 µm), (side=back, strength=2 mV/ms, ahead=200 µm, fade_time=3 s)], {at})],
+          populations=[(name=p, type=feels, count=2, line=(from=[0, 0, 0], to=[9, 0, 0]))]"
+    )))
+    .unwrap();
+    let body = d.body.unwrap();
+    assert!(body.is_felt());
+    let stretch: Vec<_> = (body.stretch.iter())
+        .map(|s| {
+            (
+                s.side,
+                s.strength,
+                s.ahead_um,
+                s.behind_um,
+                s.fade_ms,
+                s.neurons.iter().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        stretch,
+        [
+            (BodySide::Back, 2.0, 200.0, 0.0, Some(3000.0), vec![2, 3, 4, 5]),
+            (BodySide::Belly, 0.5, 0.0, 5.0, None, vec![3])
+        ]
+    );
+    let off = parse(&of(&format!(
+        "neurons=[{muscles}, (name=c, stretch=[(side=back, strength=0 mV/ms, ahead=1 µm)], {at})]"
+    )));
+    assert!(!off.unwrap().body.unwrap().is_felt());
+
+    let found = messages(&format!(
+        "(neurons=[(name=c, stretch=[(side=back, strength=1 mV/ms, ahead=1 µm)], {at})])"
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("'c' feels a body bend, but the network has no 'body'"),
+        "{found:#?}"
+    );
+    let found = messages(&of(&format!(
+        "neurons=[{muscles}, (name=c, stretch=[(side=back, strength=1 mV/ms)], {at}), \
+         (name=d, stretch=[(side=back, strength=-1 mV/ms, ahead=1 µm)], {at}), \
+         (name=e, stretch=[(side=back, strength=1 mV, ahead=1 µm, fade_time=0 ms)], {at}), \
+         (name=f, stretch=(side=back, strength=1 mV/ms, ahead=1 µm), {at})]"
+    )));
+    for text in [
+        "a 'stretch' needs `ahead` or `behind`",
+        "'strength' can't be below 0",
+        "'fade_time' must be above 0",
+        "mV/ms",
+        "'stretch' must be a list",
+    ] {
+        assert!(found.iter().any(|f| f.contains(text)), "{text}: {found:#?}");
+    }
+}

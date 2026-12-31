@@ -18,6 +18,8 @@ pub enum Quantity {
     Frequency,
     /// Base unit µWb (= mV·ms).
     Flux,
+    /// How fast an input moves a potential. Base unit mV/ms.
+    Drive,
     /// Base unit radians.
     Angle,
     /// No unit allowed.
@@ -34,6 +36,7 @@ impl Quantity {
             Self::Speed => "m/s",
             Self::Frequency => "Hz",
             Self::Flux => "µWb",
+            Self::Drive => "mV/ms",
             Self::Angle => "rad",
             Self::Dimensionless => "(none)",
         }
@@ -70,6 +73,8 @@ impl Quantity {
             (Self::Flux, "mWb") => 1e3,
             (Self::Flux, "µWb") => 1.0,
             (Self::Flux, "nWb") => 1e-3,
+            (Self::Drive, "mV/ms" | "V/s") => 1.0,
+            (Self::Drive, "mV/s" | "µV/ms") => 1e-3,
             (Self::Angle, "rad") => 1.0,
             (Self::Angle, "deg" | "°") => PI / 180.0,
             _ => return None,
@@ -90,6 +95,7 @@ mod tests {
         assert_eq!(Quantity::Length.factor("um"), Some(1.0));
         assert_eq!(Quantity::Potential.factor("μV"), Some(1e-3));
         assert_eq!(Quantity::Flux.factor("µWb"), Some(1.0));
+        assert_eq!(Quantity::Drive.factor("uV/ms"), Some(1e-3));
         assert_eq!(Quantity::Time.factor("mV"), None);
     }
 }

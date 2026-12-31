@@ -5,7 +5,9 @@ use std::sync::Arc;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use tempo_cluster::{MemoryNetwork, StrictLink};
-use tempo_runtime::{Actor, ActorId, Ctx, NodePlacement, Partition, Runtime, RuntimeConfig, SimDuration, SimTime};
+use tempo_runtime::{
+    Actor, ActorId, Ctx, GroupId, NodePlacement, Partition, Runtime, RuntimeConfig, SimDuration, SimTime,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Msg {
@@ -139,6 +141,132 @@ fn copies_on_every_node_do_what_one_source_does() {
                 by_node, handled,
                 "the nodes' partitions, one after the other, handled what they do alone"
             );
+        },
+    );
+}
+
+/// Multicasts a random number to the listener's group at random times.
+struct Caller {
+    group: GroupId,
+}
+
+impl Actor<Msg, u64> for Caller {
+    fn on_start(&mut self, ctx: &mut Ctx<'_, Msg, u64>) {
+        ctx.schedule_self(SimDuration::from_micros(10), Msg::Tick);
+    }
+
+    fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, u64>, _: ActorId, msg: Msg) {
+        match msg {
+            Msg::Tick => {
+                let value = ctx.rng().random::<u64>();
+                ctx.multicast(self.group, SimDuration::from_millis(2), Msg::Hit(value));
+                let next = SimDuration::from_micros(ctx.rng().random_range(50..400));
+                ctx.schedule_self(next, Msg::Tick);
+            }
+            // What the listener makes of it all.
+            Msg::Hit(value) => ctx.emit(value),
+        }
+    }
+}
+
+/// Has a copy on every node: keeps a number that depends on everything it got, in order, and tells the callers every
+/// ms.
+struct Listener {
+    heard: u64,
+    callers: Vec<ActorId>,
+}
+
+impl Actor<Msg, u64> for Listener {
+    fn on_start(&mut self, ctx: &mut Ctx<'_, Msg, u64>) {
+        ctx.schedule_self(SimDuration::from_millis(1), Msg::Tick);
+    }
+
+    fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, u64>, from: ActorId, msg: Msg) {
+        match msg {
+            Msg::Hit(value) => {
+                let at = ctx.now().since_start().as_nanos();
+                self.heard = self.heard.wrapping_mul(31).wrapping_add(value ^ at ^ from.raw());
+            }
+            Msg::Tick => {
+                for &caller in &self.callers {
+                    ctx.send_after(caller, SimDuration::from_millis(1), Msg::Hit(self.heard));
+                }
+                ctx.schedule_self(SimDuration::from_millis(1), Msg::Tick);
+            }
+        }
+    }
+}
+
+/// What the callers emitted, in a run with a listener.
+fn listen(
+    shards: usize,
+    node_delay_ms: Option<u64>,
+    cluster: Option<(NodePlacement, StrictLink<Msg>)>,
+) -> Vec<(SimTime, ActorId, u64)> {
+    let (placement, link) = cluster.unzip();
+    let mut rt: Runtime<Msg, u64> = Runtime::new(RuntimeConfig {
+        seed: 9,
+        shards,
+        partitions: PARTITIONS,
+        min_remote_delay: Some(SimDuration::from_millis(1)),
+        min_node_delay: node_delay_ms.map(SimDuration::from_millis),
+        cluster: placement,
+        ..RuntimeConfig::default()
+    });
+    rt.buffer_events();
+    let group = rt.add_group(&[]);
+    let callers: Vec<ActorId> = (0..PARTITIONS)
+        .map(|p| rt.spawn_in(Partition(p), Caller { group }))
+        .collect();
+    let listener = rt.spawn_replicated(Listener { heard: 0, callers });
+    rt.join_group(group, listener);
+    if let Some(link) = link {
+        rt.set_link(Arc::new(link));
+    }
+    for end in [20, 50] {
+        rt.run_until(SimTime::from_start(SimDuration::from_millis(end)));
+    }
+    let stats = rt.stats();
+    assert_eq!(stats.lookahead_violations + stats.late_remote, 0);
+    rt.take_events().into_iter().map(|e| (e.at, e.src, e.event)).collect()
+}
+
+#[test]
+fn a_multicast_reaches_the_copy_on_every_node() {
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(60),
+        "a_multicast_reaches_the_copy_on_every_node",
+        || {
+            let mut alone = listen(1, None, None);
+            alone.sort_unstable();
+            assert!(alone.len() > 500, "{} events", alone.len());
+            let mut sharded = listen(3, None, None);
+            sharded.sort_unstable();
+            assert_eq!(sharded, alone);
+
+            let shards = vec![2, 1, 3];
+            let net = MemoryNetwork::new(3);
+            let mut together: Vec<_> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..3u32)
+                    .map(|node| {
+                        let (net, shards) = (Arc::clone(&net), shards.clone());
+                        s.spawn(move || {
+                            let here = shards[node as usize];
+                            let link = StrictLink::new(node, 3, here, Vec::new());
+                            link.attach(net.transport(node, link.sink()));
+                            let placement = NodePlacement {
+                                node,
+                                shards_per_node: shards,
+                                partitions_per_node: Vec::new(),
+                            };
+                            listen(here, Some(2), Some((placement, link)))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+            });
+            together.sort_unstable();
+            assert_eq!(together, alone);
         },
     );
 }

@@ -170,7 +170,7 @@ Where a muscle is along the body follows from its position: along the network's 
 
 **Tip:** give it to a neuron type for each side, and the muscles their side's type.
 
-**Ignored:** for the simulation. It's for drawing the body only.",
+**Ignored:** for the simulation, unless neurons feel the body bend (`stretch`). Otherwise it's for drawing the body only.",
     ),
     (
         "muscle",
@@ -222,6 +222,52 @@ A neuron feels its stretch all the way around the body, whichever side is touche
         r"How far each input moves the membrane potential up, as with an input file's `mv`.
 
 **Values:** above 0.",
+    ),
+    (
+        "neuronSettings",
+        "stretch",
+        r"Makes the neuron feel the network's `body` bend: with `stretch=[(side=back, strength=1 mV/ms, ahead=200 µm)]`, it's excited while the body bends toward the back between the neuron's own place and 200 µm toward the head, and inhibited while it bends toward the belly there.
+
+So the muscles' spikes bend the body, and the bend acts on the neurons, which may drive the muscles. That's how a wave can travel along a body: each part follows the one ahead of it.
+
+It's a list, so a neuron can feel several stretches, each with its own strength. They add up. Its own place along the body follows from its position, like a muscle's.
+
+**Values:** needs a `body`.",
+    ),
+    (
+        "stretch",
+        "side",
+        r"Bent toward this side, the body excites the neuron; bent toward the other side, it inhibits it as much.",
+    ),
+    (
+        "stretch",
+        "strength",
+        r"The drive when the whole stretch bends the most it can (the body's `most_bend`); with half that bend, it's half. The neuron gets it as many small inputs, one a millisecond: `1 mV/ms` adds 1 mV each.
+
+**Example:** a neuron whose potential decays with `decay_time=50 ms` settles about 50 mV higher with a steady `1 mV/ms`, if it doesn't fire before that.
+
+**Values:** 0 or more. With 0 the neuron feels nothing, and the simulation is the same as without the `stretch`.",
+    ),
+    (
+        "stretch",
+        "ahead",
+        r"Along the body's center line, from the neuron's own place toward where the body starts: the first point of the network's `shape`, or without a shape, the end with the lowest coordinate. The neuron feels the bend averaged over the stretch.
+
+**Values:** 0 or more, and `ahead` or `behind` above 0. Where it reaches beyond the first or last muscle, only the part between them counts.",
+    ),
+    (
+        "stretch",
+        "behind",
+        r"As `ahead`, but the other way: toward the last point of the network's `shape`.
+
+**Values:** 0 or more.",
+    ),
+    (
+        "stretch",
+        "fade_time",
+        r"With it, the neuron feels how much the bend differs from what it has been lately: a bend that stays is felt less and less, and when it ends, the neuron feels the opposite for a while. Without it, a bend is felt for as long as it lasts.
+
+**Values:** above 0. Seconds, for a body that swings about once a second.",
     ),
     (
         "shape",

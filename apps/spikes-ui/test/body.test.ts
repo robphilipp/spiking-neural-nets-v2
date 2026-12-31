@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Network } from "@spikes/client";
 import { Body, centerLine, halfWidth, leaveBody, musclesOf, placeMuscles, resumeBody, SECTIONS, type Muscle, USUAL_MOTION } from "../src/body";
@@ -158,4 +159,29 @@ describe("a body chart in a layout", () => {
     expect(() => chart('back = { prefix = "a" }')).toThrow("chart[1]: needs both back and belly, or neither");
     expect(() => chart('back = { prefix = "a" }\nbelly = { prefix = "b" }\nbend = 0')).toThrow("chart[1].bend isn't valid (0)");
   });
+});
+
+// The engine works out the bend for the neurons that feel it (crates/spikes-network/src/body.rs). Its test records these:
+// UPDATE_GOLDEN=1 cargo test -p spikes-network --test body
+it("bends as the engine's body does", () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/body-parity.json", import.meta.url), "utf8")) as {
+    shape: { points: [number, number, number][]; radii: number[] };
+    motion: typeof USUAL_MOTION;
+    back: { index: number; position: [number, number, number]; strength: number }[];
+    belly: { index: number; position: [number, number, number]; strength: number }[];
+    spikes: [number, number][];
+    bends: { ms: number; bend: number[] }[];
+  };
+  const body = new Body(placeMuscles(fixture.back, fixture.belly, { type: "tube", ...fixture.shape }), 1, fixture.motion);
+  let compared = 0;
+  for (let ms = 1; ms <= 600; ms++) {
+    const own = fixture.spikes.filter(([, at]) => at > ms - 1 && at <= ms);
+    body.add({ t0Ms: ms - 1, t1Ms: ms, neurons: own.map(([n]) => n), times: own.map(([, at]) => at) });
+    for (const { bend } of fixture.bends.filter((b) => b.ms === ms)) {
+      expect(Math.max(...bend.map(Math.abs))).toBeGreaterThan(0.5);
+      bend.forEach((b, s) => expect(body.bend[s]).toBeCloseTo(b, 4));
+      compared++;
+    }
+  }
+  expect(compared).toBe(6);
 });

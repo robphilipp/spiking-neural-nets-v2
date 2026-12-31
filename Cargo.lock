@@ -4366,6 +4366,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_xoshiro",
  "serde",
+ "serde_json",
  "spikes-dna",
  "spikes-model",
  "spikes-signal",
