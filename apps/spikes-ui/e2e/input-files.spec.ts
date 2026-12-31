@@ -45,7 +45,10 @@ test("the Inputs page edits the project's input file; the Run page uses it", asy
 
 test("the engine runs an input set through the protocol: sets, signals, pulses and fire", async ({ baseURL }) => {
   const client = await WebSocketClient.connect(baseURL!);
-  const network = readFileSync(new URL("../../../test-data/examples/nemotode.boo", import.meta.url), "utf8");
+  const worm = readFileSync(new URL("../../../test-data/examples/nemotode.boo", import.meta.url), "utf8");
+  // Without the worm's own steady input, which makes it crawl: only what this test puts in should fire it.
+  const network = worm.replace(/, background=\[\(.*?\)\]/g, "");
+  expect(network).not.toContain("background=");
   const { id } = await client.createSession("inputs", network);
   await client.build(id, { shards: 2, seed: 3 });
   const net = await client.getNetwork(id);
