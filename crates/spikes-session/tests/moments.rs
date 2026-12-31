@@ -266,7 +266,7 @@ fn told(notices: &std::sync::mpsc::Receiver<SessionNotice>) -> (Vec<(SimTime, Si
                 saved.push(moment);
             }
             SessionNotice::RunEnded { .. } => return (due, saved),
-            SessionNotice::RecordingFailed(why) | SessionNotice::Failed(why) => panic!("{why}"),
+            SessionNotice::RecordingFailed(why) | SessionNotice::Failed { why, .. } => panic!("{why}"),
             SessionNotice::MomentFailed { at, why } => panic!("at {at}: {why}"),
             _ => {}
         }

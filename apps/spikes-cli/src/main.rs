@@ -460,7 +460,7 @@ fn run(args: &RunArgs) -> Result<ExitCode> {
                 recording: Some(summary),
                 ..
             } => println!("recorded to {}: {:?}", summary.dir.display(), summary.rows),
-            SessionNotice::RecordingFailed(e) | SessionNotice::Failed(e) => {
+            SessionNotice::RecordingFailed(e) | SessionNotice::Failed { why: e, .. } => {
                 eprintln!("error: {e}");
                 code = ExitCode::FAILURE;
             }

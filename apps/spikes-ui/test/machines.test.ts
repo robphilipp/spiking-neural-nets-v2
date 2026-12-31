@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterSettings, type Machine, mainShards, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
+import { calledMachine, clusterSettings, type Machine, mainShards, mainShare, nameProblem, networkLimit, PARTITIONS, parseMachines, partitionsOf, pingAxis, shardsOf, suggestSplit as suggest, withCores, withEqual, withPartitions, withRoom } from "../src/machines";
 import { settingsFrom } from "../src/store";
 
 const machine = (change: Partial<Machine> = {}): Machine => ({ name: "", address: "h:1", shards: null, cores: null, share: 0, on: true, ...change });
@@ -17,6 +17,10 @@ describe("machines", () => {
     const machines = [machine({ name: "camera", share: 20, shards: 4 }), machine({ address: "h:2", share: 9, on: false }), machine({ address: "" }), machine({ address: "h:3", share: 5 })];
     expect(clusterSettings({ machines, nodeDelayMs: 5 }, 8)).toEqual({ nodes: ["camera=h:1", "h:3"], nodeShards: [4, 8], nodeShares: [48, 13, 3], nodeDelayMs: 5 });
     expect(clusterSettings({ machines: [], nodeDelayMs: 0 }, 8)).toEqual({ nodes: [], nodeShards: [], nodeShares: [], nodeDelayMs: 0 });
+  });
+
+  it("are called by their names, if they have one", () => {
+    expect(["lab=10.0.0.5:7400", "10.0.0.5:7400"].map(calledMachine)).toEqual(["lab (10.0.0.5:7400)", "10.0.0.5:7400"]);
   });
 
   it("can't have the engine's own name, or one that reads as part of an address", () => {

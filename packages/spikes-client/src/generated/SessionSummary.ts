@@ -40,4 +40,12 @@ replayStartMs: number | null,
 /**
  * Nodes the session runs on: 1 for this server alone.
  */
-nodes: number, };
+nodes: number, 
+/**
+ * Why its run failed, if it did.
+ */
+failure: string | null, 
+/**
+ * After a failure: the time of the run's last save, from which it can go on (`goOn`).
+ */
+goOnFromMs: number | null, };

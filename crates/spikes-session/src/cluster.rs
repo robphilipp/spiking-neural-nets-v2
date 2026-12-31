@@ -33,9 +33,10 @@ use tempo_runtime::{
 
 use crate::inputs::InputSpec;
 use crate::overview::{Counted, OverviewQuery};
+use crate::parts::{self, Lengths, Parts};
 use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::SpikeList;
-use crate::session::{BuildSettings, JoinedSave, NeuronSnapshot};
+use crate::session::{BuildSettings, JoinedSave, NeuronSnapshot, seconds};
 use crate::viewer::Hub;
 use crate::watching::{NodeViews, Part, Wanted, Wishes};
 use crate::{SessionError, SessionId};
@@ -95,7 +96,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 31;
+const PROTOCOL: u32 = 32;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -231,7 +232,8 @@ enum Request {
     /// During a run: have its part saved like that when the coordinator has every node save theirs. Reply once that's
     /// arranged, or with [`Response::NoRun`].
     JoinSave,
-    /// They have: reply with how long the file is ([`Response::Saved`]), or [`Response::NoRun`] if the run ended first.
+    /// They have: reply with how long the file is ([`Response::Saved`]) and how much of the recording was there then, or
+    /// [`Response::NoRun`] if the run ended first.
     StateSaved,
     /// The next bytes of that file, at most so many.
     ReadState {
@@ -287,8 +289,13 @@ enum Response {
     /// The recorded tables, and their sizes in bytes.
     Recorded(Vec<(EventTable, u64)>),
     Bytes(Vec<u8>),
-    /// The node's part of the run's state is in a file of so many bytes.
-    Saved(u64),
+    /// The node's part of the run's state is in a file.
+    Saved {
+        /// How long it is.
+        bytes: u64,
+        /// If the run is recorded: how long the node's tables were at that moment, or why it can't tell.
+        recorded: Option<Result<Lengths, String>>,
+    },
     /// The node's run is over.
     NoRun,
     Err(String),
@@ -330,6 +337,8 @@ struct AtWork {
     since: Mutex<Option<Instant>>,
     hung_up: AtomicBool,
     ended: AtomicBool,
+    /// The link to the other nodes, once it's built. It may lose the coordinator when this connection can't tell.
+    link: Mutex<Option<StrictLink<SimMsg>>>,
 }
 
 impl AtWork {
@@ -339,6 +348,7 @@ impl AtWork {
             since: Mutex::default(),
             hung_up: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            link: Mutex::default(),
         }
     }
 
@@ -354,6 +364,12 @@ impl AtWork {
     fn watch(&self, mut stream: TcpStream) {
         while !self.ended.load(Ordering::Acquire) {
             std::thread::sleep(self.every / 10);
+            if lock(&self.link).as_ref().is_some_and(|link| link.lost() == Some(0)) {
+                // (Whoever waits for its next request then knows, too.)
+                self.hung_up.store(true, Ordering::Release);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return;
+            }
             let mut since = lock(&self.since);
             let Some(shown) = &mut *since else { continue };
             // (It sends nothing while it waits: only the end of the connection could be read.)
@@ -559,6 +575,16 @@ pub struct NodeSplit {
 }
 
 impl NodeSplit {
+    /// Without this node agent: the others divide what it had.
+    pub(crate) fn leave_out(&mut self, agent: usize) {
+        if agent < self.shards.len() {
+            self.shards.remove(agent);
+        }
+        if agent + 1 < self.shares.len() {
+            self.shares.remove(agent + 1);
+        }
+    }
+
     /// Where node 0 of a cluster with these node agents runs what, with `shards` shards here.
     fn placement(&self, agents: &[NodeEntry], shards: usize) -> Result<tempo_runtime::NodePlacement, SessionError> {
         let invalid = |message: String| Err(SessionError::Invalid(message));
@@ -682,6 +708,8 @@ fn check_placement(placement: &tempo_runtime::NodePlacement, nodes: usize) -> Re
 /// A connection to one node agent.
 struct NodeClient {
     address: String,
+    /// The name it was given, if any.
+    name: Option<String>,
     stream: Mutex<TcpStream>,
     /// The same, to hang up while someone waits for an answer.
     line: TcpStream,
@@ -705,6 +733,7 @@ impl NodeClient {
         stream.set_read_timeout(Some(answer)).map_err(|e| unreachable(&e))?;
         Ok(Self {
             address: address.to_string(),
+            name: None,
             line: stream.try_clone().map_err(|e| unreachable(&e))?,
             stream: Mutex::new(stream),
         })
@@ -766,13 +795,29 @@ impl NodeClient {
         self.call(request).map(|_| ())
     }
 
-    /// Ends the session on the node: if it's still busy with something, by hanging up.
-    fn leave(&self) {
+    /// What to call the machine.
+    fn called(&self) -> String {
+        match &self.name {
+            Some(name) => format!("{name} ({})", self.address),
+            None => self.address.clone(),
+        }
+    }
+
+    /// Ends the session on the node: if it's still busy with something, by hanging up. After a failure it isn't given long to
+    /// say goodbye.
+    fn leave(&self, failed: bool) {
         if let Ok(mut stream) = self.stream.try_lock() {
+            if failed {
+                let _ = stream.set_read_timeout(Some(FAILED_RUN_PATIENCE));
+            }
             let _ = self.exchange(&mut stream, &Request::Close);
         } else {
-            let _ = self.line.shutdown(std::net::Shutdown::Both);
+            self.hang_up();
         }
+    }
+
+    fn hang_up(&self) {
+        let _ = self.line.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -789,16 +834,36 @@ pub struct NodeCheck {
     pub cores: u32,
 }
 
-/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, asks how many
-/// cores it has, and measures the network to it. Takes up to 2 s (200 messages, if they take less), or a few
-/// seconds if there's no answer.
-pub fn check_node(node: &str) -> Result<NodeCheck, SessionError> {
-    const PATIENCE: Duration = Duration::from_secs(2);
+/// How long a node agent has to answer when it's only asked whether it's there.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// A connection to a node agent (`host:port`, or `name=host:port`) that answers and runs this version of spikes.
+fn reach(node: &str) -> Result<NodeClient, SessionError> {
     let (_, address) = &node_entries(&[node.to_string()])[0];
     let client = NodeClient::connect_within(address, PATIENCE, PATIENCE)?;
     if !matches!(client.prepare()?, Response::Prepared(_, PROTOCOL)) {
         return Err(client.other_version());
     }
+    Ok(client)
+}
+
+/// Whether a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes; if not, why.
+pub(crate) fn answers(node: &str) -> Result<(), String> {
+    let (_, address) = &node_entries(&[node.to_string()])[0];
+    reach(node).map(drop).map_err(|e| {
+        let why = e.to_string();
+        // (Which node it is, the caller knows.)
+        why.strip_prefix(&format!("node {address}: "))
+            .unwrap_or(&why)
+            .to_string()
+    })
+}
+
+/// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, asks how many
+/// cores it has, and measures the network to it. Takes up to 2 s (200 messages, if they take less), or a few
+/// seconds if there's no answer.
+pub fn check_node(node: &str) -> Result<NodeCheck, SessionError> {
+    let client = reach(node)?;
     let Response::Cores(cores) = client.call(&Request::Cores)? else {
         return Err(client.other_version());
     };
@@ -856,10 +921,25 @@ pub(crate) struct Coordinator {
     pinned: Vec<f64>,
     /// What is wanted of the nodes' events.
     wanted: Mutex<Wanted>,
-    /// Where each node writes its part of the recording, during a recorded run.
-    parts: Mutex<Vec<String>>,
+    /// What there is of the other nodes' parts of the recording, during a recorded run.
+    recording: Mutex<Option<Recording>>,
     ended_changed: Condvar,
     closed: AtomicBool,
+}
+
+/// The other nodes' parts of a recording.
+struct Recording {
+    /// Where each node writes its own.
+    places: Vec<String>,
+    /// What's here of them.
+    copies: Parts,
+}
+
+/// A save of the run that goes on, on all nodes.
+pub(crate) struct Together {
+    pub(crate) at: Moment,
+    /// If it's recorded: what is here now of what the other nodes had recorded until then. (None if there's no recording.)
+    pub(crate) parts: Result<Vec<parts::Part>, String>,
 }
 
 impl std::fmt::Debug for Coordinator {
@@ -969,7 +1049,10 @@ impl Coordinator {
         } = plan;
         let clients = agents
             .iter()
-            .map(|(_, address)| NodeClient::connect(address))
+            .map(|(name, address)| {
+                let name = name.clone();
+                NodeClient::connect(address).map(|client| NodeClient { name, ..client })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         // The mesh listens on the address the node agents reach us from.
         let ip = clients
@@ -1019,7 +1102,7 @@ impl Coordinator {
                 .collect(),
             pinned: spikes_network::pinned_work(description, &node_names, n as usize),
             wanted: Mutex::default(),
-            parts: Mutex::default(),
+            recording: Mutex::default(),
             ended_changed: Condvar::new(),
             closed: AtomicBool::new(false),
         });
@@ -1170,13 +1253,14 @@ impl Coordinator {
     }
 
     /// Every node runs until `end`: in lockstep with the coordinator's windows, or (best effort) following
-    /// `clock`, the coordinator's. If the run is recorded (in the directory `record`), every node records its part.
+    /// `clock`, the coordinator's. If the run is recorded (in the directory `record`, which has some parts from before
+    /// already), every node records its part.
     pub(crate) fn run(
         self: &Arc<Self>,
         end: SimTime,
         lockstep: bool,
         clock: Option<&ClockHandle>,
-        record: Option<&Path>,
+        record: Option<(&Path, Vec<parts::Part>)>,
     ) -> Result<(), SessionError> {
         lock(&self.ended).iter_mut().for_each(|e| *e = None);
         lock(&self.activity).fill(ActivityReading::default());
@@ -1200,16 +1284,21 @@ impl Coordinator {
             wanted: lock(&self.wanted).clone(),
             record: record.is_some(),
         };
-        let mut parts = Vec::new();
+        let mut places = Vec::new();
         for client in &self.clients {
             if let Response::Recording(place) = client.call(&request)? {
-                parts.push(format!("{place} on {}", client.address));
+                places.push(format!("{place} on {}", client.address));
             }
         }
-        if let Some(dir) = record {
-            note_missing(dir, &parts).map_err(|e| SessionError::Record(e.to_string()))?;
-        }
-        *lock(&self.parts) = parts;
+        *lock(&self.recording) = match record {
+            Some((dir, earlier)) => {
+                note_missing(dir, &places).map_err(|e| SessionError::Record(e.to_string()))?;
+                let copies = Parts::new(dir, earlier, places.len());
+                Some(Recording { places, copies })
+            }
+            None => None,
+        };
+        self.watch(true);
         match clock {
             Some(clock) => self.keep_together(clock.clone()),
             None => Ok(()),
@@ -1267,6 +1356,44 @@ impl Coordinator {
     /// The run has ended everywhere.
     pub(crate) fn run_ended(&self) {
         self.paced.fetch_add(1, Ordering::AcqRel);
+        self.watch(false);
+    }
+
+    /// Whether a node that falls silent is lost, and the run ends: while it goes on, but not while it's paused.
+    pub(crate) fn watch(&self, on: bool) {
+        self.link.watch(on);
+    }
+
+    /// Why the cluster failed, if it did. A machine that is lost isn't asked for anything any more.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let failure = self.link.failure()?;
+        Some(match self.lost() {
+            Some(client) => {
+                client.hang_up();
+                format!("the machine {} is lost: {failure}", client.called())
+            }
+            None if self.link.lost().is_some() => format!("the other machines have lost this one: {failure}"),
+            None => format!("the cluster failed: {failure}"),
+        })
+    }
+
+    /// Something just went wrong with a node: why the cluster failed, if it did. (Its connections don't all break at the
+    /// same instant.)
+    pub(crate) fn failure_by_now(&self) -> Option<String> {
+        let asked = Instant::now();
+        loop {
+            let failure = self.failure();
+            if failure.is_some() || asked.elapsed() > Duration::from_millis(500) {
+                return failure;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The node agent that was lost, if one was.
+    fn lost(&self) -> Option<&NodeClient> {
+        let node = self.link.lost()? as usize;
+        self.clients.get(node.checked_sub(1)?)
     }
 
     /// How far each node is behind the clock (see [`ClusterStatus::behind`]).
@@ -1375,8 +1502,8 @@ impl Coordinator {
         let deadline = Instant::now() + RUN_END_TIMEOUT;
         let mut ended = lock(&self.ended);
         loop {
-            if let Some(failure) = self.link.failure() {
-                return Err(SessionError::Invalid(format!("the cluster failed: {failure}")));
+            if let Some(failure) = self.failure() {
+                return Err(SessionError::Invalid(failure));
             }
             if ended.iter().skip(1).all(Option::is_some) {
                 if !self.lockstep() {
@@ -1403,7 +1530,8 @@ impl Coordinator {
 
     /// Adds the nodes' parts to the recording of the run that has just ended (or `failed`), and tells `progress` how many
     /// bytes of how many have come (none of none while the nodes finish writing them). A node whose part doesn't come,
-    /// because it's lost or `leave` is set, keeps it; the recording then says where it is ([`note_missing`]).
+    /// because it's lost or `leave` is set, keeps it: the recording then has it as far as it's here already, and says where
+    /// it is ([`note_missing`]).
     pub(crate) fn collect(
         &self,
         recording: &mut spikes_record::Stopped,
@@ -1411,53 +1539,85 @@ impl Coordinator {
         leave: &AtomicBool,
         progress: &dyn Fn(u64, u64),
     ) -> Result<(), String> {
-        let parts = std::mem::take(&mut *lock(&self.parts));
+        let Some(Recording { places, copies }) = lock(&self.recording).take() else {
+            return Ok(());
+        };
         let give_up = failed.then(|| Instant::now() + FAILED_RUN_PATIENCE);
-        let sizes: Vec<_> = self
-            .clients
-            .iter()
-            .map(|client| recorded_tables(client, give_up, leave, progress))
+        let lost = self.link.lost();
+        let sizes: Vec<_> = (1..)
+            .zip(&self.clients)
+            .map(|(node, client)| {
+                if lost == Some(node) {
+                    return Err(SessionError::Invalid(format!("{} is lost", client.called())));
+                }
+                recorded_tables(client, give_up, leave, progress).map(|told| parts::lengths(&told))
+            })
             .collect();
-        let total = sizes.iter().flatten().flatten().map(|(_, bytes)| bytes).sum();
+        let known: u64 = (copies.now().iter().zip(&sizes))
+            .filter(|(_, sizes)| sizes.is_ok())
+            .map(|(part, _)| part.bytes())
+            .sum();
+        let total = sizes.iter().flatten().flatten().sum::<u64>().saturating_sub(known);
         let done = Cell::new(0);
         progress(0, total);
         let (mut missing, mut reasons) = (Vec::new(), Vec::new());
-        for ((client, sizes), part) in self.clients.iter().zip(sizes).zip(parts) {
+        for (((client, sizes), place), part) in self.clients.iter().zip(sizes).zip(places).zip(copies.now()) {
             let collected = sizes.and_then(|sizes| {
+                let more = |bytes| {
+                    done.set(done.get() + bytes);
+                    progress(done.get(), total);
+                };
+                let rest = |table| RemoteTable::new(client, table, part.has(table)..sizes[table as usize], leave, more);
                 recording
-                    .add_part(|table| RemoteTable {
-                        client,
-                        table,
-                        size: sizes.iter().find(|(t, _)| *t == table).map_or(0, |(_, bytes)| *bytes),
-                        from: 0,
-                        buffer: Vec::new(),
-                        read: 0,
-                        leave,
-                        progress: |bytes| {
-                            done.set(done.get() + bytes);
-                            progress(done.get(), total);
-                        },
-                    })
+                    .add_part(|table| copies.read(part, table).chain(rest(table)))
                     .map_err(|e| SessionError::Record(e.to_string()))
             });
-            match collected {
+            let Err(e) = collected else {
                 // (If it can't be deleted, it only takes space there.)
-                Ok(()) => drop(client.ok(&Request::Collected)),
-                Err(e) => {
-                    missing.push(part);
-                    reasons.push(e.to_string());
-                }
+                let _ = client.ok(&Request::Collected);
+                continue;
+            };
+            missing.push(place);
+            reasons.push(e.to_string());
+            if !part.is_empty()
+                && let Err(e) = recording.add_part(|table| copies.read(part, table))
+            {
+                reasons.push(e.to_string());
             }
         }
         note_missing(recording.dir(), &missing).map_err(|e| e.to_string())?;
         if missing.is_empty() {
             return Ok(());
         }
+        let after = (copies.until).map_or(String::new(), |until| format!(" after {} s", seconds(until)));
         Err(format!(
-            "it lacks what these machines recorded, which is still there: {} ({})",
+            "it lacks what these machines recorded{after}, which is still there: {} ({})",
             missing.join(", "),
             reasons.join("; ")
         ))
+    }
+
+    /// Has what the other nodes had recorded when the run was saved here as well: tables of these lengths. All that's here of
+    /// their parts then.
+    fn copy_recorded(
+        &self,
+        at: SimTime,
+        lengths: Vec<Option<Result<Lengths, String>>>,
+    ) -> Result<Vec<parts::Part>, String> {
+        let mut recording = lock(&self.recording);
+        let Some(Recording { copies, .. }) = &mut *recording else {
+            return Ok(Vec::new());
+        };
+        for (node, (client, lengths)) in self.clients.iter().zip(lengths).enumerate() {
+            let lengths = lengths.ok_or("the run ended")??;
+            copies
+                .add(node, lengths, |table, from| {
+                    RemoteTable::new(client, table, from..lengths[table as usize], &self.closed, |_| {})
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        copies.until = Some(at);
+        Ok(copies.all().to_vec())
     }
 
     pub(crate) fn add_input(&self, input: &InputSpec, start: SimTime) -> Result<(), SessionError> {
@@ -1477,7 +1637,7 @@ impl Coordinator {
         let (here, sizes) = std::thread::scope(|scope| {
             let others = scope.spawn(|| {
                 self.ask_all(&Request::SaveState, |answer| match answer {
-                    Response::Saved(size) => Some(size),
+                    Response::Saved { bytes, .. } => Some(bytes),
                     _ => None,
                 })
             });
@@ -1489,13 +1649,13 @@ impl Coordinator {
     }
 
     /// Saves the state of the run that goes on, like [`Self::save_state`]: `here` has every node save its part, when they have
-    /// all come to the same simulated time, and waits for that. The run goes on while the parts are collected. `None` if it
-    /// ends first.
+    /// all come to the same simulated time, and waits for that. The run goes on while the parts are collected, and what the
+    /// other nodes had recorded until then. `None` if it ends first.
     pub(crate) fn save_during_run<W: Write>(
         &self,
         all: &Writer<W>,
         here: impl FnOnce() -> Result<Option<Moment>, SessionError>,
-    ) -> Result<Option<Moment>, SessionError> {
+    ) -> Result<Option<Together>, SessionError> {
         let save = || {
             let joined = self.ask_all(&Request::JoinSave, |answer| match answer {
                 Response::Ok => Some(true),
@@ -1508,19 +1668,23 @@ impl Coordinator {
             let Some(at) = here()? else {
                 return Ok(None);
             };
-            let sizes = self.ask_all(&Request::StateSaved, |answer| match answer {
-                Response::Saved(size) => Some(Some(size)),
+            let saved = self.ask_all(&Request::StateSaved, |answer| match answer {
+                Response::Saved { bytes, recorded } => Some(Some((bytes, recorded))),
                 Response::NoRun => Some(None),
                 _ => None,
             })?;
-            match sizes.into_iter().collect::<Option<Vec<_>>>() {
-                Some(sizes) => self.collect_state(all, at, sizes).map(Some),
-                None => Ok(None),
-            }
+            let Some(saved) = saved.into_iter().collect::<Option<Vec<_>>>() else {
+                return Ok(None);
+            };
+            let (sizes, recorded) = saved.into_iter().unzip();
+            self.collect_state(all, at, sizes).map(|at| Some((at, recorded)))
         };
         let saved = save();
         self.state_collected();
-        saved
+        Ok(saved?.map(|(at, recorded)| Together {
+            at,
+            parts: self.copy_recorded(at.now, recorded),
+        }))
     }
 
     /// Adds what the other nodes saved to `all`: files of these sizes.
@@ -1705,9 +1869,11 @@ impl Coordinator {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
+        // (Before it's closed: then it knows of no failure.)
+        let failed = self.failure().is_some();
         self.link.close();
         for client in &self.clients {
-            client.leave();
+            client.leave(failed);
         }
     }
 }
@@ -1759,7 +1925,7 @@ const MISSING: &str = "incomplete.txt";
 
 /// Says in the recording in `dir` that these parts of it are missing: during the run too, so a recording can tell even if
 /// this process doesn't get to collect them. If none are missing, there's no such file.
-fn note_missing(dir: &Path, parts: &[String]) -> io::Result<()> {
+pub(crate) fn note_missing(dir: &Path, parts: &[String]) -> io::Result<()> {
     let file = dir.join(MISSING);
     if parts.is_empty() {
         return match std::fs::remove_file(file) {
@@ -1770,7 +1936,9 @@ fn note_missing(dir: &Path, parts: &[String]) -> io::Result<()> {
     let text = format!(
         "This recording lacks what other machines of the cluster recorded. Their parts have the same event tables\n\
          (spikes.arrows, weights.arrows, ...), and are collected after the run. If that didn't happen, they are still in:\n\n\
-         {}\n",
+         {}\n\n\
+         If the run was saved, what they had recorded until then is here already: in the recording itself if the run\n\
+         ended, otherwise in its directory \"parts\".\n",
         parts.join("\n")
     );
     std::fs::write(file, text)
@@ -1790,6 +1958,22 @@ struct RemoteTable<'a, P> {
     read: usize,
     /// Told how many bytes came.
     progress: P,
+}
+
+impl<'a, P: Fn(u64)> RemoteTable<'a, P> {
+    /// These bytes of it.
+    fn new(client: &'a NodeClient, table: EventTable, bytes: Range<u64>, leave: &'a AtomicBool, progress: P) -> Self {
+        Self {
+            client,
+            table,
+            size: bytes.end,
+            leave,
+            from: bytes.start,
+            buffer: Vec::new(),
+            read: 0,
+            progress,
+        }
+    }
 }
 
 impl<P: Fn(u64)> io::Read for RemoteTable<'_, P> {
@@ -2199,6 +2383,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             );
             let reaches: Arc<Reaches> = Arc::default();
             *linked = Some((link.clone(), Arc::clone(&reaches)));
+            *lock(&at_work.link) = Some(link.clone());
             let (here, there) = (Arc::clone(at_work), Arc::clone(at_work));
             let setup = NodeSetup {
                 placement,
@@ -2309,9 +2494,9 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             *state = None;
             let (file, out) = StateFile::create(parts).map_err(not_saved)?;
             let at = built(session)?.save_here(&out)?;
-            let size = finish_state(&out, at)?;
+            let bytes = finish_state(&out, at)?;
             *state = Some(file);
-            Response::Saved(size)
+            Response::Saved { bytes, recorded: None }
         }
         Request::JoinSave => {
             *state = None;
@@ -2326,7 +2511,13 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         }
         Request::StateSaved => match joined.take() {
             Some((out, saved)) => match built(session)?.joined_save(&saved, &*out)? {
-                Some(at) => Response::Saved(finish_state(&out, at)?),
+                Some((at, recorded)) => Response::Saved {
+                    bytes: finish_state(&out, at)?,
+                    recorded: recorded.map(|marks| match marks {
+                        Ok((marks, _)) => Ok(parts::lengths(&marks.bytes())),
+                        Err(e) => Err(e.to_string()),
+                    }),
+                },
                 None => Response::NoRun,
             },
             None => Response::NoRun,

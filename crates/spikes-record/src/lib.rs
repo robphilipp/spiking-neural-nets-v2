@@ -33,10 +33,10 @@ mod tables;
 
 pub use parquet::{PART_ROWS, read_table, to_parquet, to_parquet_in_parts};
 pub use recorder::{
-    Delays, MomentRecorder, RecordOptions, Recorder, RunInfo, Stopped, Summary, SynapseRow, SynapseTable, TrialRow,
-    each_synapse, in_pieces, synapse_count, synapse_rows, synapse_rows_of, synapses_of, write_trials,
+    Delays, Marker, MomentRecorder, RecordOptions, Recorder, RunInfo, Stopped, Summary, SynapseRow, SynapseTable,
+    TrialRow, each_synapse, in_pieces, synapse_count, synapse_rows, synapse_rows_of, synapses_of, write_trials,
 };
-pub use tables::{Counts, EventTable, SensorLog};
+pub use tables::{Counts, EventTable, Marks, SensorLog, SensorMarks};
 
 /// A recording failure.
 #[derive(Debug)]
@@ -49,6 +49,8 @@ pub enum RecordError {
     Parquet(::parquet::errors::ParquetError),
     /// The writer thread panicked.
     WriterPanicked,
+    /// The recording is over.
+    Over,
 }
 
 impl std::fmt::Display for RecordError {
@@ -58,6 +60,7 @@ impl std::fmt::Display for RecordError {
             Self::Arrow(e) => write!(f, "Arrow encoding failed: {e}"),
             Self::Parquet(e) => write!(f, "Parquet encoding failed: {e}"),
             Self::WriterPanicked => write!(f, "the recording thread panicked"),
+            Self::Over => write!(f, "the recording is over"),
         }
     }
 }
@@ -68,7 +71,7 @@ impl std::error::Error for RecordError {
             Self::Io(e) => Some(e),
             Self::Arrow(e) => Some(e),
             Self::Parquet(e) => Some(e),
-            Self::WriterPanicked => None,
+            Self::WriterPanicked | Self::Over => None,
         }
     }
 }

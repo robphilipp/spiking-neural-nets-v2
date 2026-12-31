@@ -21,6 +21,7 @@ use spikes_dna::NeuronRuns;
 use tempo_runtime::{SimDuration, SimTime};
 
 use crate::cluster::NodeSplit;
+use crate::going_on::GoOn;
 use crate::inputs::InputSpec;
 use crate::moments::{SavedMoment, Trigger, TriggerOf};
 use crate::network::NEURON_LIST_LIMIT;
@@ -831,8 +832,8 @@ impl Connection {
                     .into_iter()
                     .find(|s| s.id == id)
                     .ok_or_else(|| error(ErrorCode::NotFound, format!("saved run '{id}'")))?;
-                let file = std::fs::File::open(self.recordings.join(SAVES_DIR).join(&save.id))
-                    .map_err(|e| error(ErrorCode::Io, e.to_string()))?;
+                let path = self.recordings.join(SAVES_DIR).join(&save.id);
+                let file = std::fs::File::open(&path).map_err(|e| error(ErrorCode::Io, e.to_string()))?;
                 let shards = shards.map_or(BuildSettings::default().shards, |n| n as usize);
                 let session = self
                     .engine
@@ -845,9 +846,32 @@ impl Connection {
                         node_delay,
                     )
                     .map_err(api_error)?;
+                session.saves().opened(path, session.sim_time());
                 self.watch(&session);
                 Ok(Response::Session {
                     session: summary(&session),
+                })
+            }
+            Request::GoOn {
+                session,
+                shards,
+                nodes,
+                node_shards,
+                node_shares,
+                node_delay_ms,
+            } => {
+                let with = GoOn {
+                    shards: shards.map_or(BuildSettings::default().shards, |n| n as usize),
+                    nodes: nodes.unwrap_or_default(),
+                    split: node_split(node_shards, node_shares),
+                    node_delay: node_delay(node_delay_ms)?,
+                };
+                let went_on = self.session(session)?.go_on(with).map_err(api_error)?;
+                let left_out = |(node, why)| api::LeftOut { node, why };
+                Ok(Response::WentOn {
+                    from_ms: ms_of(went_on.from),
+                    without: went_on.without.into_iter().map(left_out).collect(),
+                    new_recording: went_on.new_recording,
                 })
             }
         }
@@ -955,6 +979,8 @@ fn summary(s: &Session) -> api::SessionSummary {
         replay_end_ms: s.replay_end().map(ms_of),
         replay_start_ms: s.replay_start().map(ms_of),
         nodes: s.cluster_status().map_or(1, |c| c.nodes.len() as u32 + 1),
+        failure: s.failure(),
+        go_on_from_ms: s.can_go_on_from().map(ms_of),
     }
 }
 
@@ -987,7 +1013,10 @@ fn notice_dto(notice: SessionNotice) -> Notice {
         },
         SessionNotice::RunSaved(save) => Notice::RunSaved { save: save_dto(save) },
         SessionNotice::SaveFailed(message) => Notice::SaveFailed { message },
-        SessionNotice::Failed(message) => Notice::Failed { message },
+        SessionNotice::Failed { why, go_on_from } => Notice::Failed {
+            message: why,
+            go_on_from_ms: go_on_from.map(ms_of),
+        },
         SessionNotice::NetworkChanged => Notice::NetworkChanged,
         SessionNotice::SensorsChanged => Notice::SensorsChanged,
     }

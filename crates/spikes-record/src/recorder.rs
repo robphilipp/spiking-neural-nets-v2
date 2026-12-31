@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,7 +20,7 @@ use spikes_model::Sign;
 use spikes_network::{Network, NeuronActor, Runtime};
 use tempo_runtime::{ActorId, SimTime};
 
-use crate::tables::{Counts, EventTable, Streams, schema, t_ns};
+use crate::tables::{Counts, EventTable, Marks, Streams, schema, t_ns};
 use crate::{RecordError, Result};
 
 /// Recording settings.
@@ -66,7 +67,34 @@ pub struct Recorder {
     neurons: u64,
     synapses: u64,
     stop: Arc<AtomicBool>,
+    marks: Sender<Asked>,
     thread: JoinHandle<Result<Streams>>,
+}
+
+/// Where to say how far the recording has got.
+type Asked = Sender<Result<Marks>>;
+
+/// How long the recording's thread waits for events before it looks for something else to do.
+const WAIT: Duration = Duration::from_millis(5);
+
+/// Notes how far a recording has got (see [`Recorder::marker`]).
+#[derive(Clone, Debug)]
+pub struct Marker(Sender<Asked>);
+
+impl Marker {
+    /// How far the recording has got with all that has been emitted before this. Everything until there is in its files when
+    /// this returns.
+    ///
+    /// Ask while the run waits, such as when it has been saved (`tempo_runtime::Control::save`): otherwise it can be a little
+    /// further.
+    ///
+    /// # Errors
+    /// If it couldn't be written, or the recording is over.
+    pub fn mark(&self) -> Result<Marks> {
+        let (tell, told) = channel();
+        self.0.send(tell).map_err(|_| RecordError::Over)?;
+        told.recv().map_err(|_| RecordError::Over)?
+    }
 }
 
 impl Recorder {
@@ -121,6 +149,23 @@ impl Recorder {
         Self::record(dir, rt, streams, false, (0, 0))
     }
 
+    /// Goes on with the recording in `dir` from where it had got at `marks`: what was recorded after that is cut off, as `rt`
+    /// goes on from there. (For the summary: it has so many `neurons` and `synapses`.)
+    ///
+    /// # Errors
+    /// If its tables aren't there or shorter, or can't be written.
+    pub fn resume(
+        dir: impl AsRef<Path>,
+        rt: &Runtime,
+        options: RecordOptions,
+        marks: &Marks,
+        (neurons, synapses): (u64, u64),
+    ) -> Result<Self> {
+        let dir = dir.as_ref().to_path_buf();
+        let streams = Streams::reopen(&dir, options.batch_rows, marks)?;
+        Self::record(dir, rt, streams, true, (neurons, synapses))
+    }
+
     fn record(
         dir: PathBuf,
         rt: &Runtime,
@@ -132,19 +177,19 @@ impl Recorder {
         let notices = with_notices.then(|| rt.system_events());
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
+        let (marks, to_mark) = channel::<Asked>();
         let thread = std::thread::Builder::new()
             .name("spikes-record".into())
             .spawn(move || -> Result<Streams> {
                 loop {
+                    // (All that was emitted before this was asked is queued by now, too.)
+                    let asked = to_mark.try_recv().ok();
                     // Read the flag first: everything sent before `finish` set it is then already queued.
                     let done = stopping.load(Ordering::Acquire);
-                    let batches = if done {
+                    let batches = if done || asked.is_some() {
                         vec![events.drain()]
                     } else {
-                        events
-                            .next_batch_timeout(Duration::from_millis(20))
-                            .into_iter()
-                            .collect()
+                        events.next_batch_timeout(WAIT).into_iter().collect()
                     };
                     for batch in &batches {
                         for e in batch {
@@ -153,6 +198,10 @@ impl Recorder {
                     }
                     for notice in notices.iter().flat_map(|n| n.drain()) {
                         streams.notice(&notice)?;
+                    }
+                    if let Some(asked) = asked {
+                        // (Who asked may not wait any more.)
+                        let _ = asked.send(streams.mark());
                     }
                     if done {
                         return Ok(streams);
@@ -164,6 +213,7 @@ impl Recorder {
             neurons,
             synapses,
             stop,
+            marks,
             thread,
         })
     }
@@ -171,6 +221,16 @@ impl Recorder {
     /// The run directory.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// How many neurons and synapses it lists.
+    pub fn listed(&self) -> (u64, u64) {
+        (self.neurons, self.synapses)
+    }
+
+    /// Notes how far the recording has got, as long as it goes on.
+    pub fn marker(&self) -> Marker {
+        Marker(self.marks.clone())
     }
 
     /// Writes everything recorded so far and closes the files. Call it after the run (e.g. after

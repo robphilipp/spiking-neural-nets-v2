@@ -12,11 +12,13 @@
 pub mod cluster;
 mod connection;
 mod deployment;
+mod going_on;
 pub mod input_file;
 mod inputs;
 mod moments;
 mod network;
 mod overview;
+mod parts;
 mod pieces;
 mod preview;
 mod recent;
@@ -35,6 +37,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use connection::{Connection, Outgoing, api_error};
 pub use deployment::{DeployedGroup, DeployedNode, Deployment, GroupKind, NeuronHome};
+pub use going_on::{GoOn, WentOn};
 pub use inputs::{InputOf, InputSpec};
 pub use moments::{SavedMoment, Trigger, TriggerOf};
 pub use network::{GRID, NEURON_LIST_LIMIT, NetworkInfo, NeuronInfo, PopulationInfo, SYNAPSE_LIST_LIMIT, SynapseInfo};

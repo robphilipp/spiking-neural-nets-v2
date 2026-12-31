@@ -441,14 +441,18 @@ where
     /// Every node then saves its part at the same simulated time, and a whole snapshot has all of them
     /// ([`crate::Moment::with`]). (So that they can meet, a run that was just paused can get a little further first.)
     ///
+    /// `then` is called if it was saved, before the run goes on: whoever keeps what the run has emitted can note there how
+    /// much of it was before that moment (subscribers have been sent all of it, and nothing after it).
+    ///
     /// Only one save goes on at a time: this one takes the place of one that hasn't begun. The reply is cancelled if the run
     /// ends first (or on a cluster, another node's).
     pub fn save(
         &self,
         codec: Arc<crate::SnapshotCodec<M, E>>,
         sink: Arc<crate::Sink<'static>>,
+        then: impl FnOnce() + Send + 'static,
     ) -> Reply<Result<crate::Moment, crate::SnapshotError>> {
-        let saved = self.join_save(codec, sink);
+        let saved = self.join_save(codec, sink, then);
         self.shared.wants_save.store(true, Ordering::Release);
         saved
     }
@@ -458,6 +462,7 @@ where
         &self,
         codec: Arc<crate::SnapshotCodec<M, E>>,
         sink: Arc<crate::Sink<'static>>,
+        then: impl FnOnce() + Send + 'static,
     ) -> Reply<Result<crate::Moment, crate::SnapshotError>> {
         let (tx, rx) = reply();
         let failure = Arc::new(Mutex::new(None));
@@ -472,7 +477,10 @@ where
             let world_seq = control.world_seq.load(Ordering::Acquire);
             tx.send(match lock(&failure).take() {
                 Some(e) => Err(e),
-                None => Ok(crate::Moment { now, world_seq }),
+                None => {
+                    then();
+                    Ok(crate::Moment { now, world_seq })
+                }
             });
         };
         *lock(&self.shared.saver) = Some(Saver {

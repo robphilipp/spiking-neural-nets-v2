@@ -70,4 +70,8 @@ message: string, } | { "type": "networkChanged" } | { "type": "sensorsChanged" }
 /**
  * Why.
  */
-message: string, };
+message: string, 
+/**
+ * The time of its last save, from which it can go on (`goOn`); `null` if there is none.
+ */
+goOnFromMs: number | null, };

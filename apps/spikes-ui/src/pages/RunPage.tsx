@@ -29,6 +29,7 @@ import { Inspector } from "../components/Inspector";
 import { Modulators } from "../components/Modulators";
 import { MomentsRow } from "../components/MomentsRow";
 import { AutoSave } from "../components/AutoSave";
+import { FailedRun } from "../components/FailedRun";
 import { BodyView } from "../components/BodyView";
 import { Network3D } from "../components/Network3D";
 import { BENDS_UP_TO } from "../body";
@@ -50,11 +51,11 @@ import { simClock } from "../simClock";
 import { useCadence, useChartSettings, useChartKey, useTimeDomain, ZOOM } from "../chartSettings";
 import { connectLive, useLive } from "../live";
 import { useBehavior } from "../useBehavior";
-import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings, useShards } from "../store";
+import { built, inputsSelected, runSettingsChanged, simTime, updateSettings, useProject, useSession, useSettings, useShards, wentOn } from "../store";
 import { runNetworkShown, useViews, viewChanged, viewSetter } from "../views";
 import { describeInputFile, firable, trialAt } from "../inputEdit";
 import { emptyInputFile, isRealtime } from "../inputFile";
-import { clusterSettings } from "../machines";
+import { calledMachine, clusterSettings } from "../machines";
 import { DEFAULT_MOMENTS, type MomentSettings, savedText, triggerFrom } from "../moments";
 import { SAVE_EVERY_MIN } from "../project";
 import { useChartColors, useThemeMode } from "../theme";
@@ -517,6 +518,24 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
     }
   };
   const speed = asFastAsPossible ? null : speedOf(speedLog);
+
+  // After a failure: from the run's last save, on the machines that still answer.
+  const goOn = act(async () => {
+    setBuilding(true);
+    try {
+      const { nodes, ...divided } = clusterSettings(useSettings.getState(), shards);
+      const { fromMs, without, newRecording } = await client!.goOn(id!, { shards, nodes, ...divided });
+      const gone = new Set(without.map((x) => x.node));
+      wentOn(await client!.getNetwork(id!), nodes.filter((node) => !gone.has(node)));
+      const notes = [
+        ...without.map((x) => `Without ${calledMachine(x.node)}: ${x.why}.`),
+        ...(newRecording === null ? [] : [`With a new recording: ${newRecording}.`]),
+      ];
+      toast.info(`The run goes on from ${(fromMs / 1000).toFixed(1)} s`, { description: notes.join(" ") || undefined, duration: notes.length ? 15_000 : 5_000 });
+    } finally {
+      setBuilding(false);
+    }
+  });
 
   const running = state === "running" || state === "paused";
   const moments = run.moments ?? DEFAULT_MOMENTS;
@@ -1294,6 +1313,9 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             <StateBadge state={state} data-testid="state" />
           </div>
         </Row>
+        {state === "failed" && session.failure && (
+          <FailedRun failure={session.failure} shards={shards} busy={!client || building} onGoOn={() => void goOn()} />
+        )}
         {network?.notInSteps && (
           <p className="text-xs text-warning" data-testid="not-in-steps">
             This network can't use a time step, so it runs exactly: {network.notInSteps}.
@@ -1310,7 +1332,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
             </Button>
           ) : (
             <Button
-              disabled={!network || running || building}
+              disabled={!network || running || building || state === "failed"}
               data-testid="start"
               title="Start a run from the current state and time (with the speed, duration and recording set now)"
               onClick={act(async () => {
@@ -1345,7 +1367,7 @@ export function RunPage({ onInputs }: { onInputs: () => void }) {
           </Button>
           <Button
             variant="outline"
-            disabled={!network || state === "running" || building}
+            disabled={!network || state === "running" || building || state === "failed"}
             onClick={act(() => client!.step(id, 10))}
             title="Advance the simulation by 10 ms (while paused or stopped)"
           >

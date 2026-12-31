@@ -15,6 +15,7 @@ export type * from "./Encoding";
 export type * from "./ErrorCode";
 export type * from "./Input";
 export type * from "./InputSource";
+export type * from "./LeftOut";
 export type * from "./Moment";
 export type * from "./Muscles";
 export type * from "./Network";

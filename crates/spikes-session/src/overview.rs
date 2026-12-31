@@ -11,7 +11,9 @@
 //! and the second as a whole. If the narrowest take more than [`NARROW_LIMIT`], the oldest go; then so long ago only
 //! 100 ms and more can be told apart.
 //!
-//! The counts live as long as the built network. A recording has every spike: a replay's overview is made from them.
+//! The counts live as long as the built network. A saved run has those of all nodes, and goes on counting where it was: each
+//! has [`SAVED_NARROW`] of the latest narrow counts at most. A recording has every spike: a replay's overview is made from
+//! them.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -40,6 +42,10 @@ const TILE_NEURONS: usize = 1_000;
 const MOST_TILES: usize = 4 * MOST_ROWS;
 /// The narrow counts kept, in bytes: hours of a network of thousands of neurons.
 const NARROW_LIMIT: usize = 256 << 20;
+/// The most bytes of narrow counts that a node saves with a run.
+const SAVED_NARROW: usize = 16 << 20;
+/// Saved counts are in pieces of about so many bytes.
+const PIECE: usize = 1 << 20;
 /// The most columns and rows an overview can have.
 const MOST_COLUMNS: u64 = 5_000;
 const MOST_ROWS: usize = 2_000;
@@ -385,11 +391,18 @@ struct Block {
 
 impl Block {
     fn new(narrow: &[u32]) -> Self {
-        let sums = |of: usize| narrow.chunks(of).map(|c| c.iter().sum());
+        let middle: Vec<u32> = narrow.chunks(NARROWS / MIDDLES).map(|c| c.iter().sum()).collect();
         Self {
             narrow: Some(pack(narrow.iter().copied())),
-            middle: pack(sums(NARROWS / MIDDLES)),
-            whole: sums(NARROWS).collect(),
+            ..Self::without_narrow(&middle)
+        }
+    }
+
+    fn without_narrow(middle: &[u32]) -> Self {
+        Self {
+            narrow: None,
+            middle: pack(middle.iter().copied()),
+            whole: middle.chunks(MIDDLES).map(|c| c.iter().sum()).collect(),
         }
     }
 }
@@ -400,6 +413,73 @@ struct Open {
     second: u64,
     /// Narrow ones, by tile and then time.
     counts: Vec<u32>,
+}
+
+/// The counts there were at some moment, to be saved.
+pub(crate) struct CountsThen {
+    tiles: usize,
+    size: u32,
+    began: SimTime,
+    /// The seconds, the latest first.
+    seconds: Vec<(u64, Arc<Block>)>,
+}
+
+/// Some of them in a saved run. (Those of its pieces, and of all nodes, add up.)
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedCounts {
+    /// How many tiles the network has, and the most neurons in one: they are the same as long as the neurons are.
+    tiles: u64,
+    size: u32,
+    /// When the counting began; 0 if this node doesn't know.
+    began: SimTime,
+    seconds: Vec<SavedSecond>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSecond {
+    second: u64,
+    /// The counts are narrow; else in the middle width.
+    narrow: bool,
+    counts: Box<[u8]>,
+}
+
+impl CountsThen {
+    /// Passes them on in pieces.
+    ///
+    /// # Errors
+    /// Any from `save`.
+    pub(crate) fn save<E>(&self, mut save: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        let mut narrow_bytes = 0;
+        let mut seconds = self.seconds.iter().peekable();
+        // (One at least: it says that they are known, even if there were no spikes.)
+        loop {
+            let (mut piece, mut bytes) = (Vec::new(), 0);
+            while bytes < PIECE
+                && let Some((second, block)) = seconds.next()
+            {
+                narrow_bytes += block.narrow.as_ref().map_or(0, |n| n.len());
+                let narrow =
+                    (block.narrow.as_ref()).filter(|_| narrow_bytes <= SAVED_NARROW || *second + 2 > self.seconds[0].0);
+                let counts = narrow.unwrap_or(&block.middle).clone();
+                bytes += counts.len();
+                piece.push(SavedSecond {
+                    second: *second,
+                    narrow: narrow.is_some(),
+                    counts,
+                });
+            }
+            let piece = SavedCounts {
+                tiles: self.tiles as u64,
+                size: self.size,
+                began: self.began,
+                seconds: piece,
+            };
+            save(&postcard::to_stdvec(&piece).expect("encodes"))?;
+            if seconds.peek().is_none() {
+                return Ok(());
+            }
+        }
+    }
 }
 
 /// The counts so far.
@@ -522,9 +602,89 @@ impl SpikeCounts {
         Arc::new(counts)
     }
 
-    /// The run goes on from `at` (a saved one).
+    /// The run goes on from `at` (a saved one), without the counts until there. (Not on a cluster's other nodes: they are
+    /// only asked for times that the coordinator has.)
     pub(crate) fn begin_at(&self, at: SimTime) {
         lock(&self.store).began = at;
+    }
+
+    /// The counts now, to be saved.
+    pub(crate) fn now(&self) -> CountsThen {
+        // (The shards wait: that is only while this is copied, which is mostly pointers.)
+        let (began, open, done) = {
+            let store = lock(&self.store);
+            (store.began, store.open.clone(), store.done.clone())
+        };
+        let open = open
+            .iter()
+            .map(|open| (open.second, Arc::new(Block::new(&open.counts))));
+        let mut seconds: Vec<_> = done.into_iter().chain(open).collect();
+        seconds.sort_by_key(|&(second, _)| std::cmp::Reverse(second));
+        CountsThen {
+            tiles: self.tiles.count,
+            size: self.tiles.size,
+            began,
+            seconds,
+        }
+    }
+
+    /// The run goes on from where these counts were saved, those of every node: whatever was counted so far goes. `false` if
+    /// they are of other neurons, or can't be read: then nothing changes.
+    pub(crate) fn go_on_with(&self, saved: impl IntoIterator<Item = Vec<u8>>) -> bool {
+        let mut began = SimTime::ZERO;
+        let mut seconds: BTreeMap<u64, Vec<SavedSecond>> = BTreeMap::new();
+        for piece in saved {
+            let Ok(piece) = postcard::from_bytes::<SavedCounts>(&piece) else {
+                return false;
+            };
+            if (piece.tiles, piece.size) != (self.tiles.count as u64, self.tiles.size) {
+                return false;
+            }
+            began = began.max(piece.began);
+            for second in piece.seconds {
+                seconds.entry(second.second).or_default().push(second);
+            }
+        }
+        let tiles = self.tiles.count;
+        let fits = |place: usize, widths: usize| place < tiles * widths;
+        let mut done = BTreeMap::new();
+        for (second, parts) in seconds {
+            let narrow = parts.iter().all(|part| part.narrow);
+            let widths = if narrow { NARROWS } else { MIDDLES };
+            let mut counts = vec![0u32; tiles * widths];
+            let mut all = true;
+            for part in &parts {
+                let wider = if part.narrow && !narrow { NARROWS / MIDDLES } else { 1 };
+                unpack(&part.counts, |place, count| {
+                    all &= fits(place / wider, widths);
+                    if let Some(sum) = counts.get_mut(place / wider) {
+                        *sum = sum.saturating_add(count);
+                    }
+                });
+            }
+            if !all {
+                return false;
+            }
+            let block = if narrow {
+                Block::new(&counts)
+            } else {
+                Block::without_narrow(&counts)
+            };
+            done.insert(second, Arc::new(block));
+        }
+        let mut store = lock(&self.store);
+        store.began = began;
+        store.open.clear();
+        store.narrow_bytes = done.values().filter_map(|b| b.narrow.as_ref()).map(|n| n.len()).sum();
+        store.narrow_from = 0;
+        store.done = done;
+        store.keep_within_limit();
+        true
+    }
+
+    /// When the counting began: nothing is known of any time before that.
+    pub(crate) fn began(&self) -> SimTime {
+        lock(&self.store).began
     }
 
     /// The spikes until `now`, in the rows and columns asked for.

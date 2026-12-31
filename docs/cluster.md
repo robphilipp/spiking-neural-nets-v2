@@ -36,7 +36,8 @@ Every machine must run the same version of Spikes.
   **Stop** then leaves the rest on the nodes. If a part doesn't come, because of that, or because a machine or the network
   failed, the recording is complete but for that machine's neurons, and its `incomplete.txt` says where the missing part
   is. Its tables have the same columns, so they can be read together, and the machine keeps
-  it until you delete it.
+  it until you delete it. (With each [save](#saved-runs) of a recorded run, a copy of every part up to there comes to the
+  engine's machine. So a machine that's lost only takes along what it recorded since.)
 - The cluster panel shows how busy each node is: how much of the time its shards worked rather than waited (for other
   shards or nodes, or for the clock), on average and for its busiest shard; over the last second while running, over the
   whole run afterwards. The node with the busiest shard holds the others back; if none is close to 100%, the nodes are
@@ -199,8 +200,8 @@ A run can be saved at any time: while it runs, while it's paused, or when it has
 run that goes on waits while its state is written, and its clock stands still meanwhile, so it isn't behind afterwards. Its
 spikes, weights and recording are the same as if it had never been saved.
 
-**Save every … minutes** has the run do that by itself. If the app or a machine fails, you lose at most what ran since the last
-save. It's off unless you switch it on, and the project remembers it. The minutes are real time during which the run goes on.
+**Save every … minutes** has the run do that by itself. If a machine fails, the run can [go on](#going-on-after-a-failure) from
+its last save. If the app does, open the save on the Recordings page. Either way you lose at most what ran since. It's off unless you switch it on, and the project remembers it. The minutes are real time during which the run goes on.
 Each session keeps the last two of these saves (marked *automatic* on the Recordings page), and an older one is only deleted once
 a newer one is complete. Runs you save yourself stay.
 
@@ -215,6 +216,27 @@ a newer one is complete. Runs you save yourself stay.
 - Runs that earlier versions saved still open. Earlier versions can't open those of this one.
 - A file that is damaged or cut off is refused. If saving fails, for example because the disk is full, no file is left, and the
   run goes on. A run that couldn't save itself says so, and tries again next time.
+
+## Going on after a failure
+
+If a machine of the cluster fails during a run, the run ends everywhere, and the Run page says which machine it was. This
+happens as soon as its connection breaks. A machine that's cut off without a word, or that hangs, counts as lost when nothing has been
+heard of it for 30 seconds. A busy machine says that it's still there, however long a window takes it.
+
+**Go on from … s** then continues the run from its last save, whether you made it or the run did:
+
+- It uses the machines that Settings lists now, without those that don't answer, and the Run page's shards. So you can also give
+  it another machine first.
+- What the run did after the save, it does again. Its result is the same as if nothing had failed, on however many machines
+  it goes on. (Without lockstep no run repeats exactly, so this one doesn't either.)
+- Its recording goes on, too: what came after the save is cut off, and recorded again. In the end there's one recording, with no gap and
+  nothing twice. The chart of the whole run stays as well. If recording only began after the save, the run goes on
+  with a new recording, and says so.
+- Input from outside (a camera, a microphone, a program, the mouse) isn't repeated: it goes on with what comes in now. The same goes for
+  pulses that you fired, and parameters that you changed, after the save.
+- With no save there's nothing to go on from: build the network, and start again.
+
+A run doesn't go on by itself. If the engine's own machine fails, open the last save on the Recordings page: it continues as a new session.
 
 ## Containers
 
@@ -231,7 +253,8 @@ networking. `docker-compose.cluster.yml` starts a coordinator and two agents on 
 
 ## Limits
 
-- A node that fails or disconnects ends the run with an error. You can continue from the last [saved run](#saved-runs).
+- A node that fails or disconnects ends the run. You can [go on](#going-on-after-a-failure) from its last save, without that
+  node.
 - Every node holds the network's description and wiring (not just its share), and the coordinator lists every
   synapse: fine for a few machines, not yet for networks of hundreds of millions of neurons.
 - Every machine must run the same version of spikes; a coordinator refuses a node of another version.

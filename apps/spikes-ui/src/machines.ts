@@ -33,6 +33,12 @@ export const parseMachines = (text: string): Machine[] =>
       return { name: at < 0 ? "" : entry.slice(0, at).trim(), address: entry.slice(at + 1).trim(), shards: null, cores: null, share: 0, on: true };
     });
 
+/** What a node agent (`name=host:port`, or `host:port`) is called in a text. */
+export const calledMachine = (node: string): string => {
+  const at = node.indexOf("=");
+  return at < 0 ? node : `${node.slice(0, at)} (${node.slice(at + 1)})`;
+};
+
 /** Why a machine can't have this name, if it can't. */
 export const nameProblem = (name: string): string | null =>
   name === "main" ? "main is the engine's own name" : /[=,]/.test(name) ? "A name can't have = or , in it" : null;

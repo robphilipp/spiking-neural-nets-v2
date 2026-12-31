@@ -192,3 +192,46 @@ describe("access tokens", () => {
     }
   });
 });
+
+describe("a run that failed", () => {
+  it("goes on from its last save, on the machines that answer", async () => {
+    const agent = async () => {
+      const child = spawn(binary, ["--node", "--listen", "127.0.0.1:0", "--recordings", mkdtempSync(join(tmpdir(), "spikes-parts-"))]);
+      let out = "";
+      const hear = (chunk: Buffer) => void (out += chunk.toString());
+      child.stdout!.on("data", hear);
+      child.stderr!.on("data", hear);
+      return { process: child, address: await until(() => out.match(/(127\.0\.0\.1:\d+)/)?.[1]) };
+    };
+    const [stays, dies] = await Promise.all([agent(), agent()]);
+    const client = await WebSocketClient.connect(server.url);
+    try {
+      const notices: Notice[] = [];
+      client.onNotice((_, n) => notices.push(n));
+      const nodes = [stays.address, dies.address];
+      const { id } = await client.createSession("ring", ring);
+      await client.build(id, { shards: 1, nodes });
+      await client.start(id, { speed: 1, record: true });
+      await sleep(200);
+      await expect(client.goOn(id, { nodes })).rejects.toThrow(SpikesError); // it hasn't failed
+      await client.saveRun(id, "before");
+      await sleep(200);
+      dies.process.kill("SIGKILL");
+
+      const failed = await until(() => notices.find((n) => n.type === "failed"));
+      const from = failed.goOnFromMs!;
+      expect(from).toBeGreaterThan(100);
+      expect((await client.listSessions()).find((s) => s.id === id)).toMatchObject({ state: "failed", failure: failed.message, goOnFromMs: from });
+      const went = await client.goOn(id, { shards: 2, nodes });
+      expect(went).toMatchObject({ fromMs: from, without: [{ node: dies.address }], newRecording: null });
+      expect((await client.listSessions()).find((s) => s.id === id)).toMatchObject({ state: "running", failure: null, goOnFromMs: null });
+      await client.stop(id);
+      await until(() => notices.find((n) => n.type === "runEnded"));
+      await client.closeSession(id);
+    } finally {
+      client.close();
+      stays.process.kill();
+      dies.process.kill("SIGKILL");
+    }
+  });
+});

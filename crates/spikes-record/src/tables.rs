@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
@@ -43,9 +43,29 @@ pub(crate) fn t_ns(t: SimTime) -> u64 {
     t.since_start().as_nanos()
 }
 
+/// Where a table's rows go.
+struct Out {
+    file: BufWriter<File>,
+    /// What is written goes nowhere: the file has it already.
+    mute: bool,
+}
+
+impl Write for Out {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.mute {
+            return Ok(bytes.len());
+        }
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// One streaming table: an Arrow IPC stream file plus column builders that are flushed every `batch_rows` rows.
 struct Stream<B> {
-    writer: StreamWriter<BufWriter<File>>,
+    writer: StreamWriter<Out>,
     schema: SchemaRef,
     builders: B,
     rows: usize,
@@ -53,9 +73,9 @@ struct Stream<B> {
 }
 
 /// A length of a table.
-#[derive(Copy, Clone)]
-struct Mark {
-    bytes: u64,
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub(crate) bytes: u64,
     rows: u64,
 }
 
@@ -65,11 +85,36 @@ trait Columns: Default {
 
 impl<B: Columns> Stream<B> {
     fn create(dir: &Path, name: &str, compressed: bool, schema: SchemaRef) -> Result<Self> {
-        let file = BufWriter::new(File::create(dir.join(format!("{name}.arrows")))?);
+        let file = File::create(path(dir, name))?;
+        Self::on(file, schema, compressed, false)
+    }
+
+    /// Goes on with the table where it was as long as `mark` says. What came after that goes.
+    fn reopen(dir: &Path, name: &str, schema: SchemaRef, mark: Mark) -> Result<Self> {
+        let mut file = File::options().write(true).open(path(dir, name))?;
+        let length = file.metadata()?.len();
+        if length < mark.bytes {
+            let less = format!("{name}.arrows has {length} bytes, not {} or more", mark.bytes);
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, less).into());
+        }
+        file.set_len(mark.bytes)?;
+        file.seek(SeekFrom::End(0))?;
+        // (It begins with the schema already.)
+        let mut stream = Self::on(file, schema, false, true)?;
+        stream.writer.get_mut().mute = false;
+        stream.total = mark.rows;
+        Ok(stream)
+    }
+
+    fn on(file: File, schema: SchemaRef, compressed: bool, mute: bool) -> Result<Self> {
         let compression = compressed.then_some(CompressionType::LZ4_FRAME);
         let options = IpcWriteOptions::default().try_with_compression(compression)?;
+        let out = Out {
+            file: BufWriter::new(file),
+            mute,
+        };
         Ok(Self {
-            writer: StreamWriter::try_new_with_options(file, &schema, options)?,
+            writer: StreamWriter::try_new_with_options(out, &schema, options)?,
             schema,
             builders: B::default(),
             rows: 0,
@@ -99,7 +144,7 @@ impl<B: Columns> Stream<B> {
     /// How long the table is now, to go [`back_to`](Self::back_to).
     fn mark(&mut self) -> Result<Mark> {
         self.flush()?;
-        let out = self.writer.get_mut();
+        let out = &mut self.writer.get_mut().file;
         out.flush()?;
         Ok(Mark {
             bytes: out.stream_position()?,
@@ -109,7 +154,7 @@ impl<B: Columns> Stream<B> {
 
     /// Takes back the rows added since `mark`.
     fn back_to(&mut self, mark: Mark) -> Result<()> {
-        let out = self.writer.get_mut();
+        let out = &mut self.writer.get_mut().file;
         let mut file = out.get_ref().try_clone()?;
         // (What the old writer still held must not be written anymore: on a full disk it couldn't be.)
         drop(std::mem::replace(out, BufWriter::new(file.try_clone()?)).into_parts());
@@ -231,6 +276,38 @@ impl Columns for System {
     }
 }
 
+fn path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.arrows"))
+}
+
+/// How far a recording had got at some moment of its run ([`crate::Marker::mark`]), to go on from there later
+/// ([`crate::Recorder::resume`]).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub(crate) events: [Mark; 4],
+    pub(crate) system: Mark,
+}
+
+impl Marks {
+    /// How many bytes of each table of events there were.
+    pub fn bytes(&self) -> [(EventTable, u64); 4] {
+        let [spikes, weights, membrane, transitions] = self.events.map(|mark| mark.bytes);
+        [
+            (EventTable::Spikes, spikes),
+            (EventTable::Weights, weights),
+            (EventTable::Membrane, membrane),
+            (EventTable::Transitions, transitions),
+        ]
+    }
+}
+
+/// How far the tables of what [sensors](SensorLog) sent had got.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SensorMarks {
+    samples: Mark,
+    inputs: Mark,
+}
+
 /// Row counts per streaming table.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -284,54 +361,96 @@ pub(crate) struct Streams {
     batch_rows: usize,
 }
 
+/// The columns of the streaming tables.
+mod columns {
+    use DataType::{Boolean, Float32, Int64, UInt32, UInt64, Utf8};
+    use arrow::datatypes::{DataType, SchemaRef};
+
+    use super::{col, schema};
+
+    pub(super) fn spikes() -> SchemaRef {
+        schema(vec![col("t_ns", UInt64), col("neuron", UInt64)])
+    }
+
+    pub(super) fn weights() -> SchemaRef {
+        schema(vec![
+            col("t_ns", UInt64),
+            col("post", UInt64),
+            col("synapse", UInt32),
+            col("pre", UInt64),
+            col("before", Float32),
+            col("after", Float32),
+        ])
+    }
+
+    pub(super) fn membrane() -> SchemaRef {
+        schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("mv", Float32)])
+    }
+
+    pub(super) fn transitions() -> SchemaRef {
+        schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("tonic", Boolean)])
+    }
+
+    pub(super) fn system() -> SchemaRef {
+        schema(vec![
+            col("t_ns", UInt64),
+            col("wall_unix_ns", Int64),
+            col("severity", Utf8),
+            col("kind", Utf8),
+            col("detail", Utf8),
+        ])
+    }
+
+    pub(super) fn sensor_samples() -> SchemaRef {
+        schema(vec![
+            col("sensor", UInt32),
+            col("channel", UInt32),
+            col("t_sensor_ns", UInt64),
+            col("t_ns", UInt64),
+            col("value", Float32),
+        ])
+    }
+
+    pub(super) fn sensor_inputs() -> SchemaRef {
+        schema(vec![
+            col("t_ns", UInt64),
+            col("neuron", UInt64),
+            col("sensor", UInt32),
+            col("mv", Float32),
+        ])
+    }
+}
+
 impl Streams {
     pub(crate) fn create(dir: &Path, batch_rows: usize, compressed: bool) -> Result<Self> {
-        use DataType::{Boolean, Float32, Int64, UInt32, UInt64, Utf8};
         Ok(Self {
-            spikes: Stream::create(
-                dir,
-                "spikes",
-                compressed,
-                schema(vec![col("t_ns", UInt64), col("neuron", UInt64)]),
-            )?,
-            weights: Stream::create(
-                dir,
-                "weights",
-                compressed,
-                schema(vec![
-                    col("t_ns", UInt64),
-                    col("post", UInt64),
-                    col("synapse", UInt32),
-                    col("pre", UInt64),
-                    col("before", Float32),
-                    col("after", Float32),
-                ]),
-            )?,
-            membrane: Stream::create(
-                dir,
-                "membrane",
-                compressed,
-                schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("mv", Float32)]),
-            )?,
-            transitions: Stream::create(
-                dir,
-                "transitions",
-                compressed,
-                schema(vec![col("t_ns", UInt64), col("neuron", UInt64), col("tonic", Boolean)]),
-            )?,
-            system: Stream::create(
-                dir,
-                "system",
-                compressed,
-                schema(vec![
-                    col("t_ns", UInt64),
-                    col("wall_unix_ns", Int64),
-                    col("severity", Utf8),
-                    col("kind", Utf8),
-                    col("detail", Utf8),
-                ]),
-            )?,
+            spikes: Stream::create(dir, "spikes", compressed, columns::spikes())?,
+            weights: Stream::create(dir, "weights", compressed, columns::weights())?,
+            membrane: Stream::create(dir, "membrane", compressed, columns::membrane())?,
+            transitions: Stream::create(dir, "transitions", compressed, columns::transitions())?,
+            system: Stream::create(dir, "system", compressed, columns::system())?,
             batch_rows: batch_rows.max(1),
+        })
+    }
+
+    /// Goes on with a recording's tables where they were `marks` long.
+    pub(crate) fn reopen(dir: &Path, batch_rows: usize, marks: &Marks) -> Result<Self> {
+        let [spikes, weights, membrane, transitions] = marks.events;
+        Ok(Self {
+            spikes: Stream::reopen(dir, "spikes", columns::spikes(), spikes)?,
+            weights: Stream::reopen(dir, "weights", columns::weights(), weights)?,
+            membrane: Stream::reopen(dir, "membrane", columns::membrane(), membrane)?,
+            transitions: Stream::reopen(dir, "transitions", columns::transitions(), transitions)?,
+            system: Stream::reopen(dir, "system", columns::system(), marks.system)?,
+            batch_rows: batch_rows.max(1),
+        })
+    }
+
+    /// How long the tables are now, with all of it written to their files.
+    pub(crate) fn mark(&mut self) -> Result<Marks> {
+        Ok(Marks {
+            events: self.marks()?,
+            system: self.system.mark()?,
         })
     }
 
@@ -502,32 +621,33 @@ impl std::fmt::Debug for SensorLog {
 impl SensorLog {
     /// Creates the two sensor tables in `dir` (which must exist).
     pub fn create(dir: &Path, batch_rows: usize) -> Result<Self> {
-        use DataType::{Float32, UInt32, UInt64};
         Ok(Self {
-            samples: Stream::create(
-                dir,
-                "sensor_samples",
-                false,
-                schema(vec![
-                    col("sensor", UInt32),
-                    col("channel", UInt32),
-                    col("t_sensor_ns", UInt64),
-                    col("t_ns", UInt64),
-                    col("value", Float32),
-                ]),
-            )?,
-            inputs: Stream::create(
-                dir,
-                "sensor_inputs",
-                false,
-                schema(vec![
-                    col("t_ns", UInt64),
-                    col("neuron", UInt64),
-                    col("sensor", UInt32),
-                    col("mv", Float32),
-                ]),
-            )?,
+            samples: Stream::create(dir, "sensor_samples", false, columns::sensor_samples())?,
+            inputs: Stream::create(dir, "sensor_inputs", false, columns::sensor_inputs())?,
             batch_rows: batch_rows.max(1),
+        })
+    }
+
+    /// Goes on with the tables in `dir` where they were `marks` long. What came after that goes.
+    ///
+    /// # Errors
+    /// If they aren't there, or shorter.
+    pub fn resume(dir: &Path, batch_rows: usize, marks: &SensorMarks) -> Result<Self> {
+        Ok(Self {
+            samples: Stream::reopen(dir, "sensor_samples", columns::sensor_samples(), marks.samples)?,
+            inputs: Stream::reopen(dir, "sensor_inputs", columns::sensor_inputs(), marks.inputs)?,
+            batch_rows: batch_rows.max(1),
+        })
+    }
+
+    /// How far they have got, with all of it written to their files.
+    ///
+    /// # Errors
+    /// If they can't be written.
+    pub fn mark(&mut self) -> Result<SensorMarks> {
+        Ok(SensorMarks {
+            samples: self.samples.mark()?,
+            inputs: self.inputs.mark()?,
         })
     }
 

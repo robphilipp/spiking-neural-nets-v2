@@ -145,6 +145,12 @@ pub(crate) enum Frame<M> {
     Here { run: u64, point: u64, at: u64, sent: u64 },
     /// The sender's part of the run is over: it comes to no more meetings.
     Over { run: u64 },
+    /// The sender is there. (Sent every so often, whatever else it does.)
+    Alive,
+    /// From the coordinator: whether a node that says nothing for a while counts as lost from now on.
+    Watch(bool),
+    /// The sender has failed, for this reason: because it lost this node, if any.
+    Failed { lost: Option<u32>, why: String },
 }
 
 impl<M> Frame<M> {

@@ -1,6 +1,7 @@
-//! How long the nodes wait for the network between them, apart from waiting for each other.
+//! How long the nodes wait for the network between them, apart from waiting for each other, and that they don't wait forever.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -154,4 +155,90 @@ fn nobody_waits_for_a_node_whose_run_is_over() {
             s.spawn(move || assert_eq!(link.meet(at(2)), Some((at(2), at(2)))));
         }
     });
+}
+
+/// Loses everything while it's cut off, as if the node had lost its power.
+struct Cable {
+    inner: Arc<dyn Transport>,
+    cut: Arc<AtomicBool>,
+}
+
+impl Transport for Cable {
+    fn send(&self, to: u32, frame: Vec<u8>) {
+        if !self.cut.load(Ordering::Relaxed) {
+            self.inner.send(to, frame);
+        }
+    }
+}
+
+const SILENCE: Duration = Duration::from_millis(300);
+
+/// Three nodes in lockstep that count one as lost after [`SILENCE`], and what cuts the last one off.
+fn watched() -> (Vec<StrictLink<LifMsg>>, Arc<AtomicBool>) {
+    let memory = MemoryNetwork::new(3);
+    let links: Vec<StrictLink<LifMsg>> = (0..3).map(|n| StrictLink::new(n, 3, 1, Vec::new())).collect();
+    let cut = Arc::new(AtomicBool::new(false));
+    for (n, link) in links.iter().enumerate() {
+        link.set_silence(SILENCE);
+        link.attach(Arc::new(Cable {
+            inner: memory.transport(n as u32, link.sink()),
+            cut: if n == 2 { Arc::clone(&cut) } else { Arc::default() },
+        }));
+    }
+    links[0].watch(true);
+    (links, cut)
+}
+
+/// The coordinator asks for a window, and the other two don't answer. Whether there is one.
+fn waits_for_a_window(link: &StrictLink<LifMsg>) -> bool {
+    let report = WindowReport {
+        next: SimTime::ZERO,
+        lookahead: SimDuration::from_millis(1),
+        stop: false,
+    };
+    !link
+        .decide(report, &|_, _| unreachable!("the others say nothing"), &mut || {})
+        .stop
+}
+
+#[test]
+fn a_node_that_falls_silent_is_lost_and_a_busy_one_is_not() {
+    let (links, cut) = watched();
+    let windows = std::thread::spawn({
+        let link = links[0].clone();
+        move || waits_for_a_window(&link)
+    });
+    // They are busy, for much longer than a silence can be.
+    std::thread::sleep(3 * SILENCE);
+    assert!(links.iter().all(|link| link.failure().is_none()) && !windows.is_finished());
+    cut.store(true, Ordering::Relaxed);
+    let begun = Instant::now();
+    eventually(|| links[..2].iter().all(|link| link.failure().is_some()));
+    assert!(begun.elapsed() > SILENCE / 2 && !windows.join().unwrap());
+    for link in &links[..2] {
+        assert_eq!(link.lost(), Some(2));
+        assert_eq!(link.failure().unwrap(), "nothing has been heard of node 2 for 0.3 s");
+    }
+}
+
+#[test]
+fn nobody_is_lost_while_nobody_watches() {
+    let (links, cut) = watched();
+    links[0].watch(false);
+    cut.store(true, Ordering::Relaxed);
+    std::thread::sleep(3 * SILENCE);
+    cut.store(false, Ordering::Relaxed);
+    // It's back in time: only what it says from now on counts.
+    links[0].watch(true);
+    std::thread::sleep(2 * SILENCE);
+    assert!(links.iter().all(|link| link.failure().is_none()));
+}
+
+#[test]
+fn a_node_that_gives_up_ends_the_run_everywhere() {
+    let (links, _) = watched();
+    links[1].give_up("no memory left".into());
+    for link in &links {
+        assert_eq!((link.failure().as_deref(), link.lost()), (Some("no memory left"), None));
+    }
 }
