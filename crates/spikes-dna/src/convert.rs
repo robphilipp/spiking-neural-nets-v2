@@ -13,8 +13,8 @@ use spikes_signal::formula::Formula;
 
 use crate::body::{Body, BodySide, Muscles, Stretch, Touch};
 use crate::description::{
-    ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription, Pattern,
-    Placement, PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
+    Background, ConnectionDescription, DEFAULT_RELEASE, ModulatorDescription, NetworkDescription, NeuronDescription,
+    Pattern, Placement, PopulationDescription, SetDescription, SynapseSpec, WeightSpec, WiringSeed,
 };
 use crate::schema;
 use crate::shape::{SAMPLES, Shape, TOLERANCE_UM, Tube};
@@ -564,6 +564,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
     let mut muscles = MuscleList::default();
     let mut touch = TouchList::default();
     let mut stretch = StretchList::default();
+    let mut background: Vec<Background> = Vec::new();
     for node in list(&top, "neurons", &mut errors) {
         let Some(rec) = Rec::of(node, "neuron", &mut errors) else {
             continue;
@@ -588,6 +589,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             muscles.add(&settings, i..i + 1, &n.id, &mut errors);
             touch.add(&settings, i..i + 1, &n.id, &mut errors);
             stretch.add(&settings, i..i + 1, &n.id, &mut errors);
+            add_background(&mut background, &settings, i..i + 1, &mut errors);
             neurons.push(n);
         }
     }
@@ -628,6 +630,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
         muscles.add(&settings, first..first + count, &name, &mut errors);
         touch.add(&settings, first..first + count, &name, &mut errors);
         stretch.add(&settings, first..first + count, &name, &mut errors);
+        add_background(&mut background, &settings, first..first + count, &mut errors);
         neurons.push_population(name.clone(), template, places, own_names);
         populations.push(PopulationDescription {
             name,
@@ -766,6 +769,7 @@ pub(crate) fn convert(root: &Node) -> Result<NetworkDescription, Vec<ParseError>
             time_step_ms,
             shape,
             body,
+            background,
             nodes,
             neurons,
             populations,
@@ -916,6 +920,46 @@ impl StretchList {
             });
             self.groups[at].neurons.push_range(neurons.clone());
         }
+    }
+}
+
+/// Adds the random input that the settings of these neurons give them all the time.
+fn add_background(
+    groups: &mut Vec<Background>,
+    settings: &Rec<'_>,
+    neurons: std::ops::Range<u32>,
+    errors: &mut Errors,
+) {
+    for node in list(settings, "background", errors) {
+        let Some(rec) = Rec::of(node, "background", errors) else {
+            continue;
+        };
+        rec.check_keys(&schema::keys("background", None), errors);
+        let rate_hz = rec.quantity("rate", Quantity::Frequency, None, errors);
+        if rec.get("rate").is_some() && (rate_hz <= 0.0 || rate_hz.is_infinite()) {
+            errors.add(rec.span_of("rate"), "'rate' must be above 0");
+        }
+        let input_mv = rec.quantity("input", Quantity::Potential, None, errors);
+        if rec.get("input").is_some() && (input_mv == 0.0 || input_mv.is_infinite()) {
+            errors.add(rec.span_of("input"), "'input' can't be 0 or infinite");
+        }
+        if neurons.is_empty() {
+            continue;
+        }
+        let same = |b: &Background| {
+            (b.rate_hz, b.input_mv) == (rate_hz, input_mv)
+                // (The same one twice counts twice.)
+                && b.neurons.get(b.neurons.len() - 1).is_none_or(|last| last < neurons.start)
+        };
+        let at = groups.iter().position(same).unwrap_or_else(|| {
+            groups.push(Background {
+                rate_hz,
+                input_mv,
+                neurons: NeuronRuns::new(),
+            });
+            groups.len() - 1
+        });
+        groups[at].neurons.push_range(neurons.clone());
     }
 }
 

@@ -1044,3 +1044,41 @@ fn neurons_feel_the_body_bend() {
         assert!(found.iter().any(|f| f.contains(text)), "{text}: {found:#?}");
     }
 }
+
+/// Neurons with the same `background` are together; a neuron can have several, also the same one twice.
+#[test]
+fn neurons_get_random_input_all_the_time() {
+    let at = "position=[0, 0, 0]";
+    let d = parse(&format!(
+        "(neuron_types=[(name=busy, background=[(rate=1 kHz, input=0.25 mV)])],
+          neurons=[(name=a, {at}), (name=b, type=busy, {at}),
+            (name=c, background=[(rate=5 Hz, input=-2 mV), (rate=5 Hz, input=-2 mV), (rate=1 kHz, input=0.25 mV)], {at})],
+          populations=[(name=p, type=busy, count=2, line=(from=[0, 0, 0], to=[9, 0, 0])),
+            (name=calm, type=busy, background=[], count=2, line=(from=[0, 0, 0], to=[9, 0, 0]))])"
+    ))
+    .unwrap();
+    let background: Vec<_> = (d.background.iter())
+        .map(|b| (b.rate_hz, b.input_mv, b.neurons.iter().collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(
+        background,
+        [
+            (1_000.0, 0.25, vec![1, 2, 3, 4]),
+            (5.0, -2.0, vec![2]),
+            (5.0, -2.0, vec![2])
+        ]
+    );
+
+    let found: Vec<String> = parse(&format!(
+        "(neurons=[(name=a, background=[(rate=0 Hz, input=1 mV)], {at}), (name=b, background=[(rate=1 Hz, input=0 mV)], {at}),
+           (name=c, background=[(rate=1 Hz)], {at})])"
+    ))
+    .unwrap_err()
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for text in ["'rate' must be above 0", "'input' can't be 0", "input"] {
+        assert!(found.iter().any(|f| f.contains(text)), "{text}: {found:#?}");
+    }
+}

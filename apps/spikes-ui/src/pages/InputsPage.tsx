@@ -23,6 +23,7 @@ import { emptyInputFile, expandTrials, fileFormula, InputFileError, targetNeuron
 import { hasChannels, layoutKind } from "../channelLayout";
 import { sourceChannels } from "../sourceChannels";
 import { inTauri } from "../tauriClient";
+import { backgroundLines } from "../background";
 import { inputsChanged } from "../buildNetwork";
 import { useLive } from "../live";
 import {
@@ -157,6 +158,8 @@ export function InputsPage() {
   };
   const channelNames = useMemo(() => (targets && network ? targets.map((i) => network.neurons.at(i)!.name) : null), [targets, network]);
 
+  const own = useMemo(() => (network ? backgroundLines(network) : []), [network]);
+
   const attempt = (f: () => void) => {
     setError(null);
     try {
@@ -237,8 +240,18 @@ export function InputsPage() {
           {error}
         </Notice>
       )}
+      {own.length > 0 && (
+        <Notice data-testid="own-background">
+          The network gives some of its neurons random input by itself in every run, besides this page's (<code>background</code> in its file):
+          <ul className="mt-1 list-disc pl-5">
+            {own.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
       {!file || !expanded || !data ? (
-        <Notice>No input file is selected: runs get no input. Pick or create one above.</Notice>
+        <Notice>No input file is selected: runs get no {own.length > 0 ? "other " : ""}input. Pick or create one above.</Notice>
       ) : (
         <>
           {showStatus && expanded.trials.length > 0 && (

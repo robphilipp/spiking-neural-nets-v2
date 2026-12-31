@@ -421,6 +421,11 @@ pub static RECORDS: &[RecordSchema] = &[
                 "Makes the neuron feel the network's `body` bend.",
                 Value::List { record: "stretch" },
             ),
+            key(
+                "background",
+                "Random input that the neuron gets all the time, whatever the run's inputs are: it can be active at rest.",
+                Value::List { record: "background" },
+            ),
         ],
     },
     RecordSchema {
@@ -604,6 +609,16 @@ pub static RECORDS: &[RecordSchema] = &[
             key("ahead", "How far it feels from its own place toward the body's start (its head).", UM).default("0 µm"),
             key("behind", "How far it feels from its own place toward the body's end (its tail).", UM).default("0 µm"),
             key("fade_time", "How long a bend that stays is felt: the time constant with which it stops.", MS),
+        ],
+    },
+    RecordSchema {
+        name: "background",
+        doc: "Random input that a neuron gets all the time.",
+        kind_key: None,
+        extends: None,
+        keys: &[
+            key("rate", "How often it comes, at random times.", q("frequency", "Hz")).required(),
+            key("input", "Each of these inputs. Below 0, it inhibits.", MV).required(),
         ],
     },
     RecordSchema {

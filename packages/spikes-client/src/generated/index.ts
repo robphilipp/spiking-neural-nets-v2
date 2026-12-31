@@ -1,4 +1,5 @@
 export type * from "./ApiError";
+export type * from "./Background";
 export type * from "./Body";
 export type * from "./BodySide";
 export type * from "./BuildSettings";
