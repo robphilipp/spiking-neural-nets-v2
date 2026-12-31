@@ -27,11 +27,13 @@ use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
 use tempo_runtime::{
-    ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, SimDuration, SimTime,
+    ActivityReading, ClockHandle, ClockSchedule, EventStream, Headway, Homes, Jitter, Moment, Partition, SimDuration,
+    SimTime,
 };
 
 use crate::inputs::InputSpec;
 use crate::overview::{Counted, OverviewQuery};
+use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::SpikeList;
 use crate::session::{BuildSettings, NeuronSnapshot};
 use crate::viewer::Hub;
@@ -93,7 +95,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 28;
+const PROTOCOL: u32 = 29;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -223,10 +225,25 @@ enum Request {
     },
     /// The coordinator has the node's part of the recording: delete it.
     Collected,
-    /// The node's part of a snapshot of the run (see `tempo_runtime::Snapshot::merge`).
+    /// Save the node's part of the run's state, in a file of its own (see [`crate::pieces`]). Reply with how long it is
+    /// ([`Response::Saved`]).
     SaveState,
-    /// Restore a whole run's snapshot (the node takes its part).
-    RestoreState(Box<tempo_runtime::Snapshot>),
+    /// The next bytes of that file, at most so many.
+    ReadState {
+        from: u64,
+        most: u32,
+    },
+    /// The coordinator has it: delete it.
+    StateCollected,
+    /// The next bytes of the file with the node's part of a saved run's state (or its first).
+    WriteState {
+        first: bool,
+        bytes: Vec<u8>,
+    },
+    /// That was all of it: restore it, and delete the file.
+    RestoreState,
+    /// Every node has restored its part: tell the others where their neurons' routes lead, as after a build.
+    TellRoutes,
     /// Done: drop the network.
     Close,
     /// What the node's neurons add to an overview of the run.
@@ -265,7 +282,8 @@ enum Response {
     /// The recorded tables, and their sizes in bytes.
     Recorded(Vec<(EventTable, u64)>),
     Bytes(Vec<u8>),
-    State(Box<tempo_runtime::Snapshot>),
+    /// The node's part of the run's state is in a file of so many bytes.
+    Saved(u64),
     Err(String),
 }
 
@@ -421,15 +439,16 @@ impl Reaches {
         self.changed.notify_all();
     }
 
-    /// Tells every other node what this one made.
-    fn tell(link: &StrictLink<SimMsg>, rt: &spikes_network::Runtime, net: &Network) {
+    /// Tells every other node what this one made: where the routes of that node's neurons lead here. And why this node's
+    /// neurons can't be computed in steps, if that was asked for.
+    fn tell(link: &StrictLink<SimMsg>, rt: &spikes_network::Runtime, not_in_steps: Option<&String>) {
         for (node, routes) in (0u32..).zip(rt.reached_from_elsewhere()) {
             if node == link.node() {
                 continue;
             }
             let made = Made {
                 routes,
-                not_in_steps: net.not_in_steps.clone(),
+                not_in_steps: not_in_steps.cloned(),
             };
             let msg = if node == 0 {
                 postcard::to_stdvec(&AppMsg::Made(made))
@@ -440,14 +459,8 @@ impl Reaches {
         }
     }
 
-    /// Notes what the other nodes told, once all of them have. (They may still be building.)
-    pub(crate) fn note(
-        &self,
-        link: &StrictLink<SimMsg>,
-        go_on: &dyn Fn() -> bool,
-        rt: &mut spikes_network::Runtime,
-        net: &mut Network,
-    ) -> Result<(), SessionError> {
+    /// What the other nodes told, by node, once all of them have. (They may still be building.)
+    fn told(&self, link: &StrictLink<SimMsg>, go_on: &dyn Fn() -> bool) -> Result<Vec<(u32, Made)>, SessionError> {
         let failed = |what: &str| SessionError::Invalid(format!("connecting the nodes: {what}"));
         let others = link.nodes() as usize - 1;
         let mut told = lock(&self.told);
@@ -462,12 +475,36 @@ impl Reaches {
             told = wait.unwrap_or_else(|p| p.into_inner()).0;
         }
         told.sort_unstable_by_key(|&(from, _)| from);
+        Ok(std::mem::take(&mut *told))
+    }
+
+    /// Notes what the other nodes told, after a build.
+    pub(crate) fn note(
+        &self,
+        link: &StrictLink<SimMsg>,
+        go_on: &dyn Fn() -> bool,
+        rt: &mut spikes_network::Runtime,
+        net: &mut Network,
+    ) -> Result<(), SessionError> {
         let mut cant = None;
-        for (from, made) in told.drain(..) {
+        for (from, made) in self.told(link, go_on)? {
             rt.add_route_nodes(from, &made.routes);
             cant = cant.or(made.not_in_steps);
         }
         net.agree_on_steps(rt, cant);
+        Ok(())
+    }
+
+    /// Notes what the other nodes told, after each has restored its part of a saved run.
+    fn note_routes(
+        &self,
+        link: &StrictLink<SimMsg>,
+        go_on: &dyn Fn() -> bool,
+        rt: &mut spikes_network::Runtime,
+    ) -> Result<(), SessionError> {
+        for (from, made) in self.told(link, go_on)? {
+            rt.add_route_nodes(from, &made.routes);
+        }
         Ok(())
     }
 }
@@ -1032,7 +1069,7 @@ impl Coordinator {
                     (Ok(t), None) => t,
                 };
                 link.attach(Arc::new(transport));
-                Reaches::tell(link, rt, net);
+                Reaches::tell(link, rt, net.not_in_steps.as_ref());
                 let mut made = vec![0; link.nodes() as usize - 1];
                 for (i, result) in done_rx.iter() {
                     match result? {
@@ -1423,31 +1460,74 @@ impl Coordinator {
         })
     }
 
-    /// Every node's part of a snapshot of the run, in node order (after the coordinator's, node 0).
-    pub(crate) fn save_states(&self) -> Result<Vec<tempo_runtime::Snapshot>, SessionError> {
-        self.clients
-            .iter()
-            .map(|client| match client.call(&Request::SaveState)? {
-                Response::State(s) => Ok(*s),
-                other => Err(SessionError::Invalid(format!("unexpected reply {other:?}"))),
-            })
-            .collect()
+    /// Saves the run's state on all nodes at the same time: `here` this one's part, to `all`, and each other node its own, in
+    /// a file there. Those are then added to `all`. Returns when it was saved.
+    pub(crate) fn save_state<W: Write>(
+        &self,
+        all: &Writer<W>,
+        here: impl FnOnce() -> Result<Moment, SessionError>,
+    ) -> Result<Moment, SessionError> {
+        let (here, sizes) = std::thread::scope(|scope| {
+            let others = scope.spawn(|| {
+                self.ask_all(&Request::SaveState, |answer| match answer {
+                    Response::Saved(size) => Some(size),
+                    _ => None,
+                })
+            });
+            (here(), others.join().expect("no panic"))
+        });
+        let collect = || {
+            let mut at = here?;
+            for (client, size) in self.clients.iter().zip(sizes?) {
+                let file = RemoteState { client, size, at: 0 };
+                let (part, ()) = Reader::open(file).map_err(not_saved)?;
+                all.add_all_of(&part).map_err(not_saved)?;
+                at = at.with(part.at);
+            }
+            Ok(at)
+        };
+        let collected = collect();
+        // Either way, the nodes don't need their files anymore. (One that can't be asked has hung up, and deletes it.)
+        let _ = self.ask_all(&Request::StateCollected, |_| Some(()));
+        collected
     }
 
-    /// Restores a run's snapshot on every other node, all at the same time: each gets its own part of it.
-    pub(crate) fn restore_state(&self, snapshot: &tempo_runtime::Snapshot) -> Result<(), SessionError> {
-        let homes = lock(&self.owners).as_ref().map(|(_, homes)| homes.clone());
-        let homes = homes.expect("known since the build");
+    /// Restores a saved run's state on all nodes at the same time: `here` this one's part, and each other node the one it
+    /// gets. `node_of` says which node runs a partition.
+    pub(crate) fn restore_state(
+        &self,
+        saved: &Reader<'_>,
+        node_of: impl Fn(Partition) -> u32 + Sync,
+        here: impl FnOnce() -> Result<(), SessionError>,
+    ) -> Result<(), SessionError> {
+        let restore = |client: &NodeClient, node: u32| {
+            let file = io::BufWriter::with_capacity(pieces::AT_ONCE, SendState { client, first: true });
+            let part = Writer::new(file).and_then(|part| {
+                part.add_some_of(saved, &saved.pieces_of(|p| node_of(p) == node))?;
+                part.finish(saved.at, ())
+            });
+            part.map_err(not_restored)?;
+            client.ok(&Request::RestoreState)
+        };
+        let restore = &restore;
         std::thread::scope(|scope| {
-            let restore = |(client, node): (&'_ NodeClient, u32)| {
-                let part = snapshot.part_of(node, |id| homes.node_of(id));
-                client.ok(&Request::RestoreState(Box::new(part)))
-            };
-            let restoring: Vec<_> = (self.clients.iter().zip(1..))
-                .map(|there| scope.spawn(move || restore(there)))
+            let others: Vec<_> = (self.clients.iter().zip(1..))
+                .map(|(client, node)| scope.spawn(move || restore(client, node)))
                 .collect();
-            let restored = restoring.into_iter().map(|r| r.join().expect("no panic"));
-            restored.collect::<Vec<_>>().into_iter().collect()
+            let here = here();
+            let others = others.into_iter().map(|other| other.join().expect("no panic"));
+            others.fold(here, Result::and)
+        })
+    }
+
+    /// Once every node has restored its part: each learns where its neurons' routes lead, as after a build.
+    pub(crate) fn exchange_routes(&self, rt: &mut spikes_network::Runtime) -> Result<(), SessionError> {
+        std::thread::scope(|scope| {
+            let others = scope.spawn(|| self.ask_all(&Request::TellRoutes, |_| Some(())));
+            Reaches::tell(&self.link, rt, None);
+            // (Each has told all others before it answers.)
+            others.join().expect("no panic")?;
+            self.reaches.note_routes(&self.link, &|| true, rt)
         })
     }
 
@@ -1687,6 +1767,65 @@ impl<P: Fn(u64)> io::Read for RemoteTable<'_, P> {
     }
 }
 
+/// A node's file with its part of the run's state, read over the network.
+struct RemoteState<'a> {
+    client: &'a NodeClient,
+    size: u64,
+    /// Where the next bytes to read are.
+    at: u64,
+}
+
+impl io::Read for RemoteState<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let request = Request::ReadState {
+            from: self.at,
+            most: out.len().min(READ_AT_ONCE as usize) as u32,
+        };
+        let Response::Bytes(bytes) = self.client.call(&request).map_err(io::Error::other)? else {
+            return Err(io::Error::other(self.client.other_version()));
+        };
+        let n = bytes.len().min(out.len());
+        out[..n].copy_from_slice(&bytes[..n]);
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl io::Seek for RemoteState<'_> {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            io::SeekFrom::Start(at) => Some(at),
+            io::SeekFrom::End(more) => self.size.checked_add_signed(more),
+            io::SeekFrom::Current(more) => self.at.checked_add_signed(more),
+        };
+        self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.at)
+    }
+}
+
+/// Sends a node the file with its part of a saved run's state.
+struct SendState<'a> {
+    client: &'a NodeClient,
+    /// Nothing has been sent yet.
+    first: bool,
+}
+
+impl io::Write for SendState<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let request = Request::WriteState {
+            first: self.first,
+            bytes: bytes.to_vec(),
+        };
+        self.client.ok(&request).map_err(io::Error::other)?;
+        self.first = false;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 // ----- a node's side -----
 
 /// Sends the coordinator what it wants of a node's events (see [`crate::watching`]), in order with its run-end reports.
@@ -1856,6 +1995,8 @@ pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
             id: SessionId(u32::MAX - next),
             mesh: None,
             session: None,
+            linked: None,
+            state: None,
             parts: parts.clone(),
             part: None,
             at_work: Arc::new(AtWork::new(SIGN_OF_LIFE)),
@@ -1873,6 +2014,10 @@ pub fn serve_node(listener: TcpListener, parts: PathBuf) -> io::Result<()> {
 /// What a node agent has for one coordinator.
 struct NodeAgent {
     id: SessionId,
+    /// The link to the other nodes, once built, and what those told.
+    linked: Option<(StrictLink<SimMsg>, Arc<Reaches>)>,
+    /// Its part of the run's state, between here and the coordinator.
+    state: Option<StateFile>,
     /// Where the other nodes will connect.
     mesh: Option<TcpListener>,
     session: Option<crate::Session>,
@@ -1929,6 +2074,8 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         id,
         mesh,
         session,
+        linked,
+        state,
         parts,
         part,
         at_work,
@@ -1993,13 +2140,15 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 shards,
                 vec![field_codec::<spikes_network::ModulatorField>()],
             );
+            let reaches: Arc<Reaches> = Arc::default();
+            *linked = Some((link.clone(), Arc::clone(&reaches)));
             let (here, there) = (Arc::clone(at_work), Arc::clone(at_work));
             let setup = NodeSetup {
                 placement,
                 node_names: node_names.into_iter().collect(),
                 node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
-                reaches: Arc::default(),
+                reaches,
                 go_on: Box::new(move || !there.hung_up.load(Ordering::Acquire)),
                 connect: Box::new(move |link, rt, net| {
                     let (sink, go_on) = (link.sink(), || !here.hung_up.load(Ordering::Acquire));
@@ -2007,7 +2156,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                         TcpTransport::connect(node, &listener, &addresses, cluster, sink, MESH_TIMEOUT, &go_on)
                             .map_err(|e| SessionError::Invalid(format!("connecting the nodes: {e}")))?;
                     link.attach(Arc::new(transport));
-                    Reaches::tell(link, rt, net);
+                    Reaches::tell(link, rt, net.not_in_steps.as_ref());
                     Ok(Vec::new())
                 }),
             };
@@ -2038,7 +2187,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         } => {
             let session = built(session)?;
             // (Another recording's part that wasn't collected stays where it is.)
-            *part = record.then(|| parts.join(part_name(*id)));
+            *part = record.then(|| parts.join(part_name()));
             session.run_member(SimTime::from_nanos(end_ns), lockstep, &clock, wanted, part.as_deref())?;
             match part {
                 Some(place) => Response::Recording(place.display().to_string()),
@@ -2059,16 +2208,8 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             Response::Recorded(sizes.map_err(record_error)?)
         }
         Request::Read { table, from, most } => {
-            let read = || {
-                let mut file = std::fs::File::open(recorded(part)?.join(table.file())).map_err(record_error)?;
-                file.seek(io::SeekFrom::Start(from)).map_err(record_error)?;
-                let mut bytes = Vec::new();
-                file.take(u64::from(most))
-                    .read_to_end(&mut bytes)
-                    .map_err(record_error)?;
-                Ok(bytes)
-            };
-            Response::Bytes(read()?)
+            let file = recorded(part)?.join(table.file());
+            Response::Bytes(read_part(&file, from, most).map_err(record_error)?)
         }
         Request::Collected => {
             std::fs::remove_dir_all(recorded(part)?).map_err(record_error)?;
@@ -2106,9 +2247,48 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
         }
         Request::Synapses(neurons) => Response::Synapses(built(session)?.synapses_here(neurons)?),
         Request::SynapseCount => Response::SynapseCount(built(session)?.synapse_count_here()?),
-        Request::SaveState => Response::State(Box::new(built(session)?.snapshot_here()?)),
-        Request::RestoreState(snapshot) => {
-            built(session)?.restore_here(&snapshot)?;
+        Request::SaveState => {
+            // (One that was never collected only takes space.)
+            *state = None;
+            let file = StateFile::new(parts).map_err(not_saved)?;
+            let out = std::fs::File::create(&file.0)
+                .and_then(Writer::new)
+                .map_err(not_saved)?;
+            let at = built(session)?.save_here(&out)?;
+            let size = out.finish(at, ()).and_then(|file| Ok(file.metadata()?.len()));
+            *state = Some(file);
+            Response::Saved(size.map_err(not_saved)?)
+        }
+        Request::ReadState { from, most } => {
+            Response::Bytes(read_part(&saved_state(state)?.0, from, most).map_err(not_saved)?)
+        }
+        Request::StateCollected => {
+            *state = None;
+            Response::Ok
+        }
+        Request::WriteState { first, bytes } => {
+            if first {
+                *state = Some(StateFile::new(parts).map_err(not_restored)?);
+            }
+            let mut file = std::fs::OpenOptions::new();
+            (file.append(true).create(true).open(&saved_state(state)?.0))
+                .and_then(|mut file| file.write_all(&bytes))
+                .map_err(not_restored)?;
+            Response::Ok
+        }
+        Request::RestoreState => {
+            let (saved, ()) =
+                (std::fs::File::open(&saved_state(state)?.0).and_then(Reader::open)).map_err(not_restored)?;
+            built(session)?.restore_here(&saved)?;
+            *state = None;
+            Response::Ok
+        }
+        Request::TellRoutes => {
+            let (link, reaches) = (linked.as_ref()).ok_or_else(|| SessionError::Invalid("no other nodes".into()))?;
+            built(session)?.between_runs("connect", |rt| {
+                Reaches::tell(link, rt, None);
+                reaches.note_routes(link, &|| !at_work.hung_up.load(Ordering::Acquire), rt)
+            })?;
             Response::Ok
         }
         Request::Overview(query) => Response::Counted(built(session)?.counted_here(&query)?.1),
@@ -2124,17 +2304,50 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
     })
 }
 
+/// A file with a node's part of the run's state. It's deleted when it's no longer needed.
+struct StateFile(PathBuf);
+
+impl StateFile {
+    fn new(parts: &Path) -> io::Result<Self> {
+        std::fs::create_dir_all(parts)?;
+        Ok(Self(parts.join(format!("state-{}", part_name()))))
+    }
+}
+
+impl Drop for StateFile {
+    fn drop(&mut self) {
+        // (If it can't be, it only takes space.)
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn saved_state(state: &Option<StateFile>) -> Result<&StateFile, SessionError> {
+    (state.as_ref()).ok_or_else(|| SessionError::Invalid("this node has no saved state".into()))
+}
+
+/// The next bytes of a file, at most so many.
+fn read_part(file: &Path, from: u64, most: u32) -> io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(file)?;
+    file.seek(io::SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(u64::from(most)).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn recorded(part: &Option<PathBuf>) -> Result<&Path, SessionError> {
     part.as_deref()
         .ok_or_else(|| SessionError::Invalid("the last run wasn't recorded".into()))
 }
 
-/// A name that no other part of a recording has.
-fn part_name(id: SessionId) -> String {
+/// A name that no other part of a recording (or of a run's state) has.
+fn part_name() -> String {
+    // (Several agents can be in one process, and be asked at the same moment.)
+    static NAMES: AtomicU64 = AtomicU64::new(0);
+    let number = NAMES.fetch_add(1, Ordering::Relaxed);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    format!("part-{}-{}-{}", now.as_micros(), std::process::id(), id.0)
+    format!("part-{}-{}-{}", now.as_micros(), std::process::id(), number)
 }
 
 /// A node agent: its name, if it has one, and its address.
@@ -2400,6 +2613,30 @@ mod tests {
         assert_eq!(listed, synapses);
         at("every connection listed");
         assert!(spikes > 0);
+        let file = std::env::temp_dir().join(format!("spikes-share-{}.saved", std::process::id()));
+        let out = Writer::new(std::fs::File::create(&file).unwrap()).unwrap();
+        let when = session.save_here(&out).unwrap();
+        // (What every node has, the first one saves. Here, that's as in any other network.)
+        let other = crate::Engine::new()
+            .create("other", "(neurons=[(name=one, position=[0, 0, 0])])")
+            .unwrap();
+        other.build(BuildSettings::default()).unwrap();
+        let other = other.save().unwrap();
+        let (other, ()) = Reader::open(io::Cursor::new(&other)).unwrap();
+        out.add_some_of(&other, &other.pieces_of(|_| false)).unwrap();
+        out.finish(when, ()).unwrap();
+        at(&format!("saved {} bytes", std::fs::metadata(&file).unwrap().len()));
+        let (saved, ()) = Reader::open(std::fs::File::open(&file).unwrap()).unwrap();
+        session.restore_here(&saved).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(session.sim_time(), end);
+        at("restored");
+    }
+
+    #[test]
+    fn no_two_parts_have_the_same_name() {
+        let names: std::collections::HashSet<_> = (0..1_000).map(|_| part_name()).collect();
+        assert_eq!(names.len(), 1_000);
     }
 
     /// A node takes only a division it can build, whatever it's sent.

@@ -62,8 +62,8 @@ them (0.2 seconds and 0.3 GB, for 1/64 of those neurons):
   instead of one source for all that every machine has to follow. Together they send as much, just as randomly.
 - Of a signal's channels, every machine computes all, but sends only to its own neurons. With a channel for each neuron, that
   takes as long on each machine as on one alone.
-- The engine's machine still collects recordings and saved runs. For now, the network's state has to fit there to be saved. When a
-  saved run continues, each machine gets only its own part.
+- The engine's machine still collects recordings and saved runs. They pass through it a few megabytes at a time, so they only have
+  to fit on its disk. (See [Saved runs](#saved-runs).)
 
 - Building can take minutes, and much longer on one machine than on another. They wait for each other. If one of them fails,
   the build ends right away on all of them.
@@ -188,6 +188,23 @@ nodes check in 200 times per simulated second. Connections within a node don't c
 The setting applies at the next build. The cluster panel shows the floor in use, the number of check-ins in the run, and
 how long the coordinator waited: for the network (when every node was waiting), and otherwise for the others to finish
 their part.
+
+## Saved runs
+
+**Save** on the Run page keeps the whole run as it is at that moment: the network, the inputs, every neuron and connection, and the
+signals on their way. It can continue later from the Recordings page, on as many machines and shards as you like then, exactly
+as it would have here.
+
+- Every machine saves its own part, all at the same time, on its own disk. Then the engine's machine puts the parts together
+  in one file, and the others delete theirs. Each needs space for its part in the meantime.
+- When a saved run is opened, the engine's machine sends each machine the part that it runs now.
+- Neither takes much memory: parts are written, sent and read a few megabytes at a time.
+- The file is compressed. For example, 400,000 neurons with 20 connections each take about 100 MB, a second to save, and two seconds
+  to open after the network is built (all on one computer with 4 cores).
+- A run on a cluster can only be saved when it is stopped. On one machine, it can also be saved while it is paused.
+- Runs that earlier versions saved still open. Earlier versions can't open those of this one.
+- A file that is damaged or cut off is refused. If saving fails, for example because the disk is full, no file is left, and the
+  run can go on.
 
 ## Containers
 

@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::io::{Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
 use spikes_dna::{NetworkDescription, NeuronRuns};
 use spikes_model::Phase;
 use spikes_network::{
@@ -17,7 +19,10 @@ use spikes_network::{
 use spikes_record::{
     Delays, MomentRecorder, RecordError, RecordOptions, Recorder, RunInfo, SensorLog, Summary, SynapseTable,
 };
-use tempo_runtime::{ClockHandle, Control, Homes, Jitter, RuntimeConfig, SimDuration, SimTime, Visit};
+use tempo_runtime::{
+    ClockHandle, Control, EarlierSnapshot, Homes, Jitter, Partition, RuntimeConfig, SimDuration, SimTime,
+    SnapshotError, Visit,
+};
 
 use crate::cluster::{
     ClockOrder, ClusterPlan, Coordinator, Follower, Forwarder, NewSynapse, NodeSetup, NodeSplit, RouteChange,
@@ -28,6 +33,7 @@ use crate::inputs::{InputOf, InputSpec, spawn_input};
 use crate::moments::{Moments, SavedMoment, Watcher};
 use crate::network::NetworkInfo;
 use crate::overview::{Counted, Overview, OverviewQuery, SpikeCounts};
+use crate::pieces::{self, Reader, Writer, not_restored, not_saved};
 use crate::recent::{RecentSpikes, SpikeList};
 use crate::sensors::{Moment, Sensor, SensorSpec};
 use crate::viewer::{Hub, Reports, ViewSettings, Viewer};
@@ -108,8 +114,8 @@ pub struct BuildSettings {
     /// Build with plasticity off (see [`BuildOptions::freeze_plasticity`]), to test a trained network.
     pub freeze_plasticity: bool,
     /// Compute all neurons together in steps of this length (see [`BuildOptions::time_step`]), if the network allows it:
-    /// [`NetworkInfo::time_step`] says. `None` does as the description says (and a [saved](Session::save) run always
-    /// goes on like that); zero computes each event at its own time, whatever the description says.
+    /// [`NetworkInfo::time_step`] says. `None` does as the description says; zero computes each event at its own time,
+    /// whatever the description says.
     pub time_step: Option<SimDuration>,
 }
 
@@ -1556,34 +1562,38 @@ impl Session {
         Ok(())
     }
 
-    /// The part of a snapshot of the run held here (the whole run, unless this is a node of a cluster).
-    pub(crate) fn snapshot_here(&self) -> Result<tempo_runtime::Snapshot, SessionError> {
+    /// Does something with the runtime, between runs.
+    pub(crate) fn between_runs<T>(
+        &self,
+        action: &'static str,
+        what: impl FnOnce(&mut spikes_network::Runtime) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
         let mut inner = self.inner();
         let state = state_of(&inner);
-        let Stage::Ready(built) = &mut inner.phase else {
-            return Err(SessionError::State { state, action: "save" });
-        };
-        built
-            .rt
-            .snapshot(&spikes_network::snapshot_codec())
-            .map_err(|e| SessionError::Invalid(format!("couldn't save: {e}")))
+        match &mut inner.phase {
+            Stage::Ready(built) => what(&mut built.rt),
+            _ => Err(SessionError::State { state, action }),
+        }
     }
 
-    /// Restores a run's snapshot into the runtime here (on a node of a cluster: the actors and events it holds).
-    pub(crate) fn restore_here(&self, snapshot: &tempo_runtime::Snapshot) -> Result<(), SessionError> {
-        let mut inner = self.inner();
-        let state = state_of(&inner);
-        let Stage::Ready(built) = &mut inner.phase else {
-            return Err(SessionError::State {
-                state,
-                action: "load a saved run into",
-            });
-        };
-        built
-            .rt
-            .restore(&spikes_network::snapshot_codec(), snapshot)
-            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
-        let now = built.rt.now();
+    /// Saves the state of what runs here (the whole run, unless this is a node of a cluster).
+    pub(crate) fn save_here<W: Write + Send>(&self, to: &Writer<W>) -> Result<tempo_runtime::Moment, SessionError> {
+        let codec = spikes_network::snapshot_codec();
+        self.between_runs("save", |rt| rt.save(&codec, &sink(to)).map_err(not_saved))
+    }
+
+    /// Restores a run's state into the runtime here (on a node of a cluster: the actors and events it holds).
+    pub(crate) fn restore_here(&self, saved: &Reader<'_>) -> Result<(), SessionError> {
+        let codec = spikes_network::snapshot_codec();
+        let now = self.between_runs("load a saved run into", |rt| {
+            let (me, node_of) = (rt.placement().node, rt.nodes_of_partitions());
+            let mine = saved.pieces_of(|partition| node_of(partition) == me);
+            let read = |i: usize| saved.piece(mine[i]).map_err(|e| SnapshotError(e.to_string()));
+            rt.load(&codec, saved.at, mine.len(), &read, tempo_runtime::parallel::cores())
+                .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
+            Ok(rt.now())
+        })?;
+        let inner = self.inner();
         if let Some(counts) = &inner.counts {
             counts.begin_at(now);
         }
@@ -1970,11 +1980,15 @@ impl Session {
     /// # Errors
     /// While running (pause first), or paused on a cluster (stop first); before a build; for a replay.
     pub fn save(&self) -> Result<Vec<u8>, SessionError> {
-        self.save_timed().map(|(bytes, _)| bytes)
+        self.save_to(Vec::new()).map(|(bytes, _)| bytes)
     }
 
-    /// Like [`Self::save`], with the simulated time it was saved at.
-    pub fn save_timed(&self) -> Result<(Vec<u8>, SimTime), SessionError> {
+    /// Like [`Self::save`], but writes it to `out`, a few megabytes at a time: a large network's saved run may not fit in
+    /// memory. Gives that back, with the simulated time it was saved at. (After an error, what was written is of no use.)
+    ///
+    /// # Errors
+    /// Those of [`Self::save`], and any from `out`.
+    pub fn save_to<W: Write + Send + 'static>(&self, out: W) -> Result<(W, SimTime), SessionError> {
         self.not_replay("save")?;
         // A paused run (in one process) is saved where it waits; otherwise, between runs.
         let paused = {
@@ -1997,44 +2011,33 @@ impl Session {
                 _ => None,
             }
         };
-        if let Some(control) = paused {
-            let snapshot = self
-                .await_reply(control.snapshot(Arc::new(spikes_network::snapshot_codec())))?
-                .map_err(|e| SessionError::Invalid(format!("couldn't save: {e}")))?;
-            return self.saved_run(snapshot);
-        }
-        let here = self.snapshot_here()?;
-        let cluster = self.coordinator();
-        let snapshot = match &cluster {
-            Some(cluster) => {
-                let mut parts = vec![here];
-                parts.extend(cluster.save_states()?);
-                tempo_runtime::Snapshot::merge(parts)
+        let file = Arc::new(Writer::new(out).map_err(not_saved)?);
+        let at = match (paused, self.coordinator()) {
+            (Some(control), _) => {
+                let codec = Arc::new(spikes_network::snapshot_codec());
+                let to = Arc::clone(&file);
+                let sink = Arc::new(move |partition, bytes: &[u8]| sink(&*to)(partition, bytes));
+                // (As long as it's being written, however large it is.)
+                self.await_while(control.save(codec, sink), || file.written())?
+                    .map_err(not_saved)?
             }
-            None => here,
+            (None, Some(cluster)) => cluster.save_state(&file, || self.save_here(&file))?,
+            (None, None) => self.save_here(&file)?,
         };
-        self.saved_run(snapshot)
-    }
-
-    /// A saved run's bytes, with this session's description, settings and inputs.
-    fn saved_run(&self, snapshot: tempo_runtime::Snapshot) -> Result<(Vec<u8>, SimTime), SessionError> {
-        let at = SimTime::from_nanos(snapshot.now);
         let inner = self.inner();
-        let layout = SavedLayout::of(&inner);
-        let saved = SavedRun {
+        let built = SavedBuild {
             description: inner.text.clone(),
             seed: inner.settings.seed,
             min_delay: inner.settings.min_delay,
             jitter: inner.settings.jitter,
             record_weights: inner.settings.record_weights,
             inputs: inner.inputs.clone(),
-            snapshot,
+            time_step: inner.settings.time_step,
+            layout: Some(SavedLayout::of(&inner)),
         };
         drop(inner);
-        let mut bytes = SAVED_MAGIC.to_vec();
-        bytes.extend(postcard::to_stdvec(&saved).map_err(|e| SessionError::Invalid(e.to_string()))?);
-        bytes.extend(postcard::to_stdvec(&layout).map_err(|e| SessionError::Invalid(e.to_string()))?);
-        Ok((bytes, at))
+        let out = file.finish(at, built).map_err(not_saved)?;
+        Ok((out, at.now))
     }
 
     /// Continues a saved run (see [`Self::save`]): takes its description, builds it on `shards` shards (on the
@@ -2045,41 +2048,32 @@ impl Session {
     /// # Errors
     /// If the file isn't a saved run, or is damaged, or can't continue on these nodes; for a replay.
     pub fn load_saved(&self, bytes: &[u8], shards: usize) -> Result<Arc<NetworkInfo>, SessionError> {
+        self.load_saved_from(std::io::Cursor::new(bytes), shards)
+    }
+
+    /// Like [`Self::load_saved`], but reads the saved run from `file`, a few megabytes at a time (see [`Self::save_to`]).
+    ///
+    /// # Errors
+    /// Those of [`Self::load_saved`], and any from `file`.
+    pub fn load_saved_from(
+        &self,
+        file: impl Read + Seek + Send,
+        shards: usize,
+    ) -> Result<Arc<NetworkInfo>, SessionError> {
         self.not_replay("load a saved run into")?;
-        let damaged = |e: postcard::Error| SessionError::Invalid(format!("the saved run is damaged: {e}"));
-        let with_lists = |body| {
-            let (saved, rest) = postcard::take_from_bytes::<SavedRun<Vec<u32>>>(body)?;
-            Ok((SavedRun::from(saved), rest))
-        };
-        let (read, routes_by_number) = match bytes.split_first_chunk() {
-            Some((magic, body)) if magic == SAVED_MAGIC => (postcard::take_from_bytes(body), false),
-            Some((magic, body)) if magic == SAVED_MAGIC_WITH_LISTS => (with_lists(body), false),
-            Some((magic, body)) if magic == SAVED_MAGIC_BY_NUMBER => (with_lists(body), true),
-            _ => return Err(SessionError::Invalid("not a saved run".into())),
-        };
-        let (mut saved, rest): (SavedRun, &[u8]) = read.map_err(damaged)?;
-        // (Saves of earlier versions end here.)
-        let layout: Option<SavedLayout> = match rest {
-            [] => None,
-            rest => Some(postcard::from_bytes(rest).map_err(damaged)?),
-        };
-        self.update_description(saved.description.clone())?;
+        let saved = SavedRun::open(file)?;
+        self.update_description(saved.build.description.clone())?;
         self.build(BuildSettings {
-            seed: saved.seed,
+            seed: saved.build.seed,
             shards,
-            min_delay: saved.min_delay,
-            jitter: saved.jitter,
-            record_weights: saved.record_weights,
+            min_delay: saved.build.min_delay,
+            jitter: saved.build.jitter,
+            record_weights: saved.build.record_weights,
             // A saved run continues as it was described: plastic.
             freeze_plasticity: false,
-            time_step: None,
+            time_step: saved.build.time_step,
         })?;
-        if routes_by_number {
-            // (Each neuron had a route, in order.)
-            let network = self.network();
-            saved.snapshot.name_routes(|i| network.id(i));
-        }
-        self.continue_saved(&saved, layout.as_ref()).inspect_err(|_| {
+        self.continue_saved(saved).inspect_err(|_| {
             // Built, but without the state it was saved with: nothing to go on with.
             let mut inner = self.inner();
             if let Some(cluster) = inner.cluster.take() {
@@ -2092,16 +2086,21 @@ impl Session {
     }
 
     /// Gives the network just built the inputs and the state of `saved`.
-    fn continue_saved(&self, saved: &SavedRun, layout: Option<&SavedLayout>) -> Result<Arc<NetworkInfo>, SessionError> {
-        SavedLayout::check(layout, &self.inner())?;
-        for (spec, start) in &saved.inputs {
+    fn continue_saved(&self, saved: SavedRun<'_>) -> Result<Arc<NetworkInfo>, SessionError> {
+        SavedLayout::check(saved.build.layout.as_ref(), &self.inner())?;
+        for (spec, start) in &saved.build.inputs {
             self.add_input_at(spec.clone(), Some(*start))?;
         }
-        self.restore_here(&saved.snapshot)?;
+        let state = saved.state.in_pieces(self)?;
         let cluster = self.coordinator();
         if let Some(cluster) = &cluster {
-            cluster.restore_state(&saved.snapshot)?;
+            let node_of = self.between_runs("load a saved run into", |rt| Ok(rt.nodes_of_partitions()))?;
+            cluster.restore_state(&state, node_of, || self.restore_here(&state))?;
+            self.between_runs("load a saved run into", |rt| cluster.exchange_routes(rt))?;
+        } else {
+            self.restore_here(&state)?;
         }
+        drop(state);
         // Connections made or pruned before saving are in the neurons now.
         let mut guard = self.inner();
         let inner = &mut *guard;
@@ -2439,8 +2438,18 @@ impl Session {
     /// Waits for a control-plane reply. If the run ends meanwhile, the command is still waiting in the runtime's
     /// inbox: apply it on the idle runtime, so it's answered now (and exactly once).
     fn await_reply<T>(&self, reply: tempo_runtime::Reply<T>) -> Result<T, SessionError> {
-        let deadline = std::time::Instant::now() + QUERY_TIMEOUT;
+        self.await_while(reply, || 0)
+    }
+
+    /// Like [`Self::await_reply`], but as long as `progress` goes up.
+    fn await_while<T>(&self, reply: tempo_runtime::Reply<T>, progress: impl Fn() -> u64) -> Result<T, SessionError> {
+        let mut deadline = std::time::Instant::now() + QUERY_TIMEOUT;
+        let mut so_far = progress();
         loop {
+            if progress() != so_far {
+                so_far = progress();
+                deadline = std::time::Instant::now() + QUERY_TIMEOUT;
+            }
             match reply.wait_timeout(Duration::from_millis(10)) {
                 Some(Ok(value)) => return Ok(value),
                 Some(Err(_)) => {
@@ -2912,39 +2921,152 @@ fn state_of_phase(phase: &Stage) -> State {
     }
 }
 
-/// A saved run (see [`Session::save`]): what rebuilds the network, and the runtime's state.
+/// What rebuilds a saved run's network.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SavedRun<T = NeuronRuns> {
+struct SavedBuild {
+    description: String,
+    seed: u64,
+    min_delay: SimDuration,
+    jitter: Jitter,
+    record_weights: bool,
+    inputs: Vec<(InputSpec, SimTime)>,
+    /// [`BuildSettings::time_step`]. (Earlier versions didn't save it: they went on as the description says.)
+    time_step: Option<SimDuration>,
+    /// (Some earlier versions didn't save it.)
+    layout: Option<SavedLayout>,
+}
+
+/// A saved run (see [`Session::save`]).
+struct SavedRun<'a> {
+    build: SavedBuild,
+    state: SavedState<'a>,
+}
+
+/// A saved run's state.
+enum SavedState<'a> {
+    Pieces(Reader<'a>),
+    /// As earlier versions saved it: all in one.
+    Earlier {
+        snapshot: Box<EarlierSnapshot>,
+        /// It knows routes by numbers.
+        routes_by_number: bool,
+    },
+}
+
+/// A saved run as earlier versions saved it: all in one, and then a [`SavedLayout`].
+#[derive(serde::Deserialize)]
+struct EarlierRun<T> {
     description: String,
     seed: u64,
     min_delay: SimDuration,
     jitter: Jitter,
     record_weights: bool,
     inputs: Vec<(InputOf<T>, SimTime)>,
-    snapshot: tempo_runtime::Snapshot,
+    snapshot: EarlierSnapshot,
 }
 
-impl From<SavedRun<Vec<u32>>> for SavedRun {
-    fn from(saved: SavedRun<Vec<u32>>) -> Self {
-        Self {
+impl<T: DeserializeOwned> EarlierRun<T> {
+    fn read(
+        bytes: &[u8],
+        in_runs: impl Fn(InputOf<T>) -> InputSpec,
+    ) -> Result<(SavedBuild, EarlierSnapshot), postcard::Error> {
+        let (saved, rest) = postcard::take_from_bytes::<Self>(bytes)?;
+        // (Those of the earliest end here.)
+        let layout = match rest {
+            [] => None,
+            rest => Some(postcard::from_bytes(rest)?),
+        };
+        let inputs = saved.inputs.into_iter();
+        let build = SavedBuild {
             description: saved.description,
             seed: saved.seed,
             min_delay: saved.min_delay,
             jitter: saved.jitter,
             record_weights: saved.record_weights,
-            inputs: saved
-                .inputs
-                .into_iter()
-                .map(|(input, at)| (input.in_runs(), at))
-                .collect(),
-            snapshot: saved.snapshot,
-        }
+            inputs: inputs.map(|(input, at)| (in_runs(input), at)).collect(),
+            time_step: None,
+            layout,
+        };
+        Ok((build, saved.snapshot))
     }
 }
 
+/// The first bytes of a saved run of earlier versions.
+const EARLIER: &[u8; 8] = b"SPKSAVE3";
+
+/// Of those whose inputs had a list of their neurons.
+const EARLIER_WITH_LISTS: &[u8; 8] = b"SPKSAVE2";
+
+/// And of those that knew routes by numbers.
+const EARLIER_BY_NUMBER: &[u8; 8] = b"SPKSAVE1";
+
+impl<'a> SavedRun<'a> {
+    fn open(mut file: impl Read + Seek + Send + 'a) -> Result<Self, SessionError> {
+        let mut magic = [0; pieces::MAGIC.len()];
+        match file.read_exact(&mut magic) {
+            Ok(()) if &magic == pieces::MAGIC => {
+                let (state, build) = Reader::open(file).map_err(not_restored)?;
+                let state = SavedState::Pieces(state);
+                return Ok(Self { build, state });
+            }
+            Ok(()) if [EARLIER, EARLIER_WITH_LISTS, EARLIER_BY_NUMBER].contains(&&magic) => {}
+            Err(e) if e.kind() != std::io::ErrorKind::UnexpectedEof => return Err(not_restored(e)),
+            _ => return Err(SessionError::Invalid("not a saved run".into())),
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(not_restored)?;
+        let read = if &magic == EARLIER {
+            EarlierRun::<NeuronRuns>::read(&bytes, |input| input)
+        } else {
+            // Inputs had a list of their neurons.
+            EarlierRun::<Vec<u32>>::read(&bytes, InputOf::in_runs)
+        };
+        let (build, snapshot) = read.map_err(|e| SessionError::Invalid(format!("the saved run is damaged: {e}")))?;
+        let state = SavedState::Earlier {
+            snapshot: Box::new(snapshot),
+            routes_by_number: &magic == EARLIER_BY_NUMBER,
+        };
+        Ok(Self { build, state })
+    }
+}
+
+impl<'a> SavedState<'a> {
+    /// In pieces, for `session`, which has just built the same network.
+    fn in_pieces(self, session: &Session) -> Result<Reader<'a>, SessionError> {
+        let (mut snapshot, routes_by_number) = match self {
+            Self::Pieces(state) => return Ok(state),
+            Self::Earlier {
+                snapshot,
+                routes_by_number,
+            } => (*snapshot, routes_by_number),
+        };
+        if routes_by_number {
+            // (Each neuron had a route, in order.)
+            let network = session.network();
+            snapshot.name_routes(|i| network.id(i));
+        }
+        let homes = session.between_runs("load a saved run into", |rt| Ok(rt.homes()))?;
+        let snapshot = snapshot
+            .in_pieces::<SimMsg>(|id| homes.partition_of(id))
+            .map_err(|e| SessionError::Invalid(format!("couldn't restore the saved run: {e}")))?;
+        let file = Writer::new(Vec::new()).and_then(|file| {
+            for (partition, bytes) in &snapshot.pieces {
+                file.add(*partition, bytes)?;
+            }
+            file.finish(snapshot.at, ())
+        });
+        let file = file.and_then(|bytes| Reader::open(std::io::Cursor::new(bytes)));
+        file.map(|(state, ())| state).map_err(not_restored)
+    }
+}
+
+/// Puts the pieces of a snapshot in a file.
+fn sink<W: Write>(to: &Writer<W>) -> impl Fn(Option<Partition>, &[u8]) -> Result<(), SnapshotError> {
+    |partition, bytes| to.add(partition, bytes).map_err(|e| SnapshotError(e.to_string()))
+}
+
 /// Which neuron is which in a saved run's state, which goes by the neurons' ids: they depend on the network alone, but
-/// for neurons pinned to nodes, whose ids are among those of their node's share. It follows the [`SavedRun`] in the
-/// file (earlier versions didn't write it, and don't read it).
+/// for neurons pinned to nodes, whose ids are among those of their node's share.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedLayout {
     /// A hash of the neurons' ids, in the network's order.
@@ -3164,15 +3286,6 @@ fn load_weights_by_id(
         ..WeightsLoaded::default()
     })
 }
-
-/// A saved run's first bytes (with the format's version).
-const SAVED_MAGIC: &[u8; 8] = b"SPKSAVE3";
-
-/// Those of the version before, in which inputs had a list of their neurons.
-const SAVED_MAGIC_WITH_LISTS: &[u8; 8] = b"SPKSAVE2";
-
-/// Those of the version before that, in which routes had numbers, too.
-const SAVED_MAGIC_BY_NUMBER: &[u8; 8] = b"SPKSAVE1";
 
 fn state_of(inner: &Inner) -> State {
     state_of_phase(&inner.phase)

@@ -243,6 +243,12 @@ impl<T> TimeQueue<T> for WheelQueue<T> {
         Some((entry.key, entry.item))
     }
 
+    fn each(&self, mut see: impl FnMut(OrderKey, &T)) {
+        let slots = self.levels.iter().flat_map(|level| &level.slots).flatten();
+        let all = self.ready.iter().chain(slots).chain(&self.overflow);
+        all.for_each(|e| see(e.key, &e.item));
+    }
+
     fn len(&self) -> usize {
         self.len
     }

@@ -176,6 +176,78 @@ fn a_paused_run_is_saved_where_it_waits_and_keeps_running_after() {
     assert_eq!(neurons(&restored), expected);
 }
 
+/// An input added after the last run and before saving starts in the continued run, as it would have here.
+#[test]
+fn an_input_added_just_before_saving_starts_after_opening() {
+    let engine = Engine::new();
+    let session = engine.create("net", NET).unwrap();
+    session.build(BuildSettings::default()).unwrap();
+    run_for(&session, ms(20));
+    session
+        .add_input(InputSpec::Poisson {
+            targets: (0..120).collect(),
+            rate_hz: 3_000.0,
+            mv: 12.0,
+            duration: None,
+        })
+        .unwrap();
+    let saved = session.save().unwrap();
+    run_for(&session, ms(100));
+    let expected = neurons(&session);
+    assert!(expected.iter().any(|n| n.spikes > 0));
+    for shards in [1, 3] {
+        let restored = engine.create("restored", NET).unwrap();
+        restored.load_saved(&saved, shards).unwrap();
+        run_for(&restored, ms(100));
+        assert_eq!(neurons(&restored), expected, "{shards} shard(s)");
+    }
+}
+
+/// What earlier versions saved still opens, and goes on as it did there: a network that learns, with a modulator, every
+/// kind of input, depleted synapses and a connection made while it ran. (What it did was written down then.)
+#[test]
+fn a_run_saved_by_an_earlier_version_goes_on() {
+    #[rustfmt::skip]
+    const AT_201_MS: [u64; 40] = [
+        7, 8, 7, 6, 8, 7, 7, 8, 7, 7, 9, 9, 9, 9, 9, 9, 9, 9, 8, 8, 8, 8, 8, 7, 8, 8, 8, 8, 8, 8, 6, 6, 6, 6, 6, 5, 5, 4, 4, 5,
+    ];
+    #[rustfmt::skip]
+    const AT_501_MS: [u64; 40] = [
+        20, 20, 20, 18, 20, 19, 19, 20, 19, 19, 21, 22, 22, 22, 21, 22, 21, 21, 20, 20, 20, 20, 20, 19, 20, 20, 20, 20, 20, 20,
+        15, 15, 15, 15, 15, 11, 11, 11, 11, 11,
+    ];
+    // (The weights' file, by its FNV-1a hash.)
+    let weights = |session: &Session| {
+        let bytes = session.save_weights().unwrap();
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        (bytes.len(), hash)
+    };
+    let spikes = |session: &Session| neurons(session).iter().map(|n| n.spikes).collect::<Vec<_>>();
+    let last = |session: &Session| neurons(session)[0].last_spike.unwrap().as_nanos();
+    for shards in [1, 3] {
+        let engine = Engine::new();
+        let session = engine.create("restored", NET).unwrap();
+        session
+            .load_saved(include_bytes!("golden/everything-SPKSAVE3.save"), shards)
+            .unwrap();
+        assert_eq!(session.sim_time(), SimTime::from_start(ms(201)));
+        assert_eq!(spikes(&session), AT_201_MS);
+        assert_eq!(last(&session), 179_851_457);
+        assert_eq!(weights(&session), (4_020, 0x09bc_06a5_a86f_d0d8));
+        // Saved again, it's the same run.
+        let again = engine.create("again", NET).unwrap();
+        again.load_saved(&session.save().unwrap(), 2).unwrap();
+        for session in [session, again] {
+            run_for(&session, ms(300));
+            assert_eq!(spikes(&session), AT_501_MS);
+            assert_eq!(last(&session), 496_237_196);
+            assert_eq!(weights(&session), (4_020, 0x7eed_cbab_affa_0f89));
+        }
+    }
+}
+
 /// What a network learned carries into a fresh run of it through saved weights: the fresh run starts at time zero,
 /// at rest, and behaves as the trained network would from rest.
 #[test]

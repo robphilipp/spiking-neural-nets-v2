@@ -16,6 +16,7 @@ rand_xoshiro.workspace = true
 serde_json = "1.0.154"
 regex = "1"
 toml = "1"
+zstd = { version = "0.14.4", default-features = false }
 spikes-api = { version = "0.1.0", path = "../spikes-api" }
 spikes-dna = { version = "0.1.0", path = "../spikes-dna" }
 spikes-model = { version = "0.1.0", path = "../spikes-model" }

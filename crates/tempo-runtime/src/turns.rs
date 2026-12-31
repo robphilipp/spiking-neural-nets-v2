@@ -430,38 +430,46 @@ impl<M> Calendar<M> {
         day.mail.append(&mut mail);
     }
 
+    /// Shows `see` every event in it, in no particular order: its key, whom it is for, the edge it came along, if any, and
+    /// what it says.
+    pub(crate) fn each(&self, mut see: impl FnMut(OrderKey, Place, Option<EdgeIdx>, &M)) {
+        for number in self.today..self.today + self.days.len() as u64 {
+            let start = SimTime::from_nanos(number.saturating_mul(self.day_ns));
+            let day = &self.days[number as usize & (self.days.len() - 1)];
+            for g in &day.going {
+                let sent = self.sent(g.send);
+                for e in g.edges.iter() {
+                    let key = OrderKey {
+                        at: g.base + e.delay(),
+                        src: sent.src,
+                        seq: sent.seq,
+                        sub: e.edge.0,
+                    };
+                    see(key, e.to, Some(e.edge), &sent.msg);
+                }
+            }
+            for (to, s) in &day.signals {
+                see(self.key(start, s), *to, Some(EdgeIdx(s.edge)), &self.sent(s.send).msg);
+            }
+            for m in &day.mail {
+                see(m.key, m.to, m.edge, &m.msg);
+            }
+        }
+    }
+
     /// Takes everything out: each event with its key, and where it goes.
     pub(crate) fn drain(&mut self) -> Vec<Mail<M>>
     where
         M: Clone,
     {
         let mut out = Vec::with_capacity(self.len);
-        for number in self.today..self.today + self.days.len() as u64 {
-            let start = SimTime::from_nanos(number.saturating_mul(self.day_ns));
-            let i = number as usize & (self.days.len() - 1);
-            for g in std::mem::take(&mut self.days[i].going) {
-                let sent = self.sent(g.send);
-                out.extend(g.edges.iter().map(|e| Mail {
-                    key: OrderKey {
-                        at: g.base + e.delay(),
-                        src: sent.src,
-                        seq: sent.seq,
-                        sub: e.edge.0,
-                    },
-                    to: e.to,
-                    edge: Some(e.edge),
-                    msg: sent.msg.clone(),
-                }));
-            }
-            let signals = std::mem::take(&mut self.days[i].signals);
-            out.extend(signals.iter().map(|(to, s)| Mail {
-                key: self.key(start, s),
-                to: *to,
-                edge: Some(EdgeIdx(s.edge)),
-                msg: self.sent(s.send).msg.clone(),
-            }));
-            out.append(&mut self.days[i].mail);
-            self.days[i].first = SimTime::MAX;
+        self.each(|key, to, edge, msg| {
+            let msg = msg.clone();
+            out.push(Mail { key, to, edge, msg });
+        });
+        for day in &mut self.days {
+            (day.going, day.signals, day.mail) = Default::default();
+            day.first = SimTime::MAX;
         }
         self.sent.clear();
         self.len = 0;

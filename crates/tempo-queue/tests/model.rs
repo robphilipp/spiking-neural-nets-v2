@@ -59,10 +59,24 @@ fn run(ops: &[Op], bucket: SimDuration) {
         }
         assert_eq!(heap.len(), wheel.len());
     }
+    // Looking at all of them shows what popping them then does.
+    let (from_heap, from_wheel) = (each(&heap), each(&wheel));
+    let mut popped = Vec::new();
     while let Some(h) = heap.pop() {
         assert_eq!(Some(h), wheel.pop());
+        popped.push(h);
     }
     assert!(wheel.pop().is_none());
+    assert_eq!(from_heap, popped);
+    assert_eq!(from_wheel, popped);
+}
+
+/// All that a queue has, in order.
+fn each(queue: &impl TimeQueue<usize>) -> Vec<(OrderKey, usize)> {
+    let mut all = Vec::new();
+    queue.each(|key, &item| all.push((key, item)));
+    all.sort_unstable();
+    all
 }
 
 proptest! {

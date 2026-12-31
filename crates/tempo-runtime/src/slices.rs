@@ -264,13 +264,6 @@ impl Slices {
         }
     }
 
-    /// Moves everyone with few edges to the list.
-    #[cfg(feature = "serde")]
-    pub(crate) fn tidy(&mut self) {
-        let all = std::mem::take(&mut self.table);
-        self.add_all(vec![all.into_iter().collect()]);
-    }
-
     pub(crate) fn memory_bytes(&self) -> usize {
         let lists: usize = self.table.values().map(Edges::memory_bytes).sum();
         self.few.memory_bytes() + self.table.len() * size_of::<(ActorId, Edges)>() + lists
@@ -459,11 +452,6 @@ mod tests {
                     assert!(!slices.remove(owner, Place::new(9, 0), EdgeIdx(0)));
                 }
                 check(&slices, &plain, &mut dice);
-                #[cfg(feature = "serde")]
-                {
-                    slices.tidy();
-                    check(&slices, &plain, &mut dice);
-                }
             }
         }
     }

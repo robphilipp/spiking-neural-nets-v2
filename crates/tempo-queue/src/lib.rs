@@ -42,6 +42,9 @@ pub trait TimeQueue<T> {
         }
     }
 
+    /// Shows `see` every queued item, in no particular order.
+    fn each(&self, see: impl FnMut(OrderKey, &T));
+
     /// Number of queued items.
     fn len(&self) -> usize;
 

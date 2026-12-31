@@ -45,6 +45,10 @@ impl<T> TimeQueue<T> for HeapQueue<T> {
         self.heap.pop().map(|e| (e.key, e.item))
     }
 
+    fn each(&self, mut see: impl FnMut(OrderKey, &T)) {
+        self.heap.iter().for_each(|e| see(e.key, &e.item));
+    }
+
     fn len(&self) -> usize {
         self.heap.len()
     }
