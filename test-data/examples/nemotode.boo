@@ -17,15 +17,15 @@
 //   inhibits AVA through the glutamate-gated chloride channel AVR-14 (Gat et al. 2023, "Integration of spatially
 //   opposing cues by a single interneuron guides decision-making in C. elegans", Cell Reports 42:113075; read in full).
 //   So do the 4 from AIB onto RIM, through AVR-14 too (Piggott et al. 2011, "The neural circuits and synaptic
-//   mechanisms underlying motor initiation in C. elegans", Cell).
+//   mechanisms underlying motor initiation in C. elegans", Cell 147:922-933; read in full).
 //   The other 4 are of the salt neurons, whose two sides differ, seen in search extracts only. ASEL, which answers to a
 //   rise, onto AIB (2): activating ASEL is reported to inhibit AIB. ASER, which answers to a fall, onto AIY (2): less
 //   certain. It comes partly from a model, and is said to turn around with the salt that the worm is used to. The
 //   network has the sign for a worm in salt that it is used to, or less.
 // - Four more groups inhibit on published evidence: RIM onto AVB (4, type `tyramine_inhibitory`: tyramine opens the
 //   chloride channel LGC-55 in AVB; Pirri et al. 2009, Neuron 62:526-538), and AVB onto AVA (4, type
-//   `acetylcholine_inhibitory`: the usual view, but less certain: Zhang et al. 2025, below, say that the two act on
-//   each other with different signs and at different speeds, citing Meng et al. 2024, Science Advances 10:eadk0002).
+//   `acetylcholine_inhibitory`: the usual view, but there is evidence against it: silencing AVB didn't change AVA in
+//   Meng et al. 2024, Science Advances 10:eadk0002. Without it, touch at the tail goes backward here).
 //   The third is AIY onto AIZ (2, also `acetylcholine_inhibitory`), with good evidence: AIZ's response needs the
 //   acetylcholine-gated chloride channel ACC-2 (Li et al. 2014, "Encoding of both analog- and digital-like behavioral
 //   outputs by one C. elegans interneuron", Cell). AIY still excites RIB, as reported there. The fourth is PVP onto AVA
@@ -35,10 +35,14 @@
 // - RIB is GABAergic here, though owmeta gives no transmitter for it: it makes GABA (Gendrel et al. 2016, "A cellular
 //   and regulatory map of the GABAergic nervous system of C. elegans", eLife 5:e17686), and is active in forward
 //   movement. That it inhibits AVE and AVA is inferred from this, not measured.
-// - KNOWN LIMITATION: smell, temperature and salt (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not
-//   the motor neurons (but salt bends the head, which DB and VB feel, so the worm goes forward). On that way AIY
+// - KNOWN LIMITATION: temperature and the smells of AWC (AFD, AWC) reach the interneuron AIY, but not the motor
+//   neurons. Rising salt (ASEL) bends the head, which DB and VB feel, so the worm goes forward. On that way AIY
 //   inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a neuron that is silent at rest, as all
 //   are here. Resting activity didn't solve it: see docs/senses.md.
+// - TUNING: AWA, which answers to attractive smells, excites AIY at 8 mV (2, marked `tuned`; the synapses, 3 and 8,
+//   say 0.6 and 1.6). AIY quiets AIZ, which would pass the smell on to AIB and make the worm go backward. In the worm
+//   AIA has a part in this, by gap junctions with AWA (Larsch et al. 2015, Cell Reports, seen in search extracts
+//   only); here that isn't enough.
 // - The same senses all excite AIY here. AFD is reported to inhibit it, through the glutamate-gated chloride channel
 //   GLC-3 (Ohnishi et al. 2011, EMBO J 30:1376), which would carry no signal either, for the same reason; for AWC the
 //   evidence conflicts, and for ASE it's weak.
@@ -52,10 +56,25 @@
 //   inhibit, type `assumed_inhibitory`, as ALM and AVM presumably do to the forward side. It's been proposed for AVA
 //   and AVD, but not measured, and it matters: if they excite, touching the tail makes the worm go backward.
 // - ASSUMPTION: AVA inhibits all of DB and VB, through 36 connections that the connectome doesn't have (type
-//   `assumed_connection`, 2 mV each). In the worm DB and VB fall silent when it goes backward, even with the body held
+//   `assumed_connection`, 8 mV each). In the worm DB and VB fall silent when it goes backward, even with the body held
 //   bent (Wen et al. 2012, figure 7), but how isn't known. The connectome has only 3 small chemical connections and a
 //   gap junction from AVA onto them, which excite here. Without the assumption, the bend that DB and VB feel drives
-//   them whatever the worm is doing. To undo it, delete the two lines at the end of the connections.
+//   them whatever the worm is doing. To undo it, delete the first two lines of `assumed_connection` at the end.
+// - ASSUMPTION: a reversal ends in a turn to the belly, through 28 more connections that the connectome doesn't have.
+//   AVA inhibits SMDV, SMDD and RIV at once (12, type `assumed_connection`, 8 mV each), and excites SMDV and RIV 0.8 s
+//   later (8, type `assumed_slow`, 5 mV each). PVC inhibits SMDV and RIV with the same delay (8, type
+//   `assumed_slow_inhibitory`, 4 mV each), as touch at the tail would end in a turn too. In the worm these neurons
+//   fire as the turn begins, after RIM and SAA (Kramer et al. 2026, Nature Neuroscience 29:1408-1424). AVA stands in
+//   for RIM, which hardly fires here. A fast and a slow effect of opposite sign is what AVA has on AVB (Meng et al.
+//   2024); on these neurons it's a guess. To undo it, delete the lines after "a turn after a reversal" at the end of
+//   the connections.
+// - ASSUMPTION: AIB starts reversals by exciting AVA and AVE at 12 mV through 8 connections, so that falling salt
+//   (ASER) gets through. The connectome has 4 of them, with 12 synapses in all (marked `tuned`); the other 4 (type
+//   `assumed_excitatory`) are added. In the worm AIB mostly works another way: it quiets RIM, which holds reversals
+//   back (Piggott et al. 2011, above). RIM is silent at rest here, so that can't work. That AIB reaches AVA too when
+//   strongly stimulated is in that paper, as unpublished data. See docs/senses.md.
+// - TUNING: PVC onto AVA, AVD and AVE (12) is twice as strong as the synapses say, also marked `tuned`. Otherwise a
+//   strong chemical at the tail goes backward too often.
 // - 1,090 gap junction pairs, as fast excitatory synapses both ways: 0.3 mV per junction, up to
 //   6 mV, 0.1 ms delay. (The language has no electrical synapses.)
 // - TUNING: three groups of gap junctions depart from that rule, marked `tuned` on their lines. Those between the
@@ -138,6 +157,10 @@ synapse_types=[
     (name=assumed_inhibitory, extends=chemical, sign=inhibitory),
     // ASSUMED altogether: the connectome doesn't have these connections (see the top of the file).
     (name=assumed_connection, extends=chemical, sign=inhibitory),
+    (name=assumed_excitatory, extends=chemical, sign=excitatory),
+    // As above, but it excites, and arrives much later: a stand-in for an effect that builds up slowly.
+    (name=assumed_slow, extends=chemical, sign=excitatory, delay=800 ms),
+    (name=assumed_slow_inhibitory, extends=chemical, sign=inhibitory, delay=800 ms),
     (name=gap, delay=0.1 ms, sign=excitatory),
     // A motor neuron onto a muscle. A GABAergic neuron's inhibits, as the neuron type says.
     (name=neuromuscular, delay=1 ms),
@@ -819,9 +842,9 @@ connections=[
     (from=AIBL, to=AIZR, type=chemical, weight=1.4),  // 7
     (from=AIBL, to=ASHL, type=chemical, weight=0.2),  // 1
     (from=AIBL, to=ASHR, type=chemical, weight=0.6),  // 3
-    (from=AIBL, to=AVAL, type=chemical, weight=1),  // 5
+    (from=AIBL, to=AVAL, type=chemical, weight=12),  // 5; tuned
     (from=AIBL, to=AVBL, type=chemical, weight=4.2),  // 21
-    (from=AIBL, to=AVEL, type=chemical, weight=0.2),  // 1
+    (from=AIBL, to=AVEL, type=chemical, weight=12),  // 1; tuned
     (from=AIBL, to=FLPL, type=chemical, weight=0.2),  // 1
     (from=AIBL, to=IL2DR, type=chemical, weight=0.2),  // 1
     (from=AIBL, to=RIBR, type=chemical, weight=3.2),  // 16
@@ -843,9 +866,9 @@ connections=[
     (from=AIBR, to=AIYR, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=AQR, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=AUAL, type=chemical, weight=0.2),  // 1
-    (from=AIBR, to=AVAR, type=chemical, weight=0.4),  // 2
+    (from=AIBR, to=AVAR, type=chemical, weight=12),  // 2; tuned
     (from=AIBR, to=AVBR, type=chemical, weight=2.6),  // 13
-    (from=AIBR, to=AVEL, type=chemical, weight=0.8),  // 4
+    (from=AIBR, to=AVEL, type=chemical, weight=12),  // 4; tuned
     (from=AIBR, to=AWCR, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=DVA, type=chemical, weight=0.2),  // 1
     (from=AIBR, to=RIAL, type=chemical, weight=0.4),  // 2
@@ -1686,7 +1709,7 @@ connections=[
     (from=AVM, to=VB3, type=chemical, weight=0.2),  // 1
     (from=AWAL, to=ADAL, type=chemical, weight=0.4),  // 2
     (from=AWAL, to=AFDL, type=chemical, weight=1.4),  // 7
-    (from=AWAL, to=AIYL, type=chemical, weight=0.6),  // 3
+    (from=AWAL, to=AIYL, type=chemical, weight=8),  // 3; tuned
     (from=AWAL, to=AIZL, type=chemical, weight=4.6),  // 23
     (from=AWAL, to=ASEL, type=chemical, weight=1.4),  // 7
     (from=AWAL, to=ASGL, type=chemical, weight=0.2),  // 1
@@ -1695,7 +1718,7 @@ connections=[
     (from=AWAR, to=ADFR, type=chemical, weight=1.8),  // 9
     (from=AWAR, to=AFDR, type=chemical, weight=4.6),  // 23
     (from=AWAR, to=AIAR, type=chemical, weight=0.6),  // 3
-    (from=AWAR, to=AIYR, type=chemical, weight=1.6),  // 8
+    (from=AWAR, to=AIYR, type=chemical, weight=8),  // 8; tuned
     (from=AWAR, to=AIZR, type=chemical, weight=5),  // 25
     (from=AWAR, to=ASER, type=chemical, weight=1),  // 5
     (from=AWAR, to=ASGR, type=chemical, weight=0.2),  // 1
@@ -2679,14 +2702,14 @@ connections=[
     (from=PVCL, to=AS1, type=chemical, weight=0.2),  // 1
     (from=PVCL, to=AS2, type=chemical, weight=0.2),  // 1
     (from=PVCL, to=ASHR, type=chemical, weight=0.4),  // 2
-    (from=PVCL, to=AVAL, type=assumed_inhibitory, weight=1),  // 5
-    (from=PVCL, to=AVAR, type=assumed_inhibitory, weight=1.4),  // 7
+    (from=PVCL, to=AVAL, type=assumed_inhibitory, weight=2),  // 5; tuned x2
+    (from=PVCL, to=AVAR, type=assumed_inhibitory, weight=2.8),  // 7; tuned x2
     (from=PVCL, to=AVBL, type=chemical, weight=1.4),  // 7
     (from=PVCL, to=AVBR, type=chemical, weight=5.4),  // 27
-    (from=PVCL, to=AVDL, type=assumed_inhibitory, weight=1.4),  // 7
-    (from=PVCL, to=AVDR, type=assumed_inhibitory, weight=2.2),  // 11
-    (from=PVCL, to=AVEL, type=assumed_inhibitory, weight=0.4),  // 2
-    (from=PVCL, to=AVER, type=assumed_inhibitory, weight=1.4),  // 7
+    (from=PVCL, to=AVDL, type=assumed_inhibitory, weight=2.8),  // 7; tuned x2
+    (from=PVCL, to=AVDR, type=assumed_inhibitory, weight=4.4),  // 11; tuned x2
+    (from=PVCL, to=AVEL, type=assumed_inhibitory, weight=0.8),  // 2; tuned x2
+    (from=PVCL, to=AVER, type=assumed_inhibitory, weight=2.8),  // 7; tuned x2
     (from=PVCL, to=AVG, type=chemical, weight=0.4),  // 2
     (from=PVCL, to=AVJL, type=chemical, weight=0.6),  // 3
     (from=PVCL, to=AVJR, type=chemical, weight=0.4),  // 2
@@ -2709,14 +2732,14 @@ connections=[
     (from=PVCL, to=VB4, type=chemical, weight=0.6),  // 3
     (from=PVCL, to=VB6, type=chemical, weight=0.4),  // 2
     (from=PVCR, to=AQR, type=chemical, weight=0.4),  // 2
-    (from=PVCR, to=AVAL, type=assumed_inhibitory, weight=2),  // 10
-    (from=PVCR, to=AVAR, type=assumed_inhibitory, weight=1),  // 5
+    (from=PVCR, to=AVAL, type=assumed_inhibitory, weight=4),  // 10; tuned x2
+    (from=PVCR, to=AVAR, type=assumed_inhibitory, weight=2),  // 5; tuned x2
     (from=PVCR, to=AVBL, type=chemical, weight=4.2),  // 21
     (from=PVCR, to=AVBR, type=chemical, weight=2.8),  // 14
-    (from=PVCR, to=AVDL, type=assumed_inhibitory, weight=3.2),  // 16
-    (from=PVCR, to=AVDR, type=assumed_inhibitory, weight=1.2),  // 6
-    (from=PVCR, to=AVEL, type=assumed_inhibitory, weight=1.2),  // 6
-    (from=PVCR, to=AVER, type=assumed_inhibitory, weight=1.2),  // 6
+    (from=PVCR, to=AVDL, type=assumed_inhibitory, weight=6.4),  // 16; tuned x2
+    (from=PVCR, to=AVDR, type=assumed_inhibitory, weight=2.4),  // 6; tuned x2
+    (from=PVCR, to=AVEL, type=assumed_inhibitory, weight=2.4),  // 6; tuned x2
+    (from=PVCR, to=AVER, type=assumed_inhibitory, weight=2.4),  // 6; tuned x2
     (from=PVCR, to=AVHL, type=chemical, weight=0.2),  // 1
     (from=PVCR, to=AVL, type=chemical, weight=0.2),  // 1
     (from=PVCR, to=DA2, type=chemical, weight=0.2),  // 1
@@ -7344,8 +7367,44 @@ connections=[
     (from=VD13, to=MVR23, type=neuromuscular, weight=4),  // 4
     (from=VD13, to=MVR24, type=neuromuscular, weight=4),  // 4
     // ASSUMED, not in the connectome: AVA quiets the motor neurons for crawling forward, DB and VB. The weight is a
-    // choice.
-    (from=AVAL, to=forward_motor, type=assumed_connection, weight=2),
-    (from=AVAR, to=forward_motor, type=assumed_connection, weight=2),
+    // choice: at 2 mV, a chemical at the head doesn't stop a crawling worm; at 8 mV it goes backward.
+    (from=AVAL, to=forward_motor, type=assumed_connection, weight=8),
+    (from=AVAR, to=forward_motor, type=assumed_connection, weight=8),
+    // ASSUMED, not in the connectome: a turn after a reversal. AVA holds back the neurons that bend the head, at once,
+    // and excites those for the belly 0.8 s later. When AVA stops, only the later part is left, and the head bends.
+    (from=AVAL, to=SMDVL, type=assumed_connection, weight=8),
+    (from=AVAL, to=SMDVR, type=assumed_connection, weight=8),
+    (from=AVAL, to=SMDDL, type=assumed_connection, weight=8),
+    (from=AVAL, to=SMDDR, type=assumed_connection, weight=8),
+    (from=AVAL, to=RIVL, type=assumed_connection, weight=8),
+    (from=AVAL, to=RIVR, type=assumed_connection, weight=8),
+    (from=AVAR, to=SMDVL, type=assumed_connection, weight=8),
+    (from=AVAR, to=SMDVR, type=assumed_connection, weight=8),
+    (from=AVAR, to=SMDDL, type=assumed_connection, weight=8),
+    (from=AVAR, to=SMDDR, type=assumed_connection, weight=8),
+    (from=AVAR, to=RIVL, type=assumed_connection, weight=8),
+    (from=AVAR, to=RIVR, type=assumed_connection, weight=8),
+    (from=AVAL, to=SMDVL, type=assumed_slow, weight=5),
+    (from=AVAL, to=SMDVR, type=assumed_slow, weight=5),
+    (from=AVAL, to=RIVL, type=assumed_slow, weight=5),
+    (from=AVAL, to=RIVR, type=assumed_slow, weight=5),
+    (from=AVAR, to=SMDVL, type=assumed_slow, weight=5),
+    (from=AVAR, to=SMDVR, type=assumed_slow, weight=5),
+    (from=AVAR, to=RIVL, type=assumed_slow, weight=5),
+    (from=AVAR, to=RIVR, type=assumed_slow, weight=5),
+    // ASSUMED too: PVC, active when the tail is touched, holds the turn back with the same delay.
+    (from=PVCL, to=SMDVL, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCL, to=SMDVR, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCL, to=RIVL, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCL, to=RIVR, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCR, to=SMDVL, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCR, to=SMDVR, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCR, to=RIVL, type=assumed_slow_inhibitory, weight=4),
+    (from=PVCR, to=RIVR, type=assumed_slow_inhibitory, weight=4),
+    // ASSUMED, not in the connectome: with the 4 from AIB that it has, these let AIB start a reversal.
+    (from=AIBL, to=AVAR, type=assumed_excitatory, weight=12),
+    (from=AIBL, to=AVER, type=assumed_excitatory, weight=12),
+    (from=AIBR, to=AVAL, type=assumed_excitatory, weight=12),
+    (from=AIBR, to=AVER, type=assumed_excitatory, weight=12),
 ],
 )
