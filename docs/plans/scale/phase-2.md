@@ -118,7 +118,7 @@ The order puts first what also helps networks of 100,000 to a million neurons. *
 | **3. The app asks for what it shows** (built) | Above 50,000 neurons the app gets the populations, and single neurons when it needs them. The 3D view shows a sample | A million neurons without connections open in under 5 s instead of 14, and the page doesn't stop. Measured: they build in 1.5 s and open in 0.5 s, the largest message is 10 MB instead of 204, and the page takes 65-125 MB instead of 580. It still stops for 0.75 s when the 3D view opens, on a machine that draws without a graphics card (as long as with 50,000 neurons) |
 | **4. Senders with few connections** (built) | A sorted list instead of a table | Under 30 bytes per connection from anywhere, instead of 78. Not slower. Measured, on one of 64 machines for a million neurons: 27 bytes with 20 connections per neuron, 23 with 100 and 20 with 300 (before: 100, 52 and 38). Runs take the same time, or 2-4% less where senders have few connections. Same results in 70 networks |
 | **5. A machine owns an area** (built) | Areas for every kind of placement: formulas, lists, and the new random places | One of 128 shares of a billion neurons, without connections, builds here in less than 8 GB, on a grid and at random. A list of 10 million places: each machine keeps only its part. Neurons that aren't placed at random are where they were. Measured: see [below](#what-came-out-of-step-5) |
-| **6. The rest goes by share, too** | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app |
+| **6. The rest goes by share, too** (built) | Inputs, the overview's rows, recordings and saved runs | The same with inputs, recorded, and looked at in the app. Measured: see [below](#what-came-out-of-step-6) |
 | **7. The whole phase's test** | | 100 million neurons on 8 machines: each uses memory only for its share |
 
 Step 5 is large, and is only needed from about 10 million neurons. After step 4 is a good place to stop and look.
@@ -145,8 +145,41 @@ A network asks for it with `placement=by_area`. All on 4 cores:
 - **Rings and balls stay lists.** A ring needs sines, which processors round differently, and a ball can't be cut into equal
   boxes. Each machine reads the list once and keeps its own neurons' places.
 - **Machines still get their shares in 64ths of the network,** each now several partitions. So at most 64 machines until phase 5.
-- **Still by neuron, for step 6:** the app's tables on each machine (4 bytes for the overview, for example), and
-  the coordinator, which sends the whole list to every machine if places are listed.
+- **Still by neuron, for step 6:** the app's tables on each machine (4 bytes for the overview, for example).
+
+### What came out of step 6
+
+One of 64 shares of 500 million neurons (as many as one of 128 shares of a billion), with two connections each, on 4 cores.
+Every neuron gets random input, is recorded, and is watched by two viewers:
+
+| | Memory |
+| --- | --- |
+| Built, with 15.6 million connections | 4.9 GB (at most 6.6 on the way) |
+| With two inputs to all 500 million neurons | 5.0 GB |
+| After 100 ms, with 14.6 million spikes counted for the overview and recorded | 9.5 GB |
+
+And a helper with 1/64 of a network, with two inputs to its neurons, recorded:
+
+| Neurons in the network | Before | After |
+| --- | --- | --- |
+| 1.5 million | 74 MB | 24 MB |
+| 4 million | The app's message with the input's neurons was too long | 50 MB |
+| 10 million | The same | 108 MB |
+
+- **An input says "all of `exc`" as a range,** in the app's messages, between machines and in saved runs. Each machine keeps
+  only its own neurons of it.
+- **The overview works out which row a neuron is in,** where its place follows from its number. Otherwise a machine keeps this for
+  its own neurons only.
+- **Connections are listed piece by piece** for a recording, and for a run that continues. The recording of a network with more
+  than a billion doesn't list them (they would take 40 GB or more).
+- **A saved run comes back in parts:** each machine gets only its own. It is still collected on the engine's machine: phase 6.
+- **Random input that is sent to the neurons has other random numbers with `placement=by_area`:** each partition has a source
+  of its own. All other networks give the same results as before.
+- **What a run takes while it goes** now is most of it: 570 bytes for each of a machine's neurons that draws its own random input,
+  and a few hundred bytes more if all neurons get input or fire at the same instant. The engine keeps the space of its largest burst.
+  To be looked at before a billion neurons run.
+- **Still by neuron of the network:** a signal with a channel for each neuron is worked out for all of them on every machine. The
+  engine's machine writes the table of all neurons for a recording: about 75 bytes each, so 75 GB for a billion.
 
 **What it gives,** for a billion neurons with 1,000 connections each, on 128 machines with 64 cores (calculated):
 
