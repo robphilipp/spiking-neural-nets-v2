@@ -257,6 +257,8 @@ pub struct Grid {
 
     /// All connections, by receiver.
     connections: Vec<Connection>,
+    /// How many there will be.
+    announced: usize,
     /// Where each neuron's begin (and the last one's end).
     first: Vec<u32>,
     stretches: Vec<Stretch>,
@@ -339,6 +341,7 @@ impl Grid {
             salt: Vec::new(),
             streams: Vec::new(),
             connections: Vec::new(),
+            announced: 0,
             first: Vec::new(),
             stretches: Vec::new(),
             first_stretch: Vec::new(),
@@ -392,6 +395,7 @@ impl Grid {
         self.stretches.clear();
         self.first_stretch.clear();
         self.connections.clear();
+        self.announced = 0;
         self.first.clear();
         self.streams.clear();
         self.coming.iter_mut().for_each(|c| *c = Coming::default());
@@ -409,6 +413,7 @@ impl Grid {
         };
         self.members[at].count += 1;
         self.populations.push(at as u32);
+        self.announced += synapses.len();
         for (r, run) in synapses.runs().iter().enumerate() {
             for sign in [Sign::Excitatory, Sign::Inhibitory] {
                 let key = (params, run.params(), sign);
@@ -685,6 +690,7 @@ impl Grid {
         self.posts = vec![PostTrace::default(); cells * self.triplets.len()];
         self.salt = vec![0; cells];
         self.cell_of.reserve(n);
+        self.connections.reserve_exact(self.announced);
         self.first.reserve(n + 1);
         self.first.push(0);
         self.first_stretch.reserve(n + 1);

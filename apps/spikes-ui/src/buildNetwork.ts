@@ -11,16 +11,18 @@ import { built } from "./store";
 export async function buildNetwork(
   client: ProtocolClient,
   id: number,
-  { shards, seed, cluster, inputs, inputsKey, dataFiles = {} }: {
+  { shards, seed, timeStepMs, cluster, inputs, inputsKey, dataFiles = {} }: {
     shards: number;
     seed: number;
+    /** See `RunSettings.timeStepMs`. */
+    timeStepMs: number | null;
     cluster: ReturnType<typeof clusterSettings> | null;
     inputs: InputFile | null;
     inputsKey: string;
     dataFiles?: Record<string, Uint8Array>;
   },
 ): Promise<Network> {
-  await client.build(id, { shards, seed, ...cluster });
+  await client.build(id, { shards, seed, ...(timeStepMs === null ? {} : { timeStepMs }), ...cluster });
   const net = await client.getNetwork(id);
   if (inputs) {
     // Trials are expanded here, with the run's seed (the same file and seed give the same trials).
@@ -34,7 +36,7 @@ export async function buildNetwork(
     const sources = engineSources(file, net, loaded.sets);
     if (sources.length || trials.length) await client.setInputs(id, sources, trials, requestData(file, dataFiles));
   }
-  built(net, inputsKey, cluster?.nodes ?? []);
+  built(net, { inputs: inputsKey, nodes: cluster?.nodes ?? [], timeStepMs });
   return net;
 }
 

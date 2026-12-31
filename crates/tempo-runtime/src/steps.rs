@@ -9,7 +9,8 @@
 //! The rest of the runtime stays as it is. Actors keep their IDs, routes and observers, other actors have their
 //! [turns](crate::turns) as before, and the calendar brings the steppers what comes for their actors. The actors
 //! themselves are out of date as long as a stepper has their states. It gives them back at the end of a run, and before
-//! any [control](crate::Control) command, so nobody else sees them out of date.
+//! a [control](crate::Control) command that changes an actor. It brings those up to date that one looks at. So nobody
+//! else sees them out of date. (Other commands, such as sending something to an actor, don't disturb it.)
 //!
 //! Rounds are whole steps here, and as long as the shortest delay allows. So nothing that happens in a round reaches an
 //! actor in the same round, just as when each has its turn.
@@ -46,6 +47,10 @@ pub trait Stepper<M, E>: Send + 'static {
 
     /// Computes a round.
     fn run(&mut self, steps: &mut Steps<'_, Self::Actor, M, E>);
+
+    /// Brings actor `member` up to date, for a look at it. The stepper goes on with it. All that has come was for steps that
+    /// are done.
+    fn show(&mut self, member: u32, actor: &mut Self::Actor);
 
     /// Gives the states back. All that has come was for steps that are done.
     fn end(&mut self, members: &mut Members<'_, Self::Actor, M, E>);
@@ -159,6 +164,8 @@ trait AnyStepper<M, E>: Send {
     /// How many actors of its type are in this store: `None` if they are of another.
     fn count(&self, store: &dyn KindStore<M, E>) -> Option<u32>;
     fn begin(&mut self, stores: &mut [Box<dyn KindStore<M, E>>], blocks: &[BlockId], next: u64);
+    /// Brings the actor with this number, which is in `store` at `index`, up to date.
+    fn show(&mut self, member: u32, store: &mut dyn KindStore<M, E>, index: u32);
     fn end(&mut self, stores: &mut [Box<dyn KindStore<M, E>>], blocks: &[BlockId]);
     fn gather(&mut self, round: &mut Round<M>, from: &mut Gathering<'_, M>);
     #[allow(clippy::too_many_arguments)]
@@ -197,6 +204,13 @@ impl<M: Clone + 'static, E: 'static, S: Stepper<M, E>> AnyStepper<M, E> for S {
     fn begin(&mut self, stores: &mut [Box<dyn KindStore<M, E>>], blocks: &[BlockId], next: u64) {
         let kind = PhantomData;
         Stepper::begin(self, &mut Members { stores, blocks, kind }, next);
+    }
+
+    fn show(&mut self, member: u32, store: &mut dyn KindStore<M, E>, index: u32) {
+        let arena = store.as_any_mut().downcast_mut::<Arena<S::Actor>>();
+        if let Some(actor) = arena.and_then(|a| a.actors.get_mut(index as usize)) {
+            Stepper::show(self, member, actor);
+        }
     }
 
     fn end(&mut self, stores: &mut [Box<dyn KindStore<M, E>>], blocks: &[BlockId]) {
@@ -421,6 +435,14 @@ impl<M: Clone + 'static, E: 'static> Stepping<M, E> {
         if !self.holds {
             self.stepper.begin(stores, blocks, next);
             self.holds = true;
+        }
+    }
+
+    /// Has an actor, which is in this store at `index`, brought up to date if the stepper has its state.
+    pub(crate) fn show(&mut self, stores: &mut [Box<dyn KindStore<M, E>>], store: usize, index: u32) {
+        if self.holds && self.is_theirs(store) {
+            self.stepper
+                .show(self.firsts[store] + index, &mut *stores[store], index);
         }
     }
 

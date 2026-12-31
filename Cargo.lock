@@ -4993,6 +4993,7 @@ dependencies = [
  "serde",
  "tempo-core",
  "tempo-queue",
+ "tempo-testkit",
 ]
 
 [[package]]

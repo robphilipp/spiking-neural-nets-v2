@@ -1101,10 +1101,30 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// The actor with this ID, if it lives on this shard and is of type `A`.
     pub(crate) fn actor_mut<A: Actor<M, E>>(&mut self, world: &World, id: ActorId) -> Option<&mut A> {
-        let slot = world.locate(id)?;
-        if slot.shard != self.core.shard || world.kind_types[usize::from(slot.kind)] != TypeId::of::<A>() {
-            return None;
+        let slot = self.slot_of::<A>(world, id)?;
+        // (After a change, the stepper takes them over afresh.)
+        self.release();
+        self.actor_in(slot)
+    }
+
+    /// Likewise, to look at it.
+    pub(crate) fn actor<A: Actor<M, E>>(&mut self, world: &World, id: ActorId) -> Option<&A> {
+        let slot = self.slot_of::<A>(world, id)?;
+        if let Some(stepping) = &mut self.stepping {
+            stepping.show(&mut self.stores, slot.store as usize, slot.index);
         }
+        self.actor_in(slot).map(|actor| &*actor)
+    }
+
+    /// Where the actor with this ID is, if it lives on this shard and is of type `A`.
+    fn slot_of<A: Actor<M, E>>(&self, world: &World, id: ActorId) -> Option<Slot> {
+        let theirs = |slot: &Slot| {
+            slot.shard == self.core.shard && world.kind_types[usize::from(slot.kind)] == TypeId::of::<A>()
+        };
+        world.locate(id).filter(theirs)
+    }
+
+    fn actor_in<A: Actor<M, E>>(&mut self, slot: Slot) -> Option<&mut A> {
         let store = self.stores[slot.store as usize].as_any_mut();
         store.downcast_mut::<Arena<A>>()?.actors.get_mut(slot.index as usize)
     }
@@ -1113,6 +1133,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         let Some(slot) = world.locate(id).filter(|s| s.shard == self.core.shard) else {
             return false;
         };
+        // (The stepper asks who is observed when it takes over.)
+        self.release();
         match self.stores[slot.store as usize].meta_mut(slot.index) {
             Some(meta) => {
                 meta.observed = observed;
@@ -1251,11 +1273,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
 
     /// Runs the control commands queued for this shard.
     pub(crate) fn apply_commands(&mut self, control: &ControlShared<M, E>, world: &World, window_start: SimTime) {
-        let commands = control.take(self.core.shard);
-        if !commands.is_empty() {
-            self.release();
-        }
-        for command in commands {
+        for command in control.take(self.core.shard) {
             command(self, world, window_start);
         }
     }
@@ -1415,7 +1433,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
-    /// Has the stepper, if there is one, give the actors' states back to them.
+    /// Has the stepper, if there is one, give the actors' states back to them. (It takes them over again before the next
+    /// round.)
     fn release(&mut self) {
         if let Some(stepping) = &mut self.stepping {
             stepping.release(&mut self.stores, &self.core.blocks);
@@ -1780,7 +1799,7 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 // More to do before the nodes check in. (A stop waits until then, so every node stops at one time.)
                 let mut w = next_window(plan, shared.clock, last_end, next.max(last_end), span);
                 if w.end < epoch_end {
-                    w = w.aligned(plan);
+                    w = w.aligned(plan).in_steps(plan);
                 }
                 w.end = w.end.min(epoch_end);
                 return decision(w, node_lookahead, epoch_end, false, false);
@@ -1803,7 +1822,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
                 } else {
                     window_span(plan, shared.clock, cluster.lookahead)
                 };
-                let w = next_window(plan, shared.clock, done, cluster.next, span);
+                // (Every node computes in the same steps, if any does.)
+                let w = next_window(plan, shared.clock, done, cluster.next, span).in_steps(plan);
                 WindowDecision {
                     start: w.start,
                     end: w.end,
@@ -1815,14 +1835,11 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
             // The epoch's first window starts with it: only then are the other nodes' messages in the queues, so only
             // the next one can skip to this node's own next event.
             let end = d.start.saturating_add(span.max(SimDuration::NANOSECOND));
-            let first = if end < d.end {
-                Window { start: d.start, end }.aligned(plan)
-            } else {
-                Window {
-                    start: d.start,
-                    end: d.end,
-                }
-            };
+            let mut first = Window { start: d.start, end };
+            if end < d.end {
+                first = first.aligned(plan).in_steps(plan);
+            }
+            first.end = first.end.min(d.end);
             decision(first, d.lookahead, d.end, true, d.stop)
         });
         self.core.outbound_min = SimTime::MAX;

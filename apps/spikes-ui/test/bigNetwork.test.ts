@@ -36,6 +36,8 @@ const big = (): Network =>
     synapseCount: 0,
     modulators: [],
     learningRules: [],
+    timeStepMs: null,
+    notInSteps: null,
     sets: [],
     shape: null,
     body: null,

@@ -683,15 +683,7 @@ impl Session {
                 "at most {MAX_SHARDS} shards are possible"
             )));
         }
-        if let Some(step) = settings.time_step
-            && step > SimDuration::ZERO
-            && !spikes_dna::TIME_STEPS_MS.contains(&step.as_millis_f64())
-        {
-            let (from, to) = (spikes_dna::TIME_STEPS_MS.start(), spikes_dna::TIME_STEPS_MS.end());
-            return Err(SessionError::Invalid(format!(
-                "a time step must be from {from} ms to {to} ms, not {step}"
-            )));
-        }
+        check_time_step(settings.time_step)?;
         let mut inner = self.inner();
         expect_not_running(&inner)?;
         if let Some(data) = inner.replay.clone() {
@@ -743,8 +735,8 @@ impl Session {
             coordinator.listen(&rt, &self.shared.hub);
             // Each node made the connections onto its own neurons: the senders' nodes learn where their routes lead, and the
             // counts add up. The other nodes' synapses are there (listed only for networks of listable size).
-            let connected = (setup.connect)(&setup.link, &rt).and_then(|others| {
-                setup.reaches.note(&setup.link, &mut rt)?;
+            let connected = (setup.connect)(&setup.link, &rt, &net).and_then(|others| {
+                setup.reaches.note(&setup.link, &mut rt, &mut net)?;
                 let mut per_node = vec![net.synapse_count];
                 per_node.extend(&others);
                 net.synapse_count = per_node.iter().sum();
@@ -778,6 +770,7 @@ impl Session {
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let reports = Reports::new(weights, inner.cluster.as_ref());
         self.shared.hub.connect(&rt, Arc::clone(&network), Some(reports));
+        rt.shrink_to_fit();
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         drop(inner);
         let _ = self.observe(&self.shared.hub.membrane_neurons(), true);
@@ -1095,8 +1088,9 @@ impl Session {
     /// Builds as node `setup.placement.node` of another session's cluster (for the node agent). Returns how many synapses
     /// it made: those onto its neurons.
     pub(crate) fn build_member(&self, settings: BuildSettings, setup: NodeSetup) -> Result<u64, SessionError> {
+        check_time_step(settings.time_step)?;
         let mut inner = self.inner();
-        let (mut rt, net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
+        let (mut rt, mut net, network) = self.build_network(&mut inner, settings, Some(&setup))?;
         let weights = WeightWatch::new(&rt, Arc::clone(&network), &net.params);
         let wishes = Arc::new(Wishes::new(weights));
         let clock = Follower::new(rt.clock());
@@ -1115,10 +1109,11 @@ impl Session {
             rt.activity(),
             clock,
         );
-        (setup.connect)(&setup.link, &rt)?;
-        setup.reaches.note(&setup.link, &mut rt)?;
+        (setup.connect)(&setup.link, &rt, &net)?;
+        setup.reaches.note(&setup.link, &mut rt, &mut net)?;
         let synapses = net.synapse_count;
         inner.member = Some(forwarder);
+        rt.shrink_to_fit();
         inner.phase = Stage::Ready(Box::new(Built { rt, net: Some(net) }));
         Ok(synapses)
     }
@@ -3340,6 +3335,19 @@ fn spawn_input(
 
 fn state_of(inner: &Inner) -> State {
     state_of_phase(&inner.phase)
+}
+
+/// Whether neurons can be computed in steps of this length, if any.
+fn check_time_step(step: Option<SimDuration>) -> Result<(), SessionError> {
+    match step {
+        Some(step) if step > SimDuration::ZERO && !spikes_dna::TIME_STEPS_MS.contains(&step.as_millis_f64()) => {
+            let (from, to) = (spikes_dna::TIME_STEPS_MS.start(), spikes_dna::TIME_STEPS_MS.end());
+            Err(SessionError::Invalid(format!(
+                "a time step must be from {from} ms to {to} ms, not {step}"
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn expect_not_running(inner: &Inner) -> Result<(), SessionError> {

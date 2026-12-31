@@ -45,6 +45,14 @@ learningRules: Array<string>,
  */
 sets: Array<NeuronSet>, 
 /**
+ * The length of the steps that all neurons are computed in together, in ms; none: each event at its own time.
+ */
+timeStepMs: number | null, 
+/**
+ * Why they aren't computed in steps, although it was asked for.
+ */
+notInSteps: string | null, 
+/**
  * What the network has to fit in, if the description says.
  */
 shape: Shape | null, 

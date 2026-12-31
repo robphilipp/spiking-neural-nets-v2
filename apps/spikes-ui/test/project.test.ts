@@ -8,7 +8,7 @@ describe("project.toml", () => {
   it("round-trips, with its input files and the selected one", () => {
     const p = {
       ...newProject("ring"),
-      run: { seed: 7, shards: 4, speed: null, autoSlowdown: false, durationS: 30 },
+      run: { seed: 7, shards: 4, timeStepMs: null, speed: null, autoSlowdown: false, durationS: 30 },
       inputs: ["baseline.inputs.toml", "touch.inputs.toml"],
       selectedInputs: "touch.inputs.toml",
     };
@@ -24,6 +24,18 @@ describe("project.toml", () => {
     const on = { ...p, run: { ...p.run, autoSlowdown: true } };
     expect(serializeProject(on)).toContain("auto_slowdown = true");
     expect(parseProject(serializeProject(on)).project).toEqual(on);
+  });
+
+  it("leaves the time step to the network file unless it says so", () => {
+    expect(parseProject('network = "a.boo"').project.run.timeStepMs).toBe(null);
+    const p = newProject("ring");
+    expect(serializeProject(p)).not.toContain("time_step_ms");
+    for (const timeStepMs of [0, 0.1]) {
+      const set = { ...p, run: { ...p.run, timeStepMs } };
+      expect(serializeProject(set)).toContain(`time_step_ms = ${timeStepMs}`);
+      expect(parseProject(serializeProject(set)).project).toEqual(set);
+    }
+    expect(() => parseProject("[run]\ntime_step_ms = 5")).toThrow("run.time_step_ms isn't valid (5)");
   });
 
   it("saves no bursts unless it says so, and has what it doesn't say as usual", () => {

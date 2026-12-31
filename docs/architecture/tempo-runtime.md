@@ -92,9 +92,10 @@ its beginning. All windows and rounds are whole steps then, and rounds are no lo
 At the beginning of a round the stepper gets what the calendar has for its actors, unsorted, as a list per step. It
 emits events and sends messages like an actor does.
 
-A stepper may keep the actors' states in its own form while a run goes. It gives them back when the run stops, before a
-command such as a changed parameter or a snapshot, and when somebody looks at them. Actors that aren't the stepper's take
-their turns as before. On a cluster this isn't possible yet.
+A stepper may keep the actors' states in its own form while a run goes. It gives them back when the run stops, and before a
+command such as a changed parameter or a snapshot. When somebody looks at an actor, the stepper brings that one up to date
+and goes on. Messages sent from outside don't disturb it. Actors that aren't the stepper's take their turns as before. On a
+cluster, all nodes must have the same steps: their windows are then whole steps, too.
 
 ## The clock
 

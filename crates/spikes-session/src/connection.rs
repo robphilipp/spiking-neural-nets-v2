@@ -217,6 +217,12 @@ impl Connection {
                     Some(ms) => SimDuration::from_millis_f64(ms),
                     None => defaults.min_delay,
                 };
+                let time_step = match settings.time_step_ms {
+                    Some(ms) if !(ms.is_finite() && ms >= 0.0) => {
+                        return Err(error(ErrorCode::Invalid, format!("timeStepMs must be ≥ 0, not {ms}")));
+                    }
+                    step => step.map(SimDuration::from_millis_f64),
+                };
                 let node_delay = node_delay(settings.node_delay_ms)?;
                 s.set_nodes(settings.nodes.clone().unwrap_or_default())
                     .map_err(api_error)?;
@@ -228,6 +234,7 @@ impl Connection {
                     shards: settings.shards.map_or(defaults.shards, |n| n as usize),
                     min_delay,
                     record_weights: settings.record_weights.unwrap_or(defaults.record_weights),
+                    time_step,
                     ..defaults
                 })
                 .map_err(api_error)?;
@@ -1348,13 +1355,16 @@ fn api_network(network: &crate::NetworkInfo, shown: &[u32]) -> api::Network {
                 members: members.ranges().map(|r| (r.start, r.end)).collect(),
             })
             .collect(),
+        time_step_ms: network.time_step.map(SimDuration::as_millis_f64),
+        not_in_steps: network.not_in_steps.clone(),
         shape: network
             .shape
             .as_ref()
             .map(|spikes_dna::Shape::Tube(tube)| api::Shape::Tube {
                 points: tube.line().iter().map(|&(p, _)| p).collect(),
                 radii: tube.line().iter().map(|&(_, r)| r).collect(),
-            }),
+            })
+            .map(Box::new),
         body: network.body.as_ref().map(|b| {
             Box::new(api::Body {
                 pull_ms: b.pull_ms,

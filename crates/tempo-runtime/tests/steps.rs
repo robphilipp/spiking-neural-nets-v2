@@ -1,195 +1,21 @@
 //! Actors computed together, in equal steps of time ([`Runtime::run_in_steps`]).
 
-use rand::RngExt;
-use tempo_runtime::{
-    Actor, ActorId, Ctx, EdgeIdx, Emitted, Members, RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime, Stepper,
-    Steps, Timer,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-const STEP: SimDuration = SimDuration::from_micros(100);
-const HALF: SimDuration = SimDuration::from_micros(50);
+use tempo_runtime::{ActorId, EdgeIdx, Emitted, RouteEdge, Runtime, RuntimeConfig, SimDuration, SimTime, Visit};
+use tempo_testkit::models::together::{self, Cell, Event, Msg, STEP};
 
-/// Leaks, adds up what arrives (in units of 2⁻²⁰, so that the order doesn't matter), and tells its receivers when it is
-/// full.
-#[derive(Debug, Default, Clone, PartialEq)]
-struct Cell {
-    level: f64,
-    weights: Vec<f64>,
-    fired: u32,
-}
-
-#[derive(Copy, Clone, Debug)]
-enum Msg {
-    Signal,
-    Input(f64),
-    Again(tempo_runtime::TimerToken),
-}
-
-#[derive(Copy, Clone, Debug, PartialEq)]
-enum Event {
-    Fired,
-    Level(f64),
-}
-
-impl Actor<Msg, Event> for Cell {
-    fn on_message(&mut self, _: &mut Ctx<'_, Msg, Event>, _: ActorId, _: Msg) {
-        unreachable!("computed in steps");
-    }
-
-    fn on_route_message(&mut self, _: &mut Ctx<'_, Msg, Event>, _: ActorId, _: EdgeIdx, _: Msg) {
-        unreachable!("computed in steps");
-    }
-}
-
-/// Sends a cell input at random times.
-#[derive(Debug)]
-struct Source {
-    to: ActorId,
-    timer: Timer,
-}
-
-impl Actor<Msg, Event> for Source {
-    fn on_start(&mut self, ctx: &mut Ctx<'_, Msg, Event>) {
-        let token = self.timer.arm();
-        ctx.schedule_self(SimDuration::ZERO, Msg::Again(token));
-    }
-
-    fn on_message(&mut self, ctx: &mut Ctx<'_, Msg, Event>, _: ActorId, msg: Msg) {
-        let Msg::Again(token) = msg else { return };
-        if self.timer.fire(token) {
-            let mv = f64::from(ctx.rng().random_range(1..1000u32)) / 1024.0;
-            ctx.send_after(self.to, SimDuration::from_millis(1), Msg::Input(mv));
-            let wait = SimDuration::from_micros(ctx.rng().random_range(50..3000));
-            let token = self.timer.arm();
-            ctx.schedule_self(wait, Msg::Again(token));
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct Together {
-    cells: Vec<Cell>,
-    observed: Vec<u32>,
-    /// What comes, by the step of the round.
-    coming: Vec<Vec<(u32, f64)>>,
-    next: u64,
-    begun: u32,
-}
-
-impl Together {
-    fn coming(&mut self, step: u32) -> &mut Vec<(u32, f64)> {
-        let step = step as usize;
-        if self.coming.len() <= step {
-            self.coming.resize_with(step + 1, Vec::new);
-        }
-        &mut self.coming[step]
-    }
-}
-
-impl Stepper<Msg, Event> for Together {
-    type Actor = Cell;
-
-    fn begin(&mut self, members: &mut Members<'_, Cell, Msg, Event>, next: u64) {
-        assert!(self.begun == 0 || next == self.next, "{next} instead of {}", self.next);
-        self.begun += 1;
-        self.next = next;
-        self.cells.clear();
-        self.observed.clear();
-        members.each(|i, member| {
-            assert_eq!(i as usize, self.cells.len());
-            self.cells.push(std::mem::take(member.actor));
-            if member.observed {
-                self.observed.push(i);
-            }
-        });
-    }
-
-    fn send(&mut self, msg: &Msg) {
-        assert!(matches!(msg, Msg::Signal));
-    }
-
-    fn signal(&mut self, member: u32, edge: EdgeIdx, step: u32) {
-        let weight = self.cells[member as usize].weights[edge.0 as usize];
-        self.coming(step).push((member, weight));
-    }
-
-    fn message(&mut self, member: u32, step: u32, msg: Msg) {
-        let Msg::Input(mv) = msg else { panic!("{msg:?}") };
-        self.coming(step).push((member, mv));
-    }
-
-    fn run(&mut self, steps: &mut Steps<'_, Cell, Msg, Event>) {
-        for (i, step) in steps.round().enumerate() {
-            assert_eq!(step, self.next, "no step is left out");
-            self.next += 1;
-            let at = SimTime::from_start(STEP * step);
-            for cell in &mut self.cells {
-                cell.level *= 0.96875;
-                cell.level = (cell.level * 1048576.0).round() / 1048576.0;
-            }
-            if let Some(coming) = self.coming.get_mut(i) {
-                for (member, mv) in coming.drain(..) {
-                    self.cells[member as usize].level += (mv * 1048576.0).round() / 1048576.0;
-                }
-            }
-            for &member in &self.observed {
-                let level = self.cells[member as usize].level;
-                steps.act(member, at, |_, ctx| ctx.emit(Event::Level(level)));
-            }
-            for (member, cell) in (0..).zip(&mut self.cells) {
-                if cell.level >= 1.0 {
-                    cell.level = 0.0;
-                    cell.fired += 1;
-                    steps.act(member, at, |_, ctx| {
-                        ctx.emit(Event::Fired);
-                        ctx.fanout_at(at + HALF, Msg::Signal);
-                    });
-                }
-            }
-        }
-        assert!(self.coming.iter().all(Vec::is_empty), "all has come in time");
-    }
-
-    fn end(&mut self, members: &mut Members<'_, Cell, Msg, Event>) {
-        members.each(|i, member| *member.actor = std::mem::take(&mut self.cells[i as usize]));
-    }
-
-    fn memory_bytes(&self) -> usize {
-        self.cells.len() * size_of::<Cell>()
-    }
-}
-
-const CELLS: usize = 60;
-
-/// A ring of cells, each with a few receivers at different delays, and sources for some.
 fn network(shards: usize) -> (Runtime<Msg, Event>, Vec<ActorId>) {
     let mut rt = Runtime::new(RuntimeConfig {
         seed: 3,
         shards,
         partitions: 8,
         by_actor: true,
-        min_remote_delay: Some(SimDuration::from_millis(1)),
+        min_remote_delay: Some(together::INPUT_DELAY),
         ..RuntimeConfig::default()
     });
-    let cells: Vec<ActorId> = (0..CELLS).map(|_| rt.spawn(Cell::default())).collect();
-    for (i, &from) in cells.iter().enumerate() {
-        let edges = [(1, 730), (7, 1234), (22, 905), (30, 7801)].map(|(ahead, delay_us)| {
-            let target = cells[(i + ahead) % CELLS];
-            let weights = &mut rt.actor_mut::<Cell>(target).unwrap().weights;
-            weights.push(0.2 + (i % 5) as f64 * 0.1);
-            RouteEdge {
-                target,
-                delay: SimDuration::from_micros(delay_us),
-                edge: EdgeIdx(weights.len() as u32 - 1),
-            }
-        });
-        rt.add_route(from, edges.to_vec());
-    }
-    for &to in cells.iter().step_by(3) {
-        let timer = Timer::default();
-        rt.spawn(Source { to, timer });
-    }
-    rt.run_in_steps(STEP, |_| Together::default());
+    let cells = together::build(&mut rt);
     rt.buffer_events();
     (rt, cells)
 }
@@ -242,33 +68,93 @@ fn a_run_ends_between_two_steps() {
     assert_eq!(rt.now(), ms(2));
 }
 
+/// Runs a network for 300 ms, paced, while `ask` asks something of it again and again. Returns how often it could.
+fn while_asking(rt: &mut Runtime<Msg, Event>, mut ask: impl FnMut() -> bool + Send) -> u32 {
+    let asking = AtomicBool::new(true);
+    std::thread::scope(|scope| {
+        let asker = scope.spawn(|| {
+            let mut asked = 0;
+            while asking.load(Ordering::Relaxed) {
+                asked += u32::from(ask());
+            }
+            asked
+        });
+        rt.clock().set_time_factor(1.0);
+        rt.run_until(ms(300));
+        asking.store(false, Ordering::Relaxed);
+        asker.join().unwrap()
+    })
+}
+
+const SOON: Duration = Duration::from_millis(100);
+
 #[test]
 fn commands_find_the_actors_up_to_date_and_change_nothing_else() {
     let one = events(1, 300);
     let (mut rt, cells) = network(2);
     let control = rt.control();
-    let looking = std::sync::atomic::AtomicBool::new(true);
-    let looked = std::thread::scope(|scope| {
-        let looker = scope.spawn(|| {
-            let mut last = 0;
-            let mut looks = 0;
-            while looking.load(std::sync::atomic::Ordering::Relaxed) {
-                let reply = control.query(cells[4], |cell: &Cell| cell.fired);
-                if let Some(Ok(Some(fired))) = reply.wait_timeout(std::time::Duration::from_millis(100)) {
-                    assert!(fired >= last);
-                    last = fired;
-                    looks += 1;
-                }
-            }
-            looks
-        });
-        rt.clock().set_time_factor(1.0);
-        rt.run_until(ms(300));
-        looking.store(false, std::sync::atomic::Ordering::Relaxed);
-        looker.join().unwrap()
+    let mut last = 0;
+    let looked = while_asking(&mut rt, || {
+        let reply = control.query(cells[4], |cell: &Cell| cell.fired);
+        let Some(Ok(Some(fired))) = reply.wait_timeout(SOON) else {
+            return false;
+        };
+        assert!(fired >= last);
+        last = fired;
+        true
     });
     assert!(looked > 3, "{looked}");
     assert_eq!(rt.take_events(), one);
+    // Going through all of them, too, while others change (nothing, here).
+    let (mut rt, cells) = network(2);
+    let control = rt.control();
+    let mut before = vec![Cell::default(); cells.len()];
+    let looked = while_asking(&mut rt, || {
+        let shards = control.visit(|visit: &mut Visit<'_, Cell, Msg, Event>| {
+            let mut own = Vec::new();
+            visit.each(|cell, visited| own.push((visited.id(), cell.clone())));
+            own
+        });
+        let changed = control.update(cells[7], |cell: &mut Cell| cell.weights.shrink_to_fit());
+        let all = shards.into_iter().map(|shard| shard.wait_timeout(SOON));
+        let Some(all) = all.collect::<Option<Result<Vec<_>, _>>>() else {
+            return false;
+        };
+        let all = all.unwrap().concat();
+        assert_eq!(all.len(), cells.len());
+        for (id, cell) in all {
+            let before = &mut before[cells.iter().position(|c| *c == id).unwrap()];
+            assert!(cell.fired >= before.fired && cell.signals >= before.signals);
+            assert!(!cell.weights.is_empty());
+            *before = cell;
+        }
+        changed.wait_timeout(SOON).is_some()
+    });
+    assert!(looked > 3, "{looked}");
+    assert!(before.iter().any(|cell| cell.fired > 0));
+    assert_eq!(rt.take_events(), one);
+}
+
+#[test]
+fn what_is_sent_during_a_run_is_as_if_it_was_known_before() {
+    let (mut rt, cells) = network(2);
+    let control = rt.control();
+    let mut arrivals = Vec::new();
+    while_asking(&mut rt, || {
+        std::thread::sleep(Duration::from_millis(5));
+        let arrives = control.inject_live(cells[11], Msg::Input(0.75)).wait_timeout(SOON);
+        arrivals.extend(arrives.and_then(Result::ok));
+        arrives.is_some()
+    });
+    let events = rt.take_events();
+    assert!(arrivals.len() > 3, "{arrivals:?}");
+    let (mut again, cells) = network(1);
+    for at in arrivals {
+        again.inject(cells[11], at, Msg::Input(0.75));
+    }
+    again.run_until(ms(300));
+    assert!(again.take_events() == events);
+    assert!(events != self::events(1, 300), "it makes a difference");
 }
 
 #[test]

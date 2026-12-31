@@ -3,3 +3,4 @@
 pub mod lif;
 pub mod pingpong;
 pub mod ring;
+pub mod together;

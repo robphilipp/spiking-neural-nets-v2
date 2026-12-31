@@ -17,6 +17,12 @@ shards?: number,
  */
 minDelayMs?: number, 
 /**
+ * Compute all neurons together in steps of this length, in ms (0.02 to 1), if the network allows it
+ * (`Network.timeStepMs` says): much faster for a large network that is active everywhere. 0: each event at its own
+ * time. Omitted: as the description says (`time_step`).
+ */
+timeStepMs?: number, 
+/**
  * Report learning weight changes (default true).
  */
 recordWeights?: boolean, 

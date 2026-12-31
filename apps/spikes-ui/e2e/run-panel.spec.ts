@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openAndBuild } from "./viewFixtures";
+import { FOLDER, NETWORK, openAndBuild } from "./viewFixtures";
 
 // The Run page's run panel: collapsed at first (the config opens it for the other tests), and remembered.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -59,4 +59,32 @@ test("Auto slowdown is off at first, and goes with a set speed; cadence goes wit
   await auto.check();
   await expect(page.getByTestId("state")).toHaveText("running");
   await page.getByTestId("stop").click();
+});
+
+test("a time step applies to the next build, and the page says what the network does, or why it can't", async ({ page }) => {
+  // (Neurons with membrane noise can't be computed in steps.)
+  const quiet = NETWORK.replace("(name=pyramidal, ", "(name=pyramidal, membrane_noise=0 mV, ").replace("decay_time=10 ms, refractory_period=2 ms", "decay_time=10 ms, refractory_period=3 ms");
+  await openAndBuild(page, "assemblies", { [`${FOLDER}/network.boo`]: quiet });
+  const [step, build, steps] = [page.getByTestId("time-step"), page.getByTestId("build"), page.getByTestId("in-steps")];
+  const choose = async (name: string) => {
+    await step.click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await expect(step).toHaveText("As in the file");
+  await expect(steps).toHaveCount(0);
+  await choose("0.1 ms");
+  await expect(build).toHaveText("Rebuild to apply");
+  await build.click();
+  await expect(steps).toHaveText("· steps of 0.1 ms");
+  await expect(build).toHaveText("Build");
+  await expect(page.getByTestId("not-in-steps")).toHaveCount(0);
+  await choose("None (exact)");
+  await build.click();
+  await expect(steps).toHaveCount(0);
+});
+
+test("a network that can't use a time step says why", async ({ page }) => {
+  await openAndBuild(page, "assemblies", { [`${FOLDER}/network.boo`]: NETWORK.replace("(\n", "(\ntime_step=0.1 ms,\n") });
+  await expect(page.getByTestId("not-in-steps")).toHaveText("This network can't use a time step, so it runs exactly: 'exc' has membrane noise.");
+  await expect(page.getByTestId("in-steps")).toHaveCount(0);
 });

@@ -20,7 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use spikes_network::{Event, NeuronIds, SimMsg};
+use spikes_network::{Event, Network, NeuronIds, SimMsg};
 use spikes_record::EventTable;
 use tempo_cluster::Arrivals;
 use tempo_cluster::{LinkStats, PACE_EVERY, Steer, StrictLink, TcpTransport, field_codec, steer};
@@ -87,7 +87,7 @@ pub(crate) enum RouteChange {
 /// The version of what the coordinator and the nodes say to each other, and of what each does itself (a node that
 /// leaves an input's events to another, which leaves them to it, would run without them): raise it with any change to
 /// either. Nodes of different versions refuse to work together.
-const PROTOCOL: u32 = 24;
+const PROTOCOL: u32 = 25;
 
 /// The clock the nodes follow: the coordinator's in a best-effort run, none in lockstep.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -158,6 +158,8 @@ enum Request {
         node_delay_ns: u64,
         jitter: WireJitter,
         record_weights: bool,
+        /// [`BuildSettings::time_step`].
+        time_step_ns: Option<u64>,
         /// The description's node names, and which node each is (`main` is 0).
         node_names: Vec<(String, u32)>,
     },
@@ -307,8 +309,8 @@ enum AppMsg {
     /// How the node's best-effort run is doing against the clock ([`ClockOrder::moves`] says which); nothing when it has
     /// ended.
     Headway { moves: u64, headway: Option<Headway> },
-    /// See [`ToNode::Reach`].
-    Reach(RouteReach),
+    /// See [`ToNode::Made`].
+    Made(Made),
 }
 
 /// What a node is sent over the mesh, by the coordinator but for the last (the clock and the stop only during a best-effort
@@ -321,45 +323,60 @@ enum ToNode {
     Stop,
     /// This is wanted of its events now (in any mode).
     Wanted(Wanted),
-    /// Once the sending node has built: which routes of neurons here lead to its own.
-    Reach(RouteReach),
+    /// Once the sending node has built.
+    Made(Made),
 }
 
-/// Neurons whose routes reach a node, each with its shortest edge there.
-type RouteReach = Vec<(tempo_runtime::ActorId, SimDuration)>;
+/// What a node tells another once it has built its part of the network.
+#[derive(Serialize, Deserialize, Debug, Default)]
+struct Made {
+    /// The other node's neurons whose routes lead here, each with its shortest edge here (if none do, that).
+    routes: Vec<(tempo_runtime::ActorId, SimDuration)>,
+    /// Why this node's neurons can't be computed in steps, if that was asked for ([`Network::agree_on_steps`]).
+    not_in_steps: Option<String>,
+}
 
-/// Where the routes of this node's neurons lead. Each node makes the connections onto its own neurons, so it is the others
-/// that know, and once built, each tells each other directly.
+/// What the other nodes made. Each makes the connections onto its own neurons, so it is the others that know where the
+/// routes of this node's neurons lead, and once built, each tells each other directly.
 #[derive(Default)]
 pub(crate) struct Reaches {
     /// From which node, and what it told.
-    told: Mutex<Vec<(u32, RouteReach)>>,
+    told: Mutex<Vec<(u32, Made)>>,
     changed: Condvar,
 }
 
 impl Reaches {
-    fn add(&self, from: u32, routes: RouteReach) {
-        lock(&self.told).push((from, routes));
+    fn add(&self, from: u32, made: Made) {
+        lock(&self.told).push((from, made));
         self.changed.notify_all();
     }
 
-    /// Tells every other node which routes of its neurons lead here (if none do, that).
-    fn tell(link: &StrictLink<SimMsg>, rt: &spikes_network::Runtime) {
+    /// Tells every other node what this one made.
+    fn tell(link: &StrictLink<SimMsg>, rt: &spikes_network::Runtime, net: &Network) {
         for (node, routes) in (0u32..).zip(rt.reached_from_elsewhere()) {
             if node == link.node() {
                 continue;
             }
+            let made = Made {
+                routes,
+                not_in_steps: net.not_in_steps.clone(),
+            };
             let msg = if node == 0 {
-                postcard::to_stdvec(&AppMsg::Reach(routes))
+                postcard::to_stdvec(&AppMsg::Made(made))
             } else {
-                postcard::to_stdvec(&ToNode::Reach(routes))
+                postcard::to_stdvec(&ToNode::Made(made))
             };
             link.send_app(node, msg.expect("encodes"));
         }
     }
 
     /// Notes what the other nodes told, once all of them have.
-    pub(crate) fn note(&self, link: &StrictLink<SimMsg>, rt: &mut spikes_network::Runtime) -> Result<(), SessionError> {
+    pub(crate) fn note(
+        &self,
+        link: &StrictLink<SimMsg>,
+        rt: &mut spikes_network::Runtime,
+        net: &mut Network,
+    ) -> Result<(), SessionError> {
         let failed = |what: &str| SessionError::Invalid(format!("connecting the nodes: {what}"));
         let others = link.nodes() as usize - 1;
         let mut told = lock(&self.told);
@@ -376,9 +393,13 @@ impl Reaches {
             let wait = self.changed.wait_timeout(told, Duration::from_millis(100));
             told = wait.unwrap_or_else(|p| p.into_inner()).0;
         }
-        for (from, routes) in told.drain(..) {
-            rt.add_route_nodes(from, &routes);
+        told.sort_unstable_by_key(|&(from, _)| from);
+        let mut cant = None;
+        for (from, made) in told.drain(..) {
+            rt.add_route_nodes(from, &made.routes);
+            cant = cant.or(made.not_in_steps);
         }
+        net.agree_on_steps(rt, cant);
         Ok(())
     }
 }
@@ -690,11 +711,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Connects a node's link to the rest of the cluster, and tells the others which of their neurons' routes lead to it (see
-/// [`Reaches`]). Blocks until every node has connected; the coordinator's, until every node has built, and returns how many
+/// Connects a node's link to the rest of the cluster, and tells the others what this node made (see [`Reaches`]). Blocks until every node has connected; the coordinator's, until every node has built, and returns how many
 /// synapses each made, in node order.
 pub(crate) type MeshConnect =
-    Box<dyn FnOnce(&StrictLink<SimMsg>, &spikes_network::Runtime) -> Result<Vec<u64>, SessionError> + Send>;
+    Box<dyn FnOnce(&StrictLink<SimMsg>, &spikes_network::Runtime, &Network) -> Result<Vec<u64>, SessionError> + Send>;
 
 /// A synapse to add on another node (see [`Coordinator::add_synapse`]).
 pub(crate) struct NewSynapse<'a> {
@@ -856,6 +876,7 @@ impl Coordinator {
                 node_delay_ns: node_delay.as_nanos(),
                 jitter: settings.jitter.into(),
                 record_weights: settings.record_weights,
+                time_step_ns: settings.time_step.map(SimDuration::as_nanos),
                 node_names: node_names.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             };
             let done_tx = done_tx.clone();
@@ -871,7 +892,7 @@ impl Coordinator {
             node_delay,
             link,
             reaches: Arc::clone(&coordinator.reaches),
-            connect: Box::new(move |link, rt| {
+            connect: Box::new(move |link, rt, net| {
                 let transport =
                     TcpTransport::connect(0, &listener, &mesh_for_connect, cluster, link.sink(), MESH_TIMEOUT);
                 // A node that failed to build never connects: report its error rather than the timeout.
@@ -889,7 +910,7 @@ impl Coordinator {
                     (Ok(t), None) => t,
                 };
                 link.attach(Arc::new(transport));
-                Reaches::tell(link, rt);
+                Reaches::tell(link, rt, net);
                 let mut made = vec![0; link.nodes() as usize - 1];
                 for (i, result) in done_rx.iter() {
                     match result? {
@@ -959,7 +980,7 @@ impl Coordinator {
                     }
                     me.ended_changed.notify_all();
                 }
-                Ok(AppMsg::Reach(routes)) => me.reaches.add(from, routes),
+                Ok(AppMsg::Made(made)) => me.reaches.add(from, made),
                 Err(_) => {}
             }
         }));
@@ -1650,7 +1671,7 @@ pub(crate) fn follow_coordinator(
             Ok(ToNode::Clock(order)) => clock.follow(&order),
             Ok(ToNode::Stop) => clock.clock.stop(),
             Ok(ToNode::Wanted(wanted)) => wishes.set(wanted),
-            Ok(ToNode::Reach(routes)) => reaches.add(from, routes),
+            Ok(ToNode::Made(made)) => reaches.add(from, made),
             Err(_) => {}
         }
     }));
@@ -1782,6 +1803,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
             node_delay_ns,
             jitter,
             record_weights,
+            time_step_ns,
             node_names,
         } => {
             if let Some(old) = session.take() {
@@ -1810,12 +1832,12 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 node_delay: SimDuration::from_nanos(node_delay_ns),
                 link,
                 reaches: Arc::default(),
-                connect: Box::new(move |link, rt| {
+                connect: Box::new(move |link, rt, net| {
                     let transport =
                         TcpTransport::connect(node, &listener, &addresses, cluster, link.sink(), MESH_TIMEOUT)
                             .map_err(|e| SessionError::Invalid(format!("connecting the nodes: {e}")))?;
                     link.attach(Arc::new(transport));
-                    Reaches::tell(link, rt);
+                    Reaches::tell(link, rt, net);
                     Ok(Vec::new())
                 }),
             };
@@ -1827,8 +1849,7 @@ fn handle(request: Request, control: &TcpStream, agent: &mut NodeAgent) -> Resul
                 record_weights,
                 // Not carried to cluster members (Session::build refuses it on a cluster).
                 freeze_plasticity: false,
-                // (Nor would they use it.)
-                time_step: None,
+                time_step: time_step_ns.map(SimDuration::from_nanos),
             };
             let synapses = s.build_member(settings, setup)?;
             *session = Some(s);
@@ -1967,20 +1988,22 @@ mod tests {
     #[test]
     fn a_node_that_leaves_ends_the_wait_for_what_it_tells() {
         let mut rt = spikes_network::Runtime::new(tempo_runtime::RuntimeConfig::default());
+        let none = spikes_dna::NetworkDescription::default();
+        let mut net = spikes_network::build(&mut rt, &none, &spikes_network::BuildOptions::default());
         let link = StrictLink::new(0, 3, 1, Vec::new());
         let reaches = Reaches::default();
-        reaches.add(1, Vec::new());
+        reaches.add(1, Made::default());
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(50));
                 link.close();
             });
-            let error = reaches.note(&link, &mut rt).unwrap_err().to_string();
+            let error = reaches.note(&link, &mut rt, &mut net).unwrap_err().to_string();
             assert!(error.contains("connecting the nodes: "), "{error}");
         });
-        reaches.add(2, Vec::new());
+        reaches.add(2, Made::default());
         reaches
-            .note(&link, &mut rt)
+            .note(&link, &mut rt, &mut net)
             .expect("the first's is still there, and now the second's");
     }
 
