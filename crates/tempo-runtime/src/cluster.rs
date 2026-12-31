@@ -60,10 +60,20 @@ impl NodePlacement {
 
     /// The node and shard that run `partition`.
     pub fn home_of(&self, partition: u32, partitions: u32) -> (u32, u16) {
-        let node = (0..self.nodes())
-            .find(|&node| partition < self.partitions_of(node, partitions).1)
-            .expect("a partition below `partitions`");
-        let (first, end) = self.partitions_of(node, partitions);
+        let (mut node, mut range) = (0, (0, 0));
+        // (Adding up all shares before each node's would take long for many nodes.)
+        for (k, &count) in (0..).zip(&self.partitions_per_node) {
+            (node, range) = (k, (range.1, range.1 + count));
+            if partition < range.1 {
+                break;
+            }
+        }
+        if self.partitions_per_node.is_empty() {
+            node = (u64::from(partition) * u64::from(self.nodes()) / u64::from(partitions)) as u32;
+            range = self.partitions_of(node, partitions);
+        }
+        let (first, end) = range;
+        assert!((first..end).contains(&partition), "a partition below `partitions`");
         let shards = self.shards_per_node[node as usize] as u64;
         let shard = (u64::from(partition - first) * shards / u64::from(end - first)) as u16;
         (node, shard)

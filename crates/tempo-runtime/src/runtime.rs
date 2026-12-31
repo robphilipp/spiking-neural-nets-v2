@@ -27,8 +27,8 @@ use crate::placement::Partition;
 use crate::route::Edge;
 use crate::route::splitmix;
 use crate::shard::{
-    Arena, Beyond, BlockEntry, Directory, Homes, Item, Queue, RunPlan, RunShared, Shard, ShardOutcome, ShardSettings,
-    TraceEntry, World,
+    Arena, Beyond, BlockEntry, Directory, Homes, Item, KindStore, Queue, RunPlan, RunShared, Shard, ShardOutcome,
+    ShardSettings, TraceEntry, World,
 };
 use crate::steps::{StepClock, Stepper, Stepping};
 use crate::subscribe::{EventFilter, EventStream, Subscribers};
@@ -46,6 +46,14 @@ pub enum QueueKind {
         /// Bucket width. Ordering is exact for any width; it only affects speed.
         bucket: SimDuration,
     },
+}
+
+/// Consecutive places in a block, for actors that are about to be added.
+struct Room {
+    first: ActorId,
+    count: u32,
+    /// The shard and its store, if the block is on this node.
+    store: Option<(u16, u32)>,
 }
 
 /// Runtime settings.
@@ -472,29 +480,64 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         self.place(partition, || actor, true)
     }
 
-    fn place<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A, replicated: bool) -> ActorId {
-        assert!(partition.0 < self.config.partitions, "no {partition:?}");
+    /// Adds `count` actors in a partition, as so many calls of [`Self::spawn_in_with`] do; `make` is given each one's number
+    /// among them. If the partition is another node's, they are counted all at once, however many they are. Returns their IDs:
+    /// the first of consecutive ones and how many, in order.
+    ///
+    /// # Panics
+    /// If the partition doesn't exist.
+    pub fn spawn_many_in<A: Actor<M, E>>(
+        &mut self,
+        partition: Partition,
+        count: u32,
+        mut make: impl FnMut(u32) -> A,
+    ) -> Vec<(ActorId, u32)> {
         let kind = self.kind_of::<A>();
-        let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
-        if replicated && node != self.placement.node {
-            node = self.placement.node;
-            shard %= self.config.shards as u16;
+        let mut ids = Vec::new();
+        let mut done = 0;
+        while done < count {
+            let room = self.room(partition, kind, false, count - done, || Box::new(Arena::<A>::new()));
+            ids.push((room.first, room.count));
+            for i in 0..room.count {
+                self.move_in(&room, i, false, || make(done + i));
+            }
+            done += room.count;
         }
-        let local = node == self.placement.node;
-        let dir = Arc::make_mut(&mut self.world.dir);
+        ids
+    }
 
+    fn place<A: Actor<M, E>>(&mut self, partition: Partition, make: impl FnOnce() -> A, replicated: bool) -> ActorId {
+        let kind = self.kind_of::<A>();
+        let room = self.room(partition, kind, replicated, 1, || Box::new(Arena::<A>::new()));
+        self.move_in(&room, 0, replicated, make);
+        room.first
+    }
+
+    /// Finds room for up to `count` more actors of a kind in a partition: in its open block, or a new one.
+    fn room(
+        &mut self,
+        partition: Partition,
+        kind: u16,
+        replicated: bool,
+        count: u32,
+        arena: impl FnOnce() -> Box<dyn KindStore<M, E>>,
+    ) -> Room {
+        assert!(partition.0 < self.config.partitions, "no {partition:?}");
+        let dir = Arc::make_mut(&mut self.world.dir);
         let (block, index) = match self.open_blocks.get(&(partition.0, kind, replicated)) {
             Some(&(block, next)) if u64::from(next) < ActorId::BLOCK_SIZE => (block, next),
             _ => {
+                let (mut node, mut shard) = self.placement.home_of(partition.0, self.config.partitions);
+                if replicated && node != self.placement.node {
+                    node = self.placement.node;
+                    shard %= self.config.shards as u16;
+                }
                 let block = BlockId::new(dir.blocks.len() as u64);
                 assert!(!block.is_reserved(), "actor IDs exhausted");
-                let store = if local {
+                let store = if node == self.placement.node {
                     let Shard { stores, core, .. } = &mut self.shards[usize::from(shard)];
                     core.blocks.push(block);
-                    stores.push(Box::new(Arena::<A> {
-                        actors: Vec::new(),
-                        meta: Vec::new(),
-                    }));
+                    stores.push(arena());
                     u32::try_from(stores.len() - 1).expect("too many blocks on one shard")
                 } else {
                     u32::MAX // lives on another node: only its place in the directory is kept here
@@ -515,21 +558,29 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
                 (block, 0)
             }
         };
+        let count = u64::from(count).min(ActorId::BLOCK_SIZE - u64::from(index)) as u32;
         self.open_blocks
-            .insert((partition.0, kind, replicated), (block, index + 1));
+            .insert((partition.0, kind, replicated), (block, index + count));
         let entry = dir.blocks[block.raw() as usize]
             .as_mut()
             .expect("open block is in the directory");
-        entry.count += 1;
-        let store = entry.store as usize;
-
-        let id = ActorId::from_parts(block, index as u16);
-        if !local {
-            return id;
+        entry.count += count;
+        Room {
+            first: ActorId::from_parts(block, index as u16),
+            count,
+            store: (entry.node == self.placement.node).then_some((entry.shard, entry.store)),
         }
+    }
+
+    /// Puts an actor in its room, as the `i`-th there, if that is on this node.
+    fn move_in<A: Actor<M, E>>(&mut self, room: &Room, i: u32, replicated: bool, make: impl FnOnce() -> A) {
+        let Some((shard, store)) = room.store else {
+            return;
+        };
+        let id = ActorId::from_parts(room.first.block(), room.first.index_in_block() + i as u16);
         let rng = ActorRng::seed_from_u64(splitmix(self.config.seed) ^ id.raw());
         let shard = &mut self.shards[usize::from(shard)];
-        let arena = shard.stores[store]
+        let arena = shard.stores[store as usize]
             .as_any_mut()
             .downcast_mut::<Arena<A>>()
             .expect("block store matches its kind");
@@ -537,7 +588,6 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         arena.meta.push(ActorMeta::new(rng, replicated));
         shard.pending_starts.push(id);
         self.needs_shrink = true;
-        id
     }
 
     /// Gives an actor a position, so spatial broadcasts can reach it. Returns `false` if the actor doesn't exist.
