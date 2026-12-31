@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import { withDue, withoutDue, withSaved } from "./moments";
-import { collecting, momentsChanged, networkUpdated, savedItself, stateChanged, useEngine, useSession, useSettings } from "./store";
+import { collecting, momentsChanged, networkUpdated, runFailed, savedItself, stateChanged, useEngine, useSession, useSettings } from "./store";
 import { inTauri, TauriClient } from "./tauriClient";
 
 interface Connection {
@@ -143,6 +143,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     return connection.client.onNotice((session, notice) => {
       if (session !== sessionId) return;
       if (notice.type === "stateChanged") stateChanged(notice.state);
+      if (notice.type === "failed") runFailed(notice);
       if (notice.type === "collecting") collecting(notice.doneBytes, notice.totalBytes);
       if (notice.type === "momentDue") momentsChanged((m) => withDue(m, notice));
       if (notice.type === "momentSaved") momentsChanged((m) => withSaved(m, notice.atMs, notice.moment, notice.last));

@@ -91,6 +91,14 @@ cluster the nodes meet too, and each writes a file of its own; the coordinator c
 lockstep all nodes are at the same time anyway. At best effort those behind first run to where the furthest one is, without
 waiting for the clock.
 
+**Going on after a failure** (`goOn`): a session remembers its saves, and how far the recording had got at each: the number of rows
+in every table (`Marks`), taken where the shards meet, too. On a cluster the save comes with a copy of the other nodes'
+parts up to there, or of what's new since the last save. When a run fails, the session knows its last save, when it was to end, and at
+which speed. `go_on` builds the network on the nodes that answer, reads the save, cuts the recording's tables back to its marks
+(what other nodes recorded is added at the end, as ever), and starts again until the same time. If a machine is lost while its part is
+being copied for a save, only the save before has all of the recording: then that one counts as the last. The counts for the picture
+of the whole run are in the save itself.
+
 ## Code map
 
 | Concern | Where |
@@ -107,5 +115,6 @@ waiting for the clock.
 | The latest spikes, one by one | `crates/spikes-session/src/recent.rs` |
 | Moments saved after they happened, and triggers | `crates/spikes-session/src/moments.rs` |
 | Files of saved runs, and runs that save themselves | `crates/spikes-session/src/{pieces,saves}.rs`; at the barrier: `save_here` in `crates/tempo-runtime/src/shard.rs` |
+| Going on after a failure, and recordings that go on | `crates/spikes-session/src/{going_on,parts}.rs`; cutting tables: `crates/spikes-record/src/recorder.rs` |
 | Frame format | `crates/spikes-api/src/frame.rs` |
 | UI side | `apps/spikes-ui/src/{live,overview,moments,runGate,chartSettings}.ts` |

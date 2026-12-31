@@ -21,7 +21,7 @@ test("the Inputs page shows the input that the network gives its neurons by itse
   await page.getByTestId("nav-run").click();
   await page.getByTestId("start").click();
   const client = await WebSocketClient.connect(baseURL!);
-  const id = Math.max(...(await client.listSessions()).map((s) => s.id));
+  const id = Number(/session (\d+)/.exec(await page.getByTestId("session-picker").innerText())![1]);
   const spikes = async (neuron: number) => (await client.queryNeuron(id, neuron)).spikes;
   await expect.poll(() => spikes(1), { timeout: 15_000 }).toBeGreaterThan(20);
   client.close();

@@ -18,9 +18,10 @@ export function SessionPicker() {
     if (!summary) return;
     const [description, network] = await Promise.all([
       client.getDescription(id),
-      summary.state === "loaded" ? Promise.resolve(null) : client.getNetwork(id),
+      summary.state === "loaded" || (summary.state === "failed" && summary.neurons === 0) ? Promise.resolve(null) : client.getNetwork(id),
     ]);
-    opened({ id, name: summary.name, description, state: summary.state, simMs: summary.simMs, network, replayEndMs: summary.replayEndMs, replayStartMs: summary.replayStartMs });
+    const failure = summary.failure === null ? null : { message: summary.failure, goOnFromMs: summary.goOnFromMs };
+    opened({ id, name: summary.name, description, state: summary.state, simMs: summary.simMs, network, replayEndMs: summary.replayEndMs, replayStartMs: summary.replayStartMs, failure });
   };
 
   const value = current.id === null ? "new" : String(current.id);

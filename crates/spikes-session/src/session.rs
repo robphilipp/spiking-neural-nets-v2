@@ -1190,7 +1190,7 @@ impl Session {
                         })
                         .map_err(|e| failed(e.to_string()))
                 };
-                let started = Recorder::start_with(
+                let recorder = Recorder::start_with(
                     dir,
                     &rt,
                     network,
@@ -1203,12 +1203,16 @@ impl Session {
                     record_trials(&inner, dir)?;
                     Ok((recorder, SensorLog::create(dir, RecordOptions::default().batch_rows)?))
                 });
-                match started {
+                match recorder {
                     Ok((recorder, sensor_log)) => {
                         *lock(&self.shared.sensor_log) = Some(sensor_log);
                         Some(recorder)
                     }
                     Err(e) => {
+                        let lost = inner.cluster.as_ref().and_then(|cluster| cluster.failure_by_now());
+                        if let Some(why) = lost {
+                            return Err(self.it_failed(inner, SessionError::Invalid(why), started, copies));
+                        }
                         inner.phase = Stage::Ready(Box::new(Built { rt, net }));
                         return Err(SessionError::Record(e.to_string()));
                     }
@@ -1392,15 +1396,15 @@ impl Session {
                 .and_then(|r| r.as_ref().err())
                 .map(ToString::to_string);
         }
-        let mut notices: Vec<SessionNotice> = incomplete.map(SessionNotice::RecordingFailed).into_iter().collect();
-        notices.extend(match outcome {
+        let incomplete = incomplete.map(SessionNotice::RecordingFailed);
+        let notices = match outcome {
             Ok(_) => {
                 // Commands that arrived as the run ended are answered now, not at the next run.
                 rt.apply_control();
                 let at = rt.now();
                 self.shared.hub.advance(at);
                 inner.phase = Stage::Ready(Box::new(Built { rt, net }));
-                let mut notices = Vec::new();
+                let mut notices: Vec<_> = incomplete.into_iter().collect();
                 if let Some(Err(e)) = sensor_log {
                     notices.push(SessionNotice::RecordingFailed(format!("sensor data: {e}")));
                 }
@@ -1426,9 +1430,14 @@ impl Session {
                         copies,
                     });
                 }
-                vec![self.failed_notice(message), SessionNotice::StateChanged(State::Failed)]
+                // (If the run goes on, so does its recording: then it lacks nothing. `incomplete.txt` says it, too.)
+                let mut notices: Vec<_> = incomplete.into_iter().collect();
+                notices.retain(|_| self.shared.saves.can_go_on_from().is_none());
+                notices.push(self.failed_notice(message));
+                notices.push(SessionNotice::StateChanged(State::Failed));
+                notices
             }
-        });
+        };
         // Notices go out before anyone can see the session as no longer running, so a caller woken by
         // `wait_for_run` (or reading the state) always finds the run's notices already sent.
         for notice in notices {
@@ -1814,7 +1823,7 @@ impl Session {
         copies: Option<Leftover>,
     ) -> SessionError {
         // (If a machine was lost, that's why, whatever it looked like.)
-        let lost = inner.cluster.as_ref().and_then(|cluster| cluster.failure());
+        let lost = inner.cluster.as_ref().and_then(|cluster| cluster.failure_by_now());
         let e = lost.map_or(e, SessionError::Invalid);
         if let Some(cluster) = inner.cluster.take() {
             cluster.close();
@@ -1853,8 +1862,9 @@ impl Session {
             return;
         };
         if !matches!(inner.phase, Stage::Running { .. }) {
-            inner.phase = Stage::Failed(why);
+            inner.phase = Stage::Failed(why.clone());
             drop(inner);
+            self.notify(self.failed_notice(why));
             self.notify(SessionNotice::StateChanged(State::Failed));
         }
     }

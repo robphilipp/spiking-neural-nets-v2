@@ -46,6 +46,14 @@ Runs as fast as possible always use lockstep.
 Slower speeds give spikes more slack to cross, so the share of late spikes falls as the speed drops. Clock offsets
 between machines show up as lateness, which is why NTP or PTP matters here.
 
+## A node that's lost
+
+A connection that breaks ends the run on every node. One that just goes silent (a cable pulled, a machine that hangs) is noticed
+by time: a thread of each link sends `Alive` every few seconds, whatever the shards do, so a node with a long window is
+never silent. When nothing has come from a node for 30 seconds, whoever notices tells the others (`Failed`), and all of them
+give up with the same reason, which names the node. Nodes only watch each other during a run that isn't paused, and nobody holds the
+coordinator's silence against it: it may be a laptop that was put to sleep.
+
 ## Seeing the whole network from the coordinator
 
 ![Seeing the whole network from the coordinator](img/cluster-events.png)

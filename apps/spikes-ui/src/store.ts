@@ -427,6 +427,8 @@ export interface CurrentSession {
   moments: MomentsSaved;
   /** When the run last saved itself, simulated ms; null: it hasn't. */
   savedItselfMs: number | null;
+  /** The run failed (`state` is then `failed`). */
+  failure: RunFailure | null;
   /** A replay: when the recording ends; null for a live session. */
   replayEndMs: number | null;
   /** And when it begins (0, unless it's of a later part of a run). */
@@ -440,6 +442,12 @@ export interface CurrentSession {
   /** Counts builds (and sessions opened): live views keep their data until this or the session changes (adding or
    *  pruning connections changes the network, but not this). */
   build: number;
+}
+
+/** Why a run failed, and when it was last saved, simulated ms: it can go on from there (null: there's no save). */
+export interface RunFailure {
+  message: string;
+  goOnFromMs: number | null;
 }
 
 let builds = 0;
@@ -456,6 +464,7 @@ const initialSession: CurrentSession = {
   network: null,
   moments: NONE_SAVED,
   savedItselfMs: null,
+  failure: null,
   replayEndMs: null,
   replayStartMs: 0,
   builtInputs: null,
@@ -512,7 +521,12 @@ export function parseFailed(errors: SourceError[]) {
 }
 
 export function stateChanged(state: SessionState) {
-  useSession.setState((s) => ({ state, collecting: null, moments: momentsAt(s.moments, s.state, state) }));
+  useSession.setState((s) => ({ state, collecting: null, failure: state === "failed" ? s.failure : null, moments: momentsAt(s.moments, s.state, state) }));
+}
+
+/** The run failed (the state changes next). */
+export function runFailed(failure: RunFailure) {
+  useSession.setState({ failure });
 }
 
 export function collecting(doneBytes: number, totalBytes: number) {
@@ -547,6 +561,11 @@ export function built(network: Network, how?: { inputs: string; nodes: string[];
   }));
 }
 
+/** After a failure the run goes on from its last save, on these nodes. (Its state and time are what the engine has said since.) */
+export function wentOn(network: Network, nodes: string[]) {
+  useSession.setState({ network, builtNodes: nodes, build: ++builds });
+}
+
 /** Connections were added or pruned (the run state doesn't change). */
 export function networkUpdated(network: Network) {
   useSession.setState({ network });
@@ -562,6 +581,7 @@ export function opened(s: {
   network: Network | null;
   replayEndMs?: number | null;
   replayStartMs?: number | null;
+  failure?: RunFailure | null;
 }) {
   useSession.setState({ ...initialSession, ...s, replayEndMs: s.replayEndMs ?? null, replayStartMs: s.replayStartMs ?? 0, applied: s.description, build: ++builds }, true);
   usePreview.setState(noPreview);

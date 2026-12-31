@@ -282,7 +282,7 @@ fn path(dir: &Path, name: &str) -> PathBuf {
 
 /// How far a recording had got at some moment of its run ([`crate::Marker::mark`]), to go on from there later
 /// ([`crate::Recorder::resume`]).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
     pub(crate) events: [Mark; 4],
     pub(crate) system: Mark,

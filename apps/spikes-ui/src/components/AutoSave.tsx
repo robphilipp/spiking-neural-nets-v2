@@ -12,7 +12,7 @@ export function AutoSave({ everyMin, usual, savedMs, onChange }: { everyMin: num
         checked={on}
         onChange={(on) => onChange(on ? usual : null)}
         testId="auto-save"
-        title="The run saves itself so often, and goes on: if the app or a machine fails, you can continue from the last save (on the Recordings page). The run waits while it's saved. The last two of these saves are kept"
+        title="The run saves itself so often, and goes on: if a machine fails, the run can go on from its last save, and if the app does, you can continue from there (on the Recordings page). The run waits while it's saved. The last two of these saves are kept"
       />
       {on && (
         <NumberField label="Minutes" width={80} min={LEAST_SAVE_EVERY_MIN} value={everyMin} onChange={onChange} title="How long the run goes on from one save to the next, in real time" />

@@ -165,7 +165,7 @@ impl Session {
     }
 
     fn go_on_after(&self, failed: &Failed, saves: &[Taken], with: GoOn) -> Result<WentOn, SessionError> {
-        let Some(last) = last_of(saves) else {
+        let Some(last) = last_of(saves, &failed.started) else {
             return Err(SessionError::Invalid(
                 "there's no save of the run to go on from: it has to start again".into(),
             ));
@@ -221,7 +221,7 @@ impl Session {
     fn build_on_those_that_answer(&self, with: &GoOn) -> Result<Vec<(String, String)>, SessionError> {
         let there: Vec<Result<(), String>> = std::thread::scope(|scope| {
             let asked: Vec<_> = (with.nodes.iter())
-                .map(|node| scope.spawn(move || answers(node).map_err(|e| e.to_string())))
+                .map(|node| scope.spawn(move || answers(node)))
                 .collect();
             asked.into_iter().map(|asked| asked.join().expect("no panic")).collect()
         });
@@ -251,9 +251,13 @@ pub(crate) struct Taken {
     pub(crate) recorded: Result<Option<Recorded>, String>,
 }
 
-/// The last of these saves that's still there.
-pub(crate) fn last_of(saves: &[Taken]) -> Option<usize> {
-    saves.iter().rposition(|save| save.file.exists())
+/// The save to go on from with a run that `started` like that: the last one that's still there. If the run was recorded, it's the
+/// last one its recording can go on from, if any can. (A machine that was lost during a save may have taken its part of
+/// the recording along, and only the save before has that.)
+pub(crate) fn last_of(saves: &[Taken], started: &Started) -> Option<usize> {
+    let of_this = |save: &Taken| matches!(&save.recorded, Ok(Some(r)) if started.record.as_ref() == Some(&r.dir));
+    let last = |wanted: &dyn Fn(&Taken) -> bool| saves.iter().rposition(|save| wanted(save) && save.file.exists());
+    last(&of_this).or_else(|| last(&|_| true))
 }
 
 #[cfg(test)]
@@ -300,6 +304,49 @@ learning_rules=[
 
     /// Where a node agent in a process of its own puts its files.
     const PARTS: &str = "SPIKES_TEST_PARTS";
+
+    #[test]
+    fn a_recorded_run_goes_on_from_a_save_that_its_recording_can_go_on_from() {
+        let dir = directory("last-of");
+        let save = |ms: u64, recorded: Result<Option<&str>, &str>| {
+            let file = dir.join(ms.to_string());
+            std::fs::write(&file, "").unwrap();
+            let recorded = recorded.map(|into| {
+                into.map(|into| Recorded {
+                    dir: into.into(),
+                    listed: (0, 0),
+                    own: Marks::default(),
+                    sensors: SensorMarks::default(),
+                    parts: Vec::new(),
+                })
+            });
+            Taken {
+                file,
+                at: SimTime::from_start(SimDuration::from_millis(ms)),
+                recorded: recorded.map_err(Into::into),
+            }
+        };
+        let started = |record: Option<&str>| Started {
+            end: SimTime::MAX,
+            record: record.map(Into::into),
+        };
+        // Of an earlier recording, between runs, twice of this one, and as a machine was lost.
+        let saves = [
+            save(1, Ok(Some("before"))),
+            save(2, Ok(None)),
+            save(3, Ok(Some("this"))),
+            save(4, Ok(Some("this"))),
+            save(5, Err("it's lost")),
+        ];
+        let last = |up_to: usize, record| last_of(&saves[..up_to], &started(record));
+        assert_eq!((last(5, Some("this")), last(5, None)), (Some(3), Some(4)));
+        assert_eq!((last(2, Some("this")), last(0, Some("this"))), (Some(1), None));
+        std::fs::remove_file(&saves[3].file).unwrap();
+        assert_eq!(last(5, Some("this")), Some(2));
+        std::fs::remove_file(&saves[2].file).unwrap();
+        assert_eq!(last(5, Some("this")), Some(4), "with a new recording");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Not a test: what those processes do.
     #[test]
@@ -530,6 +577,8 @@ learning_rules=[
             });
             assert!(nothing.unwrap_err().to_string().contains("shards"));
             assert_eq!((session.failure(), session.can_go_on_from()), (Some(why), Some(from)));
+            // (Whoever watches hears that it still can.)
+            assert_eq!(failed(&session, &notices).1, from);
 
             let begun = Instant::now();
             let went_on = session.go_on(with.clone()).unwrap();

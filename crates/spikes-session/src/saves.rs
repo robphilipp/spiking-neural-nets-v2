@@ -281,8 +281,8 @@ impl Saves {
     /// See [`Session::can_go_on_from`].
     pub(crate) fn can_go_on_from(&self) -> Option<SimTime> {
         let order = lock(&self.order);
-        order.failed.as_ref()?;
-        last_of(&order.taken).map(|i| order.taken[i].at)
+        let failed = order.failed.as_ref()?;
+        last_of(&order.taken, &failed.started).map(|i| order.taken[i].at)
     }
 
     /// Whether the run that failed was recorded there.

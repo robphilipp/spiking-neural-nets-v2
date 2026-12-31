@@ -848,8 +848,15 @@ fn reach(node: &str) -> Result<NodeClient, SessionError> {
 }
 
 /// Whether a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes; if not, why.
-pub(crate) fn answers(node: &str) -> Result<(), SessionError> {
-    reach(node).map(drop)
+pub(crate) fn answers(node: &str) -> Result<(), String> {
+    let (_, address) = &node_entries(&[node.to_string()])[0];
+    reach(node).map(drop).map_err(|e| {
+        let why = e.to_string();
+        // (Which node it is, the caller knows.)
+        why.strip_prefix(&format!("node {address}: "))
+            .unwrap_or(&why)
+            .to_string()
+    })
 }
 
 /// Checks that a node agent (`host:port`, or `name=host:port`) answers and runs this version of spikes, asks how many
@@ -1368,6 +1375,19 @@ impl Coordinator {
             None if self.link.lost().is_some() => format!("the other machines have lost this one: {failure}"),
             None => format!("the cluster failed: {failure}"),
         })
+    }
+
+    /// Something just went wrong with a node: why the cluster failed, if it did. (Its connections don't all break at the
+    /// same instant.)
+    pub(crate) fn failure_by_now(&self) -> Option<String> {
+        let asked = Instant::now();
+        loop {
+            let failure = self.failure();
+            if failure.is_some() || asked.elapsed() > Duration::from_millis(500) {
+                return failure;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The node agent that was lost, if one was.

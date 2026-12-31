@@ -28,6 +28,7 @@ import type { SensorInfo } from "./generated/SensorInfo";
 import type { SensorSpec } from "./generated/SensorSpec";
 import type { ServerMessage } from "./generated/ServerMessage";
 import type { SessionSummary } from "./generated/SessionSummary";
+import type { LeftOut } from "./generated/LeftOut";
 import type { Spikes } from "./generated/Spikes";
 import type { View } from "./generated/View";
 import { type ListedNeuron, type Network, networkOf, type NetworkPreview } from "./network";
@@ -449,6 +450,26 @@ export abstract class ProtocolClient {
         "session",
       )
     ).session;
+  }
+
+  /** Goes on with a session's run after it failed, from its last save (`goOnFromMs` in its summary): on those of `nodes`
+   *  that answer (none: the engine alone), divided between them as for `build`. Its recording goes on, too. */
+  async goOn(
+    session: number,
+    { shards, nodes, nodeShards, nodeShares, nodeDelayMs }: Pick<BuildSettings, "shards" | "nodes" | "nodeShards" | "nodeShares" | "nodeDelayMs"> = {},
+  ): Promise<{ fromMs: number; without: LeftOut[]; newRecording: string | null }> {
+    return await this.expect(
+      {
+        type: "goOn",
+        session,
+        shards: shards ?? null,
+        nodes: nodes ?? null,
+        nodeShards: nodeShards?.length ? nodeShards : null,
+        nodeShares: nodeShares?.length ? nodeShares : null,
+        nodeDelayMs: nodeDelayMs ?? null,
+      },
+      "wentOn",
+    );
   }
 
   /** A replay: jumps to simulated time `ms` (not while running). */
