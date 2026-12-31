@@ -32,8 +32,9 @@
 //   and regulatory map of the GABAergic nervous system of C. elegans", eLife 5:e17686), and is active in forward
 //   movement. That it inhibits AVE and AVA is inferred from this, not measured.
 // - KNOWN LIMITATION: smell, temperature and salt (AWC, AFD, ASE) reach the interneuron AIY (and salt AIB), but not
-//   the motor neurons. On that way AIY inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a
-//   neuron that is silent at rest, as all are here. Resting activity didn't solve it: see docs/notes.md.
+//   the motor neurons (but salt bends the head, which DB and VB feel, so the worm goes forward). On that way AIY
+//   inhibits AIZ, and AIB inhibits RIM, and inhibition carries no signal onto a neuron that is silent at rest, as all
+//   are here. Resting activity didn't solve it: see docs/notes.md.
 // - The same senses all excite AIY here. AFD is reported to inhibit it, through the glutamate-gated chloride channel
 //   GLC-3 (Ohnishi et al. 2011, EMBO J 30:1376), which would carry no signal either, for the same reason; for AWC the
 //   evidence conflicts, and for ASE it's weak.
@@ -41,11 +42,16 @@
 //   type `assumed_inhibitory`: AVA onto PVC (4), and PVC onto AVA, AVD and AVE (12). They were chosen so that the two
 //   groups compete; there's no direct evidence for their signs (gene expression predicts inhibition only for PVC onto
 //   AVE). To undo the assumption, give them the type `chemical`.
-// - PLM, the touch neurons of the tail: the edge list has none of their 14 chemical connections (132 synapses), and lacks
-//   some of their gap junctions. All of PLM's connections are therefore from the paper's own tables (SI 5, corrected July
-//   2020; from OpenWorm's ConnectomeToolbox). ASSUMPTION: the 8 onto the backward side (AVA, AVD, VA9) inhibit, type
-//   `assumed_inhibitory`, as ALM and AVM presumably do to the forward side. It's been proposed for AVA and AVD, but not
-//   measured, and it matters: if they excite, touching the tail makes the worm go backward.
+// - PLM, the touch neurons of the tail: the edge list has none of their 14 chemical connections (132 synapses), and
+//   lacks some of their gap junctions. All of PLM's connections are therefore from the paper's own tables (SI 5,
+//   corrected July 2020; from OpenWorm's ConnectomeToolbox). ASSUMPTION: the 8 onto the backward side (AVA, AVD, VA9)
+//   inhibit, type `assumed_inhibitory`, as ALM and AVM presumably do to the forward side. It's been proposed for AVA
+//   and AVD, but not measured, and it matters: if they excite, touching the tail makes the worm go backward.
+// - ASSUMPTION: AVA inhibits all of DB and VB, through 36 connections that the connectome doesn't have (type
+//   `assumed_connection`, 2 mV each). In the worm DB and VB fall silent when it goes backward, even with the body held
+//   bent (Wen et al. 2012, figure 7), but how isn't known. The connectome has only 3 small chemical connections and a
+//   gap junction from AVA onto them, which excite here. Without the assumption, the bend that DB and VB feel drives
+//   them whatever the worm is doing. To undo it, delete the two lines at the end of the connections.
 // - 1,090 gap junction pairs, as fast excitatory synapses both ways: 0.3 mV per junction, up to
 //   6 mV, 0.1 ms delay. (The language has no electrical synapses.)
 // - TUNING: three groups of gap junctions depart from that rule, marked `tuned` on their lines. Those between the
@@ -55,16 +61,17 @@
 // - Inhibition can push a neuron below rest, as in real ones, so that it is harder to excite for a while. The limit,
 //   10 mV, is a choice.
 // - The 95 body muscles are cells of the types `dorsal_muscle` (MDL and MDR: along the back, left and right) and
-//   `ventral_muscle` (MVL and MVR: along the belly), numbered from the head. Neurons drive them through 924 connections of the same connectome, and DD and VD
-//   inhibit them. They fire real spikes in the worm too, and one is enough for a contraction (Gao & Zhen 2011, "Action
-//   potentials drive body wall muscle contractions in C. elegans", PNAS 108:2557).
-//   The strength is a choice: 1 mV per synapse counted, up to 12 mV, as at the neurons' 0.2 mV the muscles behind the
-//   head hardly fire. The positions are estimates: along the body from the muscles that the DD and VD neurons reach,
-//   and across it about halfway to the wall both ways. No synapse goes from the muscles back to the neurons.
-// - KNOWN LIMITATION: the worm doesn't crawl by itself. DB and VB feel the body bend and pass a wave on toward the tail,
-//   but nothing here starts one: that takes a rhythm from outside at the front (crawl-forward-by-feel.inputs.toml), and a
-//   steady drive. Without it back and belly contract together, not in turn. Nothing feels the bend for crawling backward.
-//   See docs/notes.md.
+//   `ventral_muscle` (MVL and MVR: along the belly), numbered from the head. Neurons drive them through 924 connections
+//   of the same connectome, and DD and VD inhibit them. They fire real spikes in the worm too, and one is enough for a
+//   contraction (Gao & Zhen 2011, "Action potentials drive body wall muscle contractions in C. elegans", PNAS
+//   108:2557). The strength is a choice: 1 mV per synapse counted, up to 12 mV, as at the neurons' 0.2 mV the muscles
+//   behind the head hardly fire. The positions are estimates: along the body from the muscles that the DD and VD
+//   neurons reach, and across it about halfway to the wall both ways. No synapse goes from the muscles back to the
+//   neurons.
+// - KNOWN LIMITATION: the worm doesn't crawl by itself. DB and VB feel the body bend and pass a wave on toward the
+//   tail, but nothing here starts one: that takes a rhythm from outside at the front
+//   (crawl-forward-by-feel.inputs.toml), and a steady drive. Without it back and belly contract together, not in turn.
+//   Nothing feels the bend for crawling backward. See docs/notes.md.
 // - Left out: 192 gap junctions between body muscles (96 pairs), 5 between them and neurons, and everything onto the
 //   muscles of the pharynx, the vulva and the gut, and other end organs.
 // - C. elegans neurons mostly signal with graded potentials, not spikes: this is a spiking abstraction of the
@@ -93,21 +100,22 @@ neuron_types=[
     (name=neuron, threshold=10 mV, decay_time=50 ms, refractory_period=10 ms, conduction_speed=0.5 m/s,
         resting_potential=-10 mV, leak_reversal=0 mV, reset_potential=0 mV),
     (name=gabaergic, extends=neuron, inhibitory=true),
-    // The gentle-touch neurons: each feels a stretch of the body, along its fiber, all the way around. Press the mouse on
-    // the body in the app's 3D view (Touch) to touch it. The lengths are estimates from where the fibers end in WormAtlas:
-    // ALM's near the nose, AVM's near the front bulb of the pharynx, PLM's next to ALM's cell body.
+    // The gentle-touch neurons: each feels a stretch of the body, along its fiber, all the way around. Press the mouse
+    // on the body in the app's 3D view (Touch) to touch it. The lengths are estimates from where the fibers end in
+    // WormAtlas: ALM's near the nose, AVM's near the front bulb of the pharynx, PLM's next to ALM's cell body.
     (name=alm, extends=neuron, touch=(ahead=230 µm)),
     (name=avm, extends=neuron, touch=(ahead=200 µm)),
     (name=plm, extends=neuron, touch=(ahead=470 µm)),
-    // PVM is a touch neuron too, but left out: in the worm it can't cause a response by itself, and here it muddles PLM's.
+    // PVM is a touch neuron too, but left out: in the worm it can't cause a response by itself, and here it muddles
+    // PLM's.
     // The motor neurons for crawling forward feel the body bend: each from its own place to 200 µm toward the head, DB
-    // toward the back, which it drives, and VB toward the belly. So a bend passes from each part to the next one
-    // behind it. These neurons are reported to respond to the bend ahead of them (Wen et al. 2012, Neuron 76:750-761;
-    // only seen in search extracts). ASSUMPTIONS: how strongly, how far, and that a bend that stays fades from the
-    // sense. The strength was chosen so that the small bends of the other responses hardly drive these neurons: at 2
-    // to 6 times as much, the worm goes forward whatever touches it. See docs/notes.md.
-    (name=db, extends=neuron, stretch=[(side=back, strength=0.6 mV/ms, ahead=200 µm, fade_time=3 s)]),
-    (name=vb, extends=neuron, stretch=[(side=belly, strength=0.6 mV/ms, ahead=200 µm, fade_time=3 s)]),
+    // toward the back, which it drives, and VB toward the belly. So a bend passes from each part to the next one behind
+    // it. In the worm these neurons do respond to the bend ahead of them, which reaches about 200 µm (Wen et al. 2012,
+    // Neuron 76:750-761; read in full). ASSUMPTIONS: how strongly, and that a bend that stays fades from the sense. The
+    // fading goes against that paper: a neuron stayed active for about 30 s while the body was held bent. Without it,
+    // at this strength, the worm goes forward more often when it shouldn't. See docs/notes.md.
+    (name=db, extends=neuron, stretch=[(side=back, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
+    (name=vb, extends=neuron, stretch=[(side=belly, strength=1.2 mV/ms, ahead=200 µm, fade_time=3 s)]),
     // A body muscle: it fires all-or-none spikes, as in the worm. The settings are the neurons', not measured ones.
     (name=muscle, extends=neuron),
     // The side says which way the muscle bends the body, for the neurons that feel it (`db` and `vb`), the body chart
@@ -124,6 +132,8 @@ synapse_types=[
     (name=acetylcholine_inhibitory, extends=chemical, sign=inhibitory),
     // ASSUMED to inhibit, without direct evidence (see the top of the file): as `chemical`, but it inhibits.
     (name=assumed_inhibitory, extends=chemical, sign=inhibitory),
+    // ASSUMED altogether: the connectome doesn't have these connections (see the top of the file).
+    (name=assumed_connection, extends=chemical, sign=inhibitory),
     (name=gap, delay=0.1 ms, sign=excitatory),
     // A motor neuron onto a muscle. A GABAergic neuron's inhibits, as the neuron type says.
     (name=neuromuscular, delay=1 ms),
@@ -7329,5 +7339,9 @@ connections=[
     (from=VD13, to=MVR22, type=neuromuscular, weight=4),  // 4
     (from=VD13, to=MVR23, type=neuromuscular, weight=4),  // 4
     (from=VD13, to=MVR24, type=neuromuscular, weight=4),  // 4
+    // ASSUMED, not in the connectome: AVA quiets the motor neurons for crawling forward, DB and VB. The weight is a
+    // choice.
+    (from=AVAL, to=forward_motor, type=assumed_connection, weight=2),
+    (from=AVAR, to=forward_motor, type=assumed_connection, weight=2),
 ],
 )
