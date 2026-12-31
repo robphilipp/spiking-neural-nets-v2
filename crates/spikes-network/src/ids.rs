@@ -43,46 +43,22 @@ impl NeuronIds {
     /// # Panics
     /// If there are 2³² neurons or more, or if they are in more than 2¹⁶ blocks.
     pub fn new(actors: impl Iterator<Item = ActorId> + Clone) -> Self {
-        // How many places each block has, and then each one's number and where it starts.
-        let mut starts: Vec<(u32, u32)> = Vec::new();
-        for id in actors.clone() {
-            let block = id.block().raw() as usize;
-            if starts.len() <= block {
-                starts.resize(block + 1, (0, 0));
-            }
-            starts[block].1 = starts[block].1.max(u32::from(id.index_in_block()) + 1);
-        }
-        let mut blocks = Vec::new();
-        let mut numbers = vec![0; starts.len()];
-        let mut places = 0u32;
-        for (block, (start, count)) in starts.iter_mut().enumerate().filter(|(_, b)| b.1 > 0) {
-            *start = places;
-            places = places.checked_add(*count).expect("fewer than 2³² neurons");
-            numbers[block] = u32::from(u16::try_from(blocks.len()).expect("at most 2¹⁶ blocks of neurons"));
-            blocks.push(BlockId::new(block as u64));
-        }
-        let mut ids = Vec::with_capacity(actors.size_hint().0);
-        let mut neurons = vec![u32::MAX; places as usize];
-        for (id, neuron) in actors.zip(0u32..) {
-            let block = id.block().raw() as usize;
-            let place = u32::from(id.index_in_block());
-            ids.push(numbers[block] << 16 | place);
-            neurons[(starts[block].0 + place) as usize] = neuron;
-        }
-        ids.shrink_to_fit();
-        Self(Tables::Each(Arc::new(Each {
-            ids,
-            blocks,
-            starts,
-            neurons,
-        })))
+        let len = actors.clone().count() as u32;
+        Self(Tables::Each(Arc::new(Each::new(
+            len,
+            (0..).zip(actors).map(|(i, id)| (i, 1, id)),
+        ))))
     }
 
-    /// Of `len` neurons in runs: neurons with consecutive numbers whose actors have consecutive places in a block, in about 20
-    /// bytes per run. `runs`: each one's first neuron and its actor, block by block and by their places there.
-    pub(crate) fn in_runs(len: u32, runs: Vec<(u32, ActorId)>) -> Self {
+    /// Of `len` neurons in runs: neurons with consecutive numbers whose actors have consecutive places in a block. `runs`: each
+    /// one's first neuron, how many there are, and the first one's actor, block by block and by their places there. That takes
+    /// about 20 bytes per run, or 8 per neuron if that's less.
+    pub(crate) fn in_runs(len: u32, runs: Vec<(u32, u32, ActorId)>) -> Self {
+        if runs.len() / 2 > len as usize / 5 {
+            return Self(Tables::Each(Arc::new(Each::new(len, runs.iter().copied()))));
+        }
         let mut starts: Vec<(u32, u32)> = Vec::new();
-        for (&(_, id), i) in runs.iter().zip(0..) {
+        for (&(_, _, id), i) in runs.iter().zip(0..) {
             let block = id.block().raw() as usize;
             if starts.len() <= block {
                 starts.resize(block + 1, (i, i));
@@ -97,7 +73,7 @@ impl NeuronIds {
         }
         let runs = Runs {
             len,
-            ids: order.iter().map(|&i| runs[i as usize].1).collect(),
+            ids: order.iter().map(|&i| runs[i as usize].2).collect(),
             numbers: RunIndex::new(order.iter().map(|&i| runs[i as usize].0).collect(), len),
             starts,
             by_place,
@@ -171,6 +147,46 @@ impl NeuronIds {
     /// Every neuron's actor, in order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = ActorId> + Clone + '_ {
         (0..self.len()).map(|i| self.at(i as u32))
+    }
+}
+
+impl Each {
+    /// Of `len` neurons: some with consecutive numbers, how many, and the first one's actor (the others' follow it in its block).
+    fn new(len: u32, runs: impl Iterator<Item = (u32, u32, ActorId)> + Clone) -> Self {
+        // How many places each block has, and then each one's number and where it starts.
+        let mut starts: Vec<(u32, u32)> = Vec::new();
+        for (_, count, id) in runs.clone() {
+            let block = id.block().raw() as usize;
+            if starts.len() <= block {
+                starts.resize(block + 1, (0, 0));
+            }
+            starts[block].1 = starts[block].1.max(u32::from(id.index_in_block()) + count);
+        }
+        let mut blocks = Vec::new();
+        let mut numbers = vec![0; starts.len()];
+        let mut places = 0u32;
+        for (block, (start, count)) in starts.iter_mut().enumerate().filter(|(_, b)| b.1 > 0) {
+            *start = places;
+            places = places.checked_add(*count).expect("fewer than 2³² neurons");
+            numbers[block] = u32::from(u16::try_from(blocks.len()).expect("at most 2¹⁶ blocks of neurons"));
+            blocks.push(BlockId::new(block as u64));
+        }
+        let mut ids = vec![0; len as usize];
+        let mut neurons = vec![u32::MAX; places as usize];
+        for (first, count, id) in runs {
+            let block = id.block().raw() as usize;
+            let place = u32::from(id.index_in_block());
+            for i in 0..count {
+                ids[(first + i) as usize] = numbers[block] << 16 | (place + i);
+                neurons[(starts[block].0 + place + i) as usize] = first + i;
+            }
+        }
+        Self {
+            ids,
+            blocks,
+            starts,
+            neurons,
+        }
     }
 }
 
@@ -267,8 +283,8 @@ mod tests {
             (95_007, 3, id(9, 0)),
         ];
         let len = 95_010;
-        let mut by_place: Vec<(u32, ActorId)> = runs.iter().map(|&(first, _, id)| (first, id)).collect();
-        by_place.sort_by_key(|run| run.1);
+        let mut by_place = runs.to_vec();
+        by_place.sort_by_key(|run| run.2);
         let ids = NeuronIds::in_runs(len, by_place);
         assert_eq!((ids.len(), ids.is_empty()), (len as usize, false));
         let expected = runs.iter().flat_map(|&(_, count, first)| {
@@ -291,5 +307,19 @@ mod tests {
         ] {
             assert_eq!(ids.index(other), None, "{other}");
         }
+    }
+
+    /// Neurons whose actors are in quite another order are kept one by one.
+    #[test]
+    fn neurons_in_many_runs_are_found_both_ways() {
+        let id = |k: u32| ActorId::from_parts(BlockId::new(u64::from(2 + k / 100)), (k % 100) as u16);
+        // (Every number below 1,999 once: that is prime.)
+        let runs: Vec<_> = (0..1_999).map(|k| ((7 * k + 3) % 1_999, 1, id(k))).collect();
+        let ids = NeuronIds::in_runs(1_999, runs.clone());
+        assert!(matches!(ids.0, Tables::Each(_)));
+        for (i, _, actor) in runs {
+            assert_eq!((ids.get(i), ids.index(actor)), (Some(actor), Some(i)));
+        }
+        assert_eq!((ids.get(1_999), ids.index(id(1_999))), (None, None));
     }
 }

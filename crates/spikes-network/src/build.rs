@@ -669,7 +669,7 @@ fn by_area(
 ) -> (NeuronIds, Vec<(u32, u64)>) {
     let neurons = &description.neurons;
     let divided = Divided::new(neurons, work, rt.partitions());
-    let mut runs: Vec<(u32, ActorId)> = Vec::new();
+    let mut runs: Vec<(u32, u32, ActorId)> = Vec::new();
     for p in 0..rt.partitions() {
         let here = divided.within(p);
         let count = here.iter().map(|run| run.len() as u32).sum();
@@ -690,7 +690,7 @@ fn by_area(
                     .or_else(|| blocks.next())
                     .expect("as many places as neurons");
                 let count = room.min(run.end - first);
-                runs.push((first, id));
+                runs.push((first, count, id));
                 first += count;
                 if count < room {
                     let next = u32::from(id.index_in_block()) + count;

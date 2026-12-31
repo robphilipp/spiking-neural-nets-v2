@@ -51,7 +51,7 @@ the top of the network file, a machine owns areas of space instead, and finds ou
 them (0.2 seconds and 0.3 GB, for 1/64 of those neurons):
 
 - A machine makes its own neurons and nothing more. The others' places are worked out when needed; if the file lists them, or they
-  are in a `ball`, each machine reads the list once and keeps only its own neurons'.
+  are in a `ball` or a `ring`, each machine reads the list once and keeps only its own neurons'.
 - **Neurons placed with `random=(box=…)` are in other places than without it.** It is as good a sample of the same network, but
   another one. They are spread a little more evenly, and neurons with neighboring numbers are close to each other.
   All other neurons are where they were.

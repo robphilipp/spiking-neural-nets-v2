@@ -1779,6 +1779,8 @@ fn serve_coordinator(mut stream: TcpStream, mut agent: NodeAgent) -> io::Result<
             Ok(r) => r,
             Err(e) => break Err(io::Error::new(io::ErrorKind::InvalidData, e)),
         };
+        // (A large network's are many.)
+        drop(bytes);
         let close = matches!(request, Request::Close);
         let response = handle(request, &stream, &mut agent).unwrap_or_else(|e| Response::Err(e.to_string()));
         write_frame(&mut stream, &postcard::to_stdvec(&response).expect("encodes"))?;
