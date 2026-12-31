@@ -1,0 +1,26 @@
+description = "Crawling forward, with a rhythm given to the front only: the first forward motor neurons (DB for the back, VB for the belly) get input in turns, once every 2 s, and all of them a weak steady drive that doesn't make them fire by itself. Those farther back feel the body bend ahead of them and follow, so a wave travels toward the tail. In crawl-forward.inputs.toml, the wave itself comes from outside."
+
+# About 63 µm from the head. The phase falls behind by the distance from the head, one wave per body length (700 µm).
+[[source]]
+name = "rhythm for the front's back"
+kind = "signal"
+neurons = { regex = "^DB[12]$" }
+formula = "60 * max(0, sin(2*pi * (t/2000 - 63/700)))"
+sample = "5 ms"
+encoding = { kind = "rate", max_hz = 60, mv = 12 }
+
+[[source]]
+name = "rhythm for the front's belly"
+kind = "signal"
+neurons = { regex = "^VB[123]$" }
+formula = "60 * max(0, sin(2*pi * (t/2000 - 0.5 - 63/700)))"
+sample = "5 ms"
+encoding = { kind = "rate", max_hz = 60, mv = 12 }
+
+# As if from the command neurons AVB, which drive these neurons in the worm: 0.12 mV per ms.
+[[source]]
+name = "steady drive"
+kind = "poisson"
+neurons = { regex = "^[DV]B[0-9]+$" }
+hz = 600
+mv = 0.2

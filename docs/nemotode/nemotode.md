@@ -15,7 +15,7 @@ which the comments at the top of the network refer to, also has what was tried w
 | Muscles | 95, of the body wall: 48 along the back, 47 along the belly |
 | Synapses | 6,757: 3,652 chemical connections and 1,090 gap junction pairs (both directions) between neurons, and 924 onto muscles |
 | Sets | 19, by sense and role (below) |
-| File | 7,322 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
+| File | 7,333 lines, generated, then edited by hand for signs and tuning (each neuron's and connection's line carries its source data as a comment) |
 
 ## Sources
 
@@ -44,8 +44,9 @@ All public, through the OpenWorm project:
   choice, as at the neurons' 0.2 mV the muscles behind the head hardly fire. Their positions are estimates. Gap
   junctions of muscles, and connections onto the muscles of the pharynx, the vulva and the gut and other end organs,
   are left out.
-- **The body**: a tube around it all (`shape`), which bends in the 3D view as the muscles pull (`body`). It's only
-  drawn: it doesn't act on the neurons.
+- **The body**: a tube around it all (`shape`), which bends as the muscles pull (`body`). The motor neurons for
+  crawling forward, DB and VB, feel the bend just ahead of them (`stretch`), so a bend passes on toward the tail. How
+  strongly is a choice: weak enough that the worm still goes backward when its head is touched.
 - **Chemical synapses** (3,652 neuron-to-neuron connections): one connection each, `type=chemical` (1 ms synaptic
   delay), weight **0.2 mV per synapse** counted in the electron micrographs, up to 12 mV. Counts average 5.7 and
   reach 71.
@@ -166,21 +167,21 @@ averaged over 20 seeds), with the signs and tuning above:
 |---|---|---|---|---|---|
 | none | 0.0 Hz | — | — | — | — |
 | one 30 mV pulse into every neuron | dies away: one spike each, all within 2 ms (before the muscles were added) | | | | |
-| `nociceptive` (ASH, ADL, FLP, PVD) | 6.1 Hz | 27.3 Hz | 16.4 Hz | 5.6 Hz | 9.7 Hz |
+| `nociceptive` (ASH, ADL, FLP, PVD) | 6.3 Hz | 27.3 Hz | 16.4 Hz | 6.7 Hz | 10.1 Hz |
 | `olfactory` (AWA, AWB, AWC) | 1.0 Hz | 1.2 Hz | 0.3 Hz | 0.0 Hz | 3.5 Hz |
-| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.0 Hz | 1.1 Hz |
-| a chemical at the head (ASH) at 50 Hz | 1.5 Hz | 9.3 Hz | 4.2 Hz | 0.6 Hz | 1.9 Hz |
-| a chemical at the tail (PHA, PHB) | 1.0 Hz | 7.0 Hz | 0.6 Hz | 1.3 Hz | 0.3 Hz |
-| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.4 Hz | 25.2 Hz | 9.9 Hz | 7.2 Hz | 7.4 Hz |
-| `touch_anterior` at 50 Hz | 0.7 Hz | 3.3 Hz | 1.1 Hz | 0.0 Hz | 0.3 Hz |
-| `touch_anterior` at 100 Hz | 1.8 Hz | 8.0 Hz | 4.5 Hz | 0.4 Hz | 1.7 Hz |
-| `touch_posterior` at 50 Hz | 1.0 Hz | 5.5 Hz | 0.5 Hz | 1.4 Hz | 0.3 Hz |
-| `touch_posterior` at 100 Hz | 2.4 Hz | 11.5 Hz | 2.5 Hz | 3.9 Hz | 1.5 Hz |
+| `thermosensory` (AFD) | 0.3 Hz | 0.0 Hz | 0.0 Hz | 0.0 Hz | 1.0 Hz |
+| a chemical at the head (ASH) at 50 Hz | 1.4 Hz | 8.8 Hz | 3.9 Hz | 0.5 Hz | 1.7 Hz |
+| a chemical at the tail (PHA, PHB) | 0.9 Hz | 6.7 Hz | 0.6 Hz | 1.3 Hz | 0.3 Hz |
+| a chemical at the head and the tail (ASH, PHA, PHB) at 50 Hz | 6.3 Hz | 24.9 Hz | 9.6 Hz | 7.8 Hz | 7.3 Hz |
+| `touch_anterior` at 50 Hz | 0.7 Hz | 3.2 Hz | 1.1 Hz | 0.0 Hz | 0.3 Hz |
+| `touch_anterior` at 100 Hz | 1.8 Hz | 8.0 Hz | 4.5 Hz | 0.5 Hz | 1.7 Hz |
+| `touch_posterior` at 50 Hz | 0.9 Hz | 5.2 Hz | 0.4 Hz | 1.3 Hz | 0.2 Hz |
+| `touch_posterior` at 100 Hz | 2.3 Hz | 11.1 Hz | 2.3 Hz | 4.0 Hz | 1.4 Hz |
 
 So: silent without input; noxious input drives the command interneurons and mostly the backward motor neurons, the
 worm's escape reversal; touching the head drives the backward motor neurons, and touching the tail, or a chemical
 there, favors the forward ones (in all 20 runs); a chemical at both ends still drives the backward ones most, but with a
-smaller lead (2.6 Hz) than one at the head alone (3.7 Hz); odours hardly reach the motor neurons, and temperature
+smaller lead (1.8 Hz) than one at the head alone (3.4 Hz); odours hardly reach the motor neurons, and temperature
 doesn't. Touch needs 50–100 Hz, and ASH by itself about 50 Hz: at 20 Hz it hardly reaches the motor neurons (0.5 Hz
 backward).
 
@@ -232,10 +233,10 @@ neuron), ran 5 s of simulated time as fast as possible with each of 20 seeds, an
 | Input to the touch neurons | Command interneurons | Backward motor | Forward motor |
 |---|---|---|---|
 | tail (`touch_posterior`), 20 Hz | 1.4 Hz | 0.0 Hz | 0.2 Hz |
-| tail, 50 Hz | 5.5 Hz | 0.5 Hz | 1.4 Hz |
-| tail, 100 Hz | 11.5 Hz | 2.5 Hz | 3.9 Hz |
-| head (`touch_anterior`), 50 Hz | 3.3 Hz | 1.1 Hz | 0.0 Hz |
-| head, 100 Hz | 8.0 Hz | 4.5 Hz | 0.4 Hz |
+| tail, 50 Hz | 5.2 Hz | 0.4 Hz | 1.3 Hz |
+| tail, 100 Hz | 11.1 Hz | 2.3 Hz | 4.0 Hz |
+| head (`touch_anterior`), 50 Hz | 3.2 Hz | 1.1 Hz | 0.0 Hz |
+| head, 100 Hz | 8.0 Hz | 4.5 Hz | 0.5 Hz |
 
 **Repeating it in the app.** Background input, set before **Build**:
 
@@ -255,8 +256,8 @@ the next neuron: their gap junctions onto PVC carry 1.2 mV (PLML, 4 junctions) a
 strongest connection, onto PVR, 4.5 mV, against a 10 mV threshold. It takes sustained input for those to add up.
 
 **The direction is right, on average.** A real worm crawls forward when its tail is touched, and backward when its head
-is. Here, touching the head drives the backward motor neurons, and touching the tail fires the forward ones about one
-and a half times as often as the backward ones at 100 Hz (in all 20 runs), though both fire.
+is. Here, touching the head drives the backward motor neurons, and touching the tail fires the forward ones about 1.7
+times as often as the backward ones at 100 Hz (in all 20 runs), though both fire.
 
 ### Watching the response
 
@@ -493,8 +494,9 @@ give the same, more accurately and at a fraction of the traffic, for about the s
 - **Gap junctions** are approximated as fast excitatory synapses both ways: no electrical coupling, no
   rectification.
 - **No neuromodulation** (dopamine, serotonin, neuropeptides).
-- **It doesn't crawl.** The muscles contract and the body bends, but back and belly together, not in turn: there is no
-  rhythm, and no sense of the body's bending.
+- **It doesn't crawl by itself.** Nothing here makes a rhythm, so back and belly contract together, not in turn. Given
+  a rhythm at the front, and a weak steady drive, the neurons that feel the bend pass a forward wave along the body
+  (`crawl-forward-by-feel.inputs.toml` in the sample). Nothing feels the bend for crawling backward.
 - **Weights** are one number per synapse count, tuned for the behavior above; nothing in the connectome gives
   real synaptic strengths.
 
