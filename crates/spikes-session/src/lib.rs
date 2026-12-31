@@ -17,6 +17,7 @@ mod inputs;
 mod moments;
 mod network;
 mod overview;
+mod pieces;
 mod preview;
 mod recent;
 mod replay;
@@ -141,7 +142,7 @@ impl Engine {
     pub fn open_saved(
         &self,
         name: impl Into<String>,
-        bytes: &[u8],
+        file: impl std::io::Read + std::io::Seek + Send,
         shards: usize,
         nodes: Vec<String>,
         split: cluster::NodeSplit,
@@ -157,7 +158,7 @@ impl Engine {
         session.set_nodes(nodes)?;
         session.set_split(split)?;
         session.set_node_delay(node_delay)?;
-        session.load_saved(bytes, shards)?;
+        session.load_saved_from(file, shards)?;
         self.lock().insert(id, session.clone());
         Ok(session)
     }

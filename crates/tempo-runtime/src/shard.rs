@@ -165,6 +165,13 @@ impl<T> TimeQueue<T> for Queue<T> {
         }
     }
 
+    fn each(&self, see: impl FnMut(OrderKey, &T)) {
+        match self {
+            Self::Heap(q) => q.each(see),
+            Self::Wheel(q) => q.each(see),
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Heap(q) => q.len(),
@@ -222,6 +229,11 @@ impl Homes {
     pub fn node_of(&self, id: ActorId) -> Option<u32> {
         let (node, _) = self.0.home(id)?;
         (!self.0.is_replicated(id)).then_some(node)
+    }
+
+    /// The partition an actor was added to, if it exists and isn't on every node ([`crate::Runtime::spawn_replicated`]).
+    pub fn partition_of(&self, id: ActorId) -> Option<Partition> {
+        self.0.partition(id)
     }
 }
 
@@ -1426,10 +1438,8 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         if !self.core.by_actor {
             return;
         }
-        self.release();
+        self.stop_turns();
         self.core.empty_calendar();
-        self.core.events.flush(true);
-        self.core.by_actor = false;
         let mut places = self.restless.take();
         if let Some(stepping) = &self.stepping {
             let theirs = |entry: &&BlockEntry| {
@@ -1447,16 +1457,43 @@ impl<M: Clone + 'static, E: Clone + 'static> Shard<M, E> {
         }
     }
 
-    /// Has all that is to come in the queue as events at `now`, for a snapshot, as when running event by event: also what
-    /// actors do by themselves. A run by actor goes on as before.
+    /// Has the actors' states with them, and new events go to the queue.
+    fn stop_turns(&mut self) {
+        self.release();
+        self.core.events.flush(true);
+        self.core.by_actor = false;
+    }
+
+    /// Does something between rounds, with the actors' states with them and new events going to the queue, as when running
+    /// event by event. A run by actor then goes on as before. (Its events are in the calendar, too, not only in the queue.)
     #[cfg(feature = "serde")]
-    pub(crate) fn queue_everything(&mut self, world: &World, now: SimTime) {
-        if self.core.by_actor {
-            let (rounds, round) = (self.core.rounds, self.core.round);
-            self.end_rounds(world, now);
-            self.begin_rounds(world, rounds, now);
-            self.core.round = round;
+    pub(crate) fn between_turns<R>(&mut self, world: &World, now: SimTime, what: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.core.by_actor {
+            return what(self);
         }
+        let (rounds, round) = (self.core.rounds, self.core.round);
+        self.stop_turns();
+        let done = what(self);
+        self.begin_rounds(world, rounds, now);
+        self.core.round = round;
+        done
+    }
+
+    /// Forgets all that is to come. (The stepper, if there is one, gives the actors' states back first.)
+    #[cfg(feature = "serde")]
+    pub(crate) fn forget_events(&mut self) {
+        self.release();
+        self.pending_starts = Vec::new();
+        self.core.empty_calendar();
+        while self.core.queue.pop().is_some() {}
+        self.core.outbox.iter_mut().for_each(Vec::clear);
+        self.core.remote.iter_mut().for_each(Vec::clear);
+    }
+
+    /// Whether all actors in this store are the stepper's.
+    #[cfg(feature = "serde")]
+    pub(crate) fn is_stepped(&self, store: u32) -> bool {
+        self.stepping.as_ref().is_some_and(|s| s.is_theirs(store as usize))
     }
 
     /// Has the stepper, if there is one, give the actors' states back to them. (It takes them over again before the next

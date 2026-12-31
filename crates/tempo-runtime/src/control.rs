@@ -388,61 +388,56 @@ where
     M: Clone + Send + serde::Serialize + serde::de::DeserializeOwned + 'static,
     E: Clone + Send + 'static,
 {
-    /// The run's state, taken during a run: every shard saves its part at the start of a window, and the parts are
-    /// one consistent state if every shard did so at the same window. While the clock is paused they always do
-    /// (every shard waits at the same window start); while it runs they may not, and the reply is then an error
-    /// (try again, or pause first). Not on a cluster (its nodes don't wait at the same point): stop the run instead.
-    pub fn snapshot(
+    /// Saves the run's state during a run (as [`crate::Runtime::save`] does between runs): every shard saves its part at the
+    /// start of a window, and the parts are one consistent state if every shard did so at the same window. While the clock is
+    /// paused they always do (every shard waits at the same window start); while it runs they may not, and the reply is then
+    /// an error (try again, or pause first). Not on a cluster (its nodes don't wait at the same point): stop the run instead.
+    pub fn save(
         &self,
         codec: Arc<crate::SnapshotCodec<M, E>>,
-    ) -> Reply<Result<crate::Snapshot, crate::SnapshotError>> {
-        type Part = (u16, SimTime, Result<crate::Snapshot, crate::SnapshotError>);
+        sink: Arc<crate::Sink<'static>>,
+    ) -> Reply<Result<crate::Moment, crate::SnapshotError>> {
+        type Part = (SimTime, Result<(), crate::SnapshotError>);
         let (tx, rx) = reply();
         let shards = self.shared.inboxes.len();
         let parts: Arc<Mutex<Vec<Part>>> = Arc::new(Mutex::new(Vec::with_capacity(shards)));
         let tx = Arc::new(Mutex::new(Some(tx)));
         for shard in 0..shards {
-            let (parts, tx, codec, control) = (
+            let (parts, tx, codec, sink, control) = (
                 Arc::clone(&parts),
                 Arc::clone(&tx),
                 Arc::clone(&codec),
+                Arc::clone(&sink),
                 Arc::clone(&self.shared),
             );
             self.shared.submit(
                 shard as u16,
                 Box::new(move |shard, world, window_start| {
-                    let part = if world.nodes > 1 {
+                    let saved = if world.nodes > 1 {
                         Err(crate::SnapshotError(
                             "a cluster's run can't be saved while it runs or is paused: stop it first".into(),
                         ))
                     } else {
-                        shard.snapshot_part(world, window_start, &codec)
+                        shard.save(world, window_start, &codec, &*sink)
                     };
+                    drop(sink);
                     let mut all = lock(&parts);
-                    all.push((shard.core.shard, window_start, part));
+                    all.push((window_start, saved));
                     if all.len() < shards {
                         return;
                     }
-                    let mut all = std::mem::take(&mut *all);
-                    all.sort_by_key(|p| p.0);
-                    let start = all[0].1;
-                    let result = if all.iter().any(|p| p.1 != start) {
+                    let all = std::mem::take(&mut *all);
+                    let now = all[0].0;
+                    let saved = if all.iter().any(|&(at, _)| at != now) {
                         Err(crate::SnapshotError(
                             "the shards were at different points of the run: pause it, then save".into(),
                         ))
                     } else {
-                        all.into_iter()
-                            .map(|p| p.2)
-                            .collect::<Result<Vec<_>, _>>()
-                            .map(|parts| {
-                                let mut snapshot = crate::Snapshot::merge(parts);
-                                snapshot.now = start.as_nanos();
-                                snapshot.world_seq = control.world_seq.load(Ordering::Acquire);
-                                snapshot
-                            })
+                        all.into_iter().try_for_each(|(_, saved)| saved)
                     };
+                    let world_seq = control.world_seq.load(Ordering::Acquire);
                     if let Some(tx) = lock(&tx).take() {
-                        tx.send(result);
+                        tx.send(saved.map(|()| crate::Moment { now, world_seq }));
                     }
                 }),
             );

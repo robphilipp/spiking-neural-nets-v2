@@ -404,7 +404,14 @@ fn a_refused_build_leaves_the_network_there_was() {
             assert!(err.contains("named twice"), "{err}");
             assert_eq!(session.state(), spikes_session::State::Ready);
             assert_eq!(neuron_states(&session), before);
-            assert_eq!(session.save().unwrap(), saved);
+            for saved in [saved, session.save().unwrap()] {
+                let again = engine.create("again", SAVED_NET).unwrap();
+                again.load_saved(&saved, 1).unwrap();
+                assert_eq!(neuron_states(&again), before);
+                run(&again, 100, None);
+                assert_eq!(neuron_states(&again), later);
+                engine.close(again.id()).unwrap();
+            }
             run(&session, 100, None);
             assert_eq!(neuron_states(&session), later);
             // A reset goes by the last build, not by what was refused.
@@ -519,7 +526,14 @@ fn with_node_delay(engine: &Engine, node_delay: SimDuration) -> (Vec<String>, u6
     let after = states(&session);
     engine.close(session.id()).unwrap();
     let continued = engine
-        .open_saved("saved", &saved, 2, agents(1), NodeSplit::default(), node_delay)
+        .open_saved(
+            "saved",
+            std::io::Cursor::new(&saved),
+            2,
+            agents(1),
+            NodeSplit::default(),
+            node_delay,
+        )
         .unwrap();
     run(&continued, 100, None);
     assert_eq!(states(&continued), after, "a saved run continues with the same delays");
@@ -812,7 +826,9 @@ fn neuron_states(session: &Session) -> Vec<spikes_session::NeuronSnapshot> {
 
 #[test]
 fn a_run_saved_on_a_cluster_continues_anywhere() {
-    continues_anywhere("a_run_saved_on_a_cluster_continues_anywhere", SAVED_NET.into());
+    let (saved, continued) = (&[1, 7], &[0, 1, 3, 7]);
+    let name = "a_run_saved_on_a_cluster_continues_anywhere";
+    continues_anywhere(name, SAVED_NET.into(), saved, continued);
 }
 
 #[test]
@@ -825,16 +841,20 @@ fn a_run_in_steps_saved_on_a_cluster_continues_anywhere() {
             "random=(box",
             "membrane_noise=0 mV, refractory_period=3 ms, random=(box",
         );
-    continues_anywhere("a_run_in_steps_saved_on_a_cluster_continues_anywhere", text);
+    let name = "a_run_in_steps_saved_on_a_cluster_continues_anywhere";
+    continues_anywhere(name, text, &[2], &[0, 2, 3]);
 }
 
 #[test]
 fn a_run_by_area_saved_on_a_cluster_continues_anywhere() {
     let text = SAVED_NET.replacen("(\n", "(\nplacement=by_area,\n", 1);
-    continues_anywhere("a_run_by_area_saved_on_a_cluster_continues_anywhere", text);
+    let name = "a_run_by_area_saved_on_a_cluster_continues_anywhere";
+    continues_anywhere(name, text, &[2], &[0, 2, 3]);
 }
 
-fn continues_anywhere(test: &'static str, text: String) {
+/// Saves a run in one process, and on clusters with so many agents (`saved_on`), and continues each `on` others. (On three
+/// with uneven shares.)
+fn continues_anywhere(test: &'static str, text: String, saved_on: &'static [usize], on: &'static [usize]) {
     tempo_testkit::with_timeout(std::time::Duration::from_secs(120), test, move || {
         let engine = Engine::new();
         let time_step = text.contains("time_step").then_some(SimDuration::from_micros(100));
@@ -843,16 +863,14 @@ fn continues_anywhere(test: &'static str, text: String) {
             expected.iter().map(|n| n.spikes).sum::<u64>() > 1_000,
             "the network is active"
         );
-        let (cluster_save, on_cluster) = saved_run(&engine, &text, agents(2));
-        assert_eq!(on_cluster, expected, "a cluster runs it exactly like one process");
-
-        // Saved on 2 nodes; saved in one process: continued in one process, on 2 agents, on 3 with
-        // uneven shares.
-        for (saved, what) in [
-            (&cluster_save, "saved on a cluster"),
-            (&local_save, "saved in one process"),
-        ] {
-            for nodes in [0, 2, 3] {
+        let mut saves = vec![(0, local_save)];
+        for &agents_then in saved_on {
+            let (saved, there) = saved_run(&engine, &text, agents(agents_then));
+            assert_eq!(there, expected, "{agents_then} agents run it exactly like one process");
+            saves.push((agents_then, saved));
+        }
+        for (then, saved) in &saves {
+            for &nodes in on {
                 let session = engine
                     .create("continued", "(neurons=[(name=placeholder, position=[0, 0, 0])])")
                     .unwrap();
@@ -867,14 +885,90 @@ fn continues_anywhere(test: &'static str, text: String) {
                 assert_eq!(
                     network.synapse_count,
                     expected_synapses(&network),
-                    "{what}, {nodes} nodes"
+                    "saved on {then} agents, {nodes} now"
                 );
                 run(&session, 300, None);
-                assert_eq!(neuron_states(&session), expected, "{what}, continued on {nodes} nodes");
+                assert_eq!(
+                    neuron_states(&session),
+                    expected,
+                    "saved on {then} agents, continued on {nodes}"
+                );
                 session.leave_cluster();
             }
         }
     })
+}
+
+/// A save that can't be written to its end is an error; the run goes on as if nothing had happened, can be saved again, and
+/// no node keeps its part of it.
+#[test]
+fn a_save_that_fails_leaves_the_cluster_as_it_was() {
+    /// Takes only so many bytes.
+    struct Full(usize);
+
+    impl std::io::Write for Full {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = (self.0.checked_sub(bytes.len())).ok_or(std::io::ErrorKind::StorageFull)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    tempo_testkit::with_timeout(
+        std::time::Duration::from_secs(120),
+        "a_save_that_fails_leaves_the_cluster_as_it_was",
+        || {
+            let parts = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("failing-{}", std::process::id()));
+            let nodes: Vec<String> = (0..2)
+                .map(|_| {
+                    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                    let address = listener.local_addr().unwrap().to_string();
+                    let parts = parts.clone();
+                    std::thread::spawn(move || spikes_session::cluster::serve_node(listener, parts));
+                    address
+                })
+                .collect();
+            let left = || std::fs::read_dir(&parts).map_or(0, Iterator::count);
+            let engine = Engine::new();
+            let session = engine.create("saved", SAVED_NET).unwrap();
+            session.set_nodes(nodes.clone()).unwrap();
+            session.build(BuildSettings::default()).unwrap();
+            session
+                .add_input(InputSpec::Poisson {
+                    targets: (0..120).collect(),
+                    rate_hz: 3_000.0,
+                    mv: 12.0,
+                    duration: None,
+                })
+                .unwrap();
+            run(&session, 100, None);
+            let saved = session.save().unwrap();
+            assert_eq!(left(), 0);
+            // Full from the start; in this machine's part; in another's; and at the very end.
+            for room in [0, saved.len() / 6, saved.len() / 2, saved.len() - 1] {
+                let failed = session.save_to(Full(room)).err().expect("it can't be written");
+                assert!(failed.to_string().contains("couldn't save"), "{room}: {failed}");
+                assert_eq!(left(), 0, "{room}");
+            }
+            let again = session.save().unwrap();
+            run(&session, 100, None);
+            let expected = neuron_states(&session);
+            engine.close(session.id()).unwrap();
+            for saved in [saved, again] {
+                let session = engine.create("again", SAVED_NET).unwrap();
+                session.set_nodes(nodes.clone()).unwrap();
+                session.load_saved(&saved, 1).unwrap();
+                assert_eq!(left(), 0);
+                run(&session, 100, None);
+                assert_eq!(neuron_states(&session), expected);
+                engine.close(session.id()).unwrap();
+            }
+            std::fs::remove_dir_all(&parts).unwrap();
+        },
+    )
 }
 
 /// Pinned neurons get other ids with another division, and a saved state goes by ids: it mustn't end up in other neurons.
@@ -920,6 +1014,7 @@ connections=[],
                 result
             };
             let open = |bytes: &[u8], nodes: &[String], split: NodeSplit| {
+                let bytes = std::io::Cursor::new(bytes);
                 let session = engine.open_saved("again", bytes, 1, nodes.to_vec(), split, SimDuration::ZERO)?;
                 let states = neuron_states(&session);
                 engine.close(session.id()).unwrap();
@@ -948,15 +1043,10 @@ connections=[],
             let err = opened.unwrap_err().to_string();
             assert!(err.contains("saved on one machine"), "{err}");
 
-            // An earlier version's save doesn't say how it was divided: nodes had equal shares. (What the file ends
-            // with: a hash of up to 10 bytes, and two names with their partitions.)
-            let (bytes, states) = saved(edge.clone(), NodeSplit::default());
-            let names = [&b"\x02\x04main\x20"[..], &b"\x04edge\x20"[..]].concat();
-            assert!(bytes.ends_with(&names));
-            let hash = (1..=10)
-                .find(|n| bytes[bytes.len() - names.len() - n - 1] & 0x80 == 0 && *n >= 9)
-                .unwrap();
-            let earlier = &bytes[..bytes.len() - names.len() - hash];
+            // An earlier version's save doesn't say how it was divided: nodes had equal shares. (This one was made then,
+            // of this run.)
+            let (_, states) = saved(edge.clone(), NodeSplit::default());
+            let earlier = include_bytes!("golden/pinned-SPKSAVE3.save");
             assert_eq!(open(earlier, &edge, NodeSplit::default()).unwrap(), states);
             let opened = open(earlier, &edge, split([3.0, 1.0])).map(|states| states.len());
             let err = opened.unwrap_err().to_string();
@@ -1572,7 +1662,14 @@ fn a_cluster_counts_every_nodes_spikes() {
         let bytes = session.save().unwrap();
         engine.close(session.id()).unwrap();
         let session = engine
-            .open_saved("again", &bytes, 1, nodes, NodeSplit::default(), SimDuration::ZERO)
+            .open_saved(
+                "again",
+                std::io::Cursor::new(&bytes),
+                1,
+                nodes,
+                NodeSplit::default(),
+                SimDuration::ZERO,
+            )
             .unwrap();
         session
             .start(RunSettings {
@@ -1634,7 +1731,14 @@ fn a_saved_run_on_a_cluster_shows_every_nodes_spikes() {
             engine.close(session.id()).unwrap();
 
             let opened = engine
-                .open_saved("again", &bytes, 1, agents(2), NodeSplit::default(), SimDuration::ZERO)
+                .open_saved(
+                    "again",
+                    std::io::Cursor::new(&bytes),
+                    1,
+                    agents(2),
+                    NodeSplit::default(),
+                    SimDuration::ZERO,
+                )
                 .unwrap();
             let nodes = opened.neuron_nodes().unwrap();
             let viewer = opened.attach(ViewSettings::default());

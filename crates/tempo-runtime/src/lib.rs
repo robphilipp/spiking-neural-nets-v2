@@ -78,7 +78,7 @@ pub use route::{EdgesOnto, Jitter, MAX_ROUTE_DELAY, NumberedEdge, RouteEdge};
 pub use runtime::{QueueKind, Runtime, RuntimeConfig, SystemPublisher};
 pub use shard::{DeliveryKind, Homes, TraceEntry};
 #[cfg(feature = "serde")]
-pub use snapshot::{ActorRecord, EventRecord, Persist, PersistField, Snapshot, SnapshotCodec, SnapshotError};
+pub use snapshot::{EarlierSnapshot, Moment, Persist, PersistField, Sink, Snapshot, SnapshotCodec, SnapshotError};
 pub use steps::{Member, Members, Stepper, Steps};
 pub use subscribe::{Closed, EventFilter, EventStream};
 pub use system::{Severity, SystemEvent, SystemEvents, SystemNotice};

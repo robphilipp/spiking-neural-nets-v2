@@ -162,12 +162,17 @@ fn neurons_can_be_looked_at_during_a_run() {
     assert_eq!(neurons(&session), neurons(&plain));
 }
 
-/// A saved network goes on as it would have, if its file asks for steps. If only the settings did, it goes on event by event.
+/// A saved network goes on as it would have, whether its file asked for steps or the settings, or the settings for none.
 #[test]
 fn a_network_can_be_saved_after_a_run_in_steps() {
     let engine = Engine::new();
-    for (text, time_step) in [(&in_file(), None), (&NET.to_string(), Some(STEP))] {
-        let session = network(&engine, text, settings(time_step, 2));
+    let ways = [
+        (in_file(), None),
+        (NET.to_string(), Some(STEP)),
+        (in_file(), Some(SimDuration::ZERO)),
+    ];
+    for (text, time_step) in ways {
+        let session = network(&engine, &text, settings(time_step, 2));
         run_for(&session, ms(1_000));
         let saved = session.save().unwrap();
         let then = neurons(&session);
@@ -175,15 +180,10 @@ fn a_network_can_be_saved_after_a_run_in_steps() {
         let placeholder = "(neurons=[(name=placeholder, position=[0, 0, 0])])";
         let restored = engine.create("restored", placeholder).unwrap();
         let info = restored.load_saved(&saved, 3).unwrap();
-        assert_eq!(info.time_step.is_some(), time_step.is_none());
+        assert_eq!(info.time_step, session.network().time_step, "{time_step:?}");
         assert_eq!(neurons(&restored), then);
         run_for(&restored, ms(1_000));
-        if time_step.is_none() {
-            assert_eq!(neurons(&restored), neurons(&session));
-        } else {
-            let (steps, exact) = (spikes(&session) as f64, spikes(&restored) as f64);
-            assert!((steps / exact - 1.0).abs() < 0.07, "{exact} spikes, {steps} in steps");
-        }
+        assert_eq!(neurons(&restored), neurons(&session), "{time_step:?}");
     }
 }
 

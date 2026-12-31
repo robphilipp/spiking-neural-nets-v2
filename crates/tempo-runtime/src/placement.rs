@@ -8,6 +8,7 @@
 
 /// A placement group. See the module documentation.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Partition(pub u32);
 
 /// The shard that runs `partition`, when `partitions` partitions are spread over `shards` shards (on one node).

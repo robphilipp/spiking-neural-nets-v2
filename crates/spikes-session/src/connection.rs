@@ -789,24 +789,8 @@ impl Connection {
                 .map_err(api_error),
             Request::SaveRun { session, name } => {
                 let session = self.session(session)?;
-                let (bytes, at) = session.save_timed().map_err(api_error)?;
-                let at_ms = at.since_start().as_millis_f64();
-                let dir = self.recordings.join(SAVES_DIR);
-                std::fs::create_dir_all(&dir).map_err(|e| error(ErrorCode::Io, e.to_string()))?;
-                let stamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis());
-                let name = plain_name(&name);
-                let id = format!("{stamp}-{name}-{}ms.{SAVE_EXTENSION}", at_ms.round());
-                std::fs::write(dir.join(&id), &bytes).map_err(|e| error(ErrorCode::Io, e.to_string()))?;
-                Ok(Response::Saved {
-                    save: api::SavedRun {
-                        id,
-                        name,
-                        at_ms: at_ms.round(),
-                        bytes: bytes.len() as f64,
-                    },
-                })
+                let save = save_run(&session, &self.recordings.join(SAVES_DIR), plain_name(&name))?;
+                Ok(Response::Saved { save })
             }
             Request::ListSaves => Ok(Response::Saves {
                 saves: list_saves(&self.recordings.join(SAVES_DIR)),
@@ -824,14 +808,14 @@ impl Connection {
                     .into_iter()
                     .find(|s| s.id == id)
                     .ok_or_else(|| error(ErrorCode::NotFound, format!("saved run '{id}'")))?;
-                let bytes = std::fs::read(self.recordings.join(SAVES_DIR).join(&save.id))
+                let file = std::fs::File::open(self.recordings.join(SAVES_DIR).join(&save.id))
                     .map_err(|e| error(ErrorCode::Io, e.to_string()))?;
                 let shards = shards.map_or(BuildSettings::default().shards, |n| n as usize);
                 let session = self
                     .engine
                     .open_saved(
                         save.name,
-                        &bytes,
+                        file,
                         shards,
                         nodes.unwrap_or_default(),
                         node_split(node_shards, node_shares),
@@ -1238,6 +1222,29 @@ fn plain_name(name: &str) -> String {
         })
         .collect();
     if plain.is_empty() { "run".into() } else { plain }
+}
+
+/// Saves a session's run in `dir`. While it's being written, the file has another name: only a complete one is listed.
+fn save_run(session: &Session, dir: &Path, name: String) -> Result<api::SavedRun, ApiError> {
+    let failed = |e: std::io::Error| error(ErrorCode::Io, e.to_string());
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let begun = dir.join(format!("{stamp}-{name}.{SAVE_EXTENSION}-begun"));
+    let saved = std::fs::File::create(&begun).map_err(failed).and_then(|file| {
+        let (file, at) = session.save_to(file).map_err(api_error)?;
+        let bytes = file.metadata().map_err(failed)?.len() as f64;
+        let at_ms = at.since_start().as_millis_f64().round();
+        let id = format!("{stamp}-{name}-{at_ms}ms.{SAVE_EXTENSION}");
+        std::fs::rename(&begun, dir.join(&id)).map_err(failed)?;
+        Ok(api::SavedRun { id, name, at_ms, bytes })
+    });
+    if saved.is_err() {
+        // (If it can't be deleted, it only takes space.)
+        let _ = std::fs::remove_file(&begun);
+    }
+    saved
 }
 
 /// The saved runs in `dir`; their names and times are in their file names (`{stamp}-{name}-{ms}ms.spksave`).

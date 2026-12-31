@@ -27,6 +27,20 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         parts: Vec<EdgesOnto>,
         threads: usize,
     ) -> Vec<u32> {
+        let parts = (parts.into_iter())
+            .map(|part| (Onto::Actors(part.targets), part.edges))
+            .collect();
+        self.add_edges_onto(numbers, owner, parts, threads)
+    }
+
+    /// Likewise, for edges whose targets are given in one way or another.
+    pub(crate) fn add_edges_onto(
+        &mut self,
+        numbers: u32,
+        owner: impl Fn(u32) -> ActorId + Sync,
+        parts: Vec<(Onto<ActorId>, Vec<NumberedEdge>)>,
+        threads: usize,
+    ) -> Vec<u32> {
         // Neighboring numbers form groups, and one thread does all routes of a group. So first each part is put in order by
         // group.
         let groups = Groups::new(numbers, &parts, threads);
@@ -57,6 +71,14 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
     }
 }
 
+/// What the targets of some edges ([`NumberedEdge::target`]) stand for.
+pub(crate) enum Onto<T> {
+    /// Places in this list.
+    Actors(Vec<T>),
+    /// Where they are on this shard ([`Place::raw`]).
+    Places(u16),
+}
+
 /// The numbers in groups, each with about as many edges as the others. (On a node of a large cluster, only a few of all numbers
 /// have edges, and those are close together.)
 struct Groups {
@@ -69,7 +91,7 @@ struct Groups {
 }
 
 impl Groups {
-    fn new(numbers: u32, parts: &[EdgesOnto], threads: usize) -> Self {
+    fn new<T: Sync>(numbers: u32, parts: &[(T, Vec<NumberedEdge>)], threads: usize) -> Self {
         /// Even ranges, at most.
         const RANGES: u32 = 1 << 16;
         /// Groups, about.
@@ -77,10 +99,10 @@ impl Groups {
         let shift = numbers.div_ceil(RANGES).next_power_of_two().trailing_zeros().max(8);
         let ranges = (numbers as usize).div_ceil(1 << shift);
         // How many edges each range has.
-        let some: Vec<&[EdgesOnto]> = parts.chunks(parts.len().div_ceil(threads.max(1)).max(1)).collect();
+        let some: Vec<&[_]> = parts.chunks(parts.len().div_ceil(threads.max(1)).max(1)).collect();
         let counted = parallel::map(threads, some, |(), parts| {
             let mut counts = vec![0u64; ranges];
-            for e in parts.iter().flat_map(|part| &part.edges) {
+            for e in parts.iter().flat_map(|(_, edges)| edges) {
                 counts[(e.from >> shift) as usize] += 1;
             }
             counts
@@ -135,37 +157,48 @@ struct Made {
 /// Some edges, those of one group of routes after those of another.
 struct ByGroup {
     /// Where each receiver is: on which shard, and where there.
-    targets: Vec<(u16, Place)>,
+    targets: Onto<(u16, Place)>,
     edges: Vec<NumberedEdge>,
     /// Where each group begins, and the end.
     starts: Vec<u32>,
 }
 
 impl ByGroup {
-    fn new(dir: &Directory, part: EdgesOnto, by: &Groups) -> Self {
-        let targets = (part.targets.iter())
-            .map(|&id| {
-                let slot = dir.locate(id).expect("the receivers of edges are on this node");
-                (slot.shard, Place::new(slot.store, slot.index))
-            })
-            .collect();
+    fn new(dir: &Directory, (targets, unordered): (Onto<ActorId>, Vec<NumberedEdge>), by: &Groups) -> Self {
+        let place = |id| {
+            let slot = dir.locate(id).expect("the receivers of edges are on this node");
+            (slot.shard, Place::new(slot.store, slot.index))
+        };
+        let targets = match targets {
+            Onto::Actors(ids) => Onto::Actors(ids.into_iter().map(place).collect()),
+            Onto::Places(shard) => Onto::Places(shard),
+        };
         let groups = by.numbers.len();
         let group = |e: &NumberedEdge| by.of[(e.from >> by.shift) as usize] as usize;
         let mut starts = vec![0u32; groups + 1];
-        for e in &part.edges {
+        for e in &unordered {
             starts[group(e) + 1] += 1;
         }
         for g in 0..groups {
             starts[g + 1] += starts[g];
         }
         let mut next = starts.clone();
-        let mut edges = vec![NumberedEdge::default(); part.edges.len()];
-        for e in &part.edges {
+        let mut edges = vec![NumberedEdge::default(); unordered.len()];
+        for e in &unordered {
             let next = &mut next[group(e)];
             edges[*next as usize] = *e;
             *next += 1;
         }
         Self { targets, edges, starts }
+    }
+
+    /// Where the target of one of its edges is.
+    #[inline(always)]
+    fn target(&self, e: &NumberedEdge) -> (u16, Place) {
+        match &self.targets {
+            Onto::Actors(places) => places[e.target as usize],
+            Onto::Places(shard) => (*shard, Place::from_raw(e.target)),
+        }
     }
 }
 
@@ -201,7 +234,7 @@ impl MakingRoutes {
         let edges = || {
             parts.iter().flat_map(|part| {
                 let own = part.starts[g] as usize..part.starts[g + 1] as usize;
-                part.edges[own].iter().map(|e| (e, part.targets[e.target as usize]))
+                part.edges[own].iter().map(|e| (e, part.target(e)))
             })
         };
         let place = |e: &NumberedEdge| (e.from - numbers.start) as usize;

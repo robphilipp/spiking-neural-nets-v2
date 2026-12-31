@@ -416,6 +416,12 @@ impl<M: Clone + Send + 'static, E: Clone + Send + 'static> Runtime<M, E> {
         Homes(Arc::clone(&self.world.dir))
     }
 
+    /// Which node runs each partition, to look up without the runtime.
+    pub fn nodes_of_partitions(&self) -> impl Fn(Partition) -> u32 + Send + Sync + use<M, E> {
+        let (placement, partitions) = (self.placement.clone(), self.config.partitions);
+        move |partition| placement.home_of(partition.0, partitions).0
+    }
+
     // ----- control -----
 
     /// A handle for controlling the simulation from other threads while it runs.
