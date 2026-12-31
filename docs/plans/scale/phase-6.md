@@ -169,7 +169,7 @@ The same networks as above, before and now:
 
 - **The phase's test passes.** A run on three machines loses one, goes on with two, loses another, and goes on alone. Every
   neuron's state, every weight change, every spike, the recording and the chart of the whole run are the same as without a failure.
-  That's so for a machine that is killed and for one that falls silent, on the time grid and event by event.
+  That's so for a machine that is killed (tested on the time grid) and for one that falls silent (event by event).
 - **The cortex sheet,** on three machines with a thread each (processes on one computer):
 
 | | The failure is noticed after | The run goes on, once you say so, after |
