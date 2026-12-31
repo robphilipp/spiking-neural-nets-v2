@@ -171,7 +171,9 @@ fn a_visit_goes_through_all_actors_of_a_type() {
         });
         (visit.shard(), visit.at(), seen)
     };
+    let visits = std::cell::Cell::new(0);
     let check = |seen: Vec<Seen>| {
+        visits.set(visits.get() + 1);
         assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 1]);
         for (_, at, seen) in &seen {
             assert!(!seen.is_empty() && seen.is_sorted_by_key(|s| s.0));
@@ -185,25 +187,45 @@ fn a_visit_goes_through_all_actors_of_a_type() {
         seen[0].1
     };
     let answers = |visit: Vec<tempo_runtime::Reply<Seen>>| visit.into_iter().map(|r| r.wait().unwrap()).collect();
+    /// If a check fails, the run ends, too. (Otherwise the test would wait for it forever.)
+    struct Stops<'a>(&'a tempo_runtime::ClockHandle);
+    impl Drop for Stops<'_> {
+        fn drop(&mut self) {
+            self.0.stop();
+        }
+    }
+    // On a busy machine the shards can take a while to get going, and to get to where the clock was paused.
+    let started = Instant::now();
+    let wait = || {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+    };
     std::thread::scope(|s| {
         let runner = s.spawn(|| {
             rt.run();
             &mut rt
         });
-        std::thread::sleep(Duration::from_millis(20));
-        let running = check(answers(control.visit(look)));
-        assert!(running > ms(5));
+        let stops = Stops(&clock);
+        while check(answers(control.visit(look))) <= ms(5) {
+            wait();
+        }
         clock.pause();
-        std::thread::sleep(Duration::from_millis(5));
-        let paused = check(answers(control.visit(look)));
-        assert_eq!(check(answers(control.visit(look))), paused, "time stands still");
-        clock.stop();
+        let mut paused = check(answers(control.visit(look)));
+        loop {
+            wait();
+            let later = check(answers(control.visit(look)));
+            if later == paused {
+                break; // Time stands still.
+            }
+            paused = later;
+        }
+        drop(stops);
         let rt = runner.join().unwrap();
         assert!(check(rt.visit(look)) >= paused);
     });
     let events = events.drain();
     let told = |e: &&tempo_runtime::Emitted<SimTime>| e.event == SimTime::ZERO;
-    assert_eq!(events.iter().filter(told).count(), 4 * counters.len());
+    assert_eq!(events.iter().filter(told).count(), visits.get() * counters.len());
     let first: Vec<SimTime> = events.iter().filter(|e| e.src == counters[0]).map(|e| e.at).collect();
     assert!(first.is_sorted(), "{first:?}");
 }
