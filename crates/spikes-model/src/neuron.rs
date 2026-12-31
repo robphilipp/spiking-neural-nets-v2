@@ -1551,12 +1551,14 @@ impl Model<'_> {
                 ..Outcome::quiet(st.u)
             };
         };
-        let mut updated = (value.unwrap_or(0.0) + decayed).max(p.min_potential_mv);
-        let bistable = matches!(p.kind, NeuronKind::BistableIntegrator { .. });
-        if bistable {
-            updated = updated.min(threshold); // v1 caps a bistable neuron's potential at its threshold
-        }
-        let effective = updated + eta + st.excitability() + direct;
+        let reached = (value.unwrap_or(0.0) + decayed).max(p.min_potential_mv);
+        let effective = reached + eta + st.excitability() + direct;
+        // A bistable neuron's potential is capped at its threshold (as in v1), but only once it is known whether it fires:
+        // the least refractoriness, or a raised threshold, would keep a capped one from it forever.
+        let updated = match p.kind {
+            NeuronKind::BistableIntegrator { .. } => reached.min(threshold),
+            _ => reached,
+        };
         if effective < threshold {
             st.u = updated;
             self.depress(st, syns, event, changes);

@@ -297,6 +297,36 @@ fn bistable_integrator_keeps_integrating_input_while_tonic() {
     assert_eq!(&spikes[..2], [100.0, 200.0]);
 }
 
+#[test]
+fn a_bistable_integrator_starts_firing_again_after_it_has_rested() {
+    let mut rig = Rig::new(bistable());
+    let start = rig.external(0.0, 20.0);
+    run_tonic(&mut rig, start.wakeup, ms(0.0), &[]);
+    assert_eq!(rig.state.phase, Phase::Rest, "since 200 ms");
+    // What is left of its relative refractoriness (a few thousandths of a mV here) is no more in its way than in any other
+    // neuron's: a weak input doesn't start it, a strong one does.
+    let weak = rig.external(600.0, 5.0);
+    assert_eq!((weak.spike, rig.state.phase), (None, Phase::Rest));
+    let strong = rig.external(700.0, 20.0);
+    assert_eq!(strong.transition, Some(Transition::StartedTonic));
+    assert_eq!(strong.membrane_mv, 15.0, "capped at the firing threshold");
+    let spikes = run_tonic(&mut rig, strong.wakeup, ms(700.0), &[]);
+    assert_eq!(spikes, [800.0, 900.0], "for as long as the first time");
+}
+
+#[test]
+fn a_bistable_integrator_with_a_raised_threshold_needs_more_input() {
+    // (As homeostasis raises it. Its potential is capped all the same.)
+    let with = |mv: f64| {
+        let mut rig = Rig::new(bistable());
+        rig.state.h = -2.0;
+        let out = rig.external(0.0, mv);
+        (out.transition, rig.state.u)
+    };
+    assert_eq!(with(16.0), (None, 15.0));
+    assert_eq!(with(18.0), (Some(Transition::StartedTonic), 15.0));
+}
+
 // ---------- resonators ----------
 
 fn resonator(threshold: f64, damping_ms: f64) -> NeuronParams {
