@@ -41,7 +41,8 @@ the same to the last bit on any number of shards and machines, and wherever a ru
 only the connections onto its own neurons, so once built, the nodes tell each other whether they can use the grid: all
 do, or none does.) What the grid can't compute (`why_not` in `grid.rs`, `crates/spikes-network/src/steps.rs` and
 `build.rs`) keeps the whole network from it: then it runs exactly, as without `time_step`, and
-`NetworkInfo::not_in_steps` says why. While a run goes, the states of neurons and connections are in memory twice.
+`NetworkInfo::not_in_steps` says why. While a run goes, and no longer, the states of neurons and connections are in memory
+twice: the grid takes 24 bytes per connection.
 
 ## Starting and running
 
